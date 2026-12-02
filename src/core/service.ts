@@ -881,7 +881,7 @@ export function createService(db: Db) {
         logEvent(ctx, { action: 'line_assigned', order_id: id, ont_serial: t.serial, port_id: line.id,
           summary: `${id}: абонент оформлен на готовую линию ${unit!.name} (${box.name}, порт ${line.number}). Выезд монтажника не нужен. Сейчас Free 1 Мбит/с, скорость тарифа — после оплаты.`,
           data: { unit: unit!.id, apartment, port: line.number, profile: lineSvc.profile_id, line_id: lineIdOf(line) },
-          entity: { resource: { id: t.serial, '@type': 'PhysicalResource', relatedParty: [{ role: 'customer', id: id }] } } });
+          entity: { resource: { id: t.serial, '@type': 'PhysicalResource' } } });
         return {
           idempotent: false, order_id: id, address_id: a!.id, unit_id: unit!.id, status: 'installed', connection_mode: 'preinstalled_line', no_truck_roll: true,
           line: unitLine(unit!.id),
@@ -1289,128 +1289,182 @@ export function createService(db: Db) {
     return { resource_specifications: specs, service_profiles: profiles };
   }
 
-  /* ───────────── TMF-представления для внешних систем (REST) ───────────── */
+  /* ───────────── TMF-представления для внешних систем (REST) ─────────────
+   * Строго по схемам TM Forum Open API:
+   *   TMF639 Resource Inventory v5.0.0, TMF673 Geographic Address v4.0.1, TMF675 Geographic Location v4.0.0.
+   * Только поля из схем. Party (TMF632) модуль не ведёт: relatedParty заполняется, только когда есть id из Party Management.
+   */
 
+  const TMF_ROOT = '/tmf-api';
+  const HREF = {
+    resource: (id: string) => `${TMF_ROOT}/resourceInventoryManagement/v5/resource/${encodeURIComponent(id)}`,
+    spec: (id: string) => `${TMF_ROOT}/resourceCatalog/v5/resourceSpecification/${encodeURIComponent(id)}`,
+    address: (id: string) => `${TMF_ROOT}/geographicAddressManagement/v4/geographicAddress/${encodeURIComponent(id)}`,
+    location: (id: string) => `${TMF_ROOT}/geographicLocation/v4/geographicLocation/${encodeURIComponent(id)}`,
+  };
+  /** Characteristic (TMF639 v5): @type по типу значения — StringCharacteristic, IntegerCharacteristic … */
+  const tmfChars = (o: Record<string, unknown>) => Object.entries(o).filter(([, v]) => v != null).map(([name, value]) => ({
+    '@type': typeof value === 'boolean' ? 'BooleanCharacteristic'
+      : typeof value === 'number' ? (Number.isInteger(value) ? 'IntegerCharacteristic' : 'NumberCharacteristic')
+        : Array.isArray(value) ? (value.every((x) => typeof x === 'string') ? 'StringArrayCharacteristic' : 'ObjectArrayCharacteristic')
+          : typeof value === 'object' ? 'ObjectCharacteristic' : 'StringCharacteristic',
+    name, value,
+  }));
+  /** ResourceRelationship → ResourceRef */
+  const tmfRel = (relationshipType: string, id: string | null | undefined) => id
+    ? [{ '@type': 'ResourceRelationship', relationshipType, resource: { '@type': 'ResourceRef', id, href: HREF.resource(id), '@referredType': 'PhysicalResource' } }] : [];
+  const tmfSpec = (id: string | null | undefined) => id ? { '@type': 'ResourceSpecificationRef', id, href: HREF.spec(id), '@referredType': 'ResourceSpecification' } : undefined;
+  /** RelatedPlaceRef → PlaceRef (GeographicAddress TMF673 / GeographicLocation TMF675 / GeographicSite TMF674) */
+  const tmfPlace = (role: string, id: string | null | undefined, referred: 'GeographicAddress' | 'GeographicLocation' | 'GeographicSite') => id
+    ? [{ '@type': 'RelatedPlaceRef', role, place: { '@type': 'PlaceRef', id,
+      ...(referred === 'GeographicAddress' ? { href: HREF.address(id) } : referred === 'GeographicLocation' ? { href: HREF.location(id) } : {}), '@referredType': referred } }] : [];
+  const geoLocId = (id: string) => `GEO-${id}`;
+  const clean = <T extends Record<string, unknown>>(o: T) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && !(Array.isArray(v) && v.length === 0))) as T;
+  const physical = (id: string, name: string, rest: Record<string, unknown>) =>
+    clean({ id, href: HREF.resource(id), '@type': 'PhysicalResource', name, ...rest });
+
+  /* TMF673 v4.0.1 GeographicAddress */
   function tmfGeographicAddress(idOrRka: string) {
     const l = q.loc(up(idOrRka)) ?? q.locByRka(idOrRka) ?? fail('ADDRESS_NOT_FOUND', `Адрес ${idOrRka} не найден.`, { id: idOrRka });
     const path = pathOf(l.id);
     const by = (lv: string) => path.find((p) => p.level === lv);
-    return {
-      id: l.id, '@type': 'GeographicAddress', href: `/tmf-api/geographicAddressManagement/v4/geographicAddress/${l.id}`,
+    const building = by('building');
+    const sub = [
+      ...(by('entrance') ? [{ '@type': 'GeographicSubAddress', subUnitType: 'ENTRANCE', subUnitNumber: by('entrance')!.number }] : []),
+      ...(by('unit') ? [clean({ '@type': 'GeographicSubAddress', subUnitType: 'FLAT', subUnitNumber: by('unit')!.number ?? undefined,
+        levelNumber: by('unit')!.floor != null ? String(by('unit')!.floor) : undefined })] : []),
+    ];
+    return clean({
+      id: l.id, href: HREF.address(l.id), '@type': 'GeographicAddress', name: l.full_name,
       country: 'Казахстан', stateOrProvince: by('region')?.name, city: by('locality')?.name, streetName: by('street')?.name,
-      streetNr: by('building')?.number, geographicSubAddress: [
-        ...(by('entrance') ? [{ subUnitType: 'entrance', subUnitNumber: by('entrance')!.number }] : []),
-        ...(by('unit') ? [{ subUnitType: 'flat', subUnitNumber: by('unit')!.number, levelNumber: String(by('unit')!.floor ?? '') }] : []),
-      ],
-      externalIdentifier: l.rka_id ? [{ owner: 'РКА', externalIdentifierType: 'rka', id: l.rka_id }] : [],
-      geographicLocation: l.lat != null ? { '@type': 'GeoJsonPoint', geometry: { type: 'Point', coordinates: [l.lon, l.lat] }, source: l.geo_source, accuracy_m: l.geo_accuracy_m, measuredAt: l.geo_measured_at, status: l.geo_status } : null,
-    };
+      streetNr: building?.number ?? undefined, geographicSubAddress: sub,
+      geographicLocation: l.lat != null ? { '@type': 'GeoJsonPoint', id: geoLocId(l.id), href: HREF.location(geoLocId(l.id)), '@referredType': 'GeographicLocation' } : undefined,
+    });
   }
 
+  /* TMF675 v4.0.0 GeographicLocation: точка (GeoJsonPoint) или линия кабеля (GeoJsonLineString) */
+  function tmfGeographicLocation(idRaw: string) {
+    const id = String(idRaw);
+    const objId = id.startsWith('GEO-') ? id.slice(4) : fail('ELEMENT_NOT_FOUND', `Геоточка ${idRaw} не найдена.`, { id: idRaw });
+    const point = (lon: number, lat: number) => ({ id, href: HREF.location(id), '@type': 'GeoJsonPoint', geoJson: { type: 'Point', coordinates: [lon, lat] } });
+    const loc = q.loc(objId);
+    if (loc?.lat != null) return point(loc.lon!, loc.lat);
+    for (const type of ['box', 'olt', 'switch']) { const g = geoOf(type, objId); if (g) return point(g.lon, g.lat); }
+    const st = db.prepare('SELECT lat, lon FROM structures WHERE id = ?').get(objId) as { lat: number | null; lon: number | null } | undefined;
+    if (st?.lat != null) return point(st.lon!, st.lat);
+    const seg = db.prepare('SELECT geometry FROM cable_segments WHERE id = ?').get(objId) as { geometry: string } | undefined;
+    if (seg) return { id, href: HREF.location(id), '@type': 'GeoJsonLineString', geoJson: { type: 'LineString', coordinates: JSON.parse(seg.geometry) } };
+    return fail('ELEMENT_NOT_FOUND', `Геоточка ${idRaw} не найдена.`, { id: idRaw });
+  }
+  const hasGeo = (objId: string) => { try { tmfGeographicLocation(geoLocId(objId)); return true; } catch { return false; } };
+  const geoPlace = (objId: string) => hasGeo(objId) ? tmfPlace('location', geoLocId(objId), 'GeographicLocation') : [];
+
+  /* TMF639 v5.0.0 Resource: ONT/роутер, порт ОРК и сетевые элементы */
   function tmfResource(idRaw: string) {
     const id = up(idRaw);
     const t = q.terminal(id);
     if (t) {
-      return {
-        id: t.serial, '@type': 'PhysicalResource', category: t.kind, name: t.model, serialNumber: t.serial,
-        resourceSpecification: t.spec_id ? { id: t.spec_id, href: `/tmf-api/resourceCatalog/v5/resourceSpecification/${t.spec_id}` } : null,
-        resourceStatus: t.status === 'installed' ? 'installed' : t.status === 'in_stock' ? 'available' : t.status === 'faulty' ? 'unknown' : 'reserved',
-        usageState: t.status === 'installed' ? 'active' : 'idle', operationalState: t.status === 'faulty' ? 'disable' : 'enable',
-        place: t.unit_id ? [{ id: t.unit_id, '@referredType': 'GeographicAddress' }] : t.warehouse_id ? [{ id: t.warehouse_id, '@referredType': 'GeographicSite' }] : [],
-        resourceRelationship: t.port_id ? [{ relationshipType: 'connectsTo', resource: { id: t.port_id, '@referredType': 'PhysicalPort' } }] : [],
-        relatedParty: t.order_id ? [{ role: 'serviceOrder', id: t.order_id }] : [],
-      };
+      const installed = t.status === 'installed';
+      return physical(t.serial, t.model, {
+        serialNumber: t.serial, resourceSpecification: tmfSpec(t.spec_id),
+        lifecycleState: installed ? 'installed' : undefined,
+        availabilityStatus: t.status === 'faulty' ? 'failed' : installed ? undefined : 'notInstalled',
+        operationalState: t.status === 'faulty' ? 'disabled' : 'enabled',
+        usageState: installed ? 'active' : 'idle',
+        resourceCharacteristic: tmfChars({ kind: t.kind, inventoryStatus: t.status, ownership: t.ownership }),
+        place: t.unit_id ? tmfPlace('installationAddress', t.unit_id, 'GeographicAddress') : tmfPlace('storage', t.warehouse_id, 'GeographicSite'),
+        resourceRelationship: tmfRel('connectsTo', t.port_id),
+      });
     }
-    const other = tmfNetworkResource(id);
-    if (other) return other;
-    const p = q.port(id) ?? fail('PORT_NOT_FOUND', `Ресурс ${idRaw} не найден.`, { id: idRaw });
-    const box = q.box(p.box_id)!;
-    return {
-      id: p.id, '@type': 'PhysicalPort', name: `${box.name}, порт ${p.number}`,
-      resourceSpecification: { id: box.spec_id }, administrativeState: p.splitter_output == null ? 'locked' : 'unlocked',
-      operationalState: p.condition === 'ok' ? 'enable' : 'disable', usageState: p.state === 'free' ? 'idle' : p.state === 'reserved' ? 'reserved' : 'active',
-      resourceCharacteristic: [{ name: 'portNumber', value: p.number }, { name: 'splitterOutput', value: p.splitter_output }, { name: 'lineId', value: lineIdOf(p) },
-        ...(p.reserved_until ? [{ name: 'reservedUntil', value: p.reserved_until }] : [])],
-      resourceRelationship: [{ relationshipType: 'contains', resource: { id: box.id, '@referredType': 'Equipment' } },
-        ...(p.ont_serial ? [{ relationshipType: 'connectsTo', resource: { id: p.ont_serial, '@referredType': 'PhysicalResource' } }] : []),
-        ...(p.order_id ? [{ relationshipType: 'allocatedTo', resource: { id: `SVC-${p.order_id}`, '@referredType': 'Service' } }] : [])],
-      place: p.unit_id ? [{ id: p.unit_id, '@referredType': 'GeographicAddress' }] : box.location_id ? [{ id: box.location_id, '@referredType': 'GeographicAddress' }] : [],
-    };
+    const p = q.port(id);
+    if (p) {
+      const box = q.box(p.box_id)!;
+      return physical(p.id, `${box.name}, порт ${p.number}`, {
+        resourceSpecification: tmfSpec(box.spec_id),
+        administrativeState: p.splitter_output == null ? 'locked' : 'unlocked',
+        operationalState: p.condition === 'ok' ? 'enabled' : 'disabled',
+        usageState: p.state === 'occupied' ? 'active' : 'idle',
+        allocationStatus: p.state === 'reserved' ? 'reserved' : undefined,
+        resourceCharacteristic: tmfChars({ portNumber: p.number, splitterOutput: p.splitter_output, lineId: lineIdOf(p), reservedUntil: p.reserved_until }),
+        resourceRelationship: [...tmfRel('isContainedIn', box.id), ...tmfRel('connectsTo', p.ont_serial)],
+        place: tmfPlace('installationAddress', p.unit_id ?? box.location_id, 'GeographicAddress'),
+      });
+    }
+    return tmfNetworkResource(id) ?? fail('PORT_NOT_FOUND', `Ресурс ${idRaw} не найден.`, { id: idRaw });
   }
 
-  /**
-   * TMF639 Resource для сетевых элементов: OLT, PON-порт, коммутатор, сплиттер, ОРК, опора, колодец, муфта, узел, участок кабеля.
-   * Связи — resourceRelationship (contains / connectsTo / isFedBy), место — place (GeographicAddress) и GeographicLocation (TMF675, GeoJSON).
-   */
+  /** OLT, PON-порт, коммутатор, сплиттер, ОРК, опора, колодец, муфта, узел связи, участок кабеля. */
   function tmfNetworkResource(id: string) {
-    const href = `/tmf-api/resourceInventoryManagement/v5/resource/${id}`;
-    const point = (lat: number | null | undefined, lon: number | null | undefined, src?: string | null, acc?: number | null, at?: string | null) =>
-      lat == null ? null : { '@type': 'GeographicLocation', geometryType: 'point', geometry: { type: 'Point', coordinates: [lon, lat] },
-        source: src ?? null, accuracy_m: acc ?? null, measuredAt: at ?? null };
-    const spec = (sid: string | null | undefined) => sid ? { id: sid, href: `/tmf-api/resourceCatalog/v5/resourceSpecification/${sid}`, '@referredType': 'ResourceSpecification' } : null;
-    const rel = (type: string, rid: string | null | undefined, kind: string) => rid ? [{ relationshipType: type, resource: { id: rid, href: `/tmf-api/resourceInventoryManagement/v5/resource/${rid}`, '@referredType': kind } }] : [];
-    const ch = (o: Record<string, unknown>) => Object.entries(o).filter(([, v]) => v != null).map(([name, value]) => ({ name, value }));
-    const geoRow = (type: string) => geoOf(type, id);
-
     const olt = db.prepare('SELECT * FROM olts WHERE id = ?').get(id) as { id: string; name: string; site: string | null; pon_capacity: number } | undefined;
     if (olt) {
-      const g = geoRow('olt');
-      return { id, href, '@type': 'LogicalResource', category: 'OLT', name: olt.name, resourceSpecification: null,
-        resourceCharacteristic: ch({ site: olt.site, ponCapacity: olt.pon_capacity }),
-        resourceRelationship: (db.prepare('SELECT id FROM olt_ports WHERE olt_id = ?').all(id) as Array<{ id: string }>).flatMap((p) => rel('contains', p.id, 'PhysicalPort')),
-        place: g ? [point(g.lat, g.lon, g.source, g.accuracy_m, g.measured_at)] : [] };
+      return physical(id, olt.name, {
+        resourceCharacteristic: tmfChars({ site: olt.site, ponCapacity: olt.pon_capacity }),
+        resourceRelationship: (db.prepare('SELECT id FROM olt_ports WHERE olt_id = ?').all(id) as Array<{ id: string }>).flatMap((p) => tmfRel('contains', p.id)),
+        place: geoPlace(id),
+      });
     }
     const op = db.prepare('SELECT * FROM olt_ports WHERE id = ?').get(id) as { id: string; olt_id: string; name: string; slot: number; number: number } | undefined;
     if (op) {
-      return { id, href, '@type': 'PhysicalPort', category: 'PON', name: op.name, resourceCharacteristic: ch({ slot: op.slot, portNumber: op.number }),
-        resourceRelationship: [...rel('isContainedIn', op.olt_id, 'LogicalResource'),
-          ...(db.prepare('SELECT id FROM splitters WHERE olt_port_id = ? AND parent_splitter_id IS NULL').all(id) as Array<{ id: string }>).flatMap((s) => rel('feeds', s.id, 'PhysicalResource'))] };
+      return physical(id, op.name, {
+        resourceCharacteristic: tmfChars({ slot: op.slot, portNumber: op.number }),
+        resourceRelationship: [...tmfRel('isContainedIn', op.olt_id),
+          ...(db.prepare('SELECT id FROM splitters WHERE olt_port_id = ? AND parent_splitter_id IS NULL').all(id) as Array<{ id: string }>).flatMap((s) => tmfRel('feeds', s.id))],
+      });
     }
     const sw = db.prepare('SELECT * FROM switches WHERE id = ?').get(id) as { id: string; name: string; spec_id: string | null; model: string; serial: string; port_count: number; site: string | null; status: string } | undefined;
     if (sw) {
-      const g = geoRow('switch');
       const ports = db.prepare('SELECT * FROM switch_ports WHERE switch_id = ? ORDER BY number').all(id) as Array<{ number: number; state: string; connected_to: string | null }>;
-      return { id, href, '@type': 'PhysicalResource', category: 'switch', name: sw.name, serialNumber: sw.serial, resourceSpecification: spec(sw.spec_id),
-        resourceStatus: sw.status === 'installed' ? 'installed' : 'unknown',
-        resourceCharacteristic: ch({ model: sw.model, site: sw.site, portCount: sw.port_count, portsOccupied: ports.filter((p) => p.state === 'occupied').length,
+      return physical(id, sw.name, {
+        serialNumber: sw.serial, resourceSpecification: tmfSpec(sw.spec_id),
+        lifecycleState: sw.status === 'installed' ? 'installed' : undefined,
+        operationalState: sw.status === 'faulty' ? 'disabled' : 'enabled',
+        resourceCharacteristic: tmfChars({ model: sw.model, site: sw.site, portCount: sw.port_count, portsOccupied: ports.filter((p) => p.state === 'occupied').length,
           connections: ports.filter((p) => p.connected_to).map((p) => ({ port: p.number, connectedTo: p.connected_to })) }),
-        place: g ? [point(g.lat, g.lon, g.source, g.accuracy_m, g.measured_at)] : [] };
+        place: geoPlace(id),
+      });
     }
     const spl = db.prepare('SELECT * FROM splitters WHERE id = ?').get(id) as { id: string; name: string; ratio: string; outputs: number; olt_port_id: string; spec_id: string | null;
       parent_splitter_id: string | null; parent_output: number | null; location: string | null; closure_id: string | null } | undefined;
     if (spl) {
-      const children = db.prepare('SELECT id, parent_output FROM splitters WHERE parent_splitter_id = ? ORDER BY parent_output').all(id) as Array<{ id: string; parent_output: number }>;
+      const children = db.prepare('SELECT id FROM splitters WHERE parent_splitter_id = ? ORDER BY parent_output').all(id) as Array<{ id: string }>;
       const box = db.prepare('SELECT id FROM boxes WHERE splitter_id = ?').get(id) as { id: string } | undefined;
-      return { id, href, '@type': 'PhysicalResource', category: 'splitter', name: spl.name, resourceSpecification: spec(spl.spec_id),
-        resourceCharacteristic: ch({ ratio: spl.ratio, outputs: spl.outputs, outputsUsed: children.length || (box ? null : 0), cascade: spl.parent_splitter_id ? 2 : 1,
-          parentOutput: spl.parent_output, location: spl.location }),
-        resourceRelationship: [...(spl.parent_splitter_id ? rel('isFedBy', spl.parent_splitter_id, 'PhysicalResource') : rel('isFedBy', spl.olt_port_id, 'PhysicalPort')),
-          ...children.flatMap((c) => rel('feeds', c.id, 'PhysicalResource')), ...rel('isContainedIn', spl.closure_id, 'PhysicalResource'), ...rel('isContainedIn', box?.id, 'Equipment')] };
+      return physical(id, spl.name, {
+        resourceSpecification: tmfSpec(spl.spec_id),
+        resourceCharacteristic: tmfChars({ ratio: spl.ratio, outputs: spl.outputs, cascade: spl.parent_splitter_id ? 2 : 1, parentOutput: spl.parent_output, location: spl.location }),
+        resourceRelationship: [...(spl.parent_splitter_id ? tmfRel('isFedBy', spl.parent_splitter_id) : tmfRel('isFedBy', spl.olt_port_id)),
+          ...children.flatMap((c) => tmfRel('feeds', c.id)), ...tmfRel('isContainedIn', spl.closure_id ?? box?.id)],
+      });
     }
     const bx = q.box(id);
     if (bx) {
-      const g = geoRow('box'); const c = boxCounts(q.ports(id));
-      return { id, href, '@type': 'Equipment', category: 'ОРК', name: bx.name, resourceSpecification: spec(bx.spec_id),
-        resourceCharacteristic: ch({ capacity: bx.capacity, portsLit: c.lit, portsAvailable: c.available, portsReserved: c.reserved, portsOccupied: c.occupied, location: bx.location,
-          networkPath: networkPath(id)?.text }),
-        resourceRelationship: [...rel('isFedBy', bx.splitter_id, 'PhysicalResource'), ...q.ports(id).flatMap((p) => rel('contains', p.id, 'PhysicalPort'))],
-        place: [...(bx.location_id ? [{ id: bx.location_id, '@referredType': 'GeographicAddress' }] : []), ...(g ? [point(g.lat, g.lon, g.source, g.accuracy_m, g.measured_at)] : [])] };
+      const c = boxCounts(q.ports(id));
+      return physical(id, bx.name, {
+        resourceSpecification: tmfSpec(bx.spec_id),
+        resourceCharacteristic: tmfChars({ capacity: bx.capacity, portsLit: c.lit, portsAvailable: c.available, portsReserved: c.reserved, portsOccupied: c.occupied,
+          location: bx.location, networkPath: networkPath(id)?.text }),
+        resourceRelationship: [...tmfRel('isFedBy', bx.splitter_id), ...q.ports(id).flatMap((p) => tmfRel('contains', p.id))],
+        place: [...tmfPlace('installationAddress', bx.location_id, 'GeographicAddress'), ...geoPlace(id)],
+      });
     }
     const st = db.prepare('SELECT * FROM structures WHERE id = ?').get(id) as StructureRow | undefined;
     if (st) {
       const segs = db.prepare('SELECT id FROM cable_segments WHERE from_id = ? OR to_id = ?').all(id, id) as Array<{ id: string }>;
-      return { id, href, '@type': 'PhysicalResource', category: st.kind, name: st.name, resourceSpecification: spec(st.spec_id),
-        resourceCharacteristic: ch({ kind: STRUCT_RU[st.kind] ?? st.kind, note: st.note }),
-        resourceRelationship: [...rel('isContainedIn', st.parent_id, 'PhysicalResource'), ...segs.flatMap((s) => rel('connectsTo', s.id, 'PhysicalResource')),
-          ...(db.prepare('SELECT id FROM splitters WHERE closure_id = ?').all(id) as Array<{ id: string }>).flatMap((s) => rel('contains', s.id, 'PhysicalResource'))],
-        place: [...(st.locality_id ? [{ id: st.locality_id, '@referredType': 'GeographicAddress' }] : []), ...(st.lat != null ? [point(st.lat, st.lon, st.geo_source, st.geo_accuracy_m, st.geo_measured_at)] : [])] };
+      return physical(id, st.name, {
+        resourceSpecification: tmfSpec(st.spec_id),
+        resourceCharacteristic: tmfChars({ structureType: st.kind, note: st.note }),
+        resourceRelationship: [...tmfRel('isContainedIn', st.parent_id), ...segs.flatMap((s) => tmfRel('connectsTo', s.id)),
+          ...(db.prepare('SELECT id FROM splitters WHERE closure_id = ?').all(id) as Array<{ id: string }>).flatMap((s) => tmfRel('contains', s.id))],
+        place: [...tmfPlace('locality', st.locality_id, 'GeographicAddress'), ...geoPlace(id)],
+      });
     }
     const seg = db.prepare('SELECT * FROM cable_segments WHERE id = ?').get(id) as SegmentRow | undefined;
     if (seg) {
-      return { id, href, '@type': 'PhysicalResource', category: 'cable', name: seg.cable_name, resourceSpecification: spec(seg.spec_id),
-        resourceCharacteristic: ch({ fibers: seg.fibers, length_m: seg.length_m, lengthKnown: seg.length_m != null, note: seg.note }),
-        resourceRelationship: [...rel('connectsTo', seg.from_id, 'PhysicalResource'), ...rel('connectsTo', seg.to_id, 'PhysicalResource')],
-        place: [{ '@type': 'GeographicLocation', geometryType: 'line', geometry: { type: 'LineString', coordinates: JSON.parse(seg.geometry) } }] };
+      return physical(id, seg.cable_name, {
+        resourceSpecification: tmfSpec(seg.spec_id),
+        resourceCharacteristic: tmfChars({ fiberCount: seg.fibers, length: seg.length_m, lengthUnit: seg.length_m != null ? 'm' : undefined, note: seg.note }),
+        resourceRelationship: [...tmfRel('connectsTo', seg.from_id), ...tmfRel('connectsTo', seg.to_id)],
+        place: geoPlace(id),
+      });
     }
     return null;
   }
@@ -1954,7 +2008,7 @@ export function createService(db: Db) {
     checkAddress, findLocation, resolveQr, reservePort, releaseReservation, issueTerminal, confirmInstallation, confirmTerminalReturn,
     submitActivationResult, simulateActivation, registerOrder, getTerminal, getOrderStatus, listTerminals,
     replaceTerminal, simulateNetworkIncident, submitServiceEvent, getCatalog, getEventFeed, busStats, publishOutbox, expireDue,
-    tmfGeographicAddress, tmfResource, mapObjects, setGeoLocation, confirmSurvey,
+    tmfGeographicAddress, tmfGeographicLocation, tmfResource, mapObjects, setGeoLocation, confirmSurvey,
     receiveTerminals, transferTerminals, installerStock, inventoryCount, addOlt, stockOverview,
     deviceStatus, runPing, rebootDevice, simulateDeviceInform, snapshot,
   };

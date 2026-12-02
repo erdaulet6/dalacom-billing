@@ -311,6 +311,7 @@ app.get(`${TMF}/geographicAddressManagement/v4/geographicAddress`, raw((req) => 
   const r = svc.findLocation({ query: qs(req.query.q), rka_id: qs(req.query.rkaId), limit: 50 });
   return r.results.map((x) => svc.tmfGeographicAddress(x.id));
 }));
+app.get(`${TMF}/geographicLocation/v4/geographicLocation/:id`, raw((req) => svc.tmfGeographicLocation(String(req.params.id))));
 app.get(`${TMF}/resourceInventoryManagement/v5/resource/:id`, raw((req) => svc.tmfResource(String(req.params.id))));
 app.get(`${TMF}/resourceCatalog/v5/resourceSpecification`, raw(() => svc.getCatalog().resource_specifications.map((s) => ({
   id: s.id, '@type': 'ResourceSpecification', name: s.name, category: s.category, version: String(s.version),

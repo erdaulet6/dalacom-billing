@@ -51,7 +51,9 @@
 | Типы оборудования (TMF634) | `resource_specs`: `ORKSPN-1x8`, `ORK-1x8`, `OMSP`, `POLE`, `MANHOLE-KKS`, `CABLE-OK2…24` | |
 | Координаты (TMF675) | `locations.lat/lon`, `geo_points`, `structures.lat/lon`; источник `scheme` | ±20 м |
 
-Любой элемент отдаётся по TMF639: `GET /tmf-api/resourceInventoryManagement/v5/resource/{id}` (связи — `resourceRelationship`, место — `GeographicLocation` GeoJSON).
+Любой элемент отдаётся по TMF639: `GET /tmf-api/resourceInventoryManagement/v5/resource/{id}`, координаты — по TMF675: `GET /tmf-api/geographicLocation/v4/geographicLocation/GEO-{id}`.
+
+**Строго по схемам TM Forum** (сверено с официальными OpenAPI из github.com/tmforum-apis): TMF639 v5.0.0, TMF673 v4.0.1, TMF675 v4.0.0. В ответах только поля из схем: `@type` = `PhysicalResource`, состояния `operationalState` (enabled/disabled), `usageState` (idle/active/busy), `administrativeState`, `lifecycleState`, `availabilityStatus`; характеристики типизированы (`StringCharacteristic`, `IntegerCharacteristic` …); связи — `ResourceRelationship` → `ResourceRef`; место — `RelatedPlaceRef` → `PlaceRef` (GeographicAddress / GeographicLocation / GeographicSite). **Party (TMF632) модуль не ведёт**: `relatedParty` появится, только когда будут идентификаторы из Party Management. Заказ к ресурсу не привязывается через `relatedParty` (заказ — не Party), а `resourceOrderItem` требует ResourceOrder (TMF652), которого в модуле нет.
 
 **Чего нет на схеме и что не выдумано:** модели и серийные номера OLT и коммутатора, IP, номера PON-портов, фактическая занятость портов и загрузка каналов. Точки обслуживания Маншука стоят в статусе «Требуется проверка»: шкаф известен по схеме, но порт и линия не подтверждены обследованием. Координаты получены привязкой схемы к улицам OpenStreetMap (медиана отклонения ≈ 14 м) — уточняются GPS на месте через «Указать на карте» / «Моё местоположение». Данные генерируются в `db/seed-manshuk.json`.
 

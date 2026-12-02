@@ -202,7 +202,8 @@ QR-наклейка ONT: `DALACOM:ONT:<серийный номер>` или пр
 | GET | `/api/locations?q=…&rka=…&id=…`, `/api/qr/:payload`, `/api/catalog` | Справочник адресов, QR, каталог |
 | GET | `/api/bus`, `/api/bus/:topic?from=&group=&commit=true` | Шина событий: статистика и чтение топика |
 | GET | `/tmf-api/geographicAddressManagement/v4/geographicAddress[/:id]?rkaId=&q=` | TMF673 |
-| GET | `/tmf-api/resourceInventoryManagement/v5/resource/:id` | TMF639: порт (`ORK-01-P03`) или ONT |
+| GET | `/tmf-api/resourceInventoryManagement/v5/resource/:id` | TMF639 v5.0.0: порт (`ORK-01-P03`), ONT, OLT, PON-порт, коммутатор, сплиттер, ОРК, опора, колодец, муфта, участок кабеля |
+| GET | `/tmf-api/geographicLocation/v4/geographicLocation/:id` | TMF675 v4.0.0: `GEO-<id объекта>` → GeoJsonPoint / GeoJsonLineString |
 | GET | `/tmf-api/resourceCatalog/v5/resourceSpecification` | TMF634 |
 | GET | `/tmf-api/serviceQualificationManagement/v5/checkServiceQualification/:address` | TMF645 |
 | POST | `/api/integration/activation-events` | Событие сетевой активации (формат выше). Токен системы `network` |

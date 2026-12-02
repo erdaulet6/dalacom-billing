@@ -402,7 +402,14 @@ await test('Дашборд получает обновление по SSE пос
     const rsc = await (await fetch(`${base}/tmf-api/resourceInventoryManagement/v5/resource/ORK-01-P03`)).json();
     const sq = await (await fetch(`${base}/tmf-api/serviceQualificationManagement/v5/checkServiceQualification/ADDR-02`)).json();
     tmfNote = `TMF673 ${ga[0]?.id}, TMF639 ${rsc['@type']} usage=${rsc.usageState}, TMF645 ADDR-02 → ${sq.qualificationResult}`;
-    if (ga[0]?.externalIdentifier?.[0]?.id !== 'DEMO-RKA-01-001-0522-0012-007' || rsc.usageState !== 'active' || sq.qualificationResult !== 'unableToProvide') throw new Error(tmfNote);
+    const gl = ga[0]?.geographicLocation?.href ? await (await fetch(`${base}${ga[0].geographicLocation.href}`)).json() : null;
+    const rel = await (await fetch(`${base}/tmf-api/resourceInventoryManagement/v5/resource/DAL-ONT-003`)).json();
+    tmfNote += `, TMF675 ${gl?.['@type']} [${gl?.geoJson?.coordinates}]`;
+    // Строго по схемам: только поля TMF673 v4.0.1 / TMF639 v5.0.0, PhysicalResource, enabled/idle/active, без relatedParty без Party-id
+    if (ga[0]?.id !== 'LOC-U-BEREKE-007' || 'externalIdentifier' in ga[0] || ga[0]?.geographicSubAddress?.[1]?.subUnitType !== 'FLAT'
+      || rsc['@type'] !== 'PhysicalResource' || rsc.usageState !== 'active' || rsc.operationalState !== 'enabled' || 'resourceStatus' in rsc || 'category' in rsc
+      || 'relatedParty' in rel || rsc.resourceRelationship?.some((r: any) => r.resource?.['@type'] !== 'ResourceRef')
+      || gl?.['@type'] !== 'GeoJsonPoint' || gl?.geoJson?.coordinates?.length !== 2 || sq.qualificationResult !== 'unableToProvide') throw new Error(tmfNote);
     return sseNote;
   } finally { api.kill(); }
 });
