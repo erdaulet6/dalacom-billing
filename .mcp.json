@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "dalacom-tech-accounting": {
+      "command": "node",
+      "args": ["--import", "tsx", "src/mcp/server.ts"],
+      "env": { "DALACOM_DB": "data/dalacom.db", "NODE_NO_WARNINGS": "1" }
+    }
+  }
+}

@@ -1,0 +1,1071 @@
+{
+  "_comment": "Демо TELCO IN A DAY. Все данные вымышленные, коды РКА — демонстрационные. ЖК «Алтын Дала» (ул. Абая, 25) — классическая модель: ONT по заявке, 3 подъезда по 20 квартир; подъезд 2 (ADDR-01, ОРК-01) — сценарий ТЗ. ЖК «Береке» (ул. Жастар, 12) — модель застройщика: ONT установлен в каждой квартире при сдаче дома, QR на наклейке, Free 1 Мбит до оплаты; 2 подъезда по 16 квартир. ул. Новая, 7 (ADDR-02) — адрес создан вручную, нет в РКА, не обследован.",
+  "locations": {
+    "regions": [
+      {
+        "id": "LOC-R-AST",
+        "name": "г. Астана",
+        "rka_id": "DEMO-RKA-01"
+      },
+      {
+        "id": "LOC-R-AKM",
+        "name": "Акмолинская обл.",
+        "rka_id": "DEMO-RKA-11"
+      }
+    ],
+    "localities": [
+      {
+        "id": "LOC-L-AST",
+        "parent": "LOC-R-AST",
+        "name": "Астана",
+        "rka_id": "DEMO-RKA-01-001"
+      },
+      {
+        "id": "LOC-L-DEMO",
+        "parent": "LOC-R-AKM",
+        "name": "Демо-ауыл",
+        "rka_id": "DEMO-RKA-11-047"
+      }
+    ],
+    "streets": [
+      {
+        "id": "LOC-S-ABAYA",
+        "parent": "LOC-L-AST",
+        "name": "ул. Абая",
+        "rka_id": "DEMO-RKA-01-001-0310"
+      },
+      {
+        "id": "LOC-S-ZHASTAR",
+        "parent": "LOC-L-AST",
+        "name": "ул. Жастар",
+        "rka_id": "DEMO-RKA-01-001-0522"
+      },
+      {
+        "id": "LOC-S-NOVAYA",
+        "parent": "LOC-L-DEMO",
+        "name": "ул. Новая",
+        "rka_id": "DEMO-RKA-11-047-0009"
+      }
+    ],
+    "buildings": [
+      {
+        "id": "LOC-B-ALTYN",
+        "code": "ALTYN",
+        "parent": "LOC-S-ABAYA",
+        "number": "25",
+        "complex": "ЖК «Алтын Дала»",
+        "rka_id": "DEMO-RKA-01-001-0310-0025",
+        "origin": "rka",
+        "lat": 51.162,
+        "lon": 71.445,
+        "geo_source": "2GIS",
+        "geo_accuracy_m": 5,
+        "geo_measured_at": "2026-10-14",
+        "geo_status": "confirmed",
+        "developer": null,
+        "build_model": "classic",
+        "entrances": [
+          {
+            "n": 1,
+            "from": 1,
+            "to": 20,
+            "floors": 5,
+            "per_floor": 4
+          },
+          {
+            "n": 2,
+            "from": 21,
+            "to": 40,
+            "floors": 5,
+            "per_floor": 4
+          },
+          {
+            "n": 3,
+            "from": 41,
+            "to": 60,
+            "floors": 5,
+            "per_floor": 4
+          }
+        ]
+      },
+      {
+        "id": "LOC-B-BEREKE",
+        "code": "BEREKE",
+        "parent": "LOC-S-ZHASTAR",
+        "number": "12",
+        "complex": "ЖК «Береке»",
+        "rka_id": "DEMO-RKA-01-001-0522-0012",
+        "origin": "rka",
+        "lat": 51.1655,
+        "lon": 71.4525,
+        "geo_source": "OSM",
+        "geo_accuracy_m": 8,
+        "geo_measured_at": "2026-11-02",
+        "geo_status": "confirmed",
+        "developer": "Застройщик-партнёр (модель BI Group)",
+        "build_model": "preinstalled",
+        "entrances": [
+          {
+            "n": 1,
+            "from": 1,
+            "to": 16,
+            "floors": 4,
+            "per_floor": 4
+          },
+          {
+            "n": 2,
+            "from": 17,
+            "to": 32,
+            "floors": 4,
+            "per_floor": 4
+          }
+        ]
+      },
+      {
+        "id": "LOC-B-NOVAYA7",
+        "code": "NOVAYA7",
+        "parent": "LOC-S-NOVAYA",
+        "number": "7",
+        "complex": null,
+        "rka_id": null,
+        "origin": "manual",
+        "lat": null,
+        "lon": null,
+        "geo_source": null,
+        "geo_accuracy_m": null,
+        "geo_measured_at": null,
+        "geo_status": "unconfirmed",
+        "developer": null,
+        "build_model": "classic",
+        "entrances": []
+      }
+    ]
+  },
+  "resource_specs": [
+    {
+      "id": "OLT-GPON-16",
+      "category": "olt",
+      "name": "OLT GPON, 16 PON-портов",
+      "port_count": 16,
+      "attrs": {
+        "technology": "GPON",
+        "pon_ports": 16
+      }
+    },
+    {
+      "id": "SW-AGG-24",
+      "category": "olt",
+      "name": "Коммутатор агрегации 24×10G",
+      "port_count": 24,
+      "attrs": {
+        "type": "switch",
+        "uplink": "2×100G",
+        "layer": "L3"
+      }
+    },
+    {
+      "id": "SPL-1x4",
+      "category": "splitter",
+      "name": "Сплиттер PLC 1×4",
+      "port_count": 4,
+      "attrs": {
+        "ratio": "1:4",
+        "loss_db": 7.3
+      }
+    },
+    {
+      "id": "SPL-1x8",
+      "category": "splitter",
+      "name": "Сплиттер PLC 1×8",
+      "port_count": 8,
+      "attrs": {
+        "ratio": "1:8",
+        "loss_db": 10.5
+      }
+    },
+    {
+      "id": "SPL-1x16",
+      "category": "splitter",
+      "name": "Сплиттер PLC 1×16",
+      "port_count": 16,
+      "attrs": {
+        "ratio": "1:16",
+        "loss_db": 13.7
+      }
+    },
+    {
+      "id": "ORK-FTTH-18",
+      "category": "box",
+      "name": "ОРК FTTH на 18 портов",
+      "port_count": 18,
+      "attrs": {
+        "connector": "SC/APC",
+        "technology": "GPON",
+        "mount": "щит этажа"
+      }
+    },
+    {
+      "id": "ONT-HG8145",
+      "category": "ont",
+      "name": "GPON ONT HG-8145",
+      "attrs": {
+        "max_speed_mbps": 300,
+        "wifi": "Wi-Fi 5",
+        "lan_ports": 4
+      }
+    },
+    {
+      "id": "ONT-HG8245",
+      "category": "ont",
+      "name": "GPON ONT HG-8245",
+      "attrs": {
+        "max_speed_mbps": 500,
+        "wifi": "Wi-Fi 5",
+        "lan_ports": 4
+      }
+    },
+    {
+      "id": "ONT-AX3000",
+      "category": "ont",
+      "name": "GPON ONT AX3000 (Wi-Fi 6)",
+      "attrs": {
+        "max_speed_mbps": 1000,
+        "wifi": "Wi-Fi 6",
+        "lan_ports": 4,
+        "qr_label": true
+      }
+    },
+    {
+      "id": "CPE-WIFI6-AX3000",
+      "category": "cpe",
+      "name": "Wi-Fi 6 роутер AX3000",
+      "attrs": {
+        "wifi": "Wi-Fi 6"
+      }
+    },
+    {
+      "id": "CPE-MESH-AX1800",
+      "category": "cpe",
+      "name": "Mesh-модуль AX1800",
+      "attrs": {
+        "wifi": "Wi-Fi 6"
+      }
+    }
+  ],
+  "service_profiles": [
+    {
+      "id": "WELCOME-1M",
+      "name": "Free Internet 1 Мбит/с",
+      "kind": "welcome",
+      "down_mbps": 1,
+      "up_mbps": 1
+    },
+    {
+      "id": "BB-100",
+      "name": "Интернет 100 Мбит/с",
+      "kind": "tariff",
+      "down_mbps": 100,
+      "up_mbps": 100
+    },
+    {
+      "id": "BB-300",
+      "name": "Интернет 300 Мбит/с",
+      "kind": "tariff",
+      "down_mbps": 300,
+      "up_mbps": 300
+    },
+    {
+      "id": "BB-500",
+      "name": "Интернет 500 Мбит/с",
+      "kind": "tariff",
+      "down_mbps": 500,
+      "up_mbps": 500
+    }
+  ],
+  "olts": [
+    {
+      "id": "OLT-01",
+      "name": "OLT-01",
+      "site": "Демо-узел связи",
+      "pon_capacity": 32
+    }
+  ],
+  "olt_ports": [
+    {
+      "id": "OLT-01/PON-01",
+      "olt_id": "OLT-01",
+      "name": "PON-01",
+      "slot": 1,
+      "number": 1
+    },
+    {
+      "id": "OLT-01/PON-02",
+      "olt_id": "OLT-01",
+      "name": "PON-02",
+      "slot": 1,
+      "number": 2
+    },
+    {
+      "id": "OLT-01/PON-03",
+      "olt_id": "OLT-01",
+      "name": "PON-03",
+      "slot": 1,
+      "number": 3
+    },
+    {
+      "id": "OLT-01/PON-04",
+      "olt_id": "OLT-01",
+      "name": "PON-04",
+      "slot": 1,
+      "number": 4
+    },
+    {
+      "id": "OLT-01/PON-05",
+      "olt_id": "OLT-01",
+      "name": "PON-05",
+      "slot": 1,
+      "number": 5
+    }
+  ],
+  "odfs": [
+    {
+      "id": "ORSH-01",
+      "name": "ОРШ-01",
+      "capacity": 16
+    },
+    {
+      "id": "ORSH-02",
+      "name": "ОРШ-02",
+      "capacity": 32
+    }
+  ],
+  "splitters": [
+    {
+      "id": "SPL-01",
+      "name": "SPL-01",
+      "ratio": "1x4",
+      "outputs": 4,
+      "olt_port_id": "OLT-01/PON-01",
+      "odf_id": "ORSH-01",
+      "spec": "SPL-1x4",
+      "odf_port": 1
+    },
+    {
+      "id": "SPL-02",
+      "name": "SPL-02",
+      "ratio": "1x8",
+      "outputs": 8,
+      "olt_port_id": "OLT-01/PON-02",
+      "odf_id": "ORSH-01",
+      "spec": "SPL-1x8",
+      "odf_port": 2
+    },
+    {
+      "id": "SPL-03",
+      "name": "SPL-03",
+      "ratio": "1x8",
+      "outputs": 8,
+      "olt_port_id": "OLT-01/PON-03",
+      "odf_id": "ORSH-01",
+      "spec": "SPL-1x8",
+      "odf_port": 3
+    },
+    {
+      "id": "SPL-04",
+      "name": "SPL-04",
+      "ratio": "1x16",
+      "outputs": 16,
+      "olt_port_id": "OLT-01/PON-04",
+      "odf_id": "ORSH-02",
+      "spec": "SPL-1x16",
+      "odf_port": 1
+    },
+    {
+      "id": "SPL-05",
+      "name": "SPL-05",
+      "ratio": "1x16",
+      "outputs": 16,
+      "olt_port_id": "OLT-01/PON-05",
+      "odf_id": "ORSH-02",
+      "spec": "SPL-1x16",
+      "odf_port": 2
+    }
+  ],
+  "boxes": [
+    {
+      "id": "ORK-01",
+      "name": "ОРК-01",
+      "capacity": 18,
+      "splitter_id": "SPL-01",
+      "location": "ЖК «Алтын Дала», подъезд 2, щит 1-го этажа",
+      "lit_ports": {
+        "1": 1,
+        "2": 2,
+        "3": 3,
+        "4": 4
+      },
+      "spec": "ORK-FTTH-18",
+      "location_id": "LOC-E-ALTYN-2"
+    },
+    {
+      "id": "ORK-02",
+      "name": "ОРК-02",
+      "capacity": 18,
+      "splitter_id": "SPL-02",
+      "location": "ЖК «Алтын Дала», подъезд 1, щит 1-го этажа",
+      "lit_ports": {
+        "1": 1,
+        "2": 2,
+        "3": 3,
+        "4": 4,
+        "5": 5,
+        "6": 6,
+        "7": 7,
+        "8": 8
+      },
+      "spec": "ORK-FTTH-18",
+      "location_id": "LOC-E-ALTYN-1"
+    },
+    {
+      "id": "ORK-03",
+      "name": "ОРК-03",
+      "capacity": 18,
+      "splitter_id": "SPL-03",
+      "location": "ЖК «Алтын Дала», подъезд 3, щит 1-го этажа",
+      "lit_ports": {
+        "1": 1,
+        "2": 2,
+        "3": 3,
+        "4": 4,
+        "5": 5,
+        "6": 6,
+        "7": 7,
+        "8": 8
+      },
+      "spec": "ORK-FTTH-18",
+      "location_id": "LOC-E-ALTYN-3"
+    },
+    {
+      "id": "ORK-04",
+      "name": "ОРК-04",
+      "capacity": 18,
+      "splitter_id": "SPL-04",
+      "location": "ЖК «Береке», подъезд 1, щит 1-го этажа",
+      "lit_ports": {
+        "1": 1,
+        "2": 2,
+        "3": 3,
+        "4": 4,
+        "5": 5,
+        "6": 6,
+        "7": 7,
+        "8": 8,
+        "9": 9,
+        "10": 10,
+        "11": 11,
+        "12": 12,
+        "13": 13,
+        "14": 14,
+        "15": 15,
+        "16": 16
+      },
+      "spec": "ORK-FTTH-18",
+      "location_id": "LOC-E-BEREKE-1"
+    },
+    {
+      "id": "ORK-05",
+      "name": "ОРК-05",
+      "capacity": 18,
+      "splitter_id": "SPL-05",
+      "location": "ЖК «Береке», подъезд 2, щит 1-го этажа",
+      "lit_ports": {
+        "1": 1,
+        "2": 2,
+        "3": 3,
+        "4": 4,
+        "5": 5,
+        "6": 6,
+        "7": 7,
+        "8": 8,
+        "9": 9,
+        "10": 10,
+        "11": 11,
+        "12": 12,
+        "13": 13,
+        "14": 14,
+        "15": 15,
+        "16": 16
+      },
+      "spec": "ORK-FTTH-18",
+      "location_id": "LOC-E-BEREKE-2"
+    }
+  ],
+  "addresses": [
+    {
+      "id": "ADDR-01",
+      "name": "ЖК «Алтын Дала», ул. Абая, 25, подъезд 2",
+      "house": "25",
+      "entrance": "2",
+      "lat": 51.162,
+      "lon": 71.445,
+      "serving_box_id": "ORK-01",
+      "feasibility": "confirmed",
+      "note": "Подъезд обслуживается ОРК-01",
+      "location_id": "LOC-E-ALTYN-2"
+    },
+    {
+      "id": "ADDR-02",
+      "name": "Демо-ауыл, ул. Новая, дом 7",
+      "house": "7",
+      "entrance": null,
+      "lat": null,
+      "lon": null,
+      "serving_box_id": null,
+      "feasibility": "unverified",
+      "note": "Адрес заведён вручную: в РКА не найден, обследования не было. Техническая возможность не подтверждена.",
+      "location_id": "LOC-B-NOVAYA7"
+    },
+    {
+      "id": "ADDR-03",
+      "name": "ЖК «Алтын Дала», ул. Абая, 25, подъезд 1",
+      "house": "25",
+      "entrance": "1",
+      "lat": 51.162,
+      "lon": 71.445,
+      "serving_box_id": "ORK-02",
+      "feasibility": "confirmed",
+      "note": "Подъезд обслуживается ОРК-02",
+      "location_id": "LOC-E-ALTYN-1"
+    },
+    {
+      "id": "ADDR-04",
+      "name": "ЖК «Алтын Дала», ул. Абая, 25, подъезд 3",
+      "house": "25",
+      "entrance": "3",
+      "lat": 51.162,
+      "lon": 71.445,
+      "serving_box_id": "ORK-03",
+      "feasibility": "confirmed",
+      "note": "Подъезд обслуживается ОРК-03",
+      "location_id": "LOC-E-ALTYN-3"
+    },
+    {
+      "id": "ADDR-05",
+      "name": "ЖК «Береке», ул. Жастар, 12, подъезд 1",
+      "house": "12",
+      "entrance": "1",
+      "lat": 51.1655,
+      "lon": 71.4525,
+      "serving_box_id": "ORK-04",
+      "feasibility": "confirmed",
+      "note": "Дом сдан с ONT в каждой квартире. Подъезд обслуживается ОРК-04",
+      "location_id": "LOC-E-BEREKE-1"
+    },
+    {
+      "id": "ADDR-06",
+      "name": "ЖК «Береке», ул. Жастар, 12, подъезд 2",
+      "house": "12",
+      "entrance": "2",
+      "lat": 51.1655,
+      "lon": 71.4525,
+      "serving_box_id": "ORK-05",
+      "feasibility": "confirmed",
+      "note": "Дом сдан с ONT в каждой квартире. Подъезд обслуживается ОРК-05",
+      "location_id": "LOC-E-BEREKE-2"
+    }
+  ],
+  "installers": [
+    {
+      "id": "INST-01",
+      "name": "Монтажник Т. Сапаров (тест)",
+      "phone": "+7 700 000 00 01"
+    },
+    {
+      "id": "INST-02",
+      "name": "Монтажник Д. Ахметов (тест)",
+      "phone": "+7 700 000 00 02"
+    }
+  ],
+  "warehouses": [
+    {
+      "id": "WH-TEST",
+      "name": "Тестовый склад"
+    },
+    {
+      "id": "WH-AST-01",
+      "name": "Склад Астана-1"
+    }
+  ],
+  "orders": [
+    {
+      "id": "ORD-0901",
+      "address_id": "ADDR-01",
+      "apartment": "24",
+      "customer": "Абонент А. (тест)",
+      "tariff": "GPON 100",
+      "status": "installed",
+      "box": "ORK-01",
+      "port": 1,
+      "ont": "DAL-ONT-001",
+      "installer_id": "INST-02",
+      "at": "2026-11-12T10:20:00.000Z",
+      "service_status": "active"
+    },
+    {
+      "id": "ORD-0902",
+      "address_id": "ADDR-01",
+      "apartment": "27",
+      "customer": "Абонент Б. (тест)",
+      "tariff": "GPON 300",
+      "status": "installed",
+      "box": "ORK-01",
+      "port": 2,
+      "ont": "DAL-ONT-002",
+      "installer_id": "INST-02",
+      "at": "2026-11-18T13:05:00.000Z",
+      "service_status": "active"
+    },
+    {
+      "id": "ORD-1001",
+      "address_id": "ADDR-01",
+      "apartment": "34",
+      "customer": "Абонент В. (тест)",
+      "tariff": "GPON 300",
+      "status": "new"
+    },
+    {
+      "id": "ORD-1004",
+      "address_id": "ADDR-02",
+      "apartment": "5",
+      "customer": "Абонент Л. (тест)",
+      "tariff": "GPON 100",
+      "status": "new"
+    },
+    {
+      "id": "ORD-0801",
+      "address_id": "ADDR-03",
+      "apartment": "3",
+      "customer": "Абонент Г. (тест)",
+      "tariff": "GPON 100",
+      "status": "installed",
+      "box": "ORK-02",
+      "port": 1,
+      "ont": "DAL-ONT-006",
+      "installer_id": "INST-01",
+      "at": "2026-11-20T09:40:00.000Z",
+      "service_status": "active"
+    },
+    {
+      "id": "ORD-0802",
+      "address_id": "ADDR-03",
+      "apartment": "7",
+      "customer": "Абонент Д. (тест)",
+      "tariff": "GPON 300",
+      "status": "installed",
+      "box": "ORK-02",
+      "port": 2,
+      "ont": "DAL-ONT-007",
+      "installer_id": "INST-01",
+      "at": "2026-11-29T11:15:00.000Z",
+      "service_status": "activation_failed",
+      "reason": "ONT не зарегистрировался на OLT: неверный серийный номер в профиле (симуляция)"
+    },
+    {
+      "id": "ORD-0803",
+      "address_id": "ADDR-03",
+      "apartment": "11",
+      "customer": "Абонент Е. (тест)",
+      "tariff": "GPON 500",
+      "status": "installed",
+      "box": "ORK-02",
+      "port": 3,
+      "ont": "DAL-ONT-008",
+      "installer_id": "INST-02",
+      "at": "2026-11-30T08:30:00.000Z",
+      "service_status": "pending_activation"
+    },
+    {
+      "id": "ORD-0804",
+      "address_id": "ADDR-03",
+      "apartment": "15",
+      "customer": "Абонент Ж. (тест)",
+      "tariff": "GPON 100",
+      "status": "issued",
+      "box": "ORK-02",
+      "port": 4,
+      "ont": "DAL-ONT-009",
+      "installer_id": "INST-02",
+      "at": "2026-11-30T07:50:00.000Z"
+    },
+    {
+      "id": "ORD-0805",
+      "address_id": "ADDR-03",
+      "apartment": "18",
+      "customer": "Абонент З. (тест)",
+      "tariff": "GPON 300",
+      "status": "port_reserved",
+      "box": "ORK-02",
+      "port": 5,
+      "at": "2026-11-30T07:20:00.000Z"
+    },
+    {
+      "id": "ORD-0806",
+      "address_id": "ADDR-03",
+      "apartment": "19",
+      "customer": "Абонент И. (тест)",
+      "tariff": "GPON 100",
+      "status": "new"
+    },
+    {
+      "id": "ORD-0807",
+      "address_id": "ADDR-03",
+      "apartment": "9",
+      "customer": "Абонент К. (тест)",
+      "tariff": "GPON 300",
+      "status": "cancelled",
+      "box": "ORK-02",
+      "port": 6,
+      "ont": "DAL-ONT-010",
+      "installer_id": "INST-01",
+      "at": "2026-11-28T15:10:00.000Z"
+    },
+    {
+      "id": "ORD-0701",
+      "address_id": "ADDR-04",
+      "apartment": "43",
+      "customer": "Абонент М. (тест)",
+      "tariff": "GPON 300",
+      "status": "installed",
+      "box": "ORK-03",
+      "port": 1,
+      "ont": "DAL-ONT-011",
+      "installer_id": "INST-01",
+      "at": "2026-11-15T10:00:00.000Z",
+      "service_status": "active"
+    },
+    {
+      "id": "ORD-0702",
+      "address_id": "ADDR-04",
+      "apartment": "48",
+      "customer": "Абонент Н. (тест)",
+      "tariff": "GPON 100",
+      "status": "installed",
+      "box": "ORK-03",
+      "port": 2,
+      "ont": "DAL-ONT-012",
+      "installer_id": "INST-02",
+      "at": "2026-11-21T12:30:00.000Z",
+      "service_status": "active"
+    },
+    {
+      "id": "ORD-0703",
+      "address_id": "ADDR-04",
+      "apartment": "55",
+      "customer": "Абонент О. (тест)",
+      "tariff": "GPON 500",
+      "status": "installed",
+      "box": "ORK-03",
+      "port": 3,
+      "ont": "DAL-ONT-013",
+      "installer_id": "INST-01",
+      "at": "2026-11-30T14:10:00.000Z",
+      "service_status": "pending_activation"
+    },
+    {
+      "id": "ORD-0704",
+      "address_id": "ADDR-04",
+      "apartment": "60",
+      "customer": "Абонент П. (тест)",
+      "tariff": "GPON 300",
+      "status": "new"
+    },
+    {
+      "id": "ORD-2101",
+      "address_id": "ADDR-05",
+      "apartment": "3",
+      "customer": "Абонент Р. (тест)",
+      "tariff": "Prepaid 300",
+      "status": "installed",
+      "line": true,
+      "at": "2026-11-16T09:00:00.000Z",
+      "profile": "BB-300",
+      "ownership": "subscriber"
+    },
+    {
+      "id": "ORD-2102",
+      "address_id": "ADDR-05",
+      "apartment": "8",
+      "customer": "Абонент С. (тест)",
+      "tariff": "Prepaid 100",
+      "status": "installed",
+      "line": true,
+      "at": "2026-11-14T12:00:00.000Z",
+      "profile": "WELCOME-1M",
+      "downgraded": true,
+      "ownership": "operator"
+    },
+    {
+      "id": "ORD-2103",
+      "address_id": "ADDR-06",
+      "apartment": "21",
+      "customer": "Абонент Т. (тест)",
+      "tariff": "Postpaid 500 + рассрочка ONT 12 мес.",
+      "status": "installed",
+      "line": true,
+      "at": "2026-11-20T15:30:00.000Z",
+      "profile": "BB-500",
+      "ownership": "installment"
+    }
+  ],
+  "terminals": [
+    {
+      "serial": "DAL-ONT-001",
+      "kind": "ONT",
+      "model": "GPON ONT HG-8145 (демо)",
+      "spec": "ONT-HG8145"
+    },
+    {
+      "serial": "DAL-ONT-002",
+      "kind": "ONT",
+      "model": "GPON ONT HG-8145 (демо)",
+      "spec": "ONT-HG8145"
+    },
+    {
+      "serial": "DAL-ONT-003",
+      "kind": "ONT",
+      "model": "GPON ONT HG-8245 (демо)",
+      "spec": "ONT-HG8245"
+    },
+    {
+      "serial": "DAL-ONT-004",
+      "kind": "ONT",
+      "model": "GPON ONT HG-8245 (демо)",
+      "spec": "ONT-HG8245"
+    },
+    {
+      "serial": "DAL-ONT-005",
+      "kind": "ONT",
+      "model": "GPON ONT HG-8245 (демо)",
+      "spec": "ONT-HG8245"
+    },
+    {
+      "serial": "DAL-ONT-006",
+      "kind": "ONT",
+      "model": "GPON ONT HG-8145 (демо)",
+      "spec": "ONT-HG8145"
+    },
+    {
+      "serial": "DAL-ONT-007",
+      "kind": "ONT",
+      "model": "GPON ONT HG-8145 (демо)",
+      "spec": "ONT-HG8145"
+    },
+    {
+      "serial": "DAL-ONT-008",
+      "kind": "ONT",
+      "model": "GPON ONT HG-8245 (демо)",
+      "spec": "ONT-HG8245"
+    },
+    {
+      "serial": "DAL-ONT-009",
+      "kind": "ONT",
+      "model": "GPON ONT HG-8245 (демо)",
+      "spec": "ONT-HG8245"
+    },
+    {
+      "serial": "DAL-ONT-010",
+      "kind": "ONT",
+      "model": "GPON ONT HG-8245 (демо)",
+      "spec": "ONT-HG8245"
+    },
+    {
+      "serial": "DAL-ONT-011",
+      "kind": "ONT",
+      "model": "GPON ONT HG-8245 (демо)",
+      "spec": "ONT-HG8245"
+    },
+    {
+      "serial": "DAL-ONT-012",
+      "kind": "ONT",
+      "model": "GPON ONT HG-8245 (демо)",
+      "spec": "ONT-HG8245"
+    },
+    {
+      "serial": "DAL-ONT-013",
+      "kind": "ONT",
+      "model": "GPON ONT HG-8245 (демо)",
+      "spec": "ONT-HG8245"
+    },
+    {
+      "serial": "DAL-ONT-014",
+      "kind": "ONT",
+      "model": "GPON ONT HG-8245 (демо)",
+      "spec": "ONT-HG8245"
+    },
+    {
+      "serial": "DAL-ONT-015",
+      "kind": "ONT",
+      "model": "GPON ONT HG-8245 (демо)",
+      "spec": "ONT-HG8245"
+    },
+    {
+      "serial": "DAL-ONT-016",
+      "kind": "ONT",
+      "model": "GPON ONT HG-8245 (демо)",
+      "spec": "ONT-HG8245"
+    },
+    {
+      "serial": "DAL-ONT-017",
+      "kind": "ONT",
+      "model": "GPON ONT HG-8245 (демо)",
+      "spec": "ONT-HG8245"
+    },
+    {
+      "serial": "DAL-ONT-018",
+      "kind": "ONT",
+      "model": "GPON ONT HG-8245 (демо)",
+      "spec": "ONT-HG8245"
+    },
+    {
+      "serial": "DAL-ONT-019",
+      "kind": "ONT",
+      "model": "GPON ONT HG-8245 (демо)",
+      "spec": "ONT-HG8245"
+    },
+    {
+      "serial": "DAL-WR-001",
+      "kind": "WIFI_ROUTER",
+      "model": "Wi-Fi 6 роутер AX3000 (демо)",
+      "spec": "CPE-WIFI6-AX3000"
+    },
+    {
+      "serial": "DAL-MESH-001",
+      "kind": "MESH",
+      "model": "Mesh-модуль AX1800 (демо)",
+      "spec": "CPE-MESH-AX1800"
+    }
+  ],
+  "developer_lines": {
+    "building": "LOC-B-BEREKE",
+    "handover_at": "2026-11-10T06:00:00.000Z",
+    "ont_prefix": "DAL-ONT-B",
+    "model": "GPON ONT AX3000 (демо)",
+    "spec": "ONT-AX3000",
+    "warehouse": "WH-AST-01",
+    "installer": "INST-01",
+    "document_ref": "Акт приёма-передачи сетей застройщика № АП-2026/114 (демо)",
+    "boxes": {
+      "1": "ORK-04",
+      "2": "ORK-05"
+    },
+    "exceptions": {
+      "20": {
+        "service": "activation_failed",
+        "reason": "ONT не в сети: в квартире отключено электропитание (симуляция)"
+      }
+    }
+  },
+  "bus_consumers": [
+    {
+      "group": "billing",
+      "topics": [
+        "dalacom.service.inventory",
+        "dalacom.resource.inventory"
+      ]
+    },
+    {
+      "group": "crm",
+      "topics": [
+        "dalacom.service.inventory",
+        "dalacom.resource.reservation"
+      ]
+    },
+    {
+      "group": "self-care-app",
+      "topics": [
+        "dalacom.service.inventory"
+      ]
+    },
+    {
+      "group": "noc",
+      "topics": [
+        "dalacom.resource.alarm"
+      ]
+    }
+  ],
+  "geo": {
+    "olt": {
+      "OLT-01": {
+        "lat": 51.1678,
+        "lon": 71.443,
+        "source": "survey",
+        "accuracy_m": 3,
+        "measured_at": "2026-09-30"
+      }
+    },
+    "switch": {
+      "SW-01": {
+        "lat": 51.16782,
+        "lon": 71.4437,
+        "source": "survey",
+        "accuracy_m": 3,
+        "measured_at": "2026-09-30"
+      }
+    },
+    "box": {
+      "ORK-02": {
+        "lat": 51.16165,
+        "lon": 71.4443,
+        "source": "survey",
+        "accuracy_m": 4,
+        "measured_at": "2026-10-14"
+      },
+      "ORK-01": {
+        "lat": 51.16165,
+        "lon": 71.445,
+        "source": "survey",
+        "accuracy_m": 4,
+        "measured_at": "2026-10-14"
+      },
+      "ORK-03": {
+        "lat": 51.16165,
+        "lon": 71.4457,
+        "source": "survey",
+        "accuracy_m": 4,
+        "measured_at": "2026-10-14"
+      },
+      "ORK-04": {
+        "lat": 51.16515,
+        "lon": 71.452,
+        "source": "2GIS",
+        "accuracy_m": 8,
+        "measured_at": "2026-11-02"
+      },
+      "ORK-05": {
+        "lat": 51.16515,
+        "lon": 71.453,
+        "source": "2GIS",
+        "accuracy_m": 8,
+        "measured_at": "2026-11-02"
+      }
+    }
+  },
+  "switches": [
+    {
+      "id": "SW-01",
+      "name": "Коммутатор агрегации SW-01",
+      "spec": "SW-AGG-24",
+      "model": "Коммутатор агрегации 24×10G (демо)",
+      "serial": "DAL-SW-0001",
+      "site": "Демо-узел связи (вместе с OLT-01)",
+      "cabinet": "Телеком-шкаф ТШ-1, 42U",
+      "locks": 2,
+      "ports": {
+        "1": "OLT-01 · uplink 1",
+        "2": "OLT-01 · uplink 2 (резерв)",
+        "23": "Ядро сети · BNG (Beeline)",
+        "24": "Ядро сети · резервный канал"
+      }
+    }
+  ]
+}

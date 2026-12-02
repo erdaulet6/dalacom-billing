@@ -1,0 +1,382 @@
+-- DALACOM · Технический учёт сети GPON и УТО · схема v2 (SQLite)
+-- Одна база для MCP-сервера, API дашборда и демо. Разделы по TM Forum ODA:
+--   Location (TMF673/674/675) : locations — свой адресный справочник: неизменяемый ID, РКА как атрибут, геоданные с источником
+--   Resource Catalog (TMF634) : resource_specs, service_profiles
+--   Resource Inventory (TMF639): olts, olt_ports, odfs, splitters, boxes, box_ports, terminals (+история)
+--   Resource Pool (TMF685)    : box_ports.state = reserved + reserved_until (TTL)
+--   Service Inventory (TMF638): services — услуга отдельно от заказа и от ресурса
+--   Event Management (TMF688) : events (журнал), outbox (транзакционный), bus_messages (топики с offset, как в Kafka)
+
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+-- ───────────── Location: эталонный адресный справочник ─────────────
+-- Внутренний id неизменяем. rka_id — внешний идентификатор государственного адресного регистра (может отсутствовать: подъезд, свой объект).
+CREATE TABLE IF NOT EXISTS locations (
+  id               TEXT PRIMARY KEY,                 -- LOC-B-ALTYN, LOC-U-ALTYN-034
+  parent_id        TEXT REFERENCES locations(id),
+  level            TEXT NOT NULL CHECK (level IN ('region','locality','street','building','entrance','unit')),
+  name             TEXT NOT NULL,                    -- «ул. Абая», «25», «Подъезд 2», «кв. 34»
+  full_name        TEXT NOT NULL,                    -- полный адрес для отображения
+  rka_id           TEXT UNIQUE,                      -- код РКА (демо-значения)
+  origin           TEXT NOT NULL CHECK (origin IN ('rka','survey','manual')),  -- откуда запись: импорт РКА / обследование / вручную (исключение)
+  floor            INTEGER,                          -- для квартиры
+  number           TEXT,                             -- номер дома / подъезда / квартиры
+  lat              REAL,
+  lon              REAL,
+  geo_source       TEXT,                             -- 2GIS | OSM | Яндекс | обследование
+  geo_accuracy_m   REAL,
+  geo_measured_at  TEXT,
+  geo_status       TEXT CHECK (geo_status IN ('confirmed','unconfirmed')),
+  developer        TEXT,                             -- застройщик (для дома)
+  build_model      TEXT CHECK (build_model IN ('classic','preinstalled')), -- classic: ONT по заявке; preinstalled: ONT в каждой квартире при сдаче дома
+  updated_at       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_locations_parent ON locations(parent_id);
+
+-- ───────────── Resource Catalog ─────────────
+CREATE TABLE IF NOT EXISTS resource_specs (
+  id           TEXT PRIMARY KEY,                     -- ORK-FTTH-18
+  category     TEXT NOT NULL CHECK (category IN ('olt','splitter','box','ont','cpe')),
+  name         TEXT NOT NULL,
+  version      INTEGER NOT NULL DEFAULT 1,
+  port_count   INTEGER,
+  attrs        TEXT NOT NULL DEFAULT '{}'            -- типизированные характеристики (JSON): connector, technology, max_speed …
+);
+
+CREATE TABLE IF NOT EXISTS service_profiles (       -- технические профили скорости для BNG / OLT
+  id         TEXT PRIMARY KEY,                       -- WELCOME-1M, BB-300
+  name       TEXT NOT NULL,
+  kind       TEXT NOT NULL CHECK (kind IN ('welcome','tariff')),
+  down_mbps  INTEGER NOT NULL,
+  up_mbps    INTEGER NOT NULL
+);
+
+-- ───────────── Resource Inventory: сеть ─────────────
+CREATE TABLE IF NOT EXISTS olts (
+  id    TEXT PRIMARY KEY,
+  name  TEXT NOT NULL,
+  site  TEXT,
+  pon_capacity INTEGER NOT NULL DEFAULT 16      -- ёмкость: сколько PON-портов на OLT всего (в работе — olt_ports)
+);
+
+-- Геоточки оборудования (TMF675 GeographicLocation): ОРК, OLT, коммутаторы. Для домов — locations.lat/lon.
+-- Одна строка на объект; история изменений — geo_history.
+CREATE TABLE IF NOT EXISTS geo_points (
+  object_type   TEXT NOT NULL CHECK (object_type IN ('box','olt','switch')),
+  object_id     TEXT NOT NULL,
+  lat           REAL NOT NULL,
+  lon           REAL NOT NULL,
+  source        TEXT NOT NULL,                     -- map | gps | 2GIS | OSM | survey | seed
+  accuracy_m    REAL,
+  measured_at   TEXT NOT NULL,
+  actor         TEXT,
+  PRIMARY KEY (object_type, object_id)
+);
+CREATE TABLE IF NOT EXISTS geo_history (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  object_type   TEXT NOT NULL,                     -- building | box | olt | switch
+  object_id     TEXT NOT NULL,
+  lat           REAL NOT NULL,
+  lon           REAL NOT NULL,
+  prev_lat      REAL,
+  prev_lon      REAL,
+  source        TEXT NOT NULL,
+  accuracy_m    REAL,
+  at            TEXT NOT NULL,
+  actor         TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_geo_history_obj ON geo_history(object_type, object_id, id);
+
+-- Коммутаторы (агрегация на узле связи): модель, порты, шкаф, замки
+CREATE TABLE IF NOT EXISTS switches (
+  id          TEXT PRIMARY KEY,                    -- SW-01
+  name        TEXT NOT NULL,
+  spec_id     TEXT REFERENCES resource_specs(id),
+  model       TEXT NOT NULL,
+  serial      TEXT NOT NULL UNIQUE,
+  port_count  INTEGER NOT NULL,
+  site        TEXT,                                -- узел / адрес
+  cabinet     TEXT,                                -- шкаф (корпус), в котором стоит
+  locks       INTEGER NOT NULL DEFAULT 0,          -- количество замков на шкафу
+  status      TEXT NOT NULL DEFAULT 'installed' CHECK (status IN ('installed','faulty','in_stock'))
+);
+CREATE TABLE IF NOT EXISTS switch_ports (
+  switch_id     TEXT NOT NULL REFERENCES switches(id),
+  number        INTEGER NOT NULL,
+  state         TEXT NOT NULL DEFAULT 'free' CHECK (state IN ('free','occupied','faulty')),
+  connected_to  TEXT,                              -- что подключено: OLT-01 uplink, ядро сети …
+  PRIMARY KEY (switch_id, number)
+);
+
+CREATE TABLE IF NOT EXISTS olt_ports (
+  id      TEXT PRIMARY KEY,                          -- OLT-01/PON-01
+  olt_id  TEXT NOT NULL REFERENCES olts(id),
+  name    TEXT NOT NULL,                             -- PON-01
+  slot    INTEGER NOT NULL DEFAULT 1,                -- для line-id: frame/slot/port
+  number  INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS odfs (                    -- ОРШ — оптический распределительный шкаф
+  id    TEXT PRIMARY KEY,
+  name  TEXT NOT NULL,
+  capacity INTEGER NOT NULL DEFAULT 16          -- ёмкость шкафа в портах
+);
+
+CREATE TABLE IF NOT EXISTS splitters (
+  id           TEXT PRIMARY KEY,
+  name         TEXT NOT NULL,
+  ratio        TEXT NOT NULL,
+  outputs      INTEGER NOT NULL,
+  olt_port_id  TEXT NOT NULL REFERENCES olt_ports(id),
+  odf_id       TEXT REFERENCES odfs(id),
+  spec_id      TEXT REFERENCES resource_specs(id),
+  odf_port     INTEGER                         -- порт ОРШ, через который идёт ветка
+);
+
+CREATE TABLE IF NOT EXISTS boxes (                   -- ОРК — оптическая распределительная коробка
+  id           TEXT PRIMARY KEY,
+  name         TEXT NOT NULL,
+  spec_id      TEXT NOT NULL REFERENCES resource_specs(id),
+  capacity     INTEGER NOT NULL CHECK (capacity BETWEEN 1 AND 18),  -- условие ТЗ: не более 18 портов; = port_count спецификации
+  splitter_id  TEXT REFERENCES splitters(id),
+  location_id  TEXT REFERENCES locations(id),       -- подъезд, в котором стоит коробка
+  location     TEXT
+);
+
+CREATE TABLE IF NOT EXISTS box_ports (
+  id               TEXT PRIMARY KEY,                 -- ORK-01-P03
+  box_id           TEXT NOT NULL REFERENCES boxes(id),
+  number           INTEGER NOT NULL,
+  splitter_output  INTEGER,                          -- NULL → порт не заведён в линию
+  condition        TEXT NOT NULL DEFAULT 'ok' CHECK (condition IN ('ok','faulty')),    -- operationalState, отдельно от занятости
+  state            TEXT NOT NULL DEFAULT 'free' CHECK (state IN ('free','reserved','occupied')), -- usageState
+  order_id         TEXT REFERENCES orders(id),
+  ont_serial       TEXT REFERENCES terminals(serial),
+  unit_id          TEXT REFERENCES locations(id),    -- квартира, к которой проложена линия
+  reserved_until   TEXT,                             -- TTL резерва; NULL — без срока (ONT уже у монтажника)
+  updated_at       TEXT NOT NULL,
+  UNIQUE (box_id, number)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_box_ports_order ON box_ports(order_id) WHERE order_id IS NOT NULL;   -- один заказ ⇒ один порт
+CREATE UNIQUE INDEX IF NOT EXISTS ux_box_ports_ont   ON box_ports(ont_serial) WHERE ont_serial IS NOT NULL; -- один ONT ⇒ один порт
+CREATE UNIQUE INDEX IF NOT EXISTS ux_box_ports_unit  ON box_ports(unit_id) WHERE unit_id IS NOT NULL;      -- одна квартира ⇒ одна линия
+
+-- Точка обслуживания (подъезд/дом), к которой оформляются заказы. Ссылается на эталонный справочник.
+CREATE TABLE IF NOT EXISTS addresses (
+  id                TEXT PRIMARY KEY,                -- ADDR-01
+  location_id       TEXT REFERENCES locations(id),
+  name              TEXT NOT NULL,
+  house             TEXT,
+  entrance          TEXT,
+  lat               REAL,
+  lon               REAL,
+  serving_box_id    TEXT REFERENCES boxes(id),
+  feasibility       TEXT NOT NULL CHECK (feasibility IN ('confirmed','unverified')),
+  note              TEXT
+);
+
+-- ───────────── Справочники смежных команд (локальная копия для автономного демо) ─────────────
+CREATE TABLE IF NOT EXISTS installers (
+  id     TEXT PRIMARY KEY,
+  name   TEXT NOT NULL,
+  phone  TEXT
+);
+
+CREATE TABLE IF NOT EXISTS warehouses (
+  id    TEXT PRIMARY KEY,
+  name  TEXT NOT NULL
+);
+
+-- Заказ — ссылка на коммерческий/технический заказ модуля заказов (TMF622/641). Статус услуги здесь НЕ хранится.
+CREATE TABLE IF NOT EXISTS orders (
+  id                  TEXT PRIMARY KEY,
+  address_id          TEXT NOT NULL REFERENCES addresses(id),
+  unit_id             TEXT REFERENCES locations(id),
+  customer            TEXT,
+  apartment           TEXT,
+  tariff              TEXT,
+  status              TEXT NOT NULL CHECK (status IN ('new','port_reserved','installed','cancelled')),
+  created_at          TEXT NOT NULL,
+  installed_at        TEXT,
+  cancelled_at        TEXT,
+  no_truck_roll       INTEGER NOT NULL DEFAULT 0     -- подключение на готовую линию застройщика, без выезда монтажника
+);
+
+-- ───────────── УТО ─────────────
+CREATE TABLE IF NOT EXISTS terminals (
+  serial        TEXT PRIMARY KEY,
+  kind          TEXT NOT NULL CHECK (kind IN ('ONT','WIFI_ROUTER','MESH')),
+  model         TEXT NOT NULL,
+  spec_id       TEXT REFERENCES resource_specs(id),
+  status        TEXT NOT NULL CHECK (status IN ('in_stock','issued','installed','return_pending','removed','faulty')),
+  warehouse_id  TEXT REFERENCES warehouses(id),
+  installer_id  TEXT REFERENCES installers(id),
+  order_id      TEXT REFERENCES orders(id),
+  port_id       TEXT REFERENCES box_ports(id),
+  address_id    TEXT REFERENCES addresses(id),
+  unit_id       TEXT REFERENCES locations(id),
+  qr_payload    TEXT UNIQUE,                         -- содержимое QR-наклейки на ONT
+  ownership     TEXT NOT NULL DEFAULT 'operator' CHECK (ownership IN ('operator','installment','subscriber')), -- рассрочка 12 мес. → выкуплен
+  updated_at    TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_terminals_active_order
+  ON terminals(order_id) WHERE order_id IS NOT NULL AND kind = 'ONT' AND status IN ('issued','installed');
+
+CREATE TABLE IF NOT EXISTS terminal_history (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  serial        TEXT NOT NULL REFERENCES terminals(serial),
+  at            TEXT NOT NULL,
+  action        TEXT NOT NULL,                       -- received | issued | installed | preinstalled | return_pending | returned | removed | replaced_in | assigned
+  from_status   TEXT,
+  to_status     TEXT NOT NULL,
+  order_id      TEXT,
+  installer_id  TEXT,
+  warehouse_id  TEXT,
+  address_id    TEXT,
+  box_id        TEXT,
+  port_id       TEXT,
+  actor         TEXT,                                -- кто выполнил: mcp:<клиент> | integration:<система> | system:<процесс>
+  document_ref  TEXT,                                -- основание: накладная, акт, наряд
+  note          TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_terminal_history_serial ON terminal_history(serial, id);
+
+-- ───────────── Service Inventory ─────────────
+CREATE TABLE IF NOT EXISTS services (
+  id                  TEXT PRIMARY KEY,              -- SVC-ORD-1001, SVC-LINE-B-07
+  order_id            TEXT UNIQUE REFERENCES orders(id),  -- NULL: линия застройщика без абонента (Free 1 Мбит)
+  unit_id             TEXT REFERENCES locations(id),
+  port_id             TEXT REFERENCES box_ports(id),
+  ont_serial          TEXT REFERENCES terminals(serial),
+  profile_id          TEXT REFERENCES service_profiles(id),
+  status              TEXT NOT NULL CHECK (status IN ('pending_activation','active','activation_failed','terminated')),
+  source              TEXT CHECK (source IN ('simulator','stand')),
+  reason              TEXT,
+  event_id            TEXT,
+  updated_at          TEXT NOT NULL,
+  activated_at        TEXT,
+  baseline_at         TEXT NOT NULL,                 -- нижняя граница времени: монтаж или замена ONT; более ранние события отклоняются
+  commercial_block    INTEGER NOT NULL DEFAULT 0,
+  commercial_block_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS activation_events (
+  event_id     TEXT PRIMARY KEY,
+  order_id     TEXT,                              -- NULL: линия застройщика без абонента
+  service_id   TEXT NOT NULL,
+  ont_serial   TEXT,
+  status       TEXT NOT NULL CHECK (status IN ('active','failed')),
+  source       TEXT NOT NULL CHECK (source IN ('simulator','stand')),
+  occurred_at  TEXT NOT NULL,
+  reason       TEXT,
+  received_at  TEXT NOT NULL,
+  applied      INTEGER NOT NULL,
+  fingerprint  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS service_events (          -- события биллинга: блокировка, разблокировка, смена профиля скорости
+  event_id     TEXT PRIMARY KEY,
+  order_id     TEXT NOT NULL,
+  type         TEXT NOT NULL CHECK (type IN ('commercial_block','commercial_unblock','profile_change')),
+  profile_id   TEXT,
+  source       TEXT NOT NULL,
+  occurred_at  TEXT NOT NULL,
+  received_at  TEXT NOT NULL,
+  fingerprint  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS incidents (
+  id           TEXT PRIMARY KEY,
+  element_id   TEXT NOT NULL,
+  status       TEXT NOT NULL CHECK (status IN ('active','cleared')),
+  source       TEXT NOT NULL,
+  started_at   TEXT NOT NULL,
+  cleared_at   TEXT,
+  note         TEXT
+);
+
+-- ───────────── Журнал (только успешные изменения) ─────────────
+CREATE TABLE IF NOT EXISTS events (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  at          TEXT NOT NULL,
+  action      TEXT NOT NULL,
+  order_id    TEXT,
+  ont_serial  TEXT,
+  port_id     TEXT,
+  channel     TEXT NOT NULL,                         -- mcp | integration | seed | system
+  tool        TEXT,
+  source      TEXT,
+  actor       TEXT,
+  summary     TEXT NOT NULL,
+  data        TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_events_order ON events(order_id);
+
+-- ───────────── Шина событий ─────────────
+-- Transactional outbox: событие пишется в одной транзакции с изменением состояния; ретранслятор публикует его в шину.
+CREATE TABLE IF NOT EXISTS outbox (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_id      TEXT NOT NULL UNIQUE,
+  event_type    TEXT NOT NULL,                       -- TMF: ResourceReservationCreateEvent, ServiceStateChangeEvent …
+  topic         TEXT NOT NULL,                       -- dalacom.resource.reservation …
+  msg_key       TEXT,                                -- ключ партиции: order_id / resource id
+  payload       TEXT NOT NULL,                       -- конверт TMF-события (JSON)
+  created_at    TEXT NOT NULL,
+  status        TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','published','failed')),
+  attempts      INTEGER NOT NULL DEFAULT 0,
+  published_at  TEXT,
+  last_error    TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_outbox_pending ON outbox(status, id);
+
+-- Локальный брокер для автономного демо: топик + offset, как в Kafka. Подписчики читают сами, начиная со своего offset.
+CREATE TABLE IF NOT EXISTS bus_messages (
+  topic         TEXT NOT NULL,
+  offset        INTEGER NOT NULL,
+  event_id      TEXT NOT NULL UNIQUE,
+  event_type    TEXT NOT NULL,
+  msg_key       TEXT,
+  payload       TEXT NOT NULL,
+  published_at  TEXT NOT NULL,
+  PRIMARY KEY (topic, offset)
+);
+
+-- Подписчики соседних команд (consumer groups) и их подтверждённые offset — для наглядности отставания.
+CREATE TABLE IF NOT EXISTS bus_consumers (
+  group_id      TEXT NOT NULL,
+  topic         TEXT NOT NULL,
+  committed     INTEGER NOT NULL DEFAULT 0,
+  updated_at    TEXT NOT NULL,
+  PRIMARY KEY (group_id, topic)
+);
+
+-- ───────────── Удалённое управление устройствами (TR-069 / CWMP, модель TR-181), демо: симулятор ACS ─────────────
+-- Состояние, которое ACS знает о роутере. Нет строки — состояние выводится из учёта (установлен и работает → на связи).
+CREATE TABLE IF NOT EXISTS device_mgmt (
+  serial          TEXT PRIMARY KEY REFERENCES terminals(serial),
+  online          INTEGER NOT NULL,                  -- 1 — шлёт Inform; 0 — молчит
+  last_inform_at  TEXT,                              -- NULL — ни разу не выходил на связь
+  boot_at         TEXT,                              -- последняя загрузка (Inform «1 BOOT»)
+  note            TEXT,
+  updated_at      TEXT NOT NULL
+);
+-- Диагностика с самого роутера: IP Ping Diagnostics (Device.IP.Diagnostics.IPPing), перезагрузка (RPC Reboot).
+CREATE TABLE IF NOT EXISTS device_diag (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  serial      TEXT NOT NULL REFERENCES terminals(serial),
+  kind        TEXT NOT NULL CHECK (kind IN ('ping','reboot','inform')),
+  target      TEXT,
+  sent        INTEGER,
+  received    INTEGER,
+  avg_ms      REAL,
+  ok          INTEGER NOT NULL,
+  result      TEXT NOT NULL,
+  at          TEXT NOT NULL,
+  actor       TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_device_diag ON device_diag(serial, id);

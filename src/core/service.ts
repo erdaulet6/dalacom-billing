@@ -1,0 +1,1858 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { type Db, tx, nowIso, stateVersion } from './db.ts';
+import { DomainError, fail } from './errors.ts';
+import { profileForTariff } from './seed.ts';
+
+/* ═══════════════════════════ Типы ═══════════════════════════ */
+
+export type PortState = 'free' | 'reserved' | 'occupied';
+export type PortDisplayState = PortState | 'not_lit' | 'faulty';
+export type TerminalStatus = 'in_stock' | 'issued' | 'installed' | 'return_pending' | 'removed' | 'faulty';
+export type ServiceStatus = 'pending_activation' | 'active' | 'activation_failed' | 'terminated';
+export type Feasibility = 'available' | 'requires_check' | 'no_free_ports';
+export type ActivationSource = 'simulator' | 'stand';
+
+export interface Ctx {
+  channel: 'mcp' | 'integration' | 'seed' | 'system';
+  tool?: string;
+  /** Кто выполнил действие: mcp:<клиент>, integration:<система>, system:<процесс>. Пишется в журнал и историю ONT. */
+  actor?: string;
+}
+
+interface PortRow {
+  id: string; box_id: string; number: number; splitter_output: number | null; condition: 'ok' | 'faulty'; state: PortState;
+  order_id: string | null; ont_serial: string | null; unit_id: string | null; reserved_until: string | null; updated_at: string;
+}
+interface OrderRow {
+  id: string; address_id: string; unit_id: string | null; customer: string | null; apartment: string | null; tariff: string | null;
+  status: 'new' | 'port_reserved' | 'installed' | 'cancelled'; created_at: string; installed_at: string | null; cancelled_at: string | null;
+  no_truck_roll: number;
+}
+interface ServiceRow {
+  id: string; order_id: string | null; unit_id: string | null; port_id: string | null; ont_serial: string | null; profile_id: string | null;
+  status: ServiceStatus; source: ActivationSource | null; reason: string | null; event_id: string | null; updated_at: string;
+  activated_at: string | null; baseline_at: string; commercial_block: number; commercial_block_at: string | null;
+}
+interface TerminalRow {
+  serial: string; kind: 'ONT' | 'WIFI_ROUTER' | 'MESH'; model: string; spec_id: string | null; status: TerminalStatus;
+  warehouse_id: string | null; installer_id: string | null; order_id: string | null; port_id: string | null; address_id: string | null;
+  unit_id: string | null; qr_payload: string | null; ownership: 'operator' | 'installment' | 'subscriber'; updated_at: string;
+}
+interface AddressRow {
+  id: string; location_id: string | null; name: string; house: string | null; entrance: string | null; lat: number | null; lon: number | null;
+  serving_box_id: string | null; feasibility: 'confirmed' | 'unverified'; note: string | null;
+}
+interface LocationRow {
+  id: string; parent_id: string | null; level: 'region' | 'locality' | 'street' | 'building' | 'entrance' | 'unit'; name: string; full_name: string;
+  rka_id: string | null; origin: 'rka' | 'survey' | 'manual'; floor: number | null; number: string | null; lat: number | null; lon: number | null;
+  geo_source: string | null; geo_accuracy_m: number | null; geo_measured_at: string | null; geo_status: 'confirmed' | 'unconfirmed' | null;
+  developer: string | null; build_model: 'classic' | 'preinstalled' | null; updated_at: string;
+}
+interface ProfileRow { id: string; name: string; kind: 'welcome' | 'tariff'; down_mbps: number; up_mbps: number }
+
+/* ═══════════════════════════ Подписи (RU — для агента и журнала) ═══════════════════════════ */
+
+export const LABEL_RU = {
+  port: { free: 'Свободен', reserved: 'Зарезервирован', occupied: 'Занят', not_lit: 'Не заведён в линию', faulty: 'Неисправен' },
+  terminal: {
+    in_stock: 'На складе', issued: 'Выдан монтажнику', installed: 'Установлен',
+    return_pending: 'Ожидает возврата на склад', removed: 'Снят, ожидает приёмки', faulty: 'Неисправен (на складе)',
+  },
+  service: { pending_activation: 'Ожидает активации', active: 'Активна', activation_failed: 'Ошибка активации', terminated: 'Отключена' },
+  feasibility: { available: 'Техническая возможность есть', requires_check: 'Требуется проверка', no_free_ports: 'Нет свободных портов' },
+  source: { simulator: 'Симулятор', stand: 'Стенд' },
+  ownership: { operator: 'Собственность оператора', installment: 'Рассрочка 12 мес.', subscriber: 'Выкуплен абонентом' },
+  origin: { rka: 'Импорт из РКА', survey: 'Полевое обследование', manual: 'Создан вручную' },
+} as const;
+
+export type WorkQueue = 'attention' | 'in_progress' | 'done';
+export type WorkOwner = 'tech_accounting' | 'warehouse' | 'installer' | 'network' | 'billing';
+export type NextStep = 'survey_address' | 'add_capacity' | 'reserve_port' | 'issue_ont' | 'install_ont' | 'await_activation' | 'check_registration'
+  | 'resolve_incident' | 'confirm_return' | 'await_payment';
+export type AttentionReason = 'address_unverified' | 'no_free_ports' | 'activation_failed' | 'network_incident' | 'return_pending';
+
+export const WORK_RU = {
+  owner: { tech_accounting: 'Техучёт сети', warehouse: 'Склад (УТО)', installer: 'Монтажник', network: 'Сетевой блок', billing: 'Биллинг' },
+  next: {
+    survey_address: 'Обследовать адрес и подтвердить обслуживающую ОРК', add_capacity: 'Завести в линию дополнительный порт ОРК',
+    reserve_port: 'Зарезервировать порт ОРК', issue_ont: 'Выдать ONT монтажнику', install_ont: 'Смонтировать ONT и подтвердить монтаж',
+    await_activation: 'Дождаться результата активации', check_registration: 'Проверить регистрацию ONT на OLT и повторить активацию',
+    resolve_incident: 'Устранить аварию на участке', confirm_return: 'Принять ONT на склад',
+    await_payment: 'Дождаться оплаты: биллинг переключит профиль скорости',
+  },
+  reason: {
+    address_unverified: 'Требуется проверка адреса: техническая возможность не подтверждена', no_free_ports: 'Нет свободных портов в ОРК',
+    activation_failed: 'Ошибка активации услуги', network_incident: 'Авария на участке сети', return_pending: 'Заказ отменён, ONT не возвращён на склад',
+  },
+} as const;
+
+/** Срок резерва порта по умолчанию — 72 часа (TMF685 validFor). */
+export const DEFAULT_RESERVATION_TTL_MIN = 72 * 60;
+
+/* ═══════════════════════════ Шина событий: соответствие TMF ═══════════════════════════ */
+
+export const TOPICS = {
+  reservation: 'dalacom.resource.reservation',
+  resource: 'dalacom.resource.inventory',
+  service: 'dalacom.service.inventory',
+  alarm: 'dalacom.resource.alarm',
+} as const;
+
+/** Действие журнала → тип события TMF и топик. Входящие события (order_registered) наружу не публикуются. */
+const EVENT_MAP: Record<string, { type: string; topic: string; api: string; entity: string }> = {
+  port_reserved: { type: 'ResourceReservationCreateEvent', topic: TOPICS.reservation, api: 'TMF685', entity: 'reservation' },
+  reservation_released: { type: 'ResourceReservationStateChangeEvent', topic: TOPICS.reservation, api: 'TMF685', entity: 'reservation' },
+  reservation_expired: { type: 'ResourceReservationStateChangeEvent', topic: TOPICS.reservation, api: 'TMF685', entity: 'reservation' },
+  terminal_issued: { type: 'ResourceStateChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  installation_confirmed: { type: 'ResourceStateChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  terminal_returned: { type: 'ResourceStateChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  terminal_replaced: { type: 'ResourceStateChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  line_assigned: { type: 'ResourceAttributeValueChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  activation_succeeded: { type: 'ServiceStateChangeEvent', topic: TOPICS.service, api: 'TMF638', entity: 'service' },
+  activation_failed: { type: 'ServiceStateChangeEvent', topic: TOPICS.service, api: 'TMF638', entity: 'service' },
+  service_profile_changed: { type: 'ServiceAttributeValueChangeEvent', topic: TOPICS.service, api: 'TMF638', entity: 'service' },
+  commercial_block: { type: 'ServiceStateChangeEvent', topic: TOPICS.service, api: 'TMF638', entity: 'service' },
+  commercial_unblock: { type: 'ServiceStateChangeEvent', topic: TOPICS.service, api: 'TMF638', entity: 'service' },
+  incident_started: { type: 'AlarmCreateEvent', topic: TOPICS.alarm, api: 'TMF642', entity: 'alarm' },
+  incident_cleared: { type: 'AlarmStateChangeEvent', topic: TOPICS.alarm, api: 'TMF642', entity: 'alarm' },
+  geo_updated: { type: 'GeographicLocationAttributeValueChangeEvent', topic: TOPICS.resource, api: 'TMF675', entity: 'geographicLocation' },
+  survey_confirmed: { type: 'ResourceCreateEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  terminals_received: { type: 'ResourceCreateEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  terminals_transferred: { type: 'ResourceAttributeValueChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  inventory_counted: { type: 'ResourceAttributeValueChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  olt_added: { type: 'ResourceCreateEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  device_ping: { type: 'ResourceAttributeValueChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  device_rebooted: { type: 'ResourceStateChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  device_inform: { type: 'ResourceStateChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+};
+
+/* ═══════════════════════════ Нормализация входа ═══════════════════════════ */
+
+const up = (s: string) => String(s ?? '').trim().toUpperCase();
+const CYR: Record<string, string> = { 'О': 'O', 'Р': 'R', 'К': 'K', 'А': 'A', 'Е': 'E', 'Т': 'T', 'Н': 'H', 'С': 'C', 'М': 'M', 'В': 'B', 'Д': 'D' };
+
+/** Принимает ORK-01-P03, ОРК-01-P03, ОРК-01:3, ORK-01/3 → ORK-01-P03 */
+export function normalizePortId(raw: string): string {
+  const s = up(raw).replace(/[ОРКАЕТНСМВД]/g, (c) => CYR[c] ?? c);
+  const m = s.match(/^ORK-?(\d+)\s*[-:/ ]\s*(?:P|PORT|ПОРТ)?\s*0*(\d+)$/);
+  if (m) return `ORK-${m[1].padStart(2, '0')}-P${m[2].padStart(2, '0')}`;
+  return s;
+}
+
+/** QR на наклейке ONT: «DALACOM:ONT:<серийный номер>». Принимается и просто серийный номер. */
+export function serialFromQr(raw: string): string {
+  const s = up(raw);
+  const m = s.match(/^DALACOM:ONT:(.+)$/);
+  return m ? m[1] : s;
+}
+
+const fingerprint = (o: unknown) => createHash('sha256').update(JSON.stringify(o)).digest('hex').slice(0, 16);
+const addMin = (iso: string, m: number) => new Date(Date.parse(iso) + m * 60_000).toISOString();
+
+function displayState(p: PortRow): PortDisplayState {
+  if (p.splitter_output == null) return 'not_lit';
+  if (p.condition === 'faulty') return 'faulty';
+  return p.state;
+}
+const isAvailable = (p: PortRow) => p.splitter_output != null && p.condition === 'ok' && p.state === 'free';
+
+/* ═══════════════════════════ Сервис ═══════════════════════════ */
+
+export function createService(db: Db) {
+  const q = {
+    order: (id: string) => db.prepare('SELECT * FROM orders WHERE id = ?').get(up(id)) as OrderRow | undefined,
+    address: (id: string) => db.prepare('SELECT * FROM addresses WHERE id = ?').get(up(id)) as AddressRow | undefined,
+    addressOfLocation: (locId: string) => db.prepare('SELECT * FROM addresses WHERE location_id = ?').get(locId) as AddressRow | undefined,
+    terminal: (serial: string) => db.prepare('SELECT * FROM terminals WHERE serial = ?').get(up(serial)) as TerminalRow | undefined,
+    installer: (id: string) => db.prepare('SELECT * FROM installers WHERE id = ?').get(up(id)) as { id: string; name: string } | undefined,
+    warehouse: (id: string) => db.prepare('SELECT * FROM warehouses WHERE id = ?').get(up(id)) as { id: string; name: string } | undefined,
+    port: (id: string) => db.prepare('SELECT * FROM box_ports WHERE id = ?').get(normalizePortId(id)) as PortRow | undefined,
+    portOfOrder: (orderId: string) => db.prepare('SELECT * FROM box_ports WHERE order_id = ?').get(orderId) as PortRow | undefined,
+    portOfUnit: (unitId: string) => db.prepare('SELECT * FROM box_ports WHERE unit_id = ?').get(unitId) as PortRow | undefined,
+    activeOntOfOrder: (orderId: string) =>
+      db.prepare(`SELECT * FROM terminals WHERE order_id = ? AND kind = 'ONT' AND status IN ('issued','installed')`).get(orderId) as TerminalRow | undefined,
+    ports: (boxId: string) => db.prepare('SELECT * FROM box_ports WHERE box_id = ? ORDER BY number').all(boxId) as unknown as PortRow[],
+    box: (id: string) => db.prepare('SELECT * FROM boxes WHERE id = ?').get(id) as
+      { id: string; name: string; spec_id: string; capacity: number; splitter_id: string | null; location_id: string | null; location: string | null } | undefined,
+    serviceOfOrder: (orderId: string) => db.prepare('SELECT * FROM services WHERE order_id = ?').get(orderId) as ServiceRow | undefined,
+    serviceOfOnt: (serial: string) => db.prepare(`SELECT * FROM services WHERE ont_serial = ? AND status <> 'terminated'`).get(serial) as ServiceRow | undefined,
+    serviceOfUnit: (unitId: string) => db.prepare(`SELECT * FROM services WHERE unit_id = ? AND status <> 'terminated'`).get(unitId) as ServiceRow | undefined,
+    profile: (id: string | null) => (id ? db.prepare('SELECT * FROM service_profiles WHERE id = ?').get(up(id)) as ProfileRow | undefined : undefined),
+    spec: (id: string | null) => (id ? db.prepare('SELECT * FROM resource_specs WHERE id = ?').get(id) as { id: string; category: string; name: string; port_count: number | null; attrs: string } | undefined : undefined),
+    loc: (id: string | null) => (id ? db.prepare('SELECT * FROM locations WHERE id = ?').get(id) as LocationRow | undefined : undefined),
+    locByRka: (rka: string) => db.prepare('SELECT * FROM locations WHERE rka_id = ?').get(String(rka).trim()) as LocationRow | undefined,
+    children: (id: string) => db.prepare('SELECT * FROM locations WHERE parent_id = ? ORDER BY level, CAST(number AS INTEGER), name').all(id) as unknown as LocationRow[],
+  };
+
+  /* ───────────── Журнал + transactional outbox ───────────── */
+
+  function logEvent(ctx: Ctx, e: {
+    action: string; order_id?: string | null; ont_serial?: string | null; port_id?: string | null;
+    source?: string | null; summary: string; data?: Record<string, unknown>; at?: string; entity?: Record<string, unknown>;
+  }) {
+    const at = e.at ?? nowIso();
+    db.prepare(
+      `INSERT INTO events(at, action, order_id, ont_serial, port_id, channel, tool, source, actor, summary, data)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+    ).run(at, e.action, e.order_id ?? null, e.ont_serial ?? null, e.port_id ?? null,
+      ctx.channel, ctx.tool ?? null, e.source ?? null, ctx.actor ?? null, e.summary, e.data ? JSON.stringify(e.data) : null);
+    const m = EVENT_MAP[e.action];
+    if (!m) return;
+    // Событие пишется в той же транзакции, что и изменение состояния: либо оба, либо ничего.
+    const eventId = `EVT-${randomUUID()}`;
+    const payload = {
+      eventId, eventTime: at, eventType: m.type, '@type': m.type, correlationId: e.order_id ?? e.ont_serial ?? e.port_id ?? null,
+      domain: 'DALACOM.TechnicalInventory', title: e.action, description: e.summary, priority: e.action.startsWith('incident') ? 'high' : 'normal',
+      reportingSystem: { id: 'dalacom-tech-accounting', name: 'DALACOM · Техучёт GPON и УТО' },
+      source: { channel: ctx.channel, tool: ctx.tool ?? null, actor: ctx.actor ?? null, origin: e.source ?? null },
+      api: m.api,
+      event: { [m.entity]: { order_id: e.order_id ?? null, ont_serial: e.ont_serial ?? null, port_id: e.port_id ?? null, ...(e.entity ?? {}), ...(e.data ?? {}) } },
+    };
+    db.prepare(`INSERT INTO outbox(event_id, event_type, topic, msg_key, payload, created_at) VALUES(?,?,?,?,?,?)`)
+      .run(eventId, m.type, m.topic, e.order_id ?? e.ont_serial ?? e.port_id ?? null, JSON.stringify(payload), at);
+  }
+
+  function addHistory(ctx: Ctx, h: {
+    serial: string; action: string; from_status: string | null; to_status: string; order_id?: string | null;
+    installer_id?: string | null; warehouse_id?: string | null; address_id?: string | null; box_id?: string | null;
+    port_id?: string | null; note?: string | null; at?: string; document_ref?: string | null;
+  }) {
+    db.prepare(
+      `INSERT INTO terminal_history(serial, at, action, from_status, to_status, order_id, installer_id, warehouse_id, address_id, box_id, port_id, actor, document_ref, note)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    ).run(h.serial, h.at ?? nowIso(), h.action, h.from_status, h.to_status, h.order_id ?? null, h.installer_id ?? null,
+      h.warehouse_id ?? null, h.address_id ?? null, h.box_id ?? null, h.port_id ?? null, ctx.actor ?? null, h.document_ref ?? null, h.note ?? null);
+  }
+
+  /* ───────────── Резерв со сроком: истечение (TTL) ───────────── */
+
+  const TTL_CTX: Ctx = { channel: 'system', tool: 'reservation-ttl', actor: 'system:reservation-ttl' };
+
+  /** Освобождает просроченные резервы. Вызывается внутри уже открытой транзакции. */
+  function expireDueIn(now = nowIso()) {
+    const due = db.prepare(`SELECT * FROM box_ports WHERE state = 'reserved' AND reserved_until IS NOT NULL AND reserved_until <= ?`).all(now) as unknown as PortRow[];
+    for (const p of due) {
+      const box = q.box(p.box_id)!;
+      db.prepare(`UPDATE box_ports SET state = 'free', order_id = NULL, reserved_until = NULL, updated_at = ? WHERE id = ?`).run(now, p.id);
+      if (p.order_id) db.prepare(`UPDATE orders SET status = 'new' WHERE id = ? AND status = 'port_reserved'`).run(p.order_id);
+      logEvent(TTL_CTX, {
+        action: 'reservation_expired', order_id: p.order_id, port_id: p.id, at: now,
+        summary: `Срок резерва истёк: ${box.name}, порт ${p.number} освобождён. Заказ ${p.order_id} вернулся в очередь на резерв.`,
+        data: { box: box.name, port: p.number, reserved_until: p.reserved_until }, entity: { reservationState: 'expired', validFor: { endDateTime: p.reserved_until } },
+      });
+    }
+    return due.length;
+  }
+  /** Самостоятельный вызов (таймер API/MCP-сервера): открывает транзакцию, только если есть что освобождать. */
+  function expireDue() {
+    const any = db.prepare(`SELECT 1 FROM box_ports WHERE state = 'reserved' AND reserved_until IS NOT NULL AND reserved_until <= ? LIMIT 1`).get(nowIso());
+    return any ? tx(db, () => expireDueIn()) : 0;
+  }
+
+  /* ───────────── Адресный справочник ───────────── */
+
+  function pathOf(id: string | null): LocationRow[] {
+    const out: LocationRow[] = [];
+    let cur = q.loc(id);
+    while (cur) { out.unshift(cur); cur = q.loc(cur.parent_id); }
+    return out;
+  }
+  const buildingOf = (locId: string | null) => pathOf(locId).find((l) => l.level === 'building');
+
+  function locView(l: LocationRow) {
+    return {
+      id: l.id, level: l.level, name: l.name, full_name: l.full_name, rka_id: l.rka_id, origin: l.origin, origin_label: LABEL_RU.origin[l.origin],
+      number: l.number, floor: l.floor,
+      geo: l.lat != null
+        ? { lat: l.lat, lon: l.lon, source: l.geo_source, accuracy_m: l.geo_accuracy_m, measured_at: l.geo_measured_at, status: l.geo_status }
+        : { lat: null, lon: null, status: l.geo_status ?? 'unconfirmed' },
+      ...(l.level === 'building' ? { developer: l.developer, build_model: l.build_model } : {}),
+    };
+  }
+
+  /** Состояние линии квартиры: порт, ONT, услуга. */
+  function unitLine(unitId: string) {
+    const port = q.portOfUnit(unitId);
+    const svc = q.serviceOfUnit(unitId);
+    if (!port && !svc) return null;
+    const box = port ? q.box(port.box_id) : undefined;
+    const prof = q.profile(svc?.profile_id ?? null);
+    return {
+      port_id: port?.id ?? null, port_number: port?.number ?? null, box_id: box?.id ?? null, box_name: box?.name ?? null,
+      ont_serial: port?.ont_serial ?? svc?.ont_serial ?? null, order_id: svc?.order_id ?? port?.order_id ?? null,
+      service_id: svc?.id ?? null, service_status: svc?.status ?? null, service_status_label: svc ? LABEL_RU.service[svc.status] : null, service_reason: svc?.reason ?? null, service_source: svc?.source ?? null,
+      profile: prof ? { id: prof.id, name: prof.name, kind: prof.kind, down_mbps: prof.down_mbps, up_mbps: prof.up_mbps } : null,
+      line_id: port ? lineIdOf(port) : null,
+    };
+  }
+
+  /** Поиск в эталонном справочнике: по ID, коду РКА или тексту адреса. */
+  function findLocation(input: { query?: string; rka_id?: string; location_id?: string; limit?: number }) {
+    let rows: LocationRow[] = [];
+    if (input.location_id) { const l = q.loc(up(input.location_id)); if (l) rows = [l]; }
+    else if (input.rka_id) { const l = q.locByRka(input.rka_id); if (l) rows = [l]; }
+    else if (input.query) {
+      const s = String(input.query).trim();
+      const exact = q.loc(up(s)) ?? q.locByRka(s);
+      if (exact) rows = [exact];
+      else {
+        const tokens = s.toLowerCase().replace(/[«»"',.]/g, ' ').replace(/\bкв\b/g, 'кв.').split(/\s+/).filter(Boolean);
+        const all = db.prepare(`SELECT * FROM locations ORDER BY CASE level WHEN 'building' THEN 0 WHEN 'entrance' THEN 1 WHEN 'unit' THEN 2 ELSE 3 END, id`).all() as unknown as LocationRow[];
+        rows = all.filter((l) => {
+          const hay = l.full_name.toLowerCase().replace(/[«»"',]/g, ' ');
+          const words = hay.split(/\s+/).map((w) => w.replace(/\.$/, ''));
+          // Числа (дом, квартира) сравниваются целым словом: «кв 7» не находит кв. 17 и 27.
+          return tokens.every((t) => (/^\d+$/.test(t) ? words.includes(t) : hay.includes(t.replace(/\.$/, ''))));
+        });
+      }
+    } else fail('VALIDATION_ERROR', 'Укажите query, rka_id или location_id.');
+    const limit = Math.min(Math.max(input.limit ?? 10, 1), 50);
+    return {
+      total: rows.length,
+      results: rows.slice(0, limit).map((l) => {
+        const path = pathOf(l.id);
+        const ent = path.find((p) => p.level === 'entrance');
+        const bld = path.find((p) => p.level === 'building');
+        const sp = (ent && q.addressOfLocation(ent.id)) ?? (bld && q.addressOfLocation(bld.id));
+        return {
+          ...locView(l),
+          path: path.map((p) => ({ id: p.id, level: p.level, name: p.name, rka_id: p.rka_id })),
+          service_point: sp ? { address_id: sp.id, serving_box_id: sp.serving_box_id, feasibility: sp.feasibility } : null,
+          build_model: bld?.build_model ?? null,
+          ...(l.level === 'unit' ? { line: unitLine(l.id) } : {}),
+          ...(l.level === 'entrance' || l.level === 'building' ? { units: db.prepare(`SELECT count(*) n FROM locations WHERE level = 'unit' AND (parent_id = ? OR parent_id IN (SELECT id FROM locations WHERE parent_id = ?))`).get(l.id, l.id) as { n: number } } : {}),
+        };
+      }),
+    };
+  }
+
+  /* ───────────── Схема подключения, line-id и счётчики ───────────── */
+
+  function networkPath(boxId: string) {
+    const r = db.prepare(
+      `SELECT b.id box_id, b.name box_name, s.id splitter_id, s.name splitter_name, s.ratio, s.outputs,
+              s.odf_port, o.id odf_id, o.name odf_name, o.capacity odf_capacity, op.id olt_port_id, op.name olt_port_name, op.slot, op.number pon_number,
+              ol.id olt_id, ol.name olt_name, ol.pon_capacity
+         FROM boxes b
+         LEFT JOIN splitters s ON s.id = b.splitter_id
+         LEFT JOIN odfs o ON o.id = s.odf_id
+         LEFT JOIN olt_ports op ON op.id = s.olt_port_id
+         LEFT JOIN olts ol ON ol.id = op.olt_id
+        WHERE b.id = ?`,
+    ).get(boxId) as Record<string, string | number | null> | undefined;
+    if (!r) return null;
+    return {
+      olt: { id: r.olt_id, name: r.olt_name, capacity: r.pon_capacity },
+      olt_port: { id: r.olt_port_id, name: r.olt_port_name, slot: r.slot, number: r.pon_number },
+      odf: { id: r.odf_id, name: r.odf_name, capacity: r.odf_capacity, port: r.odf_port },
+      splitter: { id: r.splitter_id, name: r.splitter_name, ratio: r.ratio, outputs: r.outputs },
+      box: { id: r.box_id, name: r.box_name },
+      text: `${r.olt_name} ${r.olt_port_name} → ${r.odf_name} → ${r.splitter_name} (${String(r.ratio).replace('x', '×')}) → ${r.box_name}`,
+    };
+  }
+
+  /**
+   * Идентификатор линии для BNG (circuit-id / «idport»): OLT, frame/slot/port, номер ONU на PON.
+   * Формат как у Option 82 / PPPoE IA; точный шаблон согласуется с владельцем BNG.
+   */
+  function lineIdOf(p: PortRow) {
+    if (p.splitter_output == null) return null;
+    const path = networkPath(p.box_id);
+    if (!path?.olt.name) return null;
+    return `${path.olt.name} xpon 0/${path.olt_port.slot}/${path.olt_port.number}:${p.splitter_output}`;
+  }
+
+  function boxCounts(ports: PortRow[]) {
+    const c = { physical: ports.length, lit: 0, available: 0, reserved: 0, occupied: 0, not_lit: 0, faulty: 0 };
+    for (const p of ports) {
+      if (p.splitter_output != null) c.lit++;
+      const d = displayState(p);
+      if (d === 'not_lit') c.not_lit++;
+      else if (d === 'faulty') c.faulty++;
+      else if (d === 'reserved') c.reserved++;
+      else if (d === 'occupied') c.occupied++;
+      if (isAvailable(p)) c.available++;
+    }
+    return c;
+  }
+
+  function activeIncidentsFor(boxId: string) {
+    const path = networkPath(boxId);
+    if (!path) return [];
+    const ids = [path.olt.id, path.olt_port.id, path.odf.id, path.splitter.id, path.box.id].filter(Boolean);
+    return db.prepare(`SELECT * FROM incidents WHERE status = 'active' AND element_id IN (${ids.map(() => '?').join(',')})`)
+      .all(...(ids as string[])) as Array<{ id: string; element_id: string; started_at: string; note: string | null; source: string }>;
+  }
+
+  /* ───────────── check_address (TMF645 Service Qualification) ───────────── */
+
+  /** Принимает ID точки обслуживания (ADDR-01), ID из справочника (LOC-…) или код РКА. */
+  function resolveAddressInput(raw: string): { a: AddressRow; unit: LocationRow | null } {
+    const s = String(raw ?? '').trim();
+    const direct = q.address(s);
+    if (direct) return { a: direct, unit: null };
+    const l = q.loc(up(s)) ?? q.locByRka(s);
+    if (!l) fail('ADDRESS_NOT_FOUND', `Адрес ${raw} не найден ни в техучёте, ни в адресном справочнике (ID / РКА).`, { address_id: raw });
+    const path = pathOf(l!.id);
+    for (const p of [...path].reverse()) {
+      const a = q.addressOfLocation(p.id);
+      if (a) return { a, unit: l!.level === 'unit' ? l! : null };
+    }
+    return fail('ADDRESS_NOT_FOUND', `${l!.full_name} есть в справочнике, но точка обслуживания (подъезд/дом) ещё не заведена в техучёт.`, { location_id: l!.id });
+  }
+
+  function checkAddress(addressInput: string) {
+    expireDue();
+    const { a, unit } = resolveAddressInput(addressInput);
+    const loc = q.loc(a.location_id);
+    const bld = buildingOf(a.location_id);
+    const address = {
+      id: a.id, name: a.name, house: a.house, entrance: a.entrance, location_id: a.location_id, rka_id: bld?.rka_id ?? null,
+      origin: loc?.origin ?? null, ...(a.lat != null ? { lat: a.lat, lon: a.lon } : {}),
+    };
+    const unitInfo = unit ? { ...locView(unit), line: unitLine(unit.id) } : null;
+    const tmf = (f: Feasibility) => ({ qualificationResult: f === 'available' ? 'qualified' : f === 'no_free_ports' ? 'unqualified' : 'unableToProvide',
+      expirationDate: addMin(nowIso(), 24 * 60) });
+    if (a.feasibility !== 'confirmed' || !a.serving_box_id) {
+      return {
+        address, unit: unitInfo, feasibility: 'requires_check' as Feasibility, label: LABEL_RU.feasibility.requires_check,
+        available_ports: 0, reason: a.note ?? 'Нет подтверждённых данных об обслуживающей ОРК.', box: null, path: null,
+        connection_mode: null, tmf: tmf('requires_check'),
+      };
+    }
+    const ports = q.ports(a.serving_box_id);
+    const counts = boxCounts(ports);
+    const path = networkPath(a.serving_box_id)!;
+    const availableNumbers = ports.filter(isAvailable).map((p) => p.number);
+    const incidents = activeIncidentsFor(a.serving_box_id);
+    const apartments = loc?.level === 'entrance' ? (db.prepare(`SELECT count(*) n FROM locations WHERE parent_id = ? AND level = 'unit'`).get(loc.id) as { n: number }).n : null;
+    const coverage = apartments ? { apartments, lit_ports: counts.lit, physical_ports: counts.physical, ratio: Math.round((counts.lit / apartments) * 100) / 100 } : null;
+    const warning = incidents.length ? { warning: `Активная авария на участке: ${incidents.map((i) => i.element_id).join(', ')}` } : {};
+
+    // Модель застройщика: линия в каждую квартиру уже проложена, ONT установлен.
+    if (bld?.build_model === 'preinstalled') {
+      const lines = ports.filter((p) => p.unit_id);
+      const freeLines = lines.filter((p) => !p.order_id).length;
+      const unitLineInfo = unit ? unitLine(unit.id) : null;
+      const unitFree = unitLineInfo ? !unitLineInfo.order_id : null;
+      const feasibility: Feasibility = unit ? (unitLineInfo ? (unitFree ? 'available' : 'no_free_ports') : 'requires_check') : (freeLines > 0 ? 'available' : 'no_free_ports');
+      const reason = unit
+        ? (unitLineInfo
+          ? (unitFree
+            ? `${unit.full_name}: ONT ${unitLineInfo.ont_serial} уже установлен (${unitLineInfo.box_name}, порт ${unitLineInfo.port_number}), работает Free 1 Мбит/с. Подключение — регистрацией договора, без выезда монтажника.`
+            : `${unit.full_name}: линия уже закреплена за заказом ${unitLineInfo.order_id}.`)
+          : `${unit.full_name}: линия в квартиру не найдена — требуется обследование.`)
+        : `Дом сдан застройщиком с ONT в каждой квартире. В подъезде ${lines.length} линий (${path.box.name}), без абонента — ${freeLines}: работают на Free 1 Мбит/с.`;
+      return {
+        address, unit: unitInfo, feasibility, label: LABEL_RU.feasibility[feasibility], available_ports: unit ? (unitFree ? 1 : 0) : freeLines, reason,
+        box: { id: path.box.id, name: path.box.name }, path: path.text, counts, available_port_numbers: availableNumbers,
+        connection_mode: 'preinstalled_line', lines: { total: lines.length, without_subscriber: freeLines }, coverage, tmf: tmf(feasibility), ...warning,
+      };
+    }
+
+    const feasibility: Feasibility = counts.available > 0 ? 'available' : 'no_free_ports';
+    const reason = feasibility === 'available'
+      ? `Подъезд обслуживается ${path.box.name}. Доступно ${counts.available} из ${counts.lit} портов, заведённых в линию (физически ${counts.physical}). Свободные порты: ${availableNumbers.join(', ')}.`
+      : `Подъезд обслуживается ${path.box.name}, но все ${counts.lit} портов, заведённых в линию, заняты или зарезервированы. Порты, не заведённые в линию (${counts.not_lit}), для подключения не используются.`;
+    return {
+      address, unit: unitInfo, feasibility, label: LABEL_RU.feasibility[feasibility], available_ports: counts.available, reason,
+      box: { id: path.box.id, name: path.box.name }, path: path.text, counts, available_port_numbers: availableNumbers,
+      connection_mode: 'new_port', coverage, tmf: tmf(feasibility), ...warning,
+    };
+  }
+
+  /* ───────────── reserve_port (TMF685) ───────────── */
+
+  function reservePort(ctx: Ctx, orderId: string, addressId: string, ttlMinutes?: number) {
+    return tx(db, () => {
+      expireDueIn();
+      const o = q.order(orderId) ?? fail('ORDER_NOT_FOUND', `Заказ ${orderId} не найден.`, { order_id: orderId });
+      const a = q.address(addressId) ?? fail('ADDRESS_NOT_FOUND', `Адрес ${addressId} не найден.`, { address_id: addressId });
+      if (o.address_id !== a.id) {
+        fail('ORDER_ADDRESS_MISMATCH', `Заказ ${o.id} оформлен на адрес ${o.address_id}, а запрошен резерв на ${a.id}.`,
+          { order_id: o.id, order_address_id: o.address_id, requested_address_id: a.id });
+      }
+      if (o.status === 'cancelled') fail('ORDER_CANCELLED', `Заказ ${o.id} отменён — резерв невозможен.`, { order_id: o.id });
+
+      const existing = q.portOfOrder(o.id);
+      if (existing) {
+        const box = q.box(existing.box_id)!;
+        return {
+          idempotent: true, order_id: o.id, port_id: existing.id, port_number: existing.number, box_id: box.id, box_name: box.name,
+          port_state: existing.state, port_state_label: LABEL_RU.port[existing.state], reserved_until: existing.reserved_until,
+          available_ports: boxCounts(q.ports(box.id)).available,
+          message: `Повторный запрос: за заказом ${o.id} уже закреплён ${box.name}, порт ${existing.number}. Второй резерв не создан.`,
+        };
+      }
+      if (a.feasibility !== 'confirmed' || !a.serving_box_id) {
+        fail('REQUIRES_CHECK', `По адресу ${a.id} техническая возможность не подтверждена — требуется проверка.`, { address_id: a.id });
+      }
+      if (o.unit_id && q.portOfUnit(o.unit_id)) {
+        const p = q.portOfUnit(o.unit_id)!;
+        fail('LINE_ALREADY_INSTALLED', `В квартиру уже проложена линия (${p.id}, ONT ${p.ont_serial}). Резерв не нужен: подключение выполняется регистрацией заказа на готовую линию.`,
+          { unit_id: o.unit_id, port_id: p.id, ont_serial: p.ont_serial });
+      }
+      const ttl = ttlMinutes ?? DEFAULT_RESERVATION_TTL_MIN;
+      if (!Number.isFinite(ttl) || ttl < 1 || ttl > 30 * 24 * 60) fail('VALIDATION_ERROR', 'ttl_minutes: от 1 минуты до 30 суток.', { ttl_minutes: ttlMinutes });
+      // Детерминированный выбор: свободный, исправный, заведённый в линию порт с наименьшим номером.
+      const candidate = db.prepare(
+        `SELECT * FROM box_ports WHERE box_id = ? AND state = 'free' AND condition = 'ok' AND splitter_output IS NOT NULL
+         ORDER BY number LIMIT 1`,
+      ).get(a.serving_box_id!) as PortRow | undefined;
+      const box = q.box(a.serving_box_id!)!;
+      if (!candidate) fail('NO_FREE_PORTS', `В ${box.name} нет свободных портов, заведённых в линию.`, { box_id: box.id, address_id: a.id });
+      const at = nowIso();
+      const until = addMin(at, ttl);
+      const res = db.prepare(`UPDATE box_ports SET state = 'reserved', order_id = ?, reserved_until = ?, updated_at = ? WHERE id = ? AND state = 'free'`)
+        .run(o.id, until, at, candidate!.id);
+      if (res.changes !== 1) fail('NO_FREE_PORTS', 'Порт занят параллельным запросом. Повторите резерв.', { port_id: candidate!.id });
+      db.prepare(`UPDATE orders SET status = 'port_reserved' WHERE id = ?`).run(o.id);
+      const available = boxCounts(q.ports(box.id)).available;
+      logEvent(ctx, {
+        action: 'port_reserved', order_id: o.id, port_id: candidate!.id,
+        summary: `${box.name}, порт ${candidate!.number} зарезервирован под ${o.id} до ${until.slice(0, 16).replace('T', ' ')} UTC. Доступно портов: ${available}.`,
+        data: { box: box.name, port: candidate!.number, available, reserved_until: until },
+        entity: { reservationState: 'completed', validFor: { startDateTime: at, endDateTime: until }, resource: { id: candidate!.id, '@referredType': 'PhysicalPort' } },
+      });
+      return {
+        idempotent: false, order_id: o.id, port_id: candidate!.id, port_number: candidate!.number, box_id: box.id, box_name: box.name,
+        splitter_output: candidate!.splitter_output, port_state: 'reserved', port_state_label: LABEL_RU.port.reserved,
+        reserved_until: until, ttl_minutes: ttl, available_ports: available,
+        message: `${box.name}, порт ${candidate!.number} зарезервирован под заказ ${o.id}. Резерв действует до ${until} — затем порт освободится автоматически, если ONT не выдан.`,
+      };
+    });
+  }
+
+  /* ───────────── release_reservation ───────────── */
+
+  function releaseReservation(ctx: Ctx, orderId: string, reason?: string) {
+    return tx(db, () => {
+      expireDueIn();
+      const o = q.order(orderId) ?? fail('ORDER_NOT_FOUND', `Заказ ${orderId} не найден.`, { order_id: orderId });
+      if (o.status === 'installed') {
+        const p = q.portOfOrder(o.id);
+        fail('INSTALLATION_CONFIRMED',
+          `Монтаж по заказу ${o.id} уже подтверждён (порт ${p?.id ?? '—'} занят). Снять резерв нельзя: освобождение установленного подключения выполняется через демонтаж/расторжение, а не отменой резерва.`,
+          { order_id: o.id, port_id: p?.id });
+      }
+      const port = q.portOfOrder(o.id);
+      const ont = q.activeOntOfOrder(o.id);
+      if (!port) {
+        if (o.status === 'cancelled') {
+          return { idempotent: true, order_id: o.id, released: false, message: `Заказ ${o.id} уже отменён, резерв был снят ранее.` };
+        }
+        fail('NO_RESERVATION', `За заказом ${o.id} нет зарезервированного порта.`, { order_id: o.id });
+      }
+      const at = nowIso();
+      db.prepare(`UPDATE box_ports SET state = 'free', order_id = NULL, reserved_until = NULL, updated_at = ? WHERE id = ?`).run(at, port!.id);
+      db.prepare(`UPDATE orders SET status = 'cancelled', cancelled_at = ? WHERE id = ?`).run(at, o.id);
+      if (ont && ont.status === 'issued') {
+        db.prepare(`UPDATE terminals SET status = 'return_pending', updated_at = ? WHERE serial = ?`).run(at, ont.serial);
+        addHistory(ctx, { serial: ont.serial, action: 'return_pending', from_status: 'issued', to_status: 'return_pending',
+          order_id: o.id, installer_id: ont.installer_id, note: 'Заказ отменён до монтажа. Ожидается фактический возврат на склад.', at });
+      }
+      const box = q.box(port!.box_id)!;
+      const available = boxCounts(q.ports(box.id)).available;
+      logEvent(ctx, {
+        action: 'reservation_released', order_id: o.id, port_id: port!.id, ont_serial: ont?.serial,
+        summary: `Резерв ${box.name}, порт ${port!.number} снят: заказ ${o.id} отменён до монтажа.${ont ? ` ONT ${ont.serial} ожидает возврата.` : ''}`,
+        data: { box: box.name, port: port!.number, available, ont: ont?.serial ?? null, reason: reason ?? null },
+        entity: { reservationState: 'cancelled' },
+      });
+      return {
+        idempotent: false, order_id: o.id, released: true, port_id: port!.id, port_number: port!.number, available_ports: available,
+        order_status: 'cancelled',
+        ...(ont ? { terminal: { serial: ont.serial, status: 'return_pending', status_label: LABEL_RU.terminal.return_pending,
+          next_step: `Подтвердите фактический возврат: confirm_terminal_return("${ont.serial}", "${o.id}")` } } : {}),
+        message: `Резерв снят, порт ${port!.number} снова свободен.`,
+      };
+    });
+  }
+
+  /* ───────────── issue_terminal ───────────── */
+
+  function issueTerminal(ctx: Ctx, serial: string, orderId: string, installerId: string, documentRef?: string) {
+    return tx(db, () => {
+      expireDueIn();
+      const t = q.terminal(serial) ?? fail('TERMINAL_NOT_FOUND', `Устройство ${serial} отсутствует в реестре УТО.`, { ont_serial: serial });
+      const o = q.order(orderId) ?? fail('ORDER_NOT_FOUND', `Заказ ${orderId} не найден.`, { order_id: orderId });
+      const inst = q.installer(installerId) ?? fail('INSTALLER_NOT_FOUND', `Монтажник ${installerId} не найден.`, { installer_id: installerId });
+      if (t.kind !== 'ONT') fail('TERMINAL_KIND_NOT_SUPPORTED', `${t.serial} — ${t.kind}. В первом релизе выдача под подключение поддерживается только для ONT.`, { kind: t.kind });
+
+      if (t.order_id === o.id && (t.status === 'issued' || t.status === 'installed')) {
+        if (t.installer_id !== inst.id) {
+          fail('TERMINAL_UNAVAILABLE', `ONT ${t.serial} уже выдан под ${o.id} другому монтажнику (${t.installer_id}). Несовпадающие данные — повтор отклонён.`,
+            { ont_serial: t.serial, order_id: o.id, installer_id: t.installer_id, requested_installer_id: inst.id });
+        }
+        return { idempotent: true, ont_serial: t.serial, order_id: o.id, installer_id: inst.id, status: t.status,
+          status_label: LABEL_RU.terminal[t.status], message: `Повторный запрос: ONT ${t.serial} уже выдан под ${o.id}. Вторая выдача не создана.` };
+      }
+      if (o.status === 'cancelled') fail('ORDER_CANCELLED', `Заказ ${o.id} отменён — выдача невозможна.`, { order_id: o.id });
+      if (o.status === 'installed') fail('INSTALLATION_CONFIRMED', `По заказу ${o.id} монтаж уже подтверждён. Для замены устройства используйте replace_terminal.`, { order_id: o.id });
+      if (t.status !== 'in_stock') {
+        fail('TERMINAL_UNAVAILABLE',
+          `ONT ${t.serial} недоступен для выдачи: статус «${LABEL_RU.terminal[t.status]}»${t.order_id ? `, закреплён за ${t.order_id}` : ''}.`,
+          { ont_serial: t.serial, status: t.status, bound_order_id: t.order_id });
+      }
+      const other = q.activeOntOfOrder(o.id);
+      if (other) fail('ORDER_HAS_OTHER_TERMINAL', `Под заказ ${o.id} уже выдан ONT ${other.serial}.`, { order_id: o.id, ont_serial: other.serial });
+
+      const at = nowIso();
+      db.prepare(`UPDATE terminals SET status = 'issued', installer_id = ?, order_id = ?, warehouse_id = NULL, updated_at = ? WHERE serial = ?`)
+        .run(inst.id, o.id, at, t.serial);
+      // Монтажник выехал с устройством — резерв больше не истекает по сроку.
+      db.prepare(`UPDATE box_ports SET reserved_until = NULL WHERE order_id = ? AND state = 'reserved'`).run(o.id);
+      addHistory(ctx, { serial: t.serial, action: 'issued', from_status: 'in_stock', to_status: 'issued', order_id: o.id,
+        installer_id: inst.id, warehouse_id: t.warehouse_id, note: `Выдан со склада: ${inst.name}`, at, document_ref: documentRef ?? `Наряд НР-${o.id}` });
+      logEvent(ctx, { action: 'terminal_issued', order_id: o.id, ont_serial: t.serial,
+        summary: `ONT ${t.serial} выдан монтажнику ${inst.id} под заказ ${o.id}.`, data: { installer: inst.id, installer_name: inst.name },
+        entity: { resource: { id: t.serial, '@type': 'PhysicalResource', resourceStatus: 'reserved', usageState: 'active' } } });
+      return { idempotent: false, ont_serial: t.serial, order_id: o.id, installer_id: inst.id, installer_name: inst.name,
+        status: 'issued', status_label: LABEL_RU.terminal.issued, message: `ONT ${t.serial} выдан монтажнику ${inst.name} под ${o.id}.` };
+    });
+  }
+
+  /* ───────────── confirm_installation ───────────── */
+
+  function confirmInstallation(ctx: Ctx, orderId: string, portIdRaw: string, serial: string, documentRef?: string) {
+    return tx(db, () => {
+      expireDueIn();
+      const o = q.order(orderId) ?? fail('ORDER_NOT_FOUND', `Заказ ${orderId} не найден.`, { order_id: orderId });
+      const portId = normalizePortId(portIdRaw);
+      const sn = up(serial);
+      if (o.status === 'cancelled') fail('ORDER_CANCELLED', `Заказ ${o.id} отменён.`, { order_id: o.id });
+      if (o.status === 'installed') {
+        const p = q.portOfOrder(o.id);
+        if (p && p.id === portId && p.ont_serial === sn) {
+          return { idempotent: true, order_id: o.id, port_id: p.id, ont_serial: sn, service_status: q.serviceOfOrder(o.id)?.status ?? null,
+            message: `Повторный запрос: монтаж по ${o.id} уже подтверждён. Вторая запись не создана.` };
+        }
+        fail('INSTALLATION_CONFLICT',
+          `Монтаж по ${o.id} уже подтверждён с другими данными: порт ${p?.id}, ONT ${p?.ont_serial}. Получено: порт ${portId}, ONT ${sn}.`,
+          { order_id: o.id, confirmed_port_id: p?.id, confirmed_ont_serial: p?.ont_serial, requested_port_id: portId, requested_ont_serial: sn });
+      }
+      const port = q.port(portId) ?? fail('PORT_NOT_FOUND', `Порт ${portIdRaw} не найден в техучёте.`, { port_id: portIdRaw });
+      if (port.state !== 'reserved' || port.order_id !== o.id) {
+        const own = q.portOfOrder(o.id);
+        fail('PORT_NOT_RESERVED_FOR_ORDER',
+          `Порт ${port.id} не зарезервирован за ${o.id} (состояние «${LABEL_RU.port[displayState(port)]}»${port.order_id ? `, заказ ${port.order_id}` : ''}).${own ? ` За заказом закреплён ${own.id}.` : ' Сначала выполните reserve_port.'}`,
+          { port_id: port.id, port_state: displayState(port), port_order_id: port.order_id, order_port_id: own?.id ?? null });
+      }
+      const t = q.terminal(sn) ?? fail('TERMINAL_NOT_FOUND', `Серийный номер ${sn} не принадлежит устройству из реестра УТО.`, { ont_serial: sn });
+      if (t.status !== 'issued' || t.order_id !== o.id) {
+        fail('TERMINAL_ORDER_MISMATCH',
+          `ONT ${t.serial} не выдан под ${o.id}: статус «${LABEL_RU.terminal[t.status]}»${t.order_id ? `, заказ ${t.order_id}` : ''}.`,
+          { ont_serial: t.serial, status: t.status, terminal_order_id: t.order_id, order_id: o.id });
+      }
+      if (o.unit_id) {
+        const other = q.portOfUnit(o.unit_id);
+        if (other && other.id !== port.id) fail('UNIT_HAS_LINE', `В квартиру уже проложена линия ${other.id}.`, { unit_id: o.unit_id, port_id: other.id });
+      }
+      const box = q.box(port.box_id)!;
+      const at = nowIso();
+      // Одна транзакция: техучёт + УТО + услуга + журнал + событие в outbox.
+      db.prepare(`UPDATE box_ports SET state = 'occupied', ont_serial = ?, unit_id = ?, reserved_until = NULL, updated_at = ? WHERE id = ?`).run(t.serial, o.unit_id, at, port.id);
+      db.prepare(`UPDATE terminals SET status = 'installed', port_id = ?, address_id = ?, unit_id = ?, updated_at = ? WHERE serial = ?`)
+        .run(port.id, o.address_id, o.unit_id, at, t.serial);
+      db.prepare(`UPDATE orders SET status = 'installed', installed_at = ? WHERE id = ?`).run(at, o.id);
+      const svcId = `SVC-${o.id}`;
+      db.prepare(`INSERT INTO services(id, order_id, unit_id, port_id, ont_serial, profile_id, status, updated_at, baseline_at)
+                  VALUES(?,?,?,?,?,?, 'pending_activation', ?, ?)
+                  ON CONFLICT(id) DO UPDATE SET port_id = excluded.port_id, ont_serial = excluded.ont_serial, status = 'pending_activation',
+                    source = NULL, reason = NULL, event_id = NULL, updated_at = excluded.updated_at, baseline_at = excluded.baseline_at`)
+        .run(svcId, o.id, o.unit_id, port.id, t.serial, profileForTariff(o.tariff), at, at);
+      addHistory(ctx, { serial: t.serial, action: 'installed', from_status: 'issued', to_status: 'installed', order_id: o.id,
+        installer_id: t.installer_id, address_id: o.address_id, box_id: box.id, port_id: port.id,
+        note: `Установлен: ${box.name}, порт ${port.number}`, at, document_ref: documentRef ?? `Акт монтажа АМ-${o.id}` });
+      logEvent(ctx, { action: 'installation_confirmed', order_id: o.id, ont_serial: t.serial, port_id: port.id,
+        summary: `Монтаж подтверждён: ONT ${t.serial} → ${box.name}, порт ${port.number}. Услуга ожидает активации.`,
+        data: { box: box.name, port: port.number, line_id: lineIdOf({ ...port, ont_serial: t.serial }) },
+        entity: { resource: { id: t.serial, '@type': 'PhysicalResource', resourceStatus: 'installed', usageState: 'active',
+          resourceRelationship: [{ relationshipType: 'connectsTo', resource: { id: port.id, '@referredType': 'PhysicalPort' } }] } } });
+      return {
+        idempotent: false, order_id: o.id, port_id: port.id, port_number: port.number, box_name: box.name, ont_serial: t.serial,
+        confirmations: { network_inventory: true, terminal_registry: true }, service_id: svcId,
+        port_state: 'occupied', port_state_label: LABEL_RU.port.occupied,
+        terminal_status: 'installed', terminal_status_label: LABEL_RU.terminal.installed,
+        service_status: 'pending_activation', service_status_label: LABEL_RU.service.pending_activation,
+        line_id: lineIdOf(port),
+        message: `Монтаж подтверждён. ${box.name}, порт ${port.number} — «Занят», ONT ${t.serial} — «Установлен».`,
+      };
+    });
+  }
+
+  /* ───────────── confirm_terminal_return ───────────── */
+
+  function confirmTerminalReturn(ctx: Ctx, serial: string, orderId: string, condition: 'ok' | 'faulty' = 'ok', warehouseId?: string) {
+    return tx(db, () => {
+      const t = q.terminal(serial) ?? fail('TERMINAL_NOT_FOUND', `Устройство ${serial} отсутствует в реестре УТО.`, { ont_serial: serial });
+      const oid = up(orderId);
+      if (t.status === 'in_stock' || t.status === 'faulty') {
+        const last = db.prepare(`SELECT * FROM terminal_history WHERE serial = ? ORDER BY id DESC LIMIT 1`).get(t.serial) as { action: string; order_id: string } | undefined;
+        if (last?.action === 'returned' && last.order_id === oid) {
+          return { idempotent: true, ont_serial: t.serial, status: t.status, status_label: LABEL_RU.terminal[t.status],
+            message: `Повторный запрос: возврат ${t.serial} по ${oid} уже подтверждён.` };
+        }
+        fail('RETURN_CONFLICT', `${t.serial} уже на складе и не числится за ${oid}.`, { ont_serial: t.serial, status: t.status });
+      }
+      if (t.status === 'installed') {
+        fail('TERMINAL_INSTALLED', `${t.serial} установлен (${t.port_id}). Возврат установленного устройства — только через замену/демонтаж.`, { ont_serial: t.serial, port_id: t.port_id });
+      }
+      if (t.order_id !== oid) {
+        fail('RETURN_CONFLICT', `${t.serial} числится за заказом ${t.order_id}, а не за ${oid}.`, { ont_serial: t.serial, terminal_order_id: t.order_id, order_id: oid });
+      }
+      // Склад приёмки: указанный или тот, с которого устройство выдавалось.
+      const lastWh = (db.prepare(`SELECT warehouse_id FROM terminal_history WHERE serial = ? AND warehouse_id IS NOT NULL ORDER BY id DESC LIMIT 1`).get(t.serial) as { warehouse_id: string } | undefined)?.warehouse_id;
+      const wh = warehouseId ? (q.warehouse(warehouseId) ?? fail('VALIDATION_ERROR', `Склад ${warehouseId} не найден.`, { warehouse_id: warehouseId })).id : (lastWh ?? 'WH-TEST');
+      const at = nowIso();
+      const to: TerminalStatus = condition === 'faulty' ? 'faulty' : 'in_stock';
+      db.prepare(`UPDATE terminals SET status = ?, warehouse_id = ?, installer_id = NULL, order_id = NULL, port_id = NULL, address_id = NULL, unit_id = NULL, updated_at = ? WHERE serial = ?`)
+        .run(to, wh, at, t.serial);
+      addHistory(ctx, { serial: t.serial, action: 'returned', from_status: t.status, to_status: to, order_id: oid, installer_id: t.installer_id,
+        warehouse_id: wh, note: condition === 'faulty' ? 'Фактическая приёмка на склад: неисправен, не выдаётся' : 'Фактическая приёмка на склад: исправен, доступен для выдачи', at,
+        document_ref: `Приёмка на склад ПР-${oid}` });
+      logEvent(ctx, { action: 'terminal_returned', order_id: oid, ont_serial: t.serial,
+        summary: `Возврат ${t.serial} на склад подтверждён (${condition === 'faulty' ? 'неисправен' : 'доступен для выдачи'}).`, data: { condition, warehouse: wh },
+        entity: { resource: { id: t.serial, '@type': 'PhysicalResource', resourceStatus: to === 'faulty' ? 'unknown' : 'available', usageState: 'idle' } } });
+      return { idempotent: false, ont_serial: t.serial, order_id: oid, status: to, status_label: LABEL_RU.terminal[to], warehouse_id: wh,
+        available_for_issue: to === 'in_stock', message: `${t.serial} принят на склад: «${LABEL_RU.terminal[to]}».` };
+    });
+  }
+
+  /* ───────────── Активация (события сетевого блока) ───────────── */
+
+  interface ActivationEvent {
+    event_id: string; order_id?: string | null; ont_serial?: string | null; status: 'active' | 'failed'; source: ActivationSource;
+    occurred_at: string; reason?: string | null;
+  }
+
+  function submitActivationResult(ctx: Ctx, ev: ActivationEvent) {
+    return tx(db, () => applyActivation(ctx, ev));
+  }
+
+  /**
+   * Правила приёма (по итогам аудита):
+   *  - событие обязано указать ONT (ont_serial); ONT должен совпадать с установленным на линии;
+   *  - событие раньше монтажа / замены ONT отклоняется (EVENT_BEFORE_INSTALLATION);
+   *  - событие старее уже применённого сохраняется, но не применяется (stale).
+   */
+  function applyActivation(ctx: Ctx, ev: ActivationEvent) {
+    if (!ev.event_id) fail('VALIDATION_ERROR', 'event_id обязателен.');
+    if (!['active', 'failed'].includes(ev.status)) fail('VALIDATION_ERROR', 'status должен быть active или failed.', { status: ev.status });
+    if (!['simulator', 'stand'].includes(ev.source)) fail('VALIDATION_ERROR', 'source должен быть simulator или stand.', { source: ev.source });
+    if (!ev.ont_serial) fail('VALIDATION_ERROR', 'ont_serial обязателен: результат активации относится к конкретному ONT.', { event_id: ev.event_id });
+    if (Number.isNaN(Date.parse(ev.occurred_at))) fail('VALIDATION_ERROR', 'occurred_at должен быть датой ISO-8601.', { occurred_at: ev.occurred_at });
+    const norm = { event_id: ev.event_id, order_id: ev.order_id ? up(ev.order_id) : null, ont_serial: up(ev.ont_serial!), status: ev.status, source: ev.source,
+      occurred_at: new Date(ev.occurred_at).toISOString(), reason: ev.reason ?? null };
+    const fp = fingerprint(norm);
+    const dup = db.prepare('SELECT * FROM activation_events WHERE event_id = ?').get(norm.event_id) as { fingerprint: string; applied: number; service_id: string } | undefined;
+    if (dup) {
+      if (dup.fingerprint !== fp) fail('EVENT_CONFLICT', `Событие ${norm.event_id} уже получено с другими данными.`, { event_id: norm.event_id });
+      const s = db.prepare('SELECT * FROM services WHERE id = ?').get(dup.service_id) as ServiceRow | undefined;
+      return { duplicate: true, applied: false, event_id: norm.event_id, order_id: s?.order_id ?? norm.order_id, service_status: s?.status ?? null,
+        service_status_label: s ? LABEL_RU.service[s.status] : null, message: `Повтор события ${norm.event_id}: состояние не изменено.` };
+    }
+    let s: ServiceRow | undefined;
+    if (norm.order_id) {
+      const o = q.order(norm.order_id) ?? fail('ORDER_NOT_FOUND', `Заказ ${norm.order_id} не найден.`, { order_id: norm.order_id });
+      if (o.status !== 'installed') fail('NOT_INSTALLED', `По заказу ${o.id} монтаж не подтверждён — результат активации не принимается.`, { order_id: o.id, order_status: o.status });
+      s = q.serviceOfOrder(o.id);
+    } else {
+      s = q.serviceOfOnt(norm.ont_serial);
+    }
+    if (!s) fail('NOT_INSTALLED', `ONT ${norm.ont_serial} не установлен ни на одной линии — результат активации не принимается.`, { ont_serial: norm.ont_serial });
+    if (s!.ont_serial !== norm.ont_serial) {
+      fail('ONT_MISMATCH', `Событие относится к ONT ${norm.ont_serial}, а на линии ${s!.order_id ?? s!.id} установлен ${s!.ont_serial}. Вероятно, событие отправлено до замены устройства.`,
+        { event_id: norm.event_id, event_ont_serial: norm.ont_serial, installed_ont_serial: s!.ont_serial, order_id: s!.order_id });
+    }
+    if (norm.occurred_at < s!.baseline_at) {
+      fail('EVENT_BEFORE_INSTALLATION', `Событие от ${norm.occurred_at} раньше монтажа/замены ONT (${s!.baseline_at}) — к текущему подключению не относится.`,
+        { event_id: norm.event_id, occurred_at: norm.occurred_at, baseline_at: s!.baseline_at });
+    }
+    let applied = true;
+    if (s!.event_id) {
+      const last = db.prepare('SELECT occurred_at FROM activation_events WHERE event_id = ?').get(s!.event_id) as { occurred_at: string } | undefined;
+      if (last && last.occurred_at > norm.occurred_at) applied = false;
+    }
+    const at = nowIso();
+    db.prepare(`INSERT INTO activation_events(event_id, order_id, service_id, ont_serial, status, source, occurred_at, reason, received_at, applied, fingerprint)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(norm.event_id, s!.order_id, s!.id, norm.ont_serial, norm.status, norm.source, norm.occurred_at, norm.reason, at, applied ? 1 : 0, fp);
+    if (!applied) {
+      return { duplicate: false, applied: false, stale: true, event_id: norm.event_id, order_id: s!.order_id, service_status: s!.status,
+        message: 'Событие старее уже применённого — сохранено в истории, статус не изменён.' };
+    }
+    const newStatus: ServiceStatus = norm.status === 'active' ? 'active' : 'activation_failed';
+    const reason = newStatus === 'activation_failed' ? (norm.reason ?? 'Причина не указана') : null;
+    db.prepare(`UPDATE services SET status = ?, source = ?, reason = ?, event_id = ?, updated_at = ?, activated_at = CASE WHEN ? = 'active' THEN ? ELSE activated_at END WHERE id = ?`)
+      .run(newStatus, norm.source, reason, norm.event_id, norm.occurred_at, newStatus, norm.occurred_at, s!.id);
+    const port = s!.port_id ? q.port(s!.port_id) : undefined;
+    const who = s!.order_id ?? `линии ${s!.id}`;
+    logEvent(ctx, {
+      action: newStatus === 'active' ? 'activation_succeeded' : 'activation_failed', order_id: s!.order_id, ont_serial: norm.ont_serial, port_id: port?.id,
+      source: norm.source,
+      summary: newStatus === 'active'
+        ? `Услуга по ${who} активна. Подтверждение получено: ${LABEL_RU.source[norm.source]}.`
+        : `Ошибка активации по ${who}: ${reason}. Порт остаётся занятым, ONT — установленным. Источник: ${LABEL_RU.source[norm.source]}.`,
+      data: { event_id: norm.event_id, reason },
+      entity: { service: { id: s!.id, state: newStatus === 'active' ? 'active' : 'inactive', '@type': 'CFS_InternetAccess' } },
+    });
+    return {
+      duplicate: false, applied: true, event_id: norm.event_id, order_id: s!.order_id, service_id: s!.id, ont_serial: norm.ont_serial,
+      service_status: newStatus, service_status_label: LABEL_RU.service[newStatus],
+      source: norm.source, source_label: LABEL_RU.source[norm.source], reason,
+      port_state: port ? LABEL_RU.port[displayState(port)] : null,
+      terminal_status: LABEL_RU.terminal[q.terminal(norm.ont_serial)!.status],
+    };
+  }
+
+  let simSeq = 0;
+  function simulateActivation(ctx: Ctx, target: { order_id?: string | null; ont_serial?: string | null }, outcome: 'success' | 'failure', reason?: string) {
+    const s = target.order_id ? q.serviceOfOrder(up(target.order_id)) : target.ont_serial ? q.serviceOfOnt(up(target.ont_serial)) : undefined;
+    if (target.order_id && !q.order(target.order_id)) fail('ORDER_NOT_FOUND', `Заказ ${target.order_id} не найден.`, { order_id: target.order_id });
+    if (!s) fail('NOT_INSTALLED', `По ${target.order_id ?? target.ont_serial} монтаж не подтверждён — активировать нечего.`, { ...target });
+    const ev: ActivationEvent = {
+      event_id: `SIM-${up(target.order_id ?? s!.id)}-${Date.now().toString(36)}-${(++simSeq).toString(36)}-${randomUUID().slice(0, 4)}`,
+      order_id: s!.order_id, ont_serial: s!.ont_serial, status: outcome === 'success' ? 'active' : 'failed', source: 'simulator', occurred_at: nowIso(),
+      reason: outcome === 'failure' ? (reason ?? 'ONT не зарегистрировался на OLT: таймаут авторизации (симуляция)') : null,
+    };
+    const result = submitActivationResult({ ...ctx }, ev);
+    return { simulator_event: ev, ...result, note: 'Демо-режим: команды на оборудование не отправлялись. Результат сформирован симулятором.' };
+  }
+
+  /* ───────────── Заказ (интеграция с модулем заказов) ───────────── */
+
+  function registerOrder(ctx: Ctx, input: {
+    order_id: string; address_id?: string | null; unit_id?: string | null; rka_id?: string | null;
+    customer?: string | null; apartment?: string | null; tariff?: string | null;
+  }) {
+    return tx(db, () => {
+      expireDueIn();
+      const id = up(input.order_id);
+      if (!id) fail('VALIDATION_ERROR', 'order_id обязателен.');
+      // Квартира: по ID справочника, коду РКА или по номеру квартиры в подъезде.
+      let unit: LocationRow | undefined;
+      if (input.unit_id) unit = q.loc(up(input.unit_id)) ?? fail('ADDRESS_NOT_FOUND', `Квартира ${input.unit_id} не найдена в адресном справочнике.`, { unit_id: input.unit_id });
+      else if (input.rka_id) unit = q.locByRka(input.rka_id) ?? fail('ADDRESS_NOT_FOUND', `Код РКА ${input.rka_id} не найден в адресном справочнике.`, { rka_id: input.rka_id });
+      if (unit && unit.level !== 'unit') fail('VALIDATION_ERROR', `${unit.id} — это не квартира (${unit.level}).`, { location_id: unit.id });
+      let a: AddressRow | undefined;
+      if (input.address_id) a = q.address(input.address_id) ?? fail('ADDRESS_NOT_FOUND', `Адрес ${input.address_id} не найден.`, { address_id: input.address_id });
+      if (unit) {
+        const sp = resolveAddressInput(unit.id).a;
+        if (a && a.id !== sp.id) fail('ORDER_ADDRESS_MISMATCH', `Квартира ${unit.id} относится к ${sp.id}, а не к ${a.id}.`, { unit_id: unit.id, address_id: a.id, expected_address_id: sp.id });
+        a = sp;
+      }
+      if (!a) fail('VALIDATION_ERROR', 'Укажите address_id, unit_id или rka_id.');
+      const apartment = input.apartment ?? unit?.number ?? null;
+      if (!unit && apartment && a!.location_id) {
+        unit = db.prepare(`SELECT * FROM locations WHERE parent_id = ? AND level = 'unit' AND number = ?`).get(a!.location_id, String(apartment)) as LocationRow | undefined;
+      }
+      const ex = q.order(id);
+      if (ex) {
+        if (ex.address_id === a!.id) return { idempotent: true, order_id: id, address_id: a!.id, unit_id: ex.unit_id, status: ex.status, message: `Заказ ${id} уже зарегистрирован.` };
+        fail('ORDER_ALREADY_EXISTS', `Заказ ${id} уже зарегистрирован на другой адрес (${ex.address_id}).`, { order_id: id, address_id: ex.address_id });
+      }
+      const at = nowIso();
+      const line = unit ? q.portOfUnit(unit.id) : undefined;
+      const lineSvc = unit ? q.serviceOfUnit(unit.id) : undefined;
+      if (line && (line.order_id || lineSvc?.order_id)) {
+        fail('UNIT_OCCUPIED', `${unit!.full_name}: линия уже закреплена за заказом ${line.order_id ?? lineSvc?.order_id}.`, { unit_id: unit!.id, order_id: line.order_id ?? lineSvc?.order_id });
+      }
+      db.prepare(`INSERT INTO orders(id, address_id, unit_id, customer, apartment, tariff, status, created_at) VALUES(?,?,?,?,?,?, 'new', ?)`)
+        .run(id, a!.id, unit?.id ?? null, input.customer ?? null, apartment, input.tariff ?? null, at);
+      logEvent(ctx, { action: 'order_registered', order_id: id, summary: `Заказ ${id} получен от модуля заказов: ${a!.id}${apartment ? `, кв. ${apartment}` : ''}.`, data: { address: a!.id, unit: unit?.id ?? null } });
+
+      // Готовая линия застройщика: ONT уже стоит в квартире — подключение без выезда монтажника.
+      if (line && line.ont_serial && lineSvc) {
+        const t = q.terminal(line.ont_serial)!;
+        const box = q.box(line.box_id)!;
+        db.prepare(`UPDATE orders SET status = 'installed', installed_at = ?, no_truck_roll = 1 WHERE id = ?`).run(at, id);
+        db.prepare(`UPDATE box_ports SET order_id = ?, updated_at = ? WHERE id = ?`).run(id, at, line.id);
+        db.prepare(`UPDATE terminals SET order_id = ?, updated_at = ? WHERE serial = ?`).run(id, at, t.serial);
+        db.prepare(`UPDATE services SET order_id = ?, updated_at = ? WHERE id = ?`).run(id, at, lineSvc.id);
+        addHistory(ctx, { serial: t.serial, action: 'assigned', from_status: 'installed', to_status: 'installed', order_id: id, address_id: a!.id,
+          box_id: box.id, port_id: line.id, note: `Закреплён за абонентом по заказу ${id} (без выезда монтажника)`, at, document_ref: `Договор по заказу ${id}` });
+        logEvent(ctx, { action: 'line_assigned', order_id: id, ont_serial: t.serial, port_id: line.id,
+          summary: `${id}: абонент оформлен на готовую линию ${unit!.name} (${box.name}, порт ${line.number}). Выезд монтажника не нужен. Сейчас Free 1 Мбит/с, скорость тарифа — после оплаты.`,
+          data: { unit: unit!.id, apartment, port: line.number, profile: lineSvc.profile_id, line_id: lineIdOf(line) },
+          entity: { resource: { id: t.serial, '@type': 'PhysicalResource', relatedParty: [{ role: 'customer', id: id }] } } });
+        return {
+          idempotent: false, order_id: id, address_id: a!.id, unit_id: unit!.id, status: 'installed', connection_mode: 'preinstalled_line', no_truck_roll: true,
+          line: unitLine(unit!.id),
+          next_step: 'Биллинг после оплаты присылает submit_service_event(type=profile_change, profile_id=BB-…) — скорость переключится без визита.',
+          message: `Заказ ${id} подключён к готовой линии: ONT ${t.serial}, ${box.name}, порт ${line.number}. Монтаж не требуется.`,
+        };
+      }
+      return { idempotent: false, order_id: id, address_id: a!.id, unit_id: unit?.id ?? null, status: 'new', connection_mode: 'new_port',
+        message: `Заказ ${id} зарегистрирован в техучёте.` };
+    });
+  }
+
+  /* ───────────── QR на ONT ───────────── */
+
+  function resolveQr(raw: string) {
+    const serial = serialFromQr(raw);
+    const t = q.terminal(serial) ?? fail('TERMINAL_NOT_FOUND', `QR не относится к устройству из реестра УТО: ${raw}.`, { qr: raw, ont_serial: serial });
+    const unit = q.loc(t.unit_id);
+    const line = unit ? unitLine(unit.id) : null;
+    const address = t.address_id ? q.address(t.address_id) : undefined;
+    const spec = q.spec(t.spec_id);
+    const lineFree = !!line && !line.order_id;
+    return {
+      ont_serial: t.serial, qr_payload: t.qr_payload, model: t.model, spec: spec ? { id: spec.id, name: spec.name, attrs: JSON.parse(spec.attrs) } : null,
+      status: t.status, status_label: LABEL_RU.terminal[t.status], ownership: t.ownership, ownership_label: LABEL_RU.ownership[t.ownership],
+      unit: unit ? { ...locView(unit), path: pathOf(unit.id).map((p) => ({ id: p.id, level: p.level, name: p.name, rka_id: p.rka_id })) } : null,
+      address: address ? { id: address.id, name: address.name } : null,
+      line,
+      can_register: lineFree,
+      next_step: lineFree
+        ? `Оформить абонента: register_order(order_id, unit_id="${unit!.id}") — линия закрепится за заказом, профиль останется Free 1 Мбит/с до оплаты.`
+        : line?.order_id ? `Линия закреплена за ${line.order_id}: см. get_order_status.` : 'Устройство не установлено в квартире.',
+    };
+  }
+
+  /* ───────────── Чтение: заказ, терминал ───────────── */
+
+  function terminalHistory(serial: string) {
+    return db.prepare(`SELECT h.*, b.name box_name, bp.number port_number, i.name installer_name, w.name warehouse_name
+                         FROM terminal_history h
+                         LEFT JOIN boxes b ON b.id = h.box_id
+                         LEFT JOIN box_ports bp ON bp.id = h.port_id
+                         LEFT JOIN installers i ON i.id = h.installer_id
+                         LEFT JOIN warehouses w ON w.id = h.warehouse_id
+                        WHERE h.serial = ? ORDER BY h.id`).all(serial) as Array<Record<string, unknown>>;
+  }
+
+  function locationOf(t: TerminalRow) {
+    switch (t.status) {
+      case 'in_stock': case 'faulty': {
+        const w = t.warehouse_id ? q.warehouse(t.warehouse_id) : undefined;
+        return { kind: 'warehouse', id: t.warehouse_id, text: w?.name ?? `Склад ${t.warehouse_id ?? ''}`.trim() };
+      }
+      case 'issued': case 'return_pending': case 'removed': return { kind: 'installer', id: t.installer_id, text: `У монтажника ${t.installer_id}` };
+      case 'installed': {
+        const p = t.port_id ? q.port(t.port_id) : undefined; const b = p ? q.box(p.box_id) : undefined;
+        const u = q.loc(t.unit_id);
+        return { kind: 'port', id: t.port_id, text: `${t.address_id}${u ? `, ${u.name}` : ''}, ${b?.name ?? ''}, порт ${p?.number ?? ''}` };
+      }
+    }
+  }
+
+  function getTerminal(serial: string) {
+    const t = q.terminal(serial) ?? fail('TERMINAL_NOT_FOUND', `Устройство ${serial} не найдено в реестре УТО.`, { ont_serial: serial });
+    const inst = t.installer_id ? q.installer(t.installer_id) : undefined;
+    const port = t.port_id ? q.port(t.port_id) : undefined;
+    const box = port ? q.box(port.box_id) : undefined;
+    const addr = t.address_id ? q.address(t.address_id) : undefined;
+    const unit = q.loc(t.unit_id);
+    const spec = q.spec(t.spec_id);
+    return {
+      serial: t.serial, kind: t.kind, model: t.model, status: t.status, status_label: LABEL_RU.terminal[t.status],
+      spec: spec ? { id: spec.id, name: spec.name, attrs: JSON.parse(spec.attrs) } : null,
+      qr_payload: t.qr_payload, ownership: t.ownership, ownership_label: LABEL_RU.ownership[t.ownership],
+      location: locationOf(t),
+      order_id: t.order_id, installer: inst ? { id: inst.id, name: inst.name } : null,
+      address: addr ? { id: addr.id, name: addr.name } : null,
+      unit: unit ? { id: unit.id, name: unit.name, rka_id: unit.rka_id, floor: unit.floor } : null,
+      apartment: unit?.number ?? (t.order_id ? (q.order(t.order_id)?.apartment ?? null) : null),
+      box: box ? { id: box.id, name: box.name } : null, port: port ? { id: port.id, number: port.number } : null,
+      line_id: port ? lineIdOf(port) : null,
+      updated_at: t.updated_at,
+      history: terminalHistory(t.serial).map((h) => ({
+        at: h.at, action: h.action, from_status: h.from_status, to_status: h.to_status,
+        to_status_label: LABEL_RU.terminal[h.to_status as TerminalStatus], order_id: h.order_id, installer_id: h.installer_id,
+        installer_name: h.installer_name, warehouse_id: h.warehouse_id, warehouse_name: h.warehouse_name, address_id: h.address_id, box_name: h.box_name,
+        port_id: h.port_id, port_number: h.port_number, actor: h.actor, document_ref: h.document_ref, note: h.note,
+      })),
+    };
+  }
+
+  function journeyOf(o: OrderRow, port: PortRow | undefined, ont: TerminalRow | undefined, svc: ServiceRow | undefined) {
+    const issuedHist = db.prepare(`SELECT 1 FROM terminal_history WHERE order_id = ? AND action = 'issued' LIMIT 1`).get(o.id);
+    const line = !!o.no_truck_roll;
+    return {
+      address_checked: true,
+      port_reserved: line || !!port || o.status === 'installed',
+      terminal_issued: line || !!issuedHist || !!ont,
+      installed: o.status === 'installed',
+      activated: svc?.status === 'active',
+    };
+  }
+
+  /**
+   * Рабочая очередь диспетчера: что делать с заказом и кто отвечает.
+   * Правило выводится из состояния порта, ONT, услуги и адреса — без ручных статусов.
+   */
+  function workOf(o: OrderRow, a: AddressRow, port: PortRow | undefined, ont: TerminalRow | undefined, svc: ServiceRow | undefined, overlays: Array<{ type: string }>) {
+    const W = (queue: WorkQueue, owner: WorkOwner | null, next: NextStep | null, reason: AttentionReason | null) => ({
+      queue, owner, next_step: next, reason,
+      owner_label: owner ? WORK_RU.owner[owner] : null, next_step_label: next ? WORK_RU.next[next] : null,
+      reason_label: reason ? WORK_RU.reason[reason] : null,
+    });
+    if (o.status === 'cancelled') {
+      return ont && ont.status === 'return_pending' && ont.order_id === o.id
+        ? W('attention', 'warehouse', 'confirm_return', 'return_pending')
+        : W('done', null, null, null);
+    }
+    if (o.status === 'installed') {
+      if (svc?.status === 'activation_failed') return W('attention', 'network', 'check_registration', 'activation_failed');
+      if (overlays.some((x) => x.type === 'network_incident')) return W('attention', 'network', 'resolve_incident', 'network_incident');
+      if (svc?.status === 'pending_activation') return W('in_progress', 'network', 'await_activation', null);
+      if (o.no_truck_roll && svc?.profile_id === 'WELCOME-1M') {
+        const changed = db.prepare(`SELECT 1 FROM service_events WHERE order_id = ? AND type = 'profile_change' LIMIT 1`).get(o.id);
+        if (!changed) return W('in_progress', 'billing', 'await_payment', null);
+      }
+      return W('done', null, null, null);
+    }
+    if (!port) {
+      if (a.feasibility !== 'confirmed' || !a.serving_box_id) return W('attention', 'tech_accounting', 'survey_address', 'address_unverified');
+      const free = q.ports(a.serving_box_id).some(isAvailable);
+      return free ? W('in_progress', 'tech_accounting', 'reserve_port', null) : W('attention', 'tech_accounting', 'add_capacity', 'no_free_ports');
+    }
+    if (ont && ont.status === 'issued' && ont.order_id === o.id) return W('in_progress', 'installer', 'install_ont', null);
+    return W('in_progress', 'warehouse', 'issue_ont', null);
+  }
+
+  function profileView(id: string | null) {
+    const p = q.profile(id);
+    return p ? { id: p.id, name: p.name, kind: p.kind, down_mbps: p.down_mbps, up_mbps: p.up_mbps } : null;
+  }
+
+  function getOrderStatus(orderId: string) {
+    const o = q.order(orderId) ?? fail('ORDER_NOT_FOUND', `Заказ ${orderId} не найден.`, { order_id: orderId });
+    const a = q.address(o.address_id)!;
+    const port = q.portOfOrder(o.id);
+    const box = port ? q.box(port.box_id) : undefined;
+    const svc = q.serviceOfOrder(o.id);
+    const ont = (port?.ont_serial ? q.terminal(port.ont_serial) : undefined) ??
+      (db.prepare(`SELECT * FROM terminals WHERE order_id = ? AND kind = 'ONT' ORDER BY updated_at DESC LIMIT 1`).get(o.id) as TerminalRow | undefined);
+    const incidents = box ? activeIncidentsFor(box.id) : [];
+    const overlays: Array<{ type: string; label: string; since: string | null; note: string }> = [];
+    if (o.status === 'installed' && incidents.length) {
+      overlays.push({ type: 'network_incident', label: 'Сетевая авария (имитация)', since: incidents[0].started_at,
+        note: `Авария на ${incidents.map((i) => i.element_id).join(', ')}. Физическая привязка порта и ONT сохранена.` });
+    }
+    if (svc?.commercial_block) {
+      overlays.push({ type: 'commercial_block', label: 'Коммерческая блокировка (биллинг)', since: svc.commercial_block_at,
+        note: 'Блокировка из модуля биллинга. Порт и ONT остаются закреплёнными за абонентом.' });
+    }
+    const install = o.status === 'installed';
+    const work = workOf(o, a, port, ont, svc, overlays);
+    const lastChange = (db.prepare('SELECT max(at) at FROM events WHERE order_id = ?').get(o.id) as { at: string | null }).at ?? o.created_at;
+    const unit = q.loc(o.unit_id);
+    const bld = buildingOf(a.location_id);
+    return {
+      order_id: o.id, order_status: o.status, customer: o.customer, apartment: o.apartment, tariff: o.tariff, created_at: o.created_at,
+      installed_at: o.installed_at, cancelled_at: o.cancelled_at, no_truck_roll: !!o.no_truck_roll,
+      address: { id: a.id, name: a.name, entrance: a.entrance, location_id: a.location_id, rka_id: bld?.rka_id ?? null, build_model: bld?.build_model ?? 'classic' },
+      unit: unit ? { id: unit.id, name: unit.name, rka_id: unit.rka_id, floor: unit.floor } : null,
+      network: port
+        ? { box_id: box!.id, box_name: box!.name, port_id: port.id, port_number: port.number, splitter_output: port.splitter_output,
+            port_state: displayState(port), port_state_label: LABEL_RU.port[displayState(port)], path: networkPath(box!.id)?.text,
+            reserved_until: port.state === 'reserved' ? port.reserved_until : null, line_id: lineIdOf(port) }
+        : { port_state: null, port_state_label: o.status === 'cancelled' ? 'Резерв снят (заказ отменён)' : 'Порт не зарезервирован', reserved_until: null, line_id: null },
+      terminal: ont
+        ? { serial: ont.serial, model: ont.model, status: ont.status, status_label: LABEL_RU.terminal[ont.status], installer_id: ont.installer_id, location: locationOf(ont),
+            ownership: ont.ownership, ownership_label: LABEL_RU.ownership[ont.ownership], qr_payload: ont.qr_payload }
+        : { serial: null, status: null, status_label: 'ONT не выдан' },
+      installation: { confirmed: install, network_inventory_confirmed: install, terminal_registry_confirmed: install && ont?.status === 'installed' },
+      service: {
+        id: svc?.id ?? null,
+        status: svc?.status ?? null, status_label: svc ? LABEL_RU.service[svc.status] : 'Нет данных: монтаж не подтверждён',
+        source: svc?.source ?? null, source_label: svc?.source ? LABEL_RU.source[svc.source] : null,
+        reason: svc?.reason ?? null, event_id: svc?.event_id ?? null, updated_at: svc?.updated_at ?? null, activated_at: svc?.activated_at ?? null,
+        profile: profileView(svc?.profile_id ?? null), overlays,
+      },
+      journey: journeyOf(o, port, ont, svc),
+      work, last_change_at: lastChange,
+    };
+  }
+
+  function listTerminals(filter: { status?: TerminalStatus; kind?: string } = {}) {
+    const rows = db.prepare('SELECT * FROM terminals ORDER BY kind, serial').all() as unknown as TerminalRow[];
+    return rows.filter((t) => (!filter.status || t.status === filter.status) && (!filter.kind || t.kind === up(filter.kind)))
+      .map((t) => ({ serial: t.serial, kind: t.kind, model: t.model, status: t.status, status_label: LABEL_RU.terminal[t.status],
+        order_id: t.order_id, installer_id: t.installer_id, port_id: t.port_id, unit_id: t.unit_id, location: locationOf(t)?.text }));
+  }
+
+  /* ───────────── P1: замена ONT ───────────── */
+
+  function replaceTerminal(ctx: Ctx, orderId: string, oldSerial: string, newSerial: string, installerId: string) {
+    return tx(db, () => {
+      const o = q.order(orderId) ?? fail('ORDER_NOT_FOUND', `Заказ ${orderId} не найден.`, { order_id: orderId });
+      if (o.status !== 'installed') fail('NOT_INSTALLED', `По ${o.id} нет подтверждённого монтажа — заменять нечего.`, { order_id: o.id });
+      const port = q.portOfOrder(o.id)!;
+      const oldT = q.terminal(oldSerial) ?? fail('TERMINAL_NOT_FOUND', `Устройство ${oldSerial} не найдено.`, { ont_serial: oldSerial });
+      const newT = q.terminal(newSerial) ?? fail('TERMINAL_NOT_FOUND', `Устройство ${newSerial} не найдено.`, { ont_serial: newSerial });
+      const inst = q.installer(installerId) ?? fail('INSTALLER_NOT_FOUND', `Монтажник ${installerId} не найден.`, { installer_id: installerId });
+      if (port.ont_serial === newT.serial && oldT.status === 'removed' && oldT.order_id === o.id) {
+        return { idempotent: true, order_id: o.id, port_id: port.id, new_serial: newT.serial, old_serial: oldT.serial,
+          message: 'Повторный запрос: замена уже выполнена.' };
+      }
+      if (port.ont_serial !== oldT.serial) fail('TERMINAL_ORDER_MISMATCH', `На порту ${port.id} установлен ${port.ont_serial}, а не ${oldT.serial}.`, { port_id: port.id, installed: port.ont_serial });
+      if (newT.kind !== 'ONT') fail('TERMINAL_KIND_NOT_SUPPORTED', `${newT.serial} не является ONT.`);
+      if (newT.status !== 'in_stock') fail('TERMINAL_UNAVAILABLE', `${newT.serial} недоступен: «${LABEL_RU.terminal[newT.status]}».`, { ont_serial: newT.serial, status: newT.status });
+      const box = q.box(port.box_id)!;
+      const at = nowIso();
+      db.prepare(`UPDATE terminals SET status = 'removed', port_id = NULL, address_id = NULL, unit_id = NULL, installer_id = ?, updated_at = ? WHERE serial = ?`).run(inst.id, at, oldT.serial);
+      addHistory(ctx, { serial: oldT.serial, action: 'removed', from_status: 'installed', to_status: 'removed', order_id: o.id, installer_id: inst.id,
+        box_id: box.id, port_id: port.id, note: `Снят при замене на ${newT.serial}. Ожидает фактической приёмки на склад.`, at, document_ref: `Акт замены АЗ-${o.id}` });
+      db.prepare(`UPDATE terminals SET status = 'installed', order_id = ?, installer_id = ?, port_id = ?, address_id = ?, unit_id = ?, warehouse_id = NULL, updated_at = ? WHERE serial = ?`)
+        .run(o.id, inst.id, port.id, o.address_id, port.unit_id, at, newT.serial);
+      addHistory(ctx, { serial: newT.serial, action: 'issued', from_status: 'in_stock', to_status: 'issued', order_id: o.id, installer_id: inst.id,
+        warehouse_id: newT.warehouse_id, note: `Выдан для замены ${oldT.serial}`, at, document_ref: `Акт замены АЗ-${o.id}` });
+      addHistory(ctx, { serial: newT.serial, action: 'replaced_in', from_status: 'issued', to_status: 'installed', order_id: o.id, installer_id: inst.id,
+        address_id: o.address_id, box_id: box.id, port_id: port.id, note: `Установлен вместо ${oldT.serial}: ${box.name}, порт ${port.number} (линия сохранена)`, at,
+        document_ref: `Акт замены АЗ-${o.id}` });
+      db.prepare(`UPDATE box_ports SET ont_serial = ?, updated_at = ? WHERE id = ?`).run(newT.serial, at, port.id);
+      // Новая нижняя граница: события активации, отправленные до замены, к новому ONT не применяются.
+      db.prepare(`UPDATE services SET ont_serial = ?, status = 'pending_activation', source = NULL, reason = NULL, event_id = NULL, updated_at = ?, baseline_at = ? WHERE order_id = ?`)
+        .run(newT.serial, at, at, o.id);
+      logEvent(ctx, { action: 'terminal_replaced', order_id: o.id, ont_serial: newT.serial, port_id: port.id,
+        summary: `Замена ONT по ${o.id}: ${oldT.serial} → ${newT.serial}. ${box.name}, порт ${port.number} сохранён. Требуется повторная активация.`,
+        data: { old: oldT.serial, new: newT.serial, box: box.name, port: port.number } });
+      return { idempotent: false, order_id: o.id, port_id: port.id, port_number: port.number, old_serial: oldT.serial,
+        old_status_label: LABEL_RU.terminal.removed, new_serial: newT.serial, new_status_label: LABEL_RU.terminal.installed,
+        service_status: 'pending_activation', next_step: `confirm_terminal_return("${oldT.serial}", "${o.id}", "ok"|"faulty")` };
+    });
+  }
+
+  /* ───────────── P1: «Simulate a year» ───────────── */
+
+  function affectedByElement(elementId: string) {
+    const rows = db.prepare(
+      `SELECT bp.*, b.name box_name FROM box_ports bp
+         JOIN boxes b ON b.id = bp.box_id
+         LEFT JOIN splitters s ON s.id = b.splitter_id
+         LEFT JOIN olt_ports op ON op.id = s.olt_port_id
+        WHERE (b.id = ? OR s.id = ? OR s.odf_id = ? OR op.id = ? OR op.olt_id = ?) AND bp.state = 'occupied'`,
+    ).all(elementId, elementId, elementId, elementId, elementId) as unknown as Array<PortRow & { box_name: string }>;
+    return rows.map((r) => ({ order_id: r.order_id, port_id: r.id, port_number: r.number, box: r.box_name, ont_serial: r.ont_serial, unit_id: r.unit_id,
+      port_state_label: LABEL_RU.port.occupied }));
+  }
+
+  function knownElement(id: string) {
+    return ['olts', 'olt_ports', 'odfs', 'splitters', 'boxes'].some((t) => db.prepare(`SELECT 1 FROM ${t} WHERE id = ?`).get(id));
+  }
+
+  function simulateNetworkIncident(ctx: Ctx, elementIdRaw: string, action: 'start' | 'clear', note?: string) {
+    return tx(db, () => {
+      let elementId = up(elementIdRaw).replace(/^ОРК/, 'ORK').replace(/^ОРШ/, 'ORSH');
+      if (/^PON-\d+$/.test(elementId)) elementId = `OLT-01/${elementId}`;
+      if (!knownElement(elementId)) fail('ELEMENT_NOT_FOUND', `Элемент сети ${elementIdRaw} не найден.`, { element_id: elementIdRaw });
+      const active = db.prepare(`SELECT * FROM incidents WHERE element_id = ? AND status = 'active'`).get(elementId) as { id: string } | undefined;
+      const affected = affectedByElement(elementId);
+      const at = nowIso();
+      if (action === 'start') {
+        if (active) return { idempotent: true, incident_id: active.id, element_id: elementId, affected, message: 'Авария уже активна.' };
+        const id = `INC-${Date.now().toString(36).toUpperCase()}`;
+        db.prepare(`INSERT INTO incidents(id, element_id, status, source, started_at, note) VALUES(?,?, 'active', 'simulator', ?, ?)`).run(id, elementId, at, note ?? null);
+        logEvent(ctx, { action: 'incident_started', source: 'simulator', summary: `Имитация аварии на ${elementId}: затронуто подключений — ${affected.length}. Физическая привязка портов и ONT сохранена.`,
+          data: { element: elementId, affected: affected.length, incident_id: id },
+          entity: { alarm: { id, alarmedObject: { id: elementId }, perceivedSeverity: 'major', state: 'raised', affectedService: affected.map((x) => ({ id: x.order_id ?? x.unit_id })) } } });
+        return { idempotent: false, incident_id: id, element_id: elementId, status: 'active', affected,
+          message: `Авария на ${elementId}. Затронуто ${affected.length} подключений; порты остаются «Занят», ONT — «Установлен».` };
+      }
+      if (!active) return { idempotent: true, element_id: elementId, affected, message: 'Активной аварии на элементе нет.' };
+      db.prepare(`UPDATE incidents SET status = 'cleared', cleared_at = ? WHERE id = ?`).run(at, active.id);
+      logEvent(ctx, { action: 'incident_cleared', source: 'simulator', summary: `Авария на ${elementId} устранена (имитация). Подключений восстановлено: ${affected.length}.`,
+        data: { element: elementId, affected: affected.length, incident_id: active.id },
+        entity: { alarm: { id: active.id, alarmedObject: { id: elementId }, state: 'cleared' } } });
+      return { idempotent: false, incident_id: active.id, element_id: elementId, status: 'cleared', affected };
+    });
+  }
+
+  /** Биллинг: блокировка/разблокировка и смена профиля скорости (prepaid/postpaid, Free 1 Мбит при окончании предоплаты). */
+  function submitServiceEvent(ctx: Ctx, ev: { event_id: string; order_id: string; type: 'commercial_block' | 'commercial_unblock' | 'profile_change'; profile_id?: string | null; source?: string | null; occurred_at?: string | null }) {
+    return tx(db, () => {
+      if (!['commercial_block', 'commercial_unblock', 'profile_change'].includes(ev.type)) fail('VALIDATION_ERROR', 'type: commercial_block | commercial_unblock | profile_change.', { type: ev.type });
+      const norm = { event_id: ev.event_id, order_id: up(ev.order_id), type: ev.type, profile_id: ev.profile_id ? up(ev.profile_id) : null, source: ev.source ?? 'billing-simulator',
+        occurred_at: ev.occurred_at ? new Date(ev.occurred_at).toISOString() : null };
+      const fp = fingerprint({ ...norm, occurred_at: undefined });
+      const dup = db.prepare('SELECT fingerprint FROM service_events WHERE event_id = ?').get(norm.event_id) as { fingerprint: string } | undefined;
+      if (dup) {
+        if (dup.fingerprint !== fp) fail('EVENT_CONFLICT', `Событие ${norm.event_id} уже получено с другими данными.`);
+        return { duplicate: true, applied: false, event_id: norm.event_id, message: 'Повтор события: состояние не изменено.' };
+      }
+      const o = q.order(norm.order_id) ?? fail('ORDER_NOT_FOUND', `Заказ ${norm.order_id} не найден.`, { order_id: norm.order_id });
+      const svc = q.serviceOfOrder(o.id);
+      if (o.status !== 'installed' || !svc) fail('NOT_INSTALLED', `По ${o.id} нет подтверждённого подключения.`, { order_id: o.id });
+      const port = q.portOfOrder(o.id)!;
+      const at = nowIso();
+
+      if (norm.type === 'profile_change') {
+        const prof = q.profile(norm.profile_id) ?? fail('VALIDATION_ERROR', `Профиль ${norm.profile_id ?? '—'} не найден в каталоге.`, { profile_id: norm.profile_id });
+        const t = q.terminal(svc!.ont_serial!);
+        const spec = q.spec(t?.spec_id ?? null);
+        const max = spec ? Number(JSON.parse(spec.attrs).max_speed_mbps ?? 0) : 0;
+        if (max && prof.down_mbps > max) {
+          fail('PROFILE_EXCEEDS_ONT', `Профиль ${prof.id} (${prof.down_mbps} Мбит/с) превышает возможности ONT ${t!.serial} (${spec!.name}: до ${max} Мбит/с). Нужна замена ONT.`,
+            { profile_id: prof.id, ont_serial: t!.serial, ont_max_mbps: max });
+        }
+        const from = svc!.profile_id;
+        db.prepare(`INSERT INTO service_events(event_id, order_id, type, profile_id, source, occurred_at, received_at, fingerprint) VALUES(?,?,?,?,?,?,?,?)`)
+          .run(norm.event_id, o.id, norm.type, prof.id, norm.source, norm.occurred_at ?? at, at, fp);
+        if (from === prof.id) return { duplicate: false, applied: false, order_id: o.id, profile: profileView(prof.id), message: `Профиль ${prof.id} уже действует.` };
+        db.prepare(`UPDATE services SET profile_id = ?, updated_at = ? WHERE id = ?`).run(prof.id, at, svc!.id);
+        const fromP = q.profile(from);
+        logEvent(ctx, { action: 'service_profile_changed', order_id: o.id, ont_serial: port.ont_serial, port_id: port.id, source: norm.source,
+          summary: `Профиль ${o.id}: ${fromP?.name ?? '—'} → ${prof.name}. Команда на BNG по линии ${lineIdOf(port)} (симуляция). Физическая привязка не менялась.`,
+          data: { from, to: prof.id, down_mbps: prof.down_mbps, line_id: lineIdOf(port), event_id: norm.event_id },
+          entity: { service: { id: svc!.id, serviceCharacteristic: [{ name: 'bandwidthProfile', value: prof.id }, { name: 'downstreamMbps', value: prof.down_mbps }] } } });
+        return { duplicate: false, applied: true, order_id: o.id, service_id: svc!.id, profile_from: profileView(from), profile: profileView(prof.id), line_id: lineIdOf(port),
+          message: `Скорость переключена: ${fromP?.name ?? '—'} → ${prof.name}. Выезд не требуется.` };
+      }
+
+      db.prepare(`INSERT INTO service_events(event_id, order_id, type, profile_id, source, occurred_at, received_at, fingerprint) VALUES(?,?,?,?,?,?,?,?)`)
+        .run(norm.event_id, o.id, norm.type, null, norm.source, norm.occurred_at ?? at, at, fp);
+      const block = norm.type === 'commercial_block';
+      db.prepare(`UPDATE services SET commercial_block = ?, commercial_block_at = ? WHERE id = ?`).run(block ? 1 : 0, block ? at : null, svc!.id);
+      logEvent(ctx, { action: block ? 'commercial_block' : 'commercial_unblock', order_id: o.id, ont_serial: port.ont_serial, port_id: port.id, source: norm.source,
+        summary: block ? `Коммерческая блокировка ${o.id} (из биллинга). Порт ${port.number} и ONT ${port.ont_serial} остаются закреплены.`
+          : `Блокировка ${o.id} снята (оплата поступила). Физическая привязка не менялась.`, data: { event_id: norm.event_id },
+        entity: { service: { id: svc!.id, state: block ? 'suspended' : 'active' } } });
+      return { duplicate: false, applied: true, order_id: o.id, commercial_block: block, port_id: port.id, port_state_label: LABEL_RU.port.occupied,
+        ont_serial: port.ont_serial, terminal_status_label: LABEL_RU.terminal.installed };
+    });
+  }
+
+  /* ───────────── Шина событий: ретранслятор outbox и чтение топиков ───────────── */
+
+  /** Переносит опубликованные события из outbox в топики (offset — как в Kafka). Идемпотентно по event_id. */
+  function publishOutbox(limit = 200) {
+    const pending = db.prepare(`SELECT 1 FROM outbox WHERE status = 'pending' LIMIT 1`).get();
+    if (!pending) return 0;
+    return tx(db, () => {
+      const rows = db.prepare(`SELECT * FROM outbox WHERE status = 'pending' ORDER BY id LIMIT ?`).all(limit) as Array<{ id: number; event_id: string; event_type: string; topic: string; msg_key: string | null; payload: string }>;
+      const at = nowIso();
+      for (const r of rows) {
+        const next = ((db.prepare('SELECT max(offset) m FROM bus_messages WHERE topic = ?').get(r.topic) as { m: number | null }).m ?? 0) + 1;
+        db.prepare(`INSERT OR IGNORE INTO bus_messages(topic, offset, event_id, event_type, msg_key, payload, published_at) VALUES(?,?,?,?,?,?,?)`)
+          .run(r.topic, next, r.event_id, r.event_type, r.msg_key, r.payload, at);
+        db.prepare(`UPDATE outbox SET status = 'published', attempts = attempts + 1, published_at = ? WHERE id = ?`).run(at, r.id);
+      }
+      return rows.length;
+    });
+  }
+
+  /** Чтение топика подписчиком (pull, как Kafka consumer). С group_id и commit=true фиксирует offset группы. */
+  function getEventFeed(input: { topic?: string; from_offset?: number; limit?: number; group_id?: string; commit?: boolean }) {
+    const topics = Object.values(TOPICS) as string[];
+    if (input.topic && !topics.includes(input.topic)) fail('VALIDATION_ERROR', `Топик ${input.topic} не найден. Доступны: ${topics.join(', ')}.`, { topic: input.topic });
+    const limit = Math.min(Math.max(input.limit ?? 20, 1), 200);
+    let from = input.from_offset ?? 0;
+    if (input.group_id && input.topic && input.from_offset == null) {
+      from = ((db.prepare('SELECT committed FROM bus_consumers WHERE group_id = ? AND topic = ?').get(input.group_id, input.topic) as { committed: number } | undefined)?.committed ?? 0);
+    }
+    const rows = (input.topic
+      ? db.prepare('SELECT * FROM bus_messages WHERE topic = ? AND offset > ? ORDER BY offset LIMIT ?').all(input.topic, from, limit)
+      : db.prepare('SELECT * FROM bus_messages ORDER BY published_at DESC, offset DESC LIMIT ?').all(limit)) as Array<{ topic: string; offset: number; event_id: string; event_type: string; msg_key: string; payload: string; published_at: string }>;
+    const messages = rows.map((r) => ({ topic: r.topic, offset: r.offset, key: r.msg_key, event_type: r.event_type, published_at: r.published_at, event: JSON.parse(r.payload) }));
+    let committed: number | null = null;
+    if (input.group_id && input.topic && input.commit && messages.length) {
+      committed = messages.at(-1)!.offset;
+      tx(db, () => db.prepare(`INSERT INTO bus_consumers(group_id, topic, committed, updated_at) VALUES(?,?,?,?)
+        ON CONFLICT(group_id, topic) DO UPDATE SET committed = max(committed, excluded.committed), updated_at = excluded.updated_at`).run(input.group_id!, input.topic!, committed, nowIso()));
+    }
+    return { topic: input.topic ?? null, from_offset: from, count: messages.length, committed, messages };
+  }
+
+  function busStats() {
+    const topics = (Object.values(TOPICS) as string[]).map((t) => {
+      const r = db.prepare('SELECT count(*) n, max(offset) last FROM bus_messages WHERE topic = ?').get(t) as { n: number; last: number | null };
+      return { topic: t, messages: r.n, last_offset: r.last ?? 0 };
+    });
+    const last = new Map(topics.map((t) => [t.topic, t.last_offset]));
+    const consumers = (db.prepare('SELECT * FROM bus_consumers ORDER BY group_id, topic').all() as Array<{ group_id: string; topic: string; committed: number; updated_at: string }>)
+      .map((c) => ({ group_id: c.group_id, topic: c.topic, committed: c.committed, lag: Math.max(0, (last.get(c.topic) ?? 0) - c.committed), updated_at: c.updated_at }));
+    const outbox = db.prepare(`SELECT sum(status = 'pending') pending, sum(status = 'published') published, sum(status = 'failed') failed FROM outbox`).get() as { pending: number | null; published: number | null; failed: number | null };
+    const recent = (db.prepare('SELECT * FROM bus_messages ORDER BY published_at DESC, rowid DESC LIMIT 40').all() as Array<{ topic: string; offset: number; event_type: string; msg_key: string; payload: string; published_at: string }>)
+      .map((r) => ({ topic: r.topic, offset: r.offset, key: r.msg_key, event_type: r.event_type, published_at: r.published_at, event: JSON.parse(r.payload) }));
+    return { topics, consumers, outbox: { pending: outbox.pending ?? 0, published: outbox.published ?? 0, failed: outbox.failed ?? 0 }, recent };
+  }
+
+  /* ───────────── Каталог (TMF634) ───────────── */
+
+  function getCatalog() {
+    const specs = (db.prepare('SELECT * FROM resource_specs ORDER BY category, id').all() as Array<{ id: string; category: string; name: string; version: number; port_count: number | null; attrs: string }>)
+      .map((s) => ({ ...s, attrs: JSON.parse(s.attrs),
+        instances: s.category === 'box' ? (db.prepare('SELECT count(*) n FROM boxes WHERE spec_id = ?').get(s.id) as { n: number }).n
+          : s.category === 'splitter' ? (db.prepare('SELECT count(*) n FROM splitters WHERE spec_id = ?').get(s.id) as { n: number }).n
+            : (db.prepare('SELECT count(*) n FROM terminals WHERE spec_id = ?').get(s.id) as { n: number }).n }));
+    const profiles = db.prepare('SELECT * FROM service_profiles ORDER BY down_mbps').all();
+    return { resource_specifications: specs, service_profiles: profiles };
+  }
+
+  /* ───────────── TMF-представления для внешних систем (REST) ───────────── */
+
+  function tmfGeographicAddress(idOrRka: string) {
+    const l = q.loc(up(idOrRka)) ?? q.locByRka(idOrRka) ?? fail('ADDRESS_NOT_FOUND', `Адрес ${idOrRka} не найден.`, { id: idOrRka });
+    const path = pathOf(l.id);
+    const by = (lv: string) => path.find((p) => p.level === lv);
+    return {
+      id: l.id, '@type': 'GeographicAddress', href: `/tmf-api/geographicAddressManagement/v4/geographicAddress/${l.id}`,
+      country: 'Казахстан', stateOrProvince: by('region')?.name, city: by('locality')?.name, streetName: by('street')?.name,
+      streetNr: by('building')?.number, geographicSubAddress: [
+        ...(by('entrance') ? [{ subUnitType: 'entrance', subUnitNumber: by('entrance')!.number }] : []),
+        ...(by('unit') ? [{ subUnitType: 'flat', subUnitNumber: by('unit')!.number, levelNumber: String(by('unit')!.floor ?? '') }] : []),
+      ],
+      externalIdentifier: l.rka_id ? [{ owner: 'РКА', externalIdentifierType: 'rka', id: l.rka_id }] : [],
+      geographicLocation: l.lat != null ? { '@type': 'GeoJsonPoint', geometry: { type: 'Point', coordinates: [l.lon, l.lat] }, source: l.geo_source, accuracy_m: l.geo_accuracy_m, measuredAt: l.geo_measured_at, status: l.geo_status } : null,
+    };
+  }
+
+  function tmfResource(idRaw: string) {
+    const id = up(idRaw);
+    const t = q.terminal(id);
+    if (t) {
+      return {
+        id: t.serial, '@type': 'PhysicalResource', category: t.kind, name: t.model, serialNumber: t.serial,
+        resourceSpecification: t.spec_id ? { id: t.spec_id, href: `/tmf-api/resourceCatalog/v5/resourceSpecification/${t.spec_id}` } : null,
+        resourceStatus: t.status === 'installed' ? 'installed' : t.status === 'in_stock' ? 'available' : t.status === 'faulty' ? 'unknown' : 'reserved',
+        usageState: t.status === 'installed' ? 'active' : 'idle', operationalState: t.status === 'faulty' ? 'disable' : 'enable',
+        place: t.unit_id ? [{ id: t.unit_id, '@referredType': 'GeographicAddress' }] : t.warehouse_id ? [{ id: t.warehouse_id, '@referredType': 'GeographicSite' }] : [],
+        resourceRelationship: t.port_id ? [{ relationshipType: 'connectsTo', resource: { id: t.port_id, '@referredType': 'PhysicalPort' } }] : [],
+        relatedParty: t.order_id ? [{ role: 'serviceOrder', id: t.order_id }] : [],
+      };
+    }
+    const p = q.port(id) ?? fail('PORT_NOT_FOUND', `Ресурс ${idRaw} не найден.`, { id: idRaw });
+    const box = q.box(p.box_id)!;
+    return {
+      id: p.id, '@type': 'PhysicalPort', name: `${box.name}, порт ${p.number}`,
+      resourceSpecification: { id: box.spec_id }, administrativeState: p.splitter_output == null ? 'locked' : 'unlocked',
+      operationalState: p.condition === 'ok' ? 'enable' : 'disable', usageState: p.state === 'free' ? 'idle' : p.state === 'reserved' ? 'reserved' : 'active',
+      resourceCharacteristic: [{ name: 'portNumber', value: p.number }, { name: 'splitterOutput', value: p.splitter_output }, { name: 'lineId', value: lineIdOf(p) },
+        ...(p.reserved_until ? [{ name: 'reservedUntil', value: p.reserved_until }] : [])],
+      resourceRelationship: [{ relationshipType: 'contains', resource: { id: box.id, '@referredType': 'Equipment' } },
+        ...(p.ont_serial ? [{ relationshipType: 'connectsTo', resource: { id: p.ont_serial, '@referredType': 'PhysicalResource' } }] : []),
+        ...(p.order_id ? [{ relationshipType: 'allocatedTo', resource: { id: `SVC-${p.order_id}`, '@referredType': 'Service' } }] : [])],
+      place: p.unit_id ? [{ id: p.unit_id, '@referredType': 'GeographicAddress' }] : box.location_id ? [{ id: box.location_id, '@referredType': 'GeographicAddress' }] : [],
+    };
+  }
+
+  /* ───────────── Карта: геоточки домов и оборудования (TMF675) ───────────── */
+
+  type GeoRow = { object_type: string; object_id: string; lat: number; lon: number; source: string; accuracy_m: number | null; measured_at: string; actor: string | null };
+  const geoOf = (type: string, id: string) => db.prepare('SELECT * FROM geo_points WHERE object_type = ? AND object_id = ?').get(type, id) as GeoRow | undefined;
+  const GEO_SOURCE_RU: Record<string, string> = { map: 'Карта (вручную)', gps: 'GPS телефона', survey: 'Обследование', '2GIS': '2GIS', OSM: 'OpenStreetMap', seed: 'Демо-данные' };
+
+  function mapObjects() {
+    const out: Array<Record<string, unknown>> = [];
+    const geo = (g: { lat: number | null; lon: number | null; source?: string | null; accuracy_m?: number | null; measured_at?: string | null }) =>
+      g.lat == null ? null : { lat: g.lat, lon: g.lon, source: g.source ?? null, source_label: GEO_SOURCE_RU[g.source ?? ''] ?? g.source, accuracy_m: g.accuracy_m ?? null, measured_at: g.measured_at ?? null };
+    // Узел связи: OLT
+    for (const o of db.prepare('SELECT * FROM olts').all() as Array<{ id: string; name: string; site: string | null }>) {
+      const g = geoOf('olt', o.id);
+      const pons = (db.prepare('SELECT count(*) n FROM olt_ports WHERE olt_id = ?').get(o.id) as { n: number }).n;
+      const inc = db.prepare(`SELECT count(*) n FROM incidents WHERE status = 'active' AND (element_id = ? OR element_id LIKE ?)`).get(o.id, `${o.id}/%`) as { n: number };
+      out.push({ type: 'olt', id: o.id, name: o.name, sub: o.site ?? 'Узел связи', status: inc.n ? 'bad' : 'ok', geo: g ? geo(g) : null,
+        facts: [['PON-портов в работе', String(pons)], ['Аварий', String(inc.n)]], link: null });
+    }
+    // Коммутаторы
+    for (const s of db.prepare('SELECT * FROM switches').all() as Array<{ id: string; name: string; model: string; serial: string; port_count: number; site: string | null; cabinet: string | null; locks: number; status: string }>) {
+      const g = geoOf('switch', s.id);
+      const ports = db.prepare('SELECT * FROM switch_ports WHERE switch_id = ? ORDER BY number').all(s.id) as Array<{ number: number; state: string; connected_to: string | null }>;
+      const busy = ports.filter((p) => p.state === 'occupied');
+      out.push({ type: 'switch', id: s.id, name: s.name, sub: s.site ?? '', status: s.status === 'installed' ? 'ok' : 'bad', geo: g ? geo(g) : null,
+        facts: [['Модель', s.model], ['Серийный номер', s.serial], ['Портов', `${s.port_count} · занято ${busy.length}, свободно ${s.port_count - busy.length}`],
+          ['Шкаф', s.cabinet ?? '—'], ['Замков на шкафу', String(s.locks)]],
+        ports: busy.map((p) => ({ number: p.number, connected_to: p.connected_to })), link: null });
+    }
+    // Дома
+    for (const b of db.prepare(`SELECT * FROM locations WHERE level = 'building' ORDER BY id`).all() as unknown as LocationRow[]) {
+      const addrs = db.prepare(`SELECT a.id FROM addresses a JOIN locations l ON l.id = a.location_id WHERE l.id = ? OR l.parent_id = ?`).all(b.id, b.id) as Array<{ id: string }>;
+      const units = (db.prepare(`SELECT count(*) n FROM locations WHERE level = 'unit' AND parent_id IN (SELECT id FROM locations WHERE parent_id = ?)`).get(b.id) as { n: number }).n;
+      const orders = db.prepare(`SELECT count(*) n FROM orders WHERE address_id IN (${addrs.map(() => '?').join(',') || "''"}) AND status <> 'cancelled'`).get(...addrs.map((a) => a.id)) as { n: number };
+      const firstBox = db.prepare(`SELECT serving_box_id FROM addresses WHERE serving_box_id IS NOT NULL AND id IN (${addrs.map(() => '?').join(',') || "''"}) ORDER BY id LIMIT 1`).get(...addrs.map((a) => a.id)) as { serving_box_id: string } | undefined;
+      out.push({ type: 'building', id: b.id, name: b.full_name.split(',')[0].startsWith('ЖК') ? b.full_name.split(',')[0] : b.full_name.replace(/^[^,]+,\s*/, ''), sub: b.full_name,
+        status: b.lat == null ? 'none' : (b.origin === 'manual' ? 'warn' : 'ok'),
+        geo: geo({ lat: b.lat, lon: b.lon, source: b.geo_source, accuracy_m: b.geo_accuracy_m, measured_at: b.geo_measured_at }),
+        facts: [['Код РКА', b.rka_id ?? 'нет в РКА'], ['Квартир', String(units)], ['Заказов', String(orders.n)], ['Модель', b.build_model === 'preinstalled' ? 'ONT в каждой квартире' : 'ONT по заявке']],
+        link: firstBox ? `#/port/${firstBox.serving_box_id}-P01` : '#/network' });
+    }
+    // ОРК
+    for (const bx of db.prepare('SELECT * FROM boxes ORDER BY id').all() as Array<{ id: string; name: string; location: string | null }>) {
+      const g = geoOf('box', bx.id);
+      const c = boxCounts(q.ports(bx.id));
+      const inc = activeIncidentsFor(bx.id).length;
+      out.push({ type: 'box', id: bx.id, name: bx.name, sub: bx.location ?? '', status: inc ? 'bad' : c.available ? 'ok' : 'warn', geo: g ? geo(g) : null,
+        facts: [['Свободно портов', `${c.available} из ${c.lit} в линии (всего ${c.physical})`], ['Занято', String(c.occupied)], ['Трасса', networkPath(bx.id)?.text ?? '—']],
+        link: `#/port/${bx.id}-P01` });
+    }
+    const history = (db.prepare('SELECT * FROM geo_history ORDER BY id DESC LIMIT 200').all() as Array<Record<string, unknown>>)
+      .map((h) => ({ ...h, source_label: GEO_SOURCE_RU[String(h.source)] ?? h.source }));
+    return { objects: out, history };
+  }
+
+  /** Поставить / поправить точку объекта: кликом по карте (map), GPS телефона (gps) или по обследованию (survey). */
+  function setGeoLocation(ctx: Ctx, input: { object_type: string; object_id: string; lat: number; lon: number; source?: string; accuracy_m?: number | null }) {
+    return tx(db, () => {
+      const type = String(input.object_type);
+      const id = up(input.object_id);
+      const lat = Number(input.lat), lon = Number(input.lon);
+      const source = input.source ?? 'map';
+      if (!['building', 'box', 'olt', 'switch'].includes(type)) fail('VALIDATION_ERROR', 'object_type: building | box | olt | switch.', { object_type: type });
+      if (!['map', 'gps', 'survey'].includes(source)) fail('VALIDATION_ERROR', 'source: map | gps | survey.', { source });
+      // Грубая проверка: точка в пределах Казахстана — защищает от перепутанных широты и долготы.
+      if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < 40.5 || lat > 55.5 || lon < 46 || lon > 87.5) {
+        fail('VALIDATION_ERROR', `Координаты ${lat}, ${lon} вне Казахстана — проверьте, не перепутаны ли широта и долгота.`, { lat, lon });
+      }
+      const acc = input.accuracy_m != null ? Math.round(Number(input.accuracy_m) * 10) / 10 : (source === 'map' ? 10 : null);
+      const at = nowIso();
+      let prev: { lat: number | null; lon: number | null } | undefined;
+      let name = id;
+      if (type === 'building') {
+        const b = db.prepare(`SELECT * FROM locations WHERE id = ? AND level = 'building'`).get(id) as LocationRow | undefined
+          ?? fail('ADDRESS_NOT_FOUND', `Дом ${input.object_id} не найден в адресном справочнике.`, { object_id: input.object_id });
+        prev = { lat: b.lat, lon: b.lon }; name = b.full_name;
+        // Дом, его подъезды и квартиры — одна точка; точки обслуживания тоже обновляются.
+        db.prepare(`UPDATE locations SET lat = ?, lon = ?, geo_source = ?, geo_accuracy_m = ?, geo_measured_at = ?, geo_status = 'confirmed', updated_at = ?
+                    WHERE id = ? OR parent_id = ? OR parent_id IN (SELECT id FROM locations WHERE parent_id = ?)`).run(lat, lon, source, acc, at.slice(0, 10), at, id, id, id);
+        db.prepare(`UPDATE addresses SET lat = ?, lon = ? WHERE location_id IN (SELECT id FROM locations WHERE id = ? OR parent_id = ?)`).run(lat, lon, id, id);
+      } else {
+        const table = type === 'box' ? 'boxes' : type === 'olt' ? 'olts' : 'switches';
+        const row = db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(id) as { name: string } | undefined
+          ?? fail('ELEMENT_NOT_FOUND', `Объект ${input.object_id} не найден.`, { object_type: type, object_id: input.object_id });
+        name = row.name;
+        const g = geoOf(type, id); prev = g ? { lat: g.lat, lon: g.lon } : undefined;
+        db.prepare(`INSERT INTO geo_points VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(object_type, object_id) DO UPDATE SET
+                    lat = excluded.lat, lon = excluded.lon, source = excluded.source, accuracy_m = excluded.accuracy_m, measured_at = excluded.measured_at, actor = excluded.actor`)
+          .run(type, id, lat, lon, source, acc, at, ctx.actor ?? null);
+      }
+      db.prepare(`INSERT INTO geo_history(object_type, object_id, lat, lon, prev_lat, prev_lon, source, accuracy_m, at, actor) VALUES(?,?,?,?,?,?,?,?,?,?)`)
+        .run(type, id, lat, lon, prev?.lat ?? null, prev?.lon ?? null, source, acc, at, ctx.actor ?? null);
+      const moved = prev?.lat != null ? Math.round(Math.hypot((lat - prev.lat!) * 111_320, (lon - prev.lon!) * 111_320 * Math.cos(lat * Math.PI / 180))) : null;
+      logEvent(ctx, { action: 'geo_updated', summary: `Координаты ${name}: ${lat.toFixed(5)}, ${lon.toFixed(5)} (${GEO_SOURCE_RU[source]}${acc != null ? `, ±${acc} м` : ''})${moved != null ? ` — сдвиг на ${moved} м` : ''}.`,
+        data: { object_type: type, object_id: id, name, lat, lon, source, accuracy_m: acc, moved_m: moved },
+        entity: { geographicLocation: { id: `${type}:${id}`, '@type': 'GeoJsonPoint', geometry: { type: 'Point', coordinates: [lon, lat] } } } });
+      return { object_type: type, object_id: id, name, lat, lon, source, source_label: GEO_SOURCE_RU[source], accuracy_m: acc, moved_m: moved,
+        message: `Точка сохранена: ${name}${moved != null ? `, сдвиг ${moved} м` : ''}.` };
+    });
+  }
+
+  /* ───────────── Склад и сеть: приход, перемещение, остатки, инвентаризация, новый OLT ───────────── */
+
+  const SERIAL_RE = /^[A-Z0-9][A-Z0-9-]{3,39}$/;
+  const kindOfSpec = (s: { id: string; category: string }): TerminalRow['kind'] =>
+    s.category === 'ont' ? 'ONT' : /MESH/.test(s.id) ? 'MESH' : 'WIFI_ROUTER';
+
+  /** Приход партии на склад по накладной: серийные номера списком или count — тогда номера выдаются по порядку. Всё или ничего. */
+  function receiveTerminals(ctx: Ctx, input: { warehouse_id: string; spec_id: string; serials?: string[]; count?: number; document_ref: string }) {
+    return tx(db, () => {
+      const wh = q.warehouse(input.warehouse_id) ?? fail('VALIDATION_ERROR', `Склад ${input.warehouse_id} не найден.`, { warehouse_id: input.warehouse_id });
+      const spec = q.spec(input.spec_id);
+      if (!spec || !['ont', 'cpe'].includes(spec.category)) fail('VALIDATION_ERROR', `Модель ${input.spec_id} не найдена в каталоге (нужна ONT или CPE).`, { spec_id: input.spec_id });
+      const doc = String(input.document_ref ?? '').trim();
+      if (!doc) fail('VALIDATION_ERROR', 'Укажите номер накладной (document_ref): без документа приход не принимается.');
+      const kind = kindOfSpec(spec!);
+      let serials = (input.serials ?? []).map((s) => up(s)).filter(Boolean);
+      if (!serials.length) {
+        const n = input.count ?? 0;
+        if (!Number.isInteger(n) || n < 1 || n > 500) fail('VALIDATION_ERROR', 'Укажите serials или count от 1 до 500.', { count: input.count });
+        const prefix = kind === 'ONT' ? 'DAL-ONT-' : kind === 'MESH' ? 'DAL-MESH-' : 'DAL-WR-';
+        const max = (db.prepare(`SELECT serial FROM terminals WHERE serial LIKE ?`).all(`${prefix}%`) as Array<{ serial: string }>)
+          .map((r) => Number(/^.*-(\d+)$/.exec(r.serial)?.[1] ?? 0)).reduce((a, b) => Math.max(a, b), 0);
+        serials = Array.from({ length: n }, (_, i) => `${prefix}${String(max + i + 1).padStart(3, '0')}`);
+      }
+      const bad = serials.filter((s) => !SERIAL_RE.test(s));
+      if (bad.length) fail('VALIDATION_ERROR', `Неверный формат серийного номера: ${bad.slice(0, 5).join(', ')}.`, { bad });
+      const dup = serials.filter((s, i) => serials.indexOf(s) !== i);
+      if (dup.length) fail('VALIDATION_ERROR', `Повтор в накладной: ${[...new Set(dup)].join(', ')}.`, { duplicates: [...new Set(dup)] });
+      const exists = serials.filter((s) => q.terminal(s));
+      if (exists.length) {
+        // Повтор той же накладной — не дубль, а идемпотентный ответ
+        const same = exists.length === serials.length && serials.every((s) => db.prepare(`SELECT 1 FROM terminal_history WHERE serial = ? AND action = 'received' AND document_ref = ?`).get(s, doc));
+        if (same) return { idempotent: true, warehouse_id: wh.id, received: 0, serials, message: `Накладная ${doc} уже оприходована — повтор ничего не изменил.` };
+        fail('TERMINAL_EXISTS', `Уже есть в реестре: ${exists.slice(0, 5).join(', ')}${exists.length > 5 ? ` и ещё ${exists.length - 5}` : ''}. Приход не выполнен.`, { exists });
+      }
+      const at = nowIso();
+      for (const s of serials) {
+        db.prepare(`INSERT INTO terminals(serial, kind, model, spec_id, status, warehouse_id, qr_payload, updated_at) VALUES(?,?,?,?, 'in_stock', ?, ?, ?)`)
+          .run(s, kind, spec!.name, spec!.id, wh.id, kind === 'ONT' ? `DALACOM:ONT:${s}` : null, at);
+        addHistory(ctx, { serial: s, action: 'received', from_status: null, to_status: 'in_stock', warehouse_id: wh.id, note: `Приход на склад: ${wh.name}`, at, document_ref: doc });
+      }
+      logEvent(ctx, { action: 'terminals_received', summary: `Приход ${serials.length} шт. «${spec!.name}» на ${wh.name} по накладной ${doc}.`,
+        data: { warehouse: wh.id, spec: spec!.id, count: serials.length, document: doc, first: serials[0], last: serials.at(-1) } });
+      return { idempotent: false, warehouse_id: wh.id, warehouse_name: wh.name, spec_id: spec!.id, received: serials.length, serials, document_ref: doc,
+        message: `Оприходовано ${serials.length} шт. «${spec!.name}» на ${wh.name}: ${serials[0]}${serials.length > 1 ? ` … ${serials.at(-1)}` : ''}.` };
+    });
+  }
+
+  /** Перемещение между складами (только то, что лежит на складе: «На складе» или «Неисправен»). */
+  function transferTerminals(ctx: Ctx, input: { serials: string[]; to_warehouse_id: string; document_ref?: string }) {
+    return tx(db, () => {
+      const to = q.warehouse(input.to_warehouse_id) ?? fail('VALIDATION_ERROR', `Склад ${input.to_warehouse_id} не найден.`, { warehouse_id: input.to_warehouse_id });
+      const serials = (input.serials ?? []).map((s) => up(s));
+      if (!serials.length) fail('VALIDATION_ERROR', 'Укажите серийные номера.');
+      const rows = serials.map((s) => q.terminal(s) ?? fail('TERMINAL_NOT_FOUND', `Устройство ${s} отсутствует в реестре УТО.`, { ont_serial: s }));
+      const notStock = rows.filter((t) => t.status !== 'in_stock' && t.status !== 'faulty');
+      if (notStock.length) fail('TERMINAL_UNAVAILABLE', `Перемещать можно только то, что на складе: ${notStock.map((t) => `${t.serial} — «${LABEL_RU.terminal[t.status]}»`).join(', ')}.`, { serials: notStock.map((t) => t.serial) });
+      const moving = rows.filter((t) => t.warehouse_id !== to.id);
+      if (!moving.length) return { idempotent: true, moved: 0, to_warehouse_id: to.id, message: `Все устройства уже на ${to.name}.` };
+      const at = nowIso();
+      const doc = input.document_ref ?? `Перемещение ПМ-${at.slice(0, 10)}`;
+      for (const t of moving) {
+        db.prepare(`UPDATE terminals SET warehouse_id = ?, updated_at = ? WHERE serial = ?`).run(to.id, at, t.serial);
+        const from = q.warehouse(t.warehouse_id ?? '');
+        addHistory(ctx, { serial: t.serial, action: 'transferred', from_status: t.status, to_status: t.status, warehouse_id: to.id,
+          note: `Перемещён: ${from?.name ?? t.warehouse_id} → ${to.name}`, at, document_ref: doc });
+      }
+      logEvent(ctx, { action: 'terminals_transferred', summary: `Перемещено ${moving.length} шт. на ${to.name} (${doc}).`, data: { to: to.id, count: moving.length, serials: moving.map((t) => t.serial), document: doc } });
+      return { idempotent: false, moved: moving.length, to_warehouse_id: to.id, to_warehouse_name: to.name, serials: moving.map((t) => t.serial), document_ref: doc,
+        message: `Перемещено ${moving.length} шт. на ${to.name}.` };
+    });
+  }
+
+  /** Что на руках у монтажников: выданные под заказ, ожидающие возврата, снятые при замене. */
+  function installerStock(installerId?: string) {
+    const list = (installerId ? [q.installer(installerId) ?? fail('INSTALLER_NOT_FOUND', `Монтажник ${installerId} не найден.`, { installer_id: installerId })]
+      : db.prepare('SELECT id, name FROM installers ORDER BY id').all() as Array<{ id: string; name: string }>);
+    const now = Date.now();
+    return {
+      installers: list.map((i) => {
+        const items = (db.prepare(`SELECT * FROM terminals WHERE installer_id = ? AND status IN ('issued','return_pending','removed') ORDER BY updated_at`).all(i.id) as unknown as TerminalRow[]).map((t) => {
+          const since = (db.prepare(`SELECT at FROM terminal_history WHERE serial = ? ORDER BY id DESC LIMIT 1`).get(t.serial) as { at: string } | undefined)?.at ?? t.updated_at;
+          const order = t.order_id ? q.order(t.order_id) : undefined;
+          return { serial: t.serial, model: t.model, status: t.status, status_label: LABEL_RU.terminal[t.status], order_id: t.order_id,
+            apartment: order?.apartment ?? null, address: order ? q.address(order.address_id)?.name ?? null : null, since, days: Math.floor((now - Date.parse(since)) / 86_400_000),
+            must: t.status === 'issued' ? 'Установить по заказу' : 'Вернуть на склад' };
+        });
+        const installed = (db.prepare(`SELECT count(*) n FROM terminal_history WHERE installer_id = ? AND action IN ('installed','replaced_in')`).get(i.id) as { n: number }).n;
+        return { id: i.id, name: i.name, on_hand: items.length, to_install: items.filter((x) => x.status === 'issued').length,
+          to_return: items.filter((x) => x.status !== 'issued').length, installed_total: installed, items };
+      }),
+    };
+  }
+
+  /** Инвентаризация склада: сверка «по системе» и «по факту» (список отсканированных серийных номеров). Ничего не меняет — только отчёт и запись в журнал. */
+  function inventoryCount(ctx: Ctx, input: { warehouse_id: string; serials_found: string[] }) {
+    return tx(db, () => {
+      const wh = q.warehouse(input.warehouse_id) ?? fail('VALIDATION_ERROR', `Склад ${input.warehouse_id} не найден.`, { warehouse_id: input.warehouse_id });
+      const found = [...new Set((input.serials_found ?? []).map((s) => up(s)).filter(Boolean))];
+      const expected = (db.prepare(`SELECT serial, model, status FROM terminals WHERE warehouse_id = ? AND status IN ('in_stock','faulty') ORDER BY serial`).all(wh.id) as Array<{ serial: string; model: string; status: TerminalStatus }>);
+      const exp = new Set(expected.map((e) => e.serial));
+      const missing = expected.filter((e) => !found.includes(e.serial)).map((e) => ({ serial: e.serial, model: e.model, status_label: LABEL_RU.terminal[e.status] }));
+      const extra = found.filter((s) => !exp.has(s)).map((s) => {
+        const t = q.terminal(s);
+        return { serial: s, in_system: t ? `${LABEL_RU.terminal[t.status]} · ${locationOf(t)?.text ?? ''}` : 'Нет в реестре' };
+      });
+      const matched = expected.length - missing.length;
+      logEvent(ctx, { action: 'inventory_counted', summary: `Инвентаризация ${wh.name}: по системе ${expected.length}, по факту ${found.length}; совпало ${matched}, не найдено ${missing.length}, лишних ${extra.length}.`,
+        data: { warehouse: wh.id, expected: expected.length, found: found.length, matched, missing: missing.map((m) => m.serial), extra: extra.map((e) => e.serial) } });
+      return { warehouse_id: wh.id, warehouse_name: wh.name, expected: expected.length, found: found.length, matched, missing, extra,
+        ok: !missing.length && !extra.length,
+        message: !missing.length && !extra.length ? `${wh.name}: всё сошлось (${matched} шт.).` : `${wh.name}: расхождения — не найдено ${missing.length}, лишних ${extra.length}.` };
+    });
+  }
+
+  /** Новый OLT на узле связи: PON-порты, место на карте. */
+  function addOlt(ctx: Ctx, input: { olt_id: string; name?: string; site?: string; pon_ports: number; lat?: number; lon?: number }) {
+    return tx(db, () => {
+      const id = up(input.olt_id);
+      if (!/^OLT-\d{2,3}$/.test(id)) fail('VALIDATION_ERROR', 'olt_id в формате OLT-02.', { olt_id: input.olt_id });
+      const n = input.pon_ports;
+      if (!Number.isInteger(n) || n < 1 || n > 64) fail('VALIDATION_ERROR', 'pon_ports: от 1 до 64.', { pon_ports: n });
+      if (input.lat != null && (input.lat < 40.5 || input.lat > 55.5 || input.lon == null || input.lon < 46 || input.lon > 87.5)) fail('VALIDATION_ERROR', 'Координаты вне Казахстана.');
+      const ex = db.prepare('SELECT * FROM olts WHERE id = ?').get(id) as { id: string; name: string } | undefined;
+      if (ex) {
+        const have = (db.prepare('SELECT count(*) c FROM olt_ports WHERE olt_id = ?').get(id) as { c: number }).c;
+        if (have === n) return { idempotent: true, olt_id: id, pon_ports: n, message: `${id} уже заведён (${n} PON-портов).` };
+        fail('VALIDATION_ERROR', `${id} уже есть с ${have} PON-портами.`, { olt_id: id, pon_ports: have });
+      }
+      const at = nowIso();
+      db.prepare('INSERT INTO olts(id, name, site, pon_capacity) VALUES(?,?,?,?)').run(id, input.name ?? id, input.site ?? 'Узел связи', n);
+      for (let k = 1; k <= n; k++) db.prepare('INSERT INTO olt_ports VALUES(?,?,?,?,?)').run(`${id}/PON-${String(k).padStart(2, '0')}`, id, `PON-${String(k).padStart(2, '0')}`, 1, k);
+      if (input.lat != null) {
+        db.prepare('INSERT INTO geo_points VALUES(?,?,?,?,?,?,?,?)').run('olt', id, input.lat, input.lon!, 'survey', 5, at, ctx.actor ?? null);
+        db.prepare(`INSERT INTO geo_history(object_type, object_id, lat, lon, source, accuracy_m, at, actor) VALUES('olt',?,?,?, 'survey', 5, ?, ?)`).run(id, input.lat, input.lon!, at, ctx.actor ?? null);
+      }
+      logEvent(ctx, { action: 'olt_added', summary: `Заведён ${id} (${input.name ?? id}): ${n} PON-портов, ${input.site ?? 'узел связи'}.`, data: { olt: id, pon_ports: n, site: input.site ?? null },
+        entity: { resource: { id, '@type': 'Equipment', category: 'OLT' } } });
+      return { idempotent: false, olt_id: id, name: input.name ?? id, pon_ports: n, message: `${id} заведён: ${n} PON-портов.` };
+    });
+  }
+
+  /** Склады: что лежит по моделям, последние поступления. */
+  function stockOverview() {
+    const warehouses = (db.prepare('SELECT * FROM warehouses ORDER BY id').all() as Array<{ id: string; name: string }>).map((w) => {
+      const by = db.prepare(`SELECT coalesce(spec_id, model) spec, model, status, count(*) n FROM terminals WHERE warehouse_id = ? AND status IN ('in_stock','faulty') GROUP BY spec, status ORDER BY spec`).all(w.id) as Array<{ spec: string; model: string; status: string; n: number }>;
+      return { id: w.id, name: w.name, total: by.reduce((a, b) => a + b.n, 0), faulty: by.filter((b) => b.status === 'faulty').reduce((a, b) => a + b.n, 0),
+        by_model: by.filter((b) => b.status === 'in_stock').map((b) => ({ spec_id: b.spec, model: b.model, count: b.n })) };
+    });
+    const receipts = (db.prepare(`SELECT document_ref doc, warehouse_id wh, min(at) at, count(*) n, max(actor) actor FROM terminal_history WHERE action = 'received' AND document_ref IS NOT NULL GROUP BY document_ref, warehouse_id ORDER BY at DESC LIMIT 12`).all() as Array<{ doc: string; wh: string; at: string; n: number; actor: string | null }>)
+      .map((r) => ({ ...r, warehouse_name: q.warehouse(r.wh)?.name ?? r.wh }));
+    return { warehouses, receipts };
+  }
+
+  /* ───────────── TR-069 (CWMP): удалённое управление роутером. Демо — симулятор ACS ───────────── */
+
+  const ACS_URL = 'https://acs.dalacom.demo/cwmp';
+  const INFORM_INTERVAL_MIN = 15;
+  const RX_WARN_DBM = -27;
+  /** Детерминированные «показания» устройства по серийному номеру: одинаковые при каждом показе. */
+  const hashOf = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+  const FIRMWARE: Record<string, string> = { 'ONT-AX3000': 'V5.2.1.SPC120', 'ONT-HG8145': 'V5R020C00S115', 'ONT-HG8245': 'V3R017C10S128' };
+  type DeviceRow = { serial: string; online: number; last_inform_at: string | null; boot_at: string | null; note: string | null; updated_at: string };
+  const fmtAgo = (min: number) => (min < 60 ? `${min} мин назад` : min < 48 * 60 ? `${Math.round(min / 60)} ч назад` : `${Math.round(min / 1440)} дн назад`);
+
+  function deviceStatus(serial: string) {
+    const t = q.terminal(serial) ?? fail('TERMINAL_NOT_FOUND', `Устройство ${serial} отсутствует в реестре УТО.`, { ont_serial: serial });
+    const base = { serial: t.serial, model: t.model, acs_url: ACS_URL, inform_interval_min: INFORM_INTERVAL_MIN, data_model: 'TR-181 (Device:2)' };
+    const diagnostics = (db.prepare('SELECT * FROM device_diag WHERE serial = ? ORDER BY id DESC LIMIT 6').all(t.serial) as Array<Record<string, unknown>>)
+      .map((d) => ({ ...d, ok: !!d.ok }));
+    if (t.status !== 'installed') {
+      return { ...base, managed: false, online: false, state: 'not_managed', state_label: 'Не подключён к ACS',
+        explain: `Роутер в статусе «${LABEL_RU.terminal[t.status]}» — на связь с ACS выходит только установленный и включённый роутер.`,
+        last_inform_at: null, last_inform_ago_min: null, firmware: null, uptime_s: null, boot_at: null, optics: null, wan_ip: null, diagnostics };
+    }
+    const h = hashOf(t.serial);
+    const row = db.prepare('SELECT * FROM device_mgmt WHERE serial = ?').get(t.serial) as DeviceRow | undefined;
+    const svc = db.prepare(`SELECT * FROM services WHERE ont_serial = ? AND status <> 'terminated' ORDER BY updated_at DESC LIMIT 1`).get(t.serial) as { status: string; reason: string | null; updated_at: string } | undefined;
+    const port = db.prepare('SELECT * FROM box_ports WHERE ont_serial = ?').get(t.serial) as { id: string; box_id: string } | undefined;
+    const incident = port ? activeIncidentsFor(port.box_id)[0] : undefined;
+    const now = Date.now();
+    const fresh = () => new Date(now - ((h % 9) + 1) * 60_000).toISOString();
+    let online: boolean; let last: string | null; let why: string;
+    if (incident) {
+      online = false; last = incident.started_at;
+      why = `Авария на ${incident.element_id}: роутер не может достучаться до ACS. Последний Inform — перед аварией.`;
+    } else if (row) {
+      // Услуга включилась позже, чем ACS отметил роутер пропавшим, — значит, роутер снова в сети
+      online = !!row.online || (svc?.status === 'active' && svc.updated_at > row.updated_at);
+      last = online ? (Date.parse(row.last_inform_at ?? '') > Date.parse(fresh()) ? row.last_inform_at : fresh()) : row.last_inform_at;
+      why = online ? 'Роутер регулярно присылает Inform.' : (row.note ?? 'Роутер не выходит на связь.');
+    } else if (svc?.status === 'activation_failed') {
+      online = false; last = null; why = svc.reason ?? 'Услуга не включилась — роутер не выходит на связь.';
+    } else {
+      online = true; last = fresh(); why = 'Роутер регулярно присылает Inform.';
+    }
+    const bootAt = row?.boot_at ?? new Date(now - ((h % 28) + 2) * 86_400_000 - (h % 23) * 3_600_000).toISOString();
+    const rx = t.serial === 'DAL-ONT-013' ? -27.6 : -(17 + (h % 70) / 10);
+    const ago = last ? Math.max(0, Math.round((now - Date.parse(last)) / 60_000)) : null;
+    const signal = !online ? null : rx <= RX_WARN_DBM ? 'weak' : 'ok';
+    return {
+      ...base, managed: true, online, state: online ? (signal === 'weak' ? 'weak_signal' : 'online') : last ? 'offline' : 'never',
+      state_label: online ? (signal === 'weak' ? 'На связи, слабый сигнал' : 'На связи') : last ? 'Не на связи' : 'Ни разу не выходил на связь',
+      explain: online && signal === 'weak' ? `Оптический сигнал ${rx.toFixed(1)} дБм — ниже порога ${RX_WARN_DBM} дБм. Проверить коннектор в ОРК и патч-корд в квартире.` : why,
+      last_inform_at: last, last_inform_ago_min: ago,
+      firmware: FIRMWARE[t.spec_id ?? ''] ?? 'V1.0.0',
+      uptime_s: online ? Math.round((now - Date.parse(bootAt)) / 1000) : null,
+      boot_at: online ? bootAt : null,
+      optics: online ? { rx_dbm: Math.round(rx * 10) / 10, tx_dbm: Math.round((2 + (h % 15) / 10) * 10) / 10, rx_warn_dbm: RX_WARN_DBM, signal } : null,
+      wan_ip: online ? `100.64.${((h >>> 8) % 250) + 1}.${(h % 250) + 2}` : null,
+      diagnostics,
+    };
+  }
+
+  const HOST_RE = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}|(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,})$/i;
+  const diag = (ctx: Ctx, d: { serial: string; kind: 'ping' | 'reboot' | 'inform'; target?: string | null; sent?: number | null; received?: number | null; avg_ms?: number | null; ok: boolean; result: string; at: string }) =>
+    db.prepare('INSERT INTO device_diag(serial, kind, target, sent, received, avg_ms, ok, result, at, actor) VALUES(?,?,?,?,?,?,?,?,?,?)')
+      .run(d.serial, d.kind, d.target ?? null, d.sent ?? null, d.received ?? null, d.avg_ms ?? null, d.ok ? 1 : 0, d.result, d.at, ctx.actor ?? null);
+  const managedDevice = (serial: string) => {
+    const st = deviceStatus(serial);
+    if (!st.managed) fail('DEVICE_NOT_MANAGED', `${st.serial}: ${st.explain}`, { ont_serial: st.serial });
+    return st;
+  };
+  const markOnline = (serial: string, at: string, note: string) =>
+    db.prepare(`INSERT INTO device_mgmt VALUES(?,1,?,?,?,?) ON CONFLICT(serial) DO UPDATE SET online = 1, last_inform_at = excluded.last_inform_at, boot_at = excluded.boot_at, note = excluded.note, updated_at = excluded.updated_at`)
+      .run(serial, at, at, note, at);
+
+  /** IP Ping Diagnostics: пинг отправляет сам роутер абонента, результат возвращается в ACS. */
+  function runPing(ctx: Ctx, input: { ont_serial: string; host?: string; count?: number }) {
+    return tx(db, () => {
+      const st = managedDevice(input.ont_serial);
+      const host = String(input.host ?? '1.1.1.1').trim();
+      if (!HOST_RE.test(host)) fail('VALIDATION_ERROR', `Адрес для пинга «${host}»: нужен IP (1.1.1.1) или домен (dalacom.kz).`, { host });
+      const count = input.count ?? 4;
+      if (!Number.isInteger(count) || count < 1 || count > 20) fail('VALIDATION_ERROR', 'count: от 1 до 20.', { count });
+      const at = nowIso();
+      let r: { ok: boolean; received: number; avg_ms: number | null; result: string; delivered: boolean };
+      if (!st.online) {
+        r = { ok: false, delivered: false, received: 0, avg_ms: null,
+          result: `ACS не достучался до роутера: Connection Request без ответа. ${st.last_inform_at ? `Последний Inform ${fmtAgo(st.last_inform_ago_min ?? 0)}` : 'Роутер ни разу не выходил на связь'}.` };
+      } else {
+        const hh = hashOf(st.serial + host);
+        const weak = st.optics?.signal === 'weak';
+        const avg = Math.round((6 + (hh % 120) / 10 + (weak ? 35 : 0)) * 10) / 10;
+        const lost = weak ? Math.min(count - 1, Math.max(1, Math.round(count / 4))) : 0;
+        r = { ok: lost === 0, delivered: true, received: count - lost, avg_ms: avg,
+          result: `Отправлено ${count}, получено ${count - lost}${lost ? ` (потери ${Math.round((lost / count) * 100)}%)` : ''}, средняя задержка ${avg} мс.` };
+      }
+      diag(ctx, { serial: st.serial, kind: 'ping', target: host, sent: count, received: r.received, avg_ms: r.avg_ms, ok: r.ok, result: r.result, at });
+      logEvent(ctx, { action: 'device_ping', ont_serial: st.serial, summary: `Пинг с ${st.serial} до ${host}: ${r.result}`, data: { host, sent: count, received: r.received, avg_ms: r.avg_ms, delivered: r.delivered } });
+      // Поле ok зарезервировано конвертом MCP-ответа ({ok:true,...}); результат пинга — passed
+      return { ont_serial: st.serial, host, sent: count, received: r.received, delivered: r.delivered, avg_ms: r.avg_ms, passed: r.ok, result: r.result,
+        parameter: 'Device.IP.Diagnostics.IPPing', message: r.result };
+    });
+  }
+
+  /** RPC Reboot через ACS. Перезагрузить можно только роутер на связи. */
+  function rebootDevice(ctx: Ctx, input: { ont_serial: string }) {
+    return tx(db, () => {
+      const st = managedDevice(input.ont_serial);
+      if (!st.online) fail('DEVICE_OFFLINE', `${st.serial} не на связи — команду перезагрузки доставить нельзя. ${st.explain}`, { ont_serial: st.serial, last_inform_at: st.last_inform_at });
+      const at = nowIso();
+      markOnline(st.serial, at, 'Перезагружен через ACS');
+      const result = 'Роутер перезагрузился и прислал Inform «1 BOOT, M Reboot» — снова на связи.';
+      diag(ctx, { serial: st.serial, kind: 'reboot', ok: true, result, at });
+      logEvent(ctx, { action: 'device_rebooted', ont_serial: st.serial, summary: `Перезагрузка ${st.serial} через ACS: ${result}`, data: { rpc: 'Reboot' } });
+      return { ont_serial: st.serial, rebooted: true, message: result };
+    });
+  }
+
+  /** Симулятор: роутер вышел на связь (включили питание) и прислал Inform «1 BOOT». */
+  function simulateDeviceInform(ctx: Ctx, input: { ont_serial: string; note?: string }) {
+    return tx(db, () => {
+      const st = managedDevice(input.ont_serial);
+      if (st.online) return { idempotent: true, ont_serial: st.serial, online: true, message: `${st.serial} уже на связи.` };
+      if (st.explain.startsWith('Авария')) fail('DEVICE_OFFLINE', `${st.serial}: ${st.explain} Сначала устраните аварию.`, { ont_serial: st.serial });
+      const at = nowIso();
+      markOnline(st.serial, at, input.note ?? 'Вышел на связь');
+      const result = `Inform «1 BOOT» от ${st.serial}: роутер снова на связи${input.note ? ` (${input.note})` : ''}.`;
+      diag(ctx, { serial: st.serial, kind: 'inform', ok: true, result, at });
+      logEvent(ctx, { action: 'device_inform', ont_serial: st.serial, source: 'simulator', summary: result, data: { event: '1 BOOT' } });
+      return { idempotent: false, ont_serial: st.serial, online: true, message: result };
+    });
+  }
+
+  /* ───────────── Обследование нового адреса: «Требуется проверка» → «Техническая возможность есть» ───────────── */
+
+  /**
+   * Техник обследовал адрес и подтверждает: координаты, число квартир, сплиттер и сколько портов ОРК заводим в линию.
+   * Система создаёт цепочку учёта: свободный PON-порт OLT → сплиттер → ОРК дома → порты; подъезд и квартиры в справочнике;
+   * привязывает заказы адреса к квартирам. Повтор для уже подтверждённого адреса ничего не создаёт.
+   */
+  function confirmSurvey(ctx: Ctx, input: { address_id: string; apartments?: number; floors?: number; splitter_ratio?: '1x4' | '1x8' | '1x16'; lit_ports?: number;
+    lat?: number; lon?: number; accuracy_m?: number; rka_id?: string | null; note?: string | null }) {
+    return tx(db, () => {
+      const a = q.address(input.address_id) ?? fail('ADDRESS_NOT_FOUND', `Адрес ${input.address_id} не найден.`, { address_id: input.address_id });
+      if (a.feasibility === 'confirmed' && a.serving_box_id) {
+        const box = q.box(a.serving_box_id)!;
+        return { idempotent: true, address_id: a.id, box_id: box.id, box_name: box.name, feasibility: 'available',
+          message: `Адрес ${a.id} уже обследован: обслуживает ${box.name}. Повторное обследование ничего не создало.` };
+      }
+      const ratio = input.splitter_ratio ?? '1x8';
+      const outputs = Number(ratio.split('x')[1]);
+      const lit = input.lit_ports ?? outputs;
+      const apartments = input.apartments ?? 8;
+      const floors = input.floors ?? Math.max(1, Math.ceil(apartments / 4));
+      if (!Number.isInteger(lit) || lit < 1 || lit > outputs || lit > 18) fail('VALIDATION_ERROR', `lit_ports: от 1 до ${Math.min(outputs, 18)} (выходов у сплиттера ${ratio} — ${outputs}, портов в ОРК — 18).`, { lit_ports: lit });
+      if (!Number.isInteger(apartments) || apartments < 1 || apartments > 200) fail('VALIDATION_ERROR', 'apartments: от 1 до 200.', { apartments });
+      if (input.lat != null && (input.lat < 40.5 || input.lat > 55.5 || input.lon == null || input.lon < 46 || input.lon > 87.5)) {
+        fail('VALIDATION_ERROR', `Координаты ${input.lat}, ${input.lon} вне Казахстана.`, { lat: input.lat, lon: input.lon });
+      }
+      const bld = buildingOf(a.location_id) ?? fail('ADDRESS_NOT_FOUND', `У адреса ${a.id} нет дома в адресном справочнике.`, { address_id: a.id });
+      const at = nowIso();
+      // Сеть: следующий свободный PON-порт OLT-01, новый сплиттер и ОРК
+      const olt = db.prepare('SELECT * FROM olts ORDER BY id LIMIT 1').get() as { id: string; name: string };
+      const ponNo = ((db.prepare('SELECT max(number) n FROM olt_ports WHERE olt_id = ?').get(olt.id) as { n: number | null }).n ?? 0) + 1;
+      const ponId = `${olt.id}/PON-${String(ponNo).padStart(2, '0')}`;
+      const n = (t: string, pre: string) => ((db.prepare(`SELECT max(CAST(substr(id, ${pre.length + 1}) AS INTEGER)) n FROM ${t} WHERE id LIKE ?`).get(`${pre}%`) as { n: number | null }).n ?? 0) + 1;
+      const splId = `SPL-${String(n('splitters', 'SPL-')).padStart(2, '0')}`;
+      const boxNo = n('boxes', 'ORK-');
+      const boxId = `ORK-${String(boxNo).padStart(2, '0')}`;
+      const odf = (db.prepare('SELECT id FROM odfs ORDER BY id DESC LIMIT 1').get() as { id: string }).id;
+      const specSpl = `SPL-${ratio}`;
+      db.prepare('INSERT INTO olt_ports VALUES(?,?,?,?,?)').run(ponId, olt.id, `PON-${String(ponNo).padStart(2, '0')}`, 1, ponNo);
+      const odfPort = ((db.prepare('SELECT max(odf_port) m FROM splitters WHERE odf_id = ?').get(odf) as { m: number | null }).m ?? 0) + 1;
+      db.prepare('INSERT INTO splitters(id, name, ratio, outputs, olt_port_id, odf_id, spec_id, odf_port) VALUES(?,?,?,?,?,?,?,?)').run(splId, splId, ratio, outputs, ponId, odf, q.spec(specSpl) ? specSpl : null, odfPort);
+      // Справочник: подъезд и квартиры (из обследования)
+      const code = bld.id.replace(/^LOC-B-/, '');
+      const entId = `LOC-E-${code}-1`;
+      if (!q.loc(entId)) {
+        db.prepare(`INSERT INTO locations(id, parent_id, level, name, full_name, rka_id, origin, number, lat, lon, geo_source, geo_accuracy_m, geo_measured_at, geo_status, updated_at)
+                    VALUES(?,?, 'entrance', 'Подъезд 1', ?, NULL, 'survey', '1', ?,?,?,?,?,?,?)`)
+          .run(entId, bld.id, `${bld.full_name}, подъезд 1`, input.lat ?? bld.lat, input.lon ?? bld.lon, input.lat != null ? 'gps' : bld.geo_source, input.accuracy_m ?? bld.geo_accuracy_m,
+            at.slice(0, 10), (input.lat ?? bld.lat) != null ? 'confirmed' : 'unconfirmed', at);
+        for (let apt = 1; apt <= apartments; apt++) {
+          const floor = Math.min(floors, Math.floor((apt - 1) / Math.ceil(apartments / floors)) + 1);
+          db.prepare(`INSERT INTO locations(id, parent_id, level, name, full_name, rka_id, origin, floor, number, lat, lon, geo_source, geo_accuracy_m, geo_measured_at, geo_status, updated_at)
+                      VALUES(?,?, 'unit', ?, ?, ?, 'survey', ?, ?, ?,?,?,?,?,?,?)`)
+            .run(`LOC-U-${code}-${String(apt).padStart(3, '0')}`, entId, `кв. ${apt}`, `${bld.full_name}, кв. ${apt}`, input.rka_id ? `${input.rka_id}-${String(apt).padStart(3, '0')}` : null,
+              floor, String(apt), input.lat ?? bld.lat, input.lon ?? bld.lon, input.lat != null ? 'gps' : bld.geo_source, input.accuracy_m ?? bld.geo_accuracy_m, at.slice(0, 10),
+              (input.lat ?? bld.lat) != null ? 'confirmed' : 'unconfirmed', at);
+        }
+      }
+      if (input.lat != null) {
+        db.prepare(`UPDATE locations SET lat = ?, lon = ?, geo_source = 'gps', geo_accuracy_m = ?, geo_measured_at = ?, geo_status = 'confirmed', updated_at = ? WHERE id = ?`)
+          .run(input.lat, input.lon!, input.accuracy_m ?? null, at.slice(0, 10), at, bld.id);
+        db.prepare(`INSERT INTO geo_history(object_type, object_id, lat, lon, prev_lat, prev_lon, source, accuracy_m, at, actor) VALUES('building',?,?,?,?,?, 'gps', ?,?,?)`)
+          .run(bld.id, input.lat, input.lon!, bld.lat, bld.lon, input.accuracy_m ?? null, at, ctx.actor ?? null);
+      }
+      if (input.rka_id) db.prepare('UPDATE locations SET rka_id = ? WHERE id = ? AND rka_id IS NULL').run(input.rka_id, bld.id);
+      db.prepare('INSERT INTO boxes(id, name, spec_id, capacity, splitter_id, location_id, location) VALUES(?,?,?,?,?,?,?)')
+        .run(boxId, `ОРК-${String(boxNo).padStart(2, '0')}`, 'ORK-FTTH-18', 18, splId, entId, `${bld.full_name}, щит 1-го этажа (обследование)`);
+      for (let k = 1; k <= 18; k++) {
+        db.prepare(`INSERT INTO box_ports(id, box_id, number, splitter_output, condition, state, updated_at) VALUES(?,?,?,?, 'ok', 'free', ?)`)
+          .run(`${boxId}-P${String(k).padStart(2, '0')}`, boxId, k, k <= lit ? k : null, at);
+      }
+      const glat = input.lat ?? bld.lat, glon = input.lon ?? bld.lon;
+      if (glat != null && glon != null) {
+        db.prepare('INSERT INTO geo_points VALUES(?,?,?,?,?,?,?,?)').run('box', boxId, glat - 0.00012, glon, input.lat != null ? 'gps' : 'survey', input.accuracy_m ?? 10, at, ctx.actor ?? null);
+      }
+      // Точка обслуживания: подъезд, ОРК, техническая возможность подтверждена; заказы — к квартирам
+      db.prepare(`UPDATE addresses SET location_id = ?, entrance = '1', serving_box_id = ?, feasibility = 'confirmed', lat = coalesce(?, lat), lon = coalesce(?, lon), note = ? WHERE id = ?`)
+        .run(entId, boxId, glat, glon, input.note ?? `Обследован ${at.slice(0, 10)}: обслуживает ${boxId}`, a.id);
+      const orders = db.prepare(`SELECT id, apartment FROM orders WHERE address_id = ? AND unit_id IS NULL`).all(a.id) as Array<{ id: string; apartment: string | null }>;
+      for (const o of orders) {
+        if (o.apartment && Number(o.apartment) <= apartments) db.prepare('UPDATE orders SET unit_id = ? WHERE id = ?').run(`LOC-U-${code}-${o.apartment.padStart(3, '0')}`, o.id);
+      }
+      logEvent(ctx, { action: 'survey_confirmed',
+        summary: `Адрес обследован: ${bld.full_name}. Заведены ${ponId} → ${splId} (${ratio.replace('x', '×')}) → ${boxId}, в линии ${lit} из 18 портов; квартир ${apartments}. Техническая возможность подтверждена.`,
+        data: { address: a.id, olt_port: ponId, splitter: splId, box: boxId, lit, apartments, orders: orders.map((o) => o.id) },
+        entity: { resource: { id: boxId, '@type': 'Equipment', resourceSpecification: { id: 'ORK-FTTH-18' }, place: [{ id: entId }] } } });
+      return { idempotent: false, address_id: a.id, olt_port: ponId, splitter_id: splId, box_id: boxId, box_name: `ОРК-${String(boxNo).padStart(2, '0')}`, lit_ports: lit,
+        apartments, entrance_id: entId, orders_linked: orders.map((o) => o.id), feasibility: 'available',
+        message: `Обследование подтверждено: ${bld.full_name} обслуживает ОРК-${String(boxNo).padStart(2, '0')} (${lit} портов в линии). Заказы адреса можно подключать.` };
+    });
+  }
+
+  /* ───────────── Снимок для дашборда ───────────── */
+
+  function snapshot() {
+    const boxes = (db.prepare('SELECT id FROM boxes ORDER BY id').all() as Array<{ id: string }>).map(({ id }) => {
+      const b = q.box(id)!;
+      const ports = q.ports(id);
+      return {
+        id: b.id, name: b.name, capacity: b.capacity, spec_id: b.spec_id, location: b.location, location_id: b.location_id, path: networkPath(id),
+        counts: boxCounts(ports),
+        ports: ports.map((p) => {
+          const unit = q.loc(p.unit_id);
+          return { id: p.id, number: p.number, splitter_output: p.splitter_output, condition: p.condition,
+            apartment: unit?.number ?? (p.order_id ? (q.order(p.order_id)?.apartment ?? null) : null), unit_id: p.unit_id,
+            state: displayState(p), available: isAvailable(p), order_id: p.order_id, ont_serial: p.ont_serial, reserved_until: p.reserved_until,
+            line_id: lineIdOf(p), updated_at: p.updated_at };
+        }),
+        incidents: activeIncidentsFor(id),
+      };
+    });
+    const addresses = (db.prepare('SELECT id FROM addresses ORDER BY id').all() as Array<{ id: string }>).map(({ id }) => ({
+      ...checkAddress(id), serving_box_id: q.address(id)!.serving_box_id,
+    }));
+    const orders = (db.prepare('SELECT id FROM orders ORDER BY created_at, id').all() as Array<{ id: string }>).map(({ id }) => getOrderStatus(id));
+    const terminals = (db.prepare('SELECT serial FROM terminals ORDER BY kind, serial').all() as Array<{ serial: string }>).map(({ serial }) => getTerminal(serial));
+    const events = (db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 80').all() as Array<Record<string, unknown>>)
+      .map((e) => ({ ...e, data: e.data ? JSON.parse(String(e.data)) : null }));
+    const incidents = db.prepare(`SELECT * FROM incidents ORDER BY started_at DESC`).all();
+    const installers = db.prepare('SELECT id, name FROM installers ORDER BY id').all();
+    const locations = (db.prepare(`SELECT * FROM locations WHERE level <> 'unit' ORDER BY id`).all() as unknown as LocationRow[]).map(locView)
+      .map((l) => ({ ...l, parent_id: q.loc(l.id)!.parent_id }));
+    const units = (db.prepare(`SELECT * FROM locations WHERE level = 'unit' ORDER BY parent_id, CAST(number AS INTEGER)`).all() as unknown as LocationRow[])
+      .map((u) => ({ id: u.id, parent_id: u.parent_id, number: u.number, floor: u.floor, rka_id: u.rka_id, full_name: u.full_name, line: unitLine(u.id) }));
+    return {
+      version: stateVersion(db), generated_at: nowIso(), mode: 'simulator' as const, addresses, boxes, orders, terminals, events, incidents, installers,
+      locations, units, catalog: getCatalog(), bus: busStats(), map: mapObjects(), stock: { ...stockOverview(), ...installerStock() }, devices: Object.fromEntries((db.prepare("SELECT serial FROM terminals WHERE status = 'installed'").all() as Array<{ serial: string }>).map(({ serial }) => [serial, deviceStatus(serial)])), reservation_ttl_min: DEFAULT_RESERVATION_TTL_MIN,
+    };
+  }
+
+  return {
+    checkAddress, findLocation, resolveQr, reservePort, releaseReservation, issueTerminal, confirmInstallation, confirmTerminalReturn,
+    submitActivationResult, simulateActivation, registerOrder, getTerminal, getOrderStatus, listTerminals,
+    replaceTerminal, simulateNetworkIncident, submitServiceEvent, getCatalog, getEventFeed, busStats, publishOutbox, expireDue,
+    tmfGeographicAddress, tmfResource, mapObjects, setGeoLocation, confirmSurvey,
+    receiveTerminals, transferTerminals, installerStock, inventoryCount, addOlt, stockOverview,
+    deviceStatus, runPing, rebootDevice, simulateDeviceInform, snapshot,
+  };
+}
+
+export type Service = ReturnType<typeof createService>;
+export { DomainError };

@@ -1,0 +1,500 @@
+/**
+ * Приёмочные проверки (раздел 10 ТЗ) — через настоящий MCP-клиент на отдельной базе data/check.db.
+ * Демо-база дашборда не затрагивается.   npm run check
+ */
+import { spawn } from 'node:child_process';
+import { rmSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { openDb, ROOT } from '../core/db.ts';
+import { resetDemo } from '../core/seed.ts';
+import { connectMcp } from './mcp-client.ts';
+
+const DB = resolve(ROOT, 'data/check.db');
+for (const f of [DB, `${DB}-wal`, `${DB}-shm`]) rmSync(f, { force: true });
+{ const db = openDb(DB); resetDemo(db); db.close(); }
+
+const results: Array<{ name: string; ok: boolean; note?: string }> = [];
+async function test(name: string, fn: () => Promise<string | void>) {
+  try { const note = await fn(); results.push({ name, ok: true, note: note ?? undefined }); process.stdout.write(`  \x1b[32m✔\x1b[0m ${name}${note ? `  \x1b[2m${note}\x1b[0m` : ''}\n`); }
+  catch (e) { results.push({ name, ok: false, note: (e as Error).message }); process.stdout.write(`  \x1b[31m✖ ${name}\x1b[0m\n    ${(e as Error).message}\n`); }
+}
+function expect(cond: unknown, msg: string): asserts cond { if (!cond) throw new Error(msg); }
+
+const A = await connectMcp({ dbFile: DB, name: 'check-agent-A' });
+const call = A.call;
+const okCall = async (tool: string, args: Record<string, unknown>) => {
+  const r = await call(tool, args); expect(r.ok, `${tool} → ожидался успех, получено ${JSON.stringify(r.data.error ?? r.data)}`); return r.data;
+};
+const errCall = async (tool: string, args: Record<string, unknown>, code: string) => {
+  const r = await call(tool, args); expect(!r.ok && r.isError, `${tool} → ожидался отказ ${code}, получен успех`);
+  expect(r.data.error.code === code, `${tool} → ожидался ${code}, получен ${r.data.error.code}: ${r.data.error.message}`); return r.data.error;
+};
+const events = () => { const db = openDb(DB); const rows = db.prepare('SELECT action, order_id, ont_serial FROM events ORDER BY id').all() as any[]; db.close(); return rows; };
+const historyOf = async (sn: string) => (await okCall('get_terminal', { ont_serial: sn })).history as any[];
+
+console.log('\nDALACOM · приёмочные проверки через MCP (stdio)\n');
+
+/* ── Начальное состояние ── */
+await test('ADDR-01: 18 физических портов, 4 в линии, 2 доступны, 2 заняты, 14 не заведены', async () => {
+  const a = await okCall('check_address', { address_id: 'ADDR-01' });
+  const c = a.counts;
+  expect(c.physical === 18 && c.lit === 4 && a.available_ports === 2 && c.occupied === 2 && c.not_lit === 14, JSON.stringify(c));
+  expect(a.feasibility === 'available', a.feasibility);
+  return `${c.physical}/${c.lit}/${a.available_ports}/${c.occupied}/${c.not_lit}`;
+});
+await test('ADDR-02 возвращает «Требуется проверка»', async () => {
+  const a = await okCall('check_address', { address_id: 'ADDR-02' });
+  expect(a.feasibility === 'requires_check' && a.label === 'Требуется проверка' && a.available_ports === 0, JSON.stringify(a));
+  await errCall('reserve_port', { order_id: 'ORD-1001', address_id: 'ADDR-02' }, 'ORDER_ADDRESS_MISMATCH');
+  return a.reason;
+});
+await test('Порты 5–18 не попадают в число доступных', async () => {
+  const a = await okCall('check_address', { address_id: 'ADDR-01' });
+  expect(JSON.stringify(a.available_port_numbers) === '[3,4]', `доступные: ${a.available_port_numbers}`);
+  return `доступны только ${a.available_port_numbers.join(', ')}`;
+});
+await test('Неизвестные ID → понятные отказы', async () => {
+  await errCall('check_address', { address_id: 'ADDR-99' }, 'ADDRESS_NOT_FOUND');
+  await errCall('reserve_port', { order_id: 'ORD-404', address_id: 'ADDR-01' }, 'ORDER_NOT_FOUND');
+  await errCall('get_terminal', { ont_serial: 'DAL-ONT-999' }, 'TERMINAL_NOT_FOUND');
+});
+
+/* ── Основной сценарий + идемпотентность ── */
+await test('reserve_port: ORD-1001 получает порт 3 (наименьший свободный), доступно 2 → 1', async () => {
+  const r = await okCall('reserve_port', { order_id: 'ORD-1001', address_id: 'ADDR-01' });
+  expect(r.port_number === 3 && r.port_id === 'ORK-01-P03' && r.available_ports === 1 && r.idempotent === false, JSON.stringify(r));
+});
+await test('Повтор reserve_port не создаёт второй резерв', async () => {
+  const r = await okCall('reserve_port', { order_id: 'ORD-1001', address_id: 'ADDR-01' });
+  expect(r.idempotent === true && r.port_number === 3 && r.available_ports === 1, JSON.stringify(r));
+  expect(events().filter((e) => e.action === 'port_reserved' && e.order_id === 'ORD-1001').length === 1, 'в журнале >1 записи о резерве');
+});
+
+await test('Только один из двух заказов получает последний свободный порт (два процесса MCP параллельно)', async () => {
+  await okCall('register_order', { order_id: 'ORD-2001', address_id: 'ADDR-01' });
+  await okCall('register_order', { order_id: 'ORD-2002', address_id: 'ADDR-01' });
+  const [B, C] = await Promise.all([connectMcp({ dbFile: DB, name: 'agent-B' }), connectMcp({ dbFile: DB, name: 'agent-C' })]);
+  try {
+    const [rb, rc] = await Promise.all([
+      B.call('reserve_port', { order_id: 'ORD-2001', address_id: 'ADDR-01' }),
+      C.call('reserve_port', { order_id: 'ORD-2002', address_id: 'ADDR-01' }),
+    ]);
+    const winners = [rb, rc].filter((r) => r.ok);
+    const losers = [rb, rc].filter((r) => !r.ok);
+    expect(winners.length === 1 && losers.length === 1, `успешных: ${winners.length}`);
+    expect(winners[0].data.port_number === 4, `победитель получил порт ${winners[0].data.port_number}`);
+    expect(losers[0].data.error.code === 'NO_FREE_PORTS', losers[0].data.error.code);
+    const a = await okCall('check_address', { address_id: 'ADDR-01' });
+    expect(a.feasibility === 'no_free_ports' && a.label === 'Нет свободных портов', a.label);
+    return `${winners[0].data.order_id} → порт 4; второй: NO_FREE_PORTS; адрес: «${a.label}»`;
+  } finally { await B.close(); await C.close(); }
+});
+// Освобождаем порт 4 обратно для последующих проверок
+const winner = (await okCall('get_order_status', { order_id: 'ORD-2001' })).network.port_id ? 'ORD-2001' : 'ORD-2002';
+const loser = winner === 'ORD-2001' ? 'ORD-2002' : 'ORD-2001';
+
+await test('issue_terminal: DAL-ONT-003 выдан монтажнику под ORD-1001, запись в истории', async () => {
+  const r = await okCall('issue_terminal', { ont_serial: 'DAL-ONT-003', order_id: 'ORD-1001', installer_id: 'INST-01' });
+  expect(r.status === 'issued', r.status);
+  const h = await historyOf('DAL-ONT-003');
+  expect(h.at(-1).action === 'issued' && h.at(-1).order_id === 'ORD-1001', JSON.stringify(h.at(-1)));
+});
+await test('Повтор issue_terminal не создаёт вторую выдачу; другой монтажник → конфликт', async () => {
+  const r = await okCall('issue_terminal', { ont_serial: 'DAL-ONT-003', order_id: 'ORD-1001', installer_id: 'INST-01' });
+  expect(r.idempotent === true, 'нет idempotent');
+  expect((await historyOf('DAL-ONT-003')).filter((h) => h.action === 'issued').length === 1, 'две записи выдачи');
+  await errCall('issue_terminal', { ont_serial: 'DAL-ONT-003', order_id: 'ORD-1001', installer_id: 'INST-02' }, 'TERMINAL_UNAVAILABLE');
+});
+await test('Тот же ONT нельзя выдать второму заказу', async () => {
+  const e = await errCall('issue_terminal', { ont_serial: 'DAL-ONT-003', order_id: winner, installer_id: 'INST-02' }, 'TERMINAL_UNAVAILABLE');
+  return e.message;
+});
+await test('Установленный ONT (DAL-ONT-001) тоже нельзя выдать', async () => {
+  await errCall('issue_terminal', { ont_serial: 'DAL-ONT-001', order_id: winner, installer_id: 'INST-02' }, 'TERMINAL_UNAVAILABLE');
+});
+await test('ONT, выданный под другой заказ, нельзя привязать к порту текущего заказа', async () => {
+  await okCall('issue_terminal', { ont_serial: 'DAL-ONT-004', order_id: winner, installer_id: 'INST-02' });
+  const e = await errCall('confirm_installation', { order_id: 'ORD-1001', port_id: 'ORK-01-P03', ont_serial: 'DAL-ONT-004' }, 'TERMINAL_ORDER_MISMATCH');
+  await errCall('confirm_installation', { order_id: 'ORD-1001', port_id: 'ORK-01-P04', ont_serial: 'DAL-ONT-003' }, 'PORT_NOT_RESERVED_FOR_ORDER');
+  await errCall('confirm_installation', { order_id: 'ORD-1001', port_id: 'ORK-01-P03', ont_serial: 'FAKE-ONT-1' }, 'TERMINAL_NOT_FOUND');
+  await errCall('confirm_installation', { order_id: 'ORD-1001', port_id: 'ORK-01-P05', ont_serial: 'DAL-ONT-003' }, 'PORT_NOT_RESERVED_FOR_ORDER');
+  return e.message;
+});
+await test('Активация до монтажа не принимается', async () => {
+  await errCall('simulate_activation', { order_id: 'ORD-1001', outcome: 'success' }, 'NOT_INSTALLED');
+});
+await test('confirm_installation: порт «Занят», ONT «Установлен», услуга «Ожидает активации» — одной транзакцией', async () => {
+  const r = await okCall('confirm_installation', { order_id: 'ORD-1001', port_id: 'ОРК-01:3', ont_serial: 'dal-ont-003' });
+  expect(r.port_state === 'occupied' && r.terminal_status === 'installed' && r.service_status === 'pending_activation', JSON.stringify(r));
+  const o = await okCall('get_order_status', { order_id: 'ORD-1001' });
+  expect(o.installation.network_inventory_confirmed && o.installation.terminal_registry_confirmed, 'монтаж не подтверждён обоими блоками');
+  return 'port_id «ОРК-01:3» и серийник в нижнем регистре нормализованы';
+});
+await test('Повторный confirm_installation не создаёт вторую запись; несовпадающие данные → конфликт', async () => {
+  const r = await okCall('confirm_installation', { order_id: 'ORD-1001', port_id: 'ORK-01-P03', ont_serial: 'DAL-ONT-003' });
+  expect(r.idempotent === true, 'нет idempotent');
+  expect((await historyOf('DAL-ONT-003')).filter((h) => h.action === 'installed').length === 1, 'две записи монтажа');
+  expect(events().filter((e) => e.action === 'installation_confirmed' && e.order_id === 'ORD-1001').length === 1, 'два события монтажа');
+  await errCall('confirm_installation', { order_id: 'ORD-1001', port_id: 'ORK-01-P03', ont_serial: 'DAL-ONT-005' }, 'INSTALLATION_CONFLICT');
+});
+await test('После монтажа release_reservation возвращает понятную ошибку', async () => {
+  const e = await errCall('release_reservation', { order_id: 'ORD-1001' }, 'INSTALLATION_CONFIRMED');
+  return e.message.slice(0, 70) + '…';
+});
+
+/* ── Активация ── */
+let simEvent: any;
+await test('Успешная активация от симулятора: «Активна», источник «Симулятор»', async () => {
+  const r = await okCall('simulate_activation', { order_id: 'ORD-1001', outcome: 'success' });
+  simEvent = r.simulator_event;
+  expect(r.service_status === 'active' && r.source === 'simulator' && r.source_label === 'Симулятор', JSON.stringify(r));
+});
+await test('Повтор события с тем же event_id не меняет состояние; тот же ID с другими данными → конфликт', async () => {
+  const before = events().length;
+  const r = await okCall('submit_activation_result', simEvent);
+  expect(r.duplicate === true && r.applied === false, JSON.stringify(r));
+  expect(events().length === before, 'дубль попал в журнал');
+  await errCall('submit_activation_result', { ...simEvent, status: 'failed', reason: 'x' }, 'EVENT_CONFLICT');
+});
+await test('Событие раньше монтажа отклоняется (EVENT_BEFORE_INSTALLATION); чужой ONT — ONT_MISMATCH; без ONT — VALIDATION_ERROR', async () => {
+  await errCall('submit_activation_result', { event_id: 'STAND-EV-OLD', order_id: 'ORD-1001', ont_serial: 'DAL-ONT-003', status: 'active', source: 'stand', occurred_at: '2020-01-01T00:00:00Z' }, 'EVENT_BEFORE_INSTALLATION');
+  await errCall('submit_activation_result', { event_id: 'STAND-EV-FOREIGN', order_id: 'ORD-1001', ont_serial: 'DAL-ONT-005', status: 'active', source: 'stand', occurred_at: new Date().toISOString() }, 'ONT_MISMATCH');
+  // Без ONT событие отсекается уже схемой MCP-инструмента (ont_serial обязателен).
+  const noOnt = await call('submit_activation_result', { event_id: 'STAND-EV-NOONT', order_id: 'ORD-1001', status: 'active', source: 'stand', occurred_at: new Date().toISOString() });
+  expect(!noOnt.ok && /ont_serial/.test(JSON.stringify(noOnt.data)), JSON.stringify(noOnt.data));
+  const o = await okCall('get_order_status', { order_id: 'ORD-1001' });
+  expect(o.service.status === 'active', o.service.status);
+  return 'закрыты дыры аудита: событие из прошлого и событие по чужому ONT';
+});
+await test('Событие после монтажа, но старее применённого — сохраняется, не применяется (stale)', async () => {
+  const o = await okCall('get_order_status', { order_id: 'ORD-1001' });
+  const between = new Date(Date.parse(o.installed_at) + 1).toISOString();
+  const r = await okCall('submit_activation_result', { event_id: 'STAND-EV-STALE', order_id: 'ORD-1001', ont_serial: 'DAL-ONT-003', status: 'failed', source: 'stand', occurred_at: between, reason: 'old' });
+  expect(r.applied === false && r.stale === true, JSON.stringify(r));
+  expect((await okCall('get_order_status', { order_id: 'ORD-1001' })).service.status === 'active', 'статус перезаписан');
+});
+
+/* ── Отмена до монтажа и возврат ── */
+await test('Отмена до монтажа освобождает порт; ONT ждёт фактического возврата', async () => {
+  const r = await okCall('release_reservation', { order_id: winner, reason: 'Абонент отказался' });
+  expect(r.released && r.port_number === 4 && r.available_ports === 1, JSON.stringify(r));
+  expect(r.terminal.status === 'return_pending', r.terminal?.status);
+  await errCall('issue_terminal', { ont_serial: 'DAL-ONT-004', order_id: loser, installer_id: 'INST-01' }, 'TERMINAL_UNAVAILABLE');
+  const again = await okCall('release_reservation', { order_id: winner });
+  expect(again.idempotent === true, 'повтор отмены не идемпотентен');
+  return 'DAL-ONT-004 недоступен до подтверждения возврата';
+});
+await test('Подтверждённый возврат снова делает ONT доступным; повтор идемпотентен', async () => {
+  const r = await okCall('confirm_terminal_return', { ont_serial: 'DAL-ONT-004', order_id: winner });
+  expect(r.status === 'in_stock' && r.available_for_issue, JSON.stringify(r));
+  const again = await okCall('confirm_terminal_return', { ont_serial: 'DAL-ONT-004', order_id: winner });
+  expect(again.idempotent === true, 'повтор возврата');
+  const h = await historyOf('DAL-ONT-004');
+  expect(h.map((x) => x.action).join('>') === 'received>issued>return_pending>returned', h.map((x) => x.action).join('>'));
+  await errCall('confirm_terminal_return', { ont_serial: 'DAL-ONT-003', order_id: 'ORD-1001' }, 'TERMINAL_INSTALLED');
+  return h.map((x) => x.to_status_label).join(' → ');
+});
+
+/* ── Ошибка активации ── */
+await test('При ошибке активации порт занят, ONT установлен, услуга «Ошибка активации»', async () => {
+  const r = await okCall('reserve_port', { order_id: loser, address_id: 'ADDR-01' });
+  await okCall('issue_terminal', { ont_serial: 'DAL-ONT-004', order_id: loser, installer_id: 'INST-01' });
+  await okCall('confirm_installation', { order_id: loser, port_id: r.port_id, ont_serial: 'DAL-ONT-004' });
+  const f = await okCall('simulate_activation', { order_id: loser, outcome: 'failure' });
+  expect(f.service_status === 'activation_failed', f.service_status);
+  const o = await okCall('get_order_status', { order_id: loser });
+  expect(o.network.port_state === 'occupied' && o.terminal.status === 'installed' && o.service.status === 'activation_failed' && !!o.service.reason, JSON.stringify(o));
+  return `${o.network.port_state_label} / ${o.terminal.status_label} / ${o.service.status_label}`;
+});
+
+/* ── Simulate a year (P1) ── */
+await test('Авария: физическая привязка сохраняется, наложение видно в статусе заказа', async () => {
+  const s = await okCall('simulate_network_incident', { element_id: 'PON-01', action: 'start' });
+  expect(s.affected.length === 4, `затронуто ${s.affected.length}`);
+  const o = await okCall('get_order_status', { order_id: 'ORD-1001' });
+  expect(o.network.port_state === 'occupied' && o.terminal.status === 'installed' && o.service.overlays.some((x: any) => x.type === 'network_incident'), JSON.stringify(o.service));
+  await okCall('simulate_network_incident', { element_id: 'PON-01', action: 'clear' });
+  return `затронуто ${s.affected.length} подключений`;
+});
+await test('Коммерческая блокировка из биллинга: порт и ONT остаются закреплены, повтор идемпотентен', async () => {
+  const ev = { event_id: 'BILL-1', order_id: 'ORD-1001', type: 'commercial_block' };
+  const r = await okCall('submit_service_event', ev);
+  expect(r.applied && r.port_state_label === 'Занят', JSON.stringify(r));
+  expect((await okCall('submit_service_event', ev)).duplicate === true, 'повтор');
+  await okCall('submit_service_event', { event_id: 'BILL-2', order_id: 'ORD-1001', type: 'commercial_unblock' });
+});
+await test('P1: замена ONT сохраняет порт, история у старого и нового устройства', async () => {
+  const before = new Date(Date.now() - 1000).toISOString();
+  const r = await okCall('replace_terminal', { order_id: 'ORD-0902', old_serial: 'DAL-ONT-002', new_serial: 'DAL-ONT-005', installer_id: 'INST-02' });
+  // Аудит, сценарий 7: событие, отправленное до замены, не включает новый ONT.
+  await errCall('submit_activation_result', { event_id: 'STAND-BEFORE-REPLACE', order_id: 'ORD-0902', ont_serial: 'DAL-ONT-002', status: 'active', source: 'stand', occurred_at: before }, 'ONT_MISMATCH');
+  await errCall('submit_activation_result', { event_id: 'STAND-BEFORE-REPLACE-2', order_id: 'ORD-0902', ont_serial: 'DAL-ONT-005', status: 'active', source: 'stand', occurred_at: before }, 'EVENT_BEFORE_INSTALLATION');
+  expect(r.port_number === 2, `порт ${r.port_number}`);
+  const o = await okCall('get_order_status', { order_id: 'ORD-0902' });
+  expect(o.network.port_number === 2 && o.terminal.serial === 'DAL-ONT-005', JSON.stringify(o.terminal));
+  const old = await okCall('get_terminal', { ont_serial: 'DAL-ONT-002' });
+  expect(old.status === 'removed' && old.history.at(-1).action === 'removed', old.status);
+  await okCall('confirm_terminal_return', { ont_serial: 'DAL-ONT-002', order_id: 'ORD-0902', condition: 'faulty' });
+  expect((await okCall('get_terminal', { ont_serial: 'DAL-ONT-002' })).status === 'faulty', 'не принят как неисправный');
+});
+await test('Модель УТО расширяема: Wi-Fi-роутер и Mesh в реестре, но не выдаются под ONT-подключение', async () => {
+  const l = await okCall('list_terminals', { kind: 'MESH' });
+  expect(l.terminals.length === 1, 'нет Mesh');
+  await errCall('issue_terminal', { ont_serial: 'DAL-WR-001', order_id: 'ORD-1001', installer_id: 'INST-01' }, 'TERMINAL_KIND_NOT_SUPPORTED');
+});
+await test('Журнал событий: только успешные изменения, без дублей', async () => {
+  const ev = events();
+  const keys = ev.filter((e) => ['port_reserved', 'terminal_issued', 'installation_confirmed'].includes(e.action)).map((e) => `${e.action}|${e.order_id}|${e.ont_serial}`);
+  expect(new Set(keys).size === keys.length, 'есть дубли');
+  return `${ev.length} записей`;
+});
+
+/* ── v2: исполнитель в истории ── */
+await test('История ONT и журнал знают исполнителя (actor) и основание (document_ref)', async () => {
+  const h = await historyOf('DAL-ONT-003');
+  const inst = h.find((x) => x.action === 'installed');
+  expect(inst.actor === 'mcp:check-agent-A' && !!inst.document_ref, JSON.stringify(inst));
+  return `${inst.actor} · ${inst.document_ref}`;
+});
+
+/* ── v2: резерв со сроком (TMF685) ── */
+await test('Резерв со сроком: истёкший резерв освобождает порт, заказ возвращается в очередь; выдача ONT снимает срок', async () => {
+  await okCall('register_order', { order_id: 'ORD-TTL-1', address_id: 'ADDR-03', apartment: '20' });
+  const r = await okCall('reserve_port', { order_id: 'ORD-TTL-1', address_id: 'ADDR-03', ttl_minutes: 30 });
+  expect(!!r.reserved_until && r.ttl_minutes === 30, JSON.stringify(r));
+  // «Перематываем время»: срок резерва уже прошёл.
+  { const db = openDb(DB); db.prepare(`UPDATE box_ports SET reserved_until = '2000-01-01T00:00:00.000Z' WHERE id = ?`).run(r.port_id); db.close(); }
+  const a = await okCall('check_address', { address_id: 'ADDR-03' });
+  const o = await okCall('get_order_status', { order_id: 'ORD-TTL-1' });
+  expect(o.order_status === 'new' && !o.network.port_id, JSON.stringify(o.network));
+  expect(events().some((e) => e.action === 'reservation_expired' && e.order_id === 'ORD-TTL-1'), 'нет события reservation_expired');
+  const r2 = await okCall('reserve_port', { order_id: 'ORD-TTL-1', address_id: 'ADDR-03' });
+  expect(r2.ttl_minutes === 4320, `срок по умолчанию: ${r2.ttl_minutes}`);
+  // У заказа, по которому ONT уже выдан монтажнику, резерв без срока.
+  const issued = await okCall('get_order_status', { order_id: 'ORD-0804' });
+  expect(issued.terminal.status === 'issued' && issued.network.reserved_until === null, JSON.stringify(issued.network));
+  return `порт ${r.port_id} освобождён по сроку; повторный резерв ${r2.port_id} на 72 ч; доступно было ${a.available_ports}`;
+});
+
+/* ── v2: адресный справочник (TMF673) ── */
+await test('Адресный справочник: поиск по тексту и РКА, иерархия до квартиры, check_address по коду РКА', async () => {
+  const f = await okCall('find_location', { query: 'Жастар 12 кв 7' });
+  expect(f.total === 1 && f.results[0].id === 'LOC-U-BEREKE-007', JSON.stringify(f.results.map((x: any) => x.id)));
+  const u = f.results[0];
+  expect(u.path.map((p: any) => p.level).join('>') === 'region>locality>street>building>entrance>unit', u.path.map((p: any) => p.level).join('>'));
+  expect(u.path.find((p: any) => p.level === 'entrance').rka_id === null, 'у подъезда не должно быть РКА');
+  const byRka = await okCall('find_location', { rka_id: u.rka_id });
+  expect(byRka.results[0].id === u.id, 'поиск по РКА');
+  const c = await okCall('check_address', { address_id: u.rka_id });
+  expect(c.address.id === 'ADDR-05' && c.connection_mode === 'preinstalled_line' && c.unit.id === u.id, JSON.stringify(c).slice(0, 200));
+  const manual = await okCall('check_address', { address_id: 'ADDR-02' });
+  expect(manual.address.origin === 'manual' && manual.feasibility === 'requires_check', JSON.stringify(manual.address));
+  return `${u.rka_id} → ${c.address.id}, ${c.label}`;
+});
+
+/* ── v2: модель застройщика ── */
+await test('Модель застройщика: QR → регистрация без выезда, Free 1 Мбит/с → тариф после оплаты', async () => {
+  const qr = await okCall('resolve_qr', { qr: 'DALACOM:ONT:DAL-ONT-B012' });
+  expect(qr.can_register && qr.line.profile.id === 'WELCOME-1M' && qr.unit.id === 'LOC-U-BEREKE-012' && !!qr.line.line_id, JSON.stringify(qr).slice(0, 300));
+  const r = await okCall('register_order', { order_id: 'ORD-1101', unit_id: qr.unit.id, customer: 'Абонент Ш. (тест)', tariff: 'Prepaid 300' });
+  expect(r.status === 'installed' && r.no_truck_roll === true && r.line.ont_serial === 'DAL-ONT-B012', JSON.stringify(r).slice(0, 300));
+  const o = await okCall('get_order_status', { order_id: 'ORD-1101' });
+  expect(o.work.next_step === 'await_payment' && o.service.profile.id === 'WELCOME-1M' && o.service.status === 'active', JSON.stringify(o.work));
+  await errCall('register_order', { order_id: 'ORD-1102', unit_id: qr.unit.id }, 'UNIT_OCCUPIED');
+  const p = await okCall('submit_service_event', { event_id: 'BILL-PAY-1101', order_id: 'ORD-1101', type: 'profile_change', profile_id: 'BB-300' });
+  expect(p.applied && p.profile.id === 'BB-300', JSON.stringify(p));
+  const o2 = await okCall('get_order_status', { order_id: 'ORD-1101' });
+  expect(o2.work.queue === 'done' && o2.service.profile.down_mbps === 300, JSON.stringify(o2.work));
+  return `${r.line.box_name}, порт ${r.line.port_number}, line-id «${r.line.line_id}»: 1 → 300 Мбит/с без визита`;
+});
+await test('Каталог: профиль скорости не может превышать возможности ONT (PROFILE_EXCEEDS_ONT)', async () => {
+  const e = await errCall('submit_service_event', { event_id: 'BILL-UP-0801', order_id: 'ORD-0801', type: 'profile_change', profile_id: 'BB-500' }, 'PROFILE_EXCEEDS_ONT');
+  const cat = await okCall('get_catalog', {});
+  expect(cat.resource_specifications.some((s: any) => s.id === 'ORK-FTTH-18' && s.instances === 5), 'ОРК-18: 5 экземпляров');
+  return e.message.slice(0, 80) + '…';
+});
+await test('Квартира с действующей линией: второй заказ отклоняется (UNIT_OCCUPIED), в т.ч. в классическом доме', async () => {
+  const e = await errCall('register_order', { order_id: 'ORD-1104', address_id: 'ADDR-01', apartment: '24' }, 'UNIT_OCCUPIED');
+  await okCall('register_order', { order_id: 'ORD-1103', address_id: 'ADDR-05' });
+  await errCall('reserve_port', { order_id: 'ORD-1103', address_id: 'ADDR-05' }, 'NO_FREE_PORTS');
+  return e.message;
+});
+
+/* ── v2: шина событий (transactional outbox) ── */
+await test('Каждое изменение публикуется событием TMF в шину; подписчик читает по offset и фиксирует его', async () => {
+  const feed = await okCall('get_event_feed', { topic: 'dalacom.resource.reservation', limit: 50 });
+  expect(feed.count > 0 && feed.messages.every((m: any) => m.event.eventType?.startsWith('ResourceReservation')), JSON.stringify(feed.messages[0]?.event).slice(0, 200));
+  const offsets = feed.messages.map((m: any) => m.offset);
+  expect(offsets.every((x: number, i: number) => i === 0 || x === offsets[i - 1] + 1), `offset не подряд: ${offsets}`);
+  const svcFeed = await okCall('get_event_feed', { topic: 'dalacom.service.inventory', group_id: 'billing', commit: true, limit: 200 });
+  const again = await okCall('get_event_feed', { topic: 'dalacom.service.inventory', group_id: 'billing' });
+  expect(svcFeed.count > 0 && again.count === 0 && again.from_offset === svcFeed.committed, `commit: ${svcFeed.committed}, повтор: ${again.count}`);
+  const db = openDb(DB);
+  const ob = db.prepare(`SELECT count(*) n FROM outbox`).get() as { n: number };
+  const ev = db.prepare(`SELECT count(*) n FROM events WHERE channel <> 'seed' AND action NOT IN ('order_registered')`).get() as { n: number };
+  db.close();
+  expect(ob.n === ev.n, `outbox ${ob.n} ≠ журнал ${ev.n}`);
+  return `событий в outbox: ${ob.n}; billing прочитал service.inventory до offset ${svcFeed.committed}`;
+});
+
+/* ── Карта: координаты через MCP (TMF675) ── */
+await test('Карта: точка ставится через MCP set_geo_location, вне Казахстана — отказ, история и событие в шине', async () => {
+  const r = await okCall('set_geo_location', { object_type: 'building', object_id: 'LOC-B-NOVAYA7', lat: 51.1701, lon: 71.4402, source: 'gps', accuracy_m: 6 });
+  expect(r.moved_m === null && r.source === 'gps' && r.accuracy_m === 6, JSON.stringify(r));
+  const c = await okCall('check_address', { address_id: 'ADDR-02' });
+  expect(c.address.lat === 51.1701, `точка обслуживания не обновилась: ${c.address.lat}`);
+  const r2 = await okCall('set_geo_location', { object_type: 'switch', object_id: 'SW-01', lat: 51.16790, lon: 71.44380, source: 'map' });
+  expect(typeof r2.moved_m === 'number' && r2.moved_m > 0, `сдвиг: ${r2.moved_m}`);
+  await errCall('set_geo_location', { object_type: 'box', object_id: 'ORK-01', lat: 71.44, lon: 51.16 }, 'VALIDATION_ERROR');
+  await errCall('set_geo_location', { object_type: 'box', object_id: 'ORK-99', lat: 51.16, lon: 71.44 }, 'ELEMENT_NOT_FOUND');
+  const db = openDb(DB);
+  const h = db.prepare(`SELECT count(*) n FROM geo_history WHERE object_type = 'switch' AND object_id = 'SW-01'`).get() as { n: number };
+  const ob = db.prepare(`SELECT count(*) n FROM outbox WHERE event_type = 'GeographicLocationAttributeValueChangeEvent'`).get() as { n: number };
+  db.close();
+  expect(h.n === 2 && ob.n === 2, `история ${h.n}, событий ${ob.n}`);
+  return `ул. Новая, 7 получила точку по GPS ±6 м; SW-01 сдвинут на ${r2.moved_m} м; перепутанные широта/долгота отклонены`;
+});
+
+/* ── Дашборд обновляется после вызова MCP (SSE); HTTP-интеграция и TMF REST — на том же поднятом API ── */
+let sseNote = '', httpNote = '', tmfNote = '';
+await test('Дашборд получает обновление по SSE после вызова MCP-инструмента', async () => {
+  const PORT = 4099;
+  const env = { ...process.env, DALACOM_DB: DB, PORT: String(PORT), NODE_NO_WARNINGS: '1' };
+  const api = spawn(process.execPath, ['--import', 'tsx', resolve(ROOT, 'src/api/server.ts')], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    await new Promise<void>((res, rej) => { const t = setTimeout(() => rej(new Error('API не стартовал')), 15000); api.stdout!.on('data', (d) => { if (String(d).includes('http://localhost')) { clearTimeout(t); res(); } }); });
+    const ac = new AbortController();
+    // Дашборд закрыт входом: получаем сессию admin
+    const lr = await fetch(`http://localhost:${PORT}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: 'admin', password: 'admin' }) });
+    const cookie = (lr.headers.get('set-cookie') ?? '').split(';')[0];
+    const noAuth = await fetch(`http://localhost:${PORT}/api/snapshot`);
+    if (noAuth.status !== 401) throw new Error(`снимок без входа: ${noAuth.status}`);
+    const res = await fetch(`http://localhost:${PORT}/api/stream`, { signal: ac.signal, headers: { cookie } });
+    const reader = res.body!.getReader();
+    const dec = new TextDecoder();
+    await reader.read(); // начальная версия
+    const t0 = Date.now();
+    await okCall('register_order', { order_id: 'ORD-SSE-1', address_id: 'ADDR-01' });
+    let got = '';
+    while (!got.includes('order_registered')) {
+      const { value, done } = await Promise.race([reader.read(), new Promise<never>((_, rej) => setTimeout(() => rej(new Error('нет SSE-события за 3 с')), 3000))]);
+      if (done) break; got += dec.decode(value);
+    }
+    const dt = Date.now() - t0;
+    ac.abort();
+    const snap = await (await fetch(`http://localhost:${PORT}/api/snapshot`, { headers: { cookie } })).json();
+    expect(snap.orders.some((o: any) => o.order_id === 'ORD-SSE-1'), 'снимок без нового заказа');
+    sseNote = `событие пришло за ${dt} мс`;
+
+    // Аудит, сценарий 11: интеграционный вход без токена и с чужим токеном.
+    const base = `http://localhost:${PORT}`;
+    const post = (path: string, body: object, token?: string) => fetch(`${base}${path}`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
+    const forged = { event_id: 'FORGED-1', order_id: 'ORD-1001', ont_serial: 'DAL-ONT-003', status: 'failed', source: 'stand', occurred_at: new Date().toISOString(), reason: 'подделка' };
+    const r401 = await post('/api/integration/activation-events', forged);
+    const r403 = await post('/api/integration/activation-events', forged, 'demo-billing-token');
+    const r200 = await post('/api/integration/activation-events', { ...forged, event_id: 'NET-OK-1', status: 'active', source: 'simulator', reason: null }, 'demo-network-token');
+    const body200 = await r200.json();
+    httpNote = `без токена ${r401.status}, токен биллинга ${r403.status}, токен сети ${r200.status} → источник «${body200.source_label}»`;
+    if (r401.status !== 401 || r403.status !== 403 || r200.status !== 200 || body200.source !== 'stand') throw new Error(httpNote);
+
+    const ga = await (await fetch(`${base}/tmf-api/geographicAddressManagement/v4/geographicAddress?rkaId=DEMO-RKA-01-001-0522-0012-007`)).json();
+    const rsc = await (await fetch(`${base}/tmf-api/resourceInventoryManagement/v5/resource/ORK-01-P03`)).json();
+    const sq = await (await fetch(`${base}/tmf-api/serviceQualificationManagement/v5/checkServiceQualification/ADDR-02`)).json();
+    tmfNote = `TMF673 ${ga[0]?.id}, TMF639 ${rsc['@type']} usage=${rsc.usageState}, TMF645 ADDR-02 → ${sq.qualificationResult}`;
+    if (ga[0]?.externalIdentifier?.[0]?.id !== 'DEMO-RKA-01-001-0522-0012-007' || rsc.usageState !== 'active' || sq.qualificationResult !== 'unableToProvide') throw new Error(tmfNote);
+    return sseNote;
+  } finally { api.kill(); }
+});
+await test('HTTP-интеграция: без токена 401, чужая система 403, источник определяется токеном', async () => { if (!httpNote) throw new Error('не выполнено'); return httpNote; });
+await test('REST в формате TM Forum: адрес по РКА (TMF673), порт (TMF639), квалификация (TMF645)', async () => { if (!tmfNote) throw new Error('не выполнено'); return tmfNote; });
+
+/* ── Обследование нового адреса ── */
+await test('Новый адрес: «Требуется проверка» → confirm_survey создаёт ОРК и квартиры → заказ ORD-1004 резервирует порт', async () => {
+  const before = await okCall('check_address', { address_id: 'ADDR-02' });
+  expect(before.feasibility === 'requires_check', before.feasibility);
+  await errCall('confirm_survey', { address_id: 'ADDR-02', splitter_ratio: '1x8', lit_ports: 9 }, 'VALIDATION_ERROR');
+  const s = await okCall('confirm_survey', { address_id: 'ADDR-02', apartments: 8, floors: 2, splitter_ratio: '1x8', lit_ports: 8, lat: 51.17012, lon: 71.44021, accuracy_m: 6 });
+  expect(!s.idempotent && /^ORK-\d+$/.test(s.box_id) && s.orders_linked.includes('ORD-1004'), JSON.stringify(s));
+  const again = await okCall('confirm_survey', { address_id: 'ADDR-02' });
+  expect(again.idempotent === true && again.box_id === s.box_id, 'повтор создал вторую ОРК');
+  const after = await okCall('check_address', { address_id: 'ADDR-02' });
+  expect(after.feasibility === 'available' && after.available_ports === 8, `${after.feasibility}, портов ${after.available_ports}`);
+  const r = await okCall('reserve_port', { order_id: 'ORD-1004', address_id: 'ADDR-02' });
+  expect(r.port_id === `${s.box_id}-P01`, r.port_id);
+  const o = await okCall('get_order_status', { order_id: 'ORD-1004' });
+  expect(o.unit?.id === 'LOC-U-NOVAYA7-005' && o.work.queue === 'in_progress', JSON.stringify({ unit: o.unit, work: o.work }));
+  return `${s.olt_port} → ${s.splitter_id} → ${s.box_id}; ORD-1004 → ${r.port_id}, кв. 5 в справочнике`;
+});
+
+/* ── Роли и права: чужую команду MCP-сервер отклоняет ── */
+await test('Права ролей: монтажник не выдаёт со склада, сеть не создаёт заказ; чтение доступно всем', async () => {
+  const [inst, net] = await Promise.all([connectMcp({ dbFile: DB, name: 'role-installer', role: 'installer' }), connectMcp({ dbFile: DB, name: 'role-network', role: 'network' })]);
+  try {
+    const a = await inst.call('issue_terminal', { ont_serial: 'DAL-ONT-014', order_id: 'ORD-1001', installer_id: 'INST-01' });
+    expect(!a.ok && a.data.error?.code === 'FORBIDDEN', `installer → issue_terminal: ожидался FORBIDDEN, получено ${JSON.stringify(a.data.error ?? a.data)}`);
+    expect(/Кладовщик/.test(a.data.error.message), `в отказе нет подсказки, кто может: ${a.data.error.message}`);
+    const b = await net.call('register_order', { order_id: 'ORD-9999', address_id: 'ADDR-01', apartment: '1', customer: 'x', tariff: 'GPON 300' });
+    expect(!b.ok && b.data.error?.code === 'FORBIDDEN', `network → register_order: ожидался FORBIDDEN`);
+    const c = await inst.call('check_address', { address_id: 'ADDR-01' });
+    expect(c.ok, 'чтение check_address должно быть доступно монтажнику');
+    const t = await inst.call('get_terminal', { ont_serial: 'DAL-ONT-014' });
+    expect(t.ok && t.data.status === 'in_stock', 'отказ не должен был изменить роутер');
+  } finally { await Promise.all([inst.close(), net.close()]); }
+  return 'FORBIDDEN + подсказка «это делает: Кладовщик»';
+});
+
+/* ── TR-069: симулятор ACS — состояние, пинг с роутера, перезагрузка, права ── */
+await test('TR-069: «пропал 5 дней назад» ≠ «ни разу не выходил»; пинг до офлайн-роутера не доставлен; Inform → пинг 4/4 → перезагрузка; авария гасит роутеры ветки', async () => {
+  const off = await okCall('get_device_status', { ont_serial: 'DAL-ONT-B020' });
+  expect(off.state === 'offline' && off.last_inform_ago_min >= 5 * 1440, `B020: ${off.state}, ${off.last_inform_ago_min} мин`);
+  const never = await okCall('get_device_status', { ont_serial: 'DAL-ONT-007' });
+  expect(never.state === 'never' && never.last_inform_at === null, `007: ${never.state}`);
+  const weak = await okCall('get_device_status', { ont_serial: 'DAL-ONT-013' });
+  expect(weak.state === 'weak_signal' && weak.optics.rx_dbm <= -27, `013: ${weak.state} ${weak.optics?.rx_dbm}`);
+  const stock = await okCall('get_device_status', { ont_serial: 'DAL-ONT-014' });
+  expect(stock.state === 'not_managed', `014 на складе: ${stock.state}`);
+  await errCall('run_ping', { ont_serial: 'DAL-ONT-014' }, 'DEVICE_NOT_MANAGED');
+  await errCall('run_ping', { ont_serial: 'DAL-ONT-B001', host: 'rm -rf /' }, 'VALIDATION_ERROR');
+  // Пинг до офлайн-роутера: команда выполнена, но до роутера не дошла
+  const p1 = await okCall('run_ping', { ont_serial: 'DAL-ONT-B020' });
+  expect(p1.delivered === false && p1.passed === false && p1.received === 0, `пинг офлайн: ${JSON.stringify(p1)}`);
+  await errCall('reboot_device', { ont_serial: 'DAL-ONT-B020' }, 'DEVICE_OFFLINE');
+  // Права: монтажник не пингует и не перезагружает чужой роутер; сеть — может
+  const [inst, net] = await Promise.all([connectMcp({ dbFile: DB, name: 'tr-installer', role: 'installer' }), connectMcp({ dbFile: DB, name: 'tr-network', role: 'network' })]);
+  try {
+    const f = await inst.call('reboot_device', { ont_serial: 'DAL-ONT-B001' });
+    expect(!f.ok && f.data.error?.code === 'FORBIDDEN', 'монтажник смог перезагрузить роутер');
+    const st = await inst.call('get_device_status', { ont_serial: 'DAL-ONT-B001' });
+    expect(st.ok, 'смотреть состояние должен любой');
+    // Жилец включил питание → Inform «1 BOOT» (симулятор сети)
+    const inf = await net.call('simulate_device_inform', { ont_serial: 'DAL-ONT-B020', note: 'жилец включил питание' });
+    expect(inf.ok && inf.data.online === true, `inform: ${JSON.stringify(inf.data)}`);
+    const p2 = await net.call('run_ping', { ont_serial: 'DAL-ONT-B020', host: '1.1.1.1' });
+    expect(p2.ok && p2.data.passed === true && p2.data.received === 4, `пинг после Inform: ${JSON.stringify(p2.data)}`);
+    const rb = await net.call('reboot_device', { ont_serial: 'DAL-ONT-B020' });
+    expect(rb.ok && rb.data.rebooted, 'перезагрузка не прошла');
+  } finally { await Promise.all([inst.close(), net.close()]); }
+  const on = await okCall('get_device_status', { ont_serial: 'DAL-ONT-B020' });
+  expect(on.state === 'online' && on.uptime_s < 120 && on.diagnostics.length >= 4, `после перезагрузки: ${on.state}, uptime ${on.uptime_s}, диагностик ${on.diagnostics.length}`);
+  expect(on.diagnostics[0].kind === 'reboot' && /Tech|Сетевой блок/.test(String(on.diagnostics[0].actor)), `кто перезагрузил: ${on.diagnostics[0].actor}`);
+  // Слабый сигнал: пинг с потерями
+  const p3 = await okCall('run_ping', { ont_serial: 'DAL-ONT-013' });
+  expect(p3.delivered && p3.received < p3.sent, `слабый сигнал без потерь: ${p3.result}`);
+  // Авария на PON-01: роутеры ветки не на связи с ACS, после устранения — снова на связи
+  const sn = (await okCall('get_order_status', { order_id: 'ORD-0901' })).terminal.serial;
+  await okCall('simulate_network_incident', { element_id: 'OLT-01/PON-01', action: 'start', note: 'проверка TR-069' });
+  const dIn = await okCall('get_device_status', { ont_serial: sn });
+  expect(dIn.state === 'offline' && /Авария/.test(dIn.explain), `при аварии ${sn}: ${dIn.state}`);
+  await errCall('simulate_device_inform', { ont_serial: sn }, 'DEVICE_OFFLINE');
+  await okCall('simulate_network_incident', { element_id: 'OLT-01/PON-01', action: 'clear' });
+  expect((await okCall('get_device_status', { ont_serial: sn })).online === true, 'после устранения аварии роутер не вернулся');
+  const ev = events().filter((e) => ['device_ping', 'device_inform', 'device_rebooted'].includes(e.action));
+  expect(ev.length >= 5, `событий TR-069 в журнале: ${ev.length}`);
+  return `B020: пропал ${Math.round(off.last_inform_ago_min / 1440)} дн → не доставлено → Inform → 4/4 → перезагрузка; 007 «ни разу»; 013 ${weak.optics.rx_dbm} дБм; авария гасит ${sn}`;
+});
+
+await A.close();
+const failed = results.filter((r) => !r.ok);
+console.log(`\n${failed.length ? '\x1b[31m' : '\x1b[32m'}Итого: ${results.length - failed.length} из ${results.length} проверок пройдено\x1b[0m\n`);
+process.exit(failed.length ? 1 : 0);
