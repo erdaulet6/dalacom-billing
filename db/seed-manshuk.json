@@ -1,0 +1,5898 @@
+{
+ "_comment": "Сеть GPON с. Маншук (Целиноградский р-н, Акмолинская обл., КАТО 116658100) по исполнительной схеме «ВПТС итог.», стр. 9–10. Координаты: схема привязана к улицам OpenStreetMap, точность около ±20 м. Модели, серийные номера, номера PON-портов и занятость портов на схеме не указаны — заполняются по факту. Сгенерировано из карты manshuk-map.",
+ "geo": {
+  "source": "scheme",
+  "accuracy_m": 20,
+  "measured_at": "2026-12-02",
+  "median_fit_m": 14.4
+ },
+ "locality": {
+  "id": "LOC-L-MANSHUK",
+  "parent": "LOC-R-AKM",
+  "name": "с. Маншук",
+  "rka_id": null,
+  "kato": "116658100",
+  "district": "Целиноградский р-н"
+ },
+ "streets": [
+  {
+   "id": "LOC-S-MNS-NEZAVISIMOSTI",
+   "name": "ул. Независимости"
+  },
+  {
+   "id": "LOC-S-MNS-ATAMEKEN",
+   "name": "ул. Атамекен"
+  },
+  {
+   "id": "LOC-S-MNS-POBEDY",
+   "name": "ул. Победы"
+  },
+  {
+   "id": "LOC-S-MNS-CELINNAYA",
+   "name": "ул. Целинная"
+  },
+  {
+   "id": "LOC-S-MNS-SHELKOVOGO-PUTI",
+   "name": "ул. Шелкового пути"
+  },
+  {
+   "id": "LOC-S-MNS-ULY-DALA",
+   "name": "ул. Улы Дала"
+  },
+  {
+   "id": "LOC-S-MNS-SARYARKA",
+   "name": "ул. Сарыарка"
+  },
+  {
+   "id": "LOC-S-MNS-TAUKE-HANA",
+   "name": "ул. Тауке Хана"
+  },
+  {
+   "id": "LOC-S-MNS-DINMUHAMEDA-KONAEVA",
+   "name": "ул. Динмухамеда Конаева"
+  },
+  {
+   "id": "LOC-S-MNS-ABAYA-KUNANBAEVA",
+   "name": "ул. Абая Кунанбаева"
+  }
+ ],
+ "buildings": [
+  {
+   "id": "LOC-B-MNS-001",
+   "code": "MNS001",
+   "parent": "LOC-L-MANSHUK",
+   "number": "2",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.74371,
+   "lon": 70.847594
+  },
+  {
+   "id": "LOC-B-MNS-002",
+   "code": "MNS002",
+   "parent": "LOC-L-MANSHUK",
+   "number": "5",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.74339,
+   "lon": 70.847809
+  },
+  {
+   "id": "LOC-B-MNS-003",
+   "code": "MNS003",
+   "parent": "LOC-L-MANSHUK",
+   "number": "6",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.743201,
+   "lon": 70.84798
+  },
+  {
+   "id": "LOC-B-MNS-004",
+   "code": "MNS004",
+   "parent": "LOC-L-MANSHUK",
+   "number": "1а",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.743084,
+   "lon": 70.847271
+  },
+  {
+   "id": "LOC-B-MNS-005",
+   "code": "MNS005",
+   "parent": "LOC-L-MANSHUK",
+   "number": "3",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.742847,
+   "lon": 70.847364
+  },
+  {
+   "id": "LOC-B-MNS-006",
+   "code": "MNS006",
+   "parent": "LOC-L-MANSHUK",
+   "number": "4",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.742819,
+   "lon": 70.846871
+  },
+  {
+   "id": "LOC-B-MNS-007",
+   "code": "MNS007",
+   "parent": "LOC-L-MANSHUK",
+   "number": "5",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.742664,
+   "lon": 70.847395
+  },
+  {
+   "id": "LOC-B-MNS-008",
+   "code": "MNS008",
+   "parent": "LOC-L-MANSHUK",
+   "number": "6",
+   "title": null,
+   "kind": "прочее",
+   "lat": 50.742526,
+   "lon": 70.846897
+  },
+  {
+   "id": "LOC-B-MNS-009",
+   "code": "MNS009",
+   "parent": "LOC-L-MANSHUK",
+   "number": "7",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.742412,
+   "lon": 70.847507
+  },
+  {
+   "id": "LOC-B-MNS-010",
+   "code": "MNS010",
+   "parent": "LOC-L-MANSHUK",
+   "number": "9",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.742169,
+   "lon": 70.847558
+  },
+  {
+   "id": "LOC-B-MNS-011",
+   "code": "MNS011",
+   "parent": "LOC-L-MANSHUK",
+   "number": "10",
+   "title": null,
+   "kind": "прочее",
+   "lat": 50.742841,
+   "lon": 70.84822
+  },
+  {
+   "id": "LOC-B-MNS-012",
+   "code": "MNS012",
+   "parent": "LOC-L-MANSHUK",
+   "number": "8/1",
+   "title": null,
+   "kind": "прочее",
+   "lat": 50.741992,
+   "lon": 70.84797
+  },
+  {
+   "id": "LOC-B-MNS-013",
+   "code": "MNS013",
+   "parent": "LOC-L-MANSHUK",
+   "number": "9а",
+   "title": null,
+   "kind": "прочее",
+   "lat": 50.741926,
+   "lon": 70.847646
+  },
+  {
+   "id": "LOC-B-MNS-014",
+   "code": "MNS014",
+   "parent": "LOC-L-MANSHUK",
+   "number": "2а",
+   "title": "Школа",
+   "kind": "школа",
+   "lat": 50.741938,
+   "lon": 70.846626
+  },
+  {
+   "id": "LOC-B-MNS-015",
+   "code": "MNS015",
+   "parent": "LOC-L-MANSHUK",
+   "number": "7",
+   "title": null,
+   "kind": "прочее",
+   "lat": 50.742266,
+   "lon": 70.846073
+  },
+  {
+   "id": "LOC-B-MNS-016",
+   "code": "MNS016",
+   "parent": "LOC-L-MANSHUK",
+   "number": "5",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.742081,
+   "lon": 70.845742
+  },
+  {
+   "id": "LOC-B-MNS-017",
+   "code": "MNS017",
+   "parent": "LOC-L-MANSHUK",
+   "number": "8",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.742005,
+   "lon": 70.845401
+  },
+  {
+   "id": "LOC-B-MNS-018",
+   "code": "MNS018",
+   "parent": "LOC-L-MANSHUK",
+   "number": "8а",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.741893,
+   "lon": 70.844573
+  },
+  {
+   "id": "LOC-B-MNS-019",
+   "code": "MNS019",
+   "parent": "LOC-S-MNS-NEZAVISIMOSTI",
+   "number": "10",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.741486,
+   "lon": 70.845638
+  },
+  {
+   "id": "LOC-B-MNS-020",
+   "code": "MNS020",
+   "parent": "LOC-S-MNS-SHELKOVOGO-PUTI",
+   "number": "7",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.741459,
+   "lon": 70.845195
+  },
+  {
+   "id": "LOC-B-MNS-021",
+   "code": "MNS021",
+   "parent": "LOC-S-MNS-NEZAVISIMOSTI",
+   "number": "8",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.741359,
+   "lon": 70.844402
+  },
+  {
+   "id": "LOC-B-MNS-022",
+   "code": "MNS022",
+   "parent": "LOC-S-MNS-NEZAVISIMOSTI",
+   "number": "12",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.741244,
+   "lon": 70.845709
+  },
+  {
+   "id": "LOC-B-MNS-023",
+   "code": "MNS023",
+   "parent": "LOC-S-MNS-SHELKOVOGO-PUTI",
+   "number": "6",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.741195,
+   "lon": 70.845293
+  },
+  {
+   "id": "LOC-B-MNS-024",
+   "code": "MNS024",
+   "parent": "LOC-S-MNS-POBEDY",
+   "number": "14",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.741051,
+   "lon": 70.84581
+  },
+  {
+   "id": "LOC-B-MNS-025",
+   "code": "MNS025",
+   "parent": "LOC-S-MNS-NEZAVISIMOSTI",
+   "number": "11",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.741088,
+   "lon": 70.844487
+  },
+  {
+   "id": "LOC-B-MNS-026",
+   "code": "MNS026",
+   "parent": "LOC-S-MNS-NEZAVISIMOSTI",
+   "number": "9",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.741112,
+   "lon": 70.844869
+  },
+  {
+   "id": "LOC-B-MNS-027",
+   "code": "MNS027",
+   "parent": "LOC-S-MNS-NEZAVISIMOSTI",
+   "number": "15",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.741386,
+   "lon": 70.846934
+  },
+  {
+   "id": "LOC-B-MNS-028",
+   "code": "MNS028",
+   "parent": "LOC-S-MNS-ATAMEKEN",
+   "number": "8а",
+   "title": null,
+   "kind": "прочее",
+   "lat": 50.74132,
+   "lon": 70.847304
+  },
+  {
+   "id": "LOC-B-MNS-029",
+   "code": "MNS029",
+   "parent": "LOC-S-MNS-ATAMEKEN",
+   "number": "12",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.741017,
+   "lon": 70.847399
+  },
+  {
+   "id": "LOC-B-MNS-030",
+   "code": "MNS030",
+   "parent": "LOC-S-MNS-ATAMEKEN",
+   "number": "15а",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.741116,
+   "lon": 70.847885
+  },
+  {
+   "id": "LOC-B-MNS-031",
+   "code": "MNS031",
+   "parent": "LOC-S-MNS-ATAMEKEN",
+   "number": "15",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740954,
+   "lon": 70.847923
+  },
+  {
+   "id": "LOC-B-MNS-032",
+   "code": "MNS032",
+   "parent": "LOC-S-MNS-POBEDY",
+   "number": "9",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.741009,
+   "lon": 70.846316
+  },
+  {
+   "id": "LOC-B-MNS-033",
+   "code": "MNS033",
+   "parent": "LOC-L-MANSHUK",
+   "number": "5",
+   "title": "Здание №5",
+   "kind": "админ",
+   "lat": 50.743408,
+   "lon": 70.845925
+  },
+  {
+   "id": "LOC-B-MNS-034",
+   "code": "MNS034",
+   "parent": "LOC-L-MANSHUK",
+   "number": null,
+   "title": "Акимат / полиция АТС50",
+   "kind": "админ",
+   "lat": 50.743125,
+   "lon": 70.845145
+  },
+  {
+   "id": "LOC-B-MNS-035",
+   "code": "MNS035",
+   "parent": "LOC-S-MNS-CELINNAYA",
+   "number": "11",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740993,
+   "lon": 70.844091
+  },
+  {
+   "id": "LOC-B-MNS-036",
+   "code": "MNS036",
+   "parent": "LOC-L-MANSHUK",
+   "number": "9",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.743532,
+   "lon": 70.848504
+  },
+  {
+   "id": "LOC-B-MNS-037",
+   "code": "MNS037",
+   "parent": "LOC-L-MANSHUK",
+   "number": "13",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.743172,
+   "lon": 70.848748
+  },
+  {
+   "id": "LOC-B-MNS-038",
+   "code": "MNS038",
+   "parent": "LOC-L-MANSHUK",
+   "number": "15",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.742901,
+   "lon": 70.848915
+  },
+  {
+   "id": "LOC-B-MNS-039",
+   "code": "MNS039",
+   "parent": "LOC-L-MANSHUK",
+   "number": "12",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.742535,
+   "lon": 70.848412
+  },
+  {
+   "id": "LOC-B-MNS-040",
+   "code": "MNS040",
+   "parent": "LOC-L-MANSHUK",
+   "number": "19",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.742278,
+   "lon": 70.84938
+  },
+  {
+   "id": "LOC-B-MNS-041",
+   "code": "MNS041",
+   "parent": "LOC-L-MANSHUK",
+   "number": "14а",
+   "title": null,
+   "kind": "прочее",
+   "lat": 50.742281,
+   "lon": 70.848593
+  },
+  {
+   "id": "LOC-B-MNS-042",
+   "code": "MNS042",
+   "parent": "LOC-L-MANSHUK",
+   "number": "10",
+   "title": null,
+   "kind": "прочее",
+   "lat": 50.742031,
+   "lon": 70.848324
+  },
+  {
+   "id": "LOC-B-MNS-043",
+   "code": "MNS043",
+   "parent": "LOC-S-MNS-NEZAVISIMOSTI",
+   "number": "25",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.741837,
+   "lon": 70.850224
+  },
+  {
+   "id": "LOC-B-MNS-044",
+   "code": "MNS044",
+   "parent": "LOC-S-MNS-ULY-DALA",
+   "number": "4",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.741715,
+   "lon": 70.850508
+  },
+  {
+   "id": "LOC-B-MNS-045",
+   "code": "MNS045",
+   "parent": "LOC-S-MNS-DINMUHAMEDA-KONAEVA",
+   "number": "16",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.741647,
+   "lon": 70.849554
+  },
+  {
+   "id": "LOC-B-MNS-046",
+   "code": "MNS046",
+   "parent": "LOC-S-MNS-DINMUHAMEDA-KONAEVA",
+   "number": "23",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.741312,
+   "lon": 70.849605
+  },
+  {
+   "id": "LOC-B-MNS-047",
+   "code": "MNS047",
+   "parent": "LOC-S-MNS-ULY-DALA",
+   "number": "6",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.741451,
+   "lon": 70.850626
+  },
+  {
+   "id": "LOC-B-MNS-048",
+   "code": "MNS048",
+   "parent": "LOC-S-MNS-ULY-DALA",
+   "number": "1",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.74192,
+   "lon": 70.851139
+  },
+  {
+   "id": "LOC-B-MNS-049",
+   "code": "MNS049",
+   "parent": "LOC-S-MNS-ULY-DALA",
+   "number": "3",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.741498,
+   "lon": 70.851296
+  },
+  {
+   "id": "LOC-B-MNS-050",
+   "code": "MNS050",
+   "parent": "LOC-S-MNS-SARYARKA",
+   "number": "1",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.742053,
+   "lon": 70.852245
+  },
+  {
+   "id": "LOC-B-MNS-051",
+   "code": "MNS051",
+   "parent": "LOC-S-MNS-SARYARKA",
+   "number": "2",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.74173,
+   "lon": 70.852337
+  },
+  {
+   "id": "LOC-B-MNS-052",
+   "code": "MNS052",
+   "parent": "LOC-S-MNS-SARYARKA",
+   "number": "3",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.741415,
+   "lon": 70.852422
+  },
+  {
+   "id": "LOC-B-MNS-053",
+   "code": "MNS053",
+   "parent": "LOC-S-MNS-SARYARKA",
+   "number": "4",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.741073,
+   "lon": 70.852509
+  },
+  {
+   "id": "LOC-B-MNS-054",
+   "code": "MNS054",
+   "parent": "LOC-S-MNS-SARYARKA",
+   "number": "5",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740739,
+   "lon": 70.852613
+  },
+  {
+   "id": "LOC-B-MNS-055",
+   "code": "MNS055",
+   "parent": "LOC-S-MNS-ULY-DALA",
+   "number": "5",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.741129,
+   "lon": 70.851363
+  },
+  {
+   "id": "LOC-B-MNS-056",
+   "code": "MNS056",
+   "parent": "LOC-S-MNS-ULY-DALA",
+   "number": "8",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.741071,
+   "lon": 70.850689
+  },
+  {
+   "id": "LOC-B-MNS-057",
+   "code": "MNS057",
+   "parent": "LOC-S-MNS-ULY-DALA",
+   "number": "7",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740822,
+   "lon": 70.851437
+  },
+  {
+   "id": "LOC-B-MNS-058",
+   "code": "MNS058",
+   "parent": "LOC-S-MNS-ULY-DALA",
+   "number": "10",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740756,
+   "lon": 70.850778
+  },
+  {
+   "id": "LOC-B-MNS-059",
+   "code": "MNS059",
+   "parent": "LOC-S-MNS-DINMUHAMEDA-KONAEVA",
+   "number": "18",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.741033,
+   "lon": 70.849057
+  },
+  {
+   "id": "LOC-B-MNS-060",
+   "code": "MNS060",
+   "parent": "LOC-S-MNS-DINMUHAMEDA-KONAEVA",
+   "number": "25",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.741026,
+   "lon": 70.849673
+  },
+  {
+   "id": "LOC-B-MNS-061",
+   "code": "MNS061",
+   "parent": "LOC-L-MANSHUK",
+   "number": "21",
+   "title": null,
+   "kind": "прочее",
+   "lat": 50.740781,
+   "lon": 70.850115
+  },
+  {
+   "id": "LOC-B-MNS-062",
+   "code": "MNS062",
+   "parent": "LOC-S-MNS-DINMUHAMEDA-KONAEVA",
+   "number": "20",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.74078,
+   "lon": 70.849094
+  },
+  {
+   "id": "LOC-B-MNS-063",
+   "code": "MNS063",
+   "parent": "LOC-S-MNS-CELINNAYA",
+   "number": null,
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740775,
+   "lon": 70.844091
+  },
+  {
+   "id": "LOC-B-MNS-064",
+   "code": "MNS064",
+   "parent": "LOC-S-MNS-CELINNAYA",
+   "number": "13",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740521,
+   "lon": 70.844251
+  },
+  {
+   "id": "LOC-B-MNS-065",
+   "code": "MNS065",
+   "parent": "LOC-S-MNS-CELINNAYA",
+   "number": null,
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740439,
+   "lon": 70.84366
+  },
+  {
+   "id": "LOC-B-MNS-066",
+   "code": "MNS066",
+   "parent": "LOC-S-MNS-CELINNAYA",
+   "number": null,
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739996,
+   "lon": 70.844407
+  },
+  {
+   "id": "LOC-B-MNS-067",
+   "code": "MNS067",
+   "parent": "LOC-S-MNS-SHELKOVOGO-PUTI",
+   "number": "4",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740083,
+   "lon": 70.845068
+  },
+  {
+   "id": "LOC-B-MNS-068",
+   "code": "MNS068",
+   "parent": "LOC-S-MNS-SHELKOVOGO-PUTI",
+   "number": "3",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740152,
+   "lon": 70.845442
+  },
+  {
+   "id": "LOC-B-MNS-069",
+   "code": "MNS069",
+   "parent": "LOC-S-MNS-SHELKOVOGO-PUTI",
+   "number": "6",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739858,
+   "lon": 70.845149
+  },
+  {
+   "id": "LOC-B-MNS-070",
+   "code": "MNS070",
+   "parent": "LOC-S-MNS-SHELKOVOGO-PUTI",
+   "number": "5",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739934,
+   "lon": 70.845556
+  },
+  {
+   "id": "LOC-B-MNS-071",
+   "code": "MNS071",
+   "parent": "LOC-S-MNS-SHELKOVOGO-PUTI",
+   "number": "5",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739658,
+   "lon": 70.845241
+  },
+  {
+   "id": "LOC-B-MNS-072",
+   "code": "MNS072",
+   "parent": "LOC-S-MNS-SHELKOVOGO-PUTI",
+   "number": "7",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739702,
+   "lon": 70.845645
+  },
+  {
+   "id": "LOC-B-MNS-073",
+   "code": "MNS073",
+   "parent": "LOC-S-MNS-POBEDY",
+   "number": "16",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740832,
+   "lon": 70.8459
+  },
+  {
+   "id": "LOC-B-MNS-074",
+   "code": "MNS074",
+   "parent": "LOC-S-MNS-POBEDY",
+   "number": "14",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740496,
+   "lon": 70.845971
+  },
+  {
+   "id": "LOC-B-MNS-075",
+   "code": "MNS075",
+   "parent": "LOC-S-MNS-POBEDY",
+   "number": "20",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740298,
+   "lon": 70.846055
+  },
+  {
+   "id": "LOC-B-MNS-076",
+   "code": "MNS076",
+   "parent": "LOC-S-MNS-POBEDY",
+   "number": "12",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740088,
+   "lon": 70.846101
+  },
+  {
+   "id": "LOC-B-MNS-077",
+   "code": "MNS077",
+   "parent": "LOC-S-MNS-POBEDY",
+   "number": "11",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740797,
+   "lon": 70.846407
+  },
+  {
+   "id": "LOC-B-MNS-078",
+   "code": "MNS078",
+   "parent": "LOC-S-MNS-POBEDY",
+   "number": "13",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740534,
+   "lon": 70.846489
+  },
+  {
+   "id": "LOC-B-MNS-079",
+   "code": "MNS079",
+   "parent": "LOC-S-MNS-POBEDY",
+   "number": "15",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740324,
+   "lon": 70.846547
+  },
+  {
+   "id": "LOC-B-MNS-080",
+   "code": "MNS080",
+   "parent": "LOC-S-MNS-POBEDY",
+   "number": "15",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739863,
+   "lon": 70.846701
+  },
+  {
+   "id": "LOC-B-MNS-081",
+   "code": "MNS081",
+   "parent": "LOC-S-MNS-POBEDY",
+   "number": "21",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739595,
+   "lon": 70.846912
+  },
+  {
+   "id": "LOC-B-MNS-082",
+   "code": "MNS082",
+   "parent": "LOC-S-MNS-POBEDY",
+   "number": "22",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739601,
+   "lon": 70.846252
+  },
+  {
+   "id": "LOC-B-MNS-083",
+   "code": "MNS083",
+   "parent": "LOC-S-MNS-POBEDY",
+   "number": "23",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739409,
+   "lon": 70.846863
+  },
+  {
+   "id": "LOC-B-MNS-084",
+   "code": "MNS084",
+   "parent": "LOC-S-MNS-TAUKE-HANA",
+   "number": "25",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739074,
+   "lon": 70.846995
+  },
+  {
+   "id": "LOC-B-MNS-085",
+   "code": "MNS085",
+   "parent": "LOC-S-MNS-SHELKOVOGO-PUTI",
+   "number": "9",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739482,
+   "lon": 70.845752
+  },
+  {
+   "id": "LOC-B-MNS-086",
+   "code": "MNS086",
+   "parent": "LOC-S-MNS-POBEDY",
+   "number": "26",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739331,
+   "lon": 70.846333
+  },
+  {
+   "id": "LOC-B-MNS-087",
+   "code": "MNS087",
+   "parent": "LOC-S-MNS-SHELKOVOGO-PUTI",
+   "number": "10",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739396,
+   "lon": 70.845359
+  },
+  {
+   "id": "LOC-B-MNS-088",
+   "code": "MNS088",
+   "parent": "LOC-S-MNS-SHELKOVOGO-PUTI",
+   "number": "11",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739214,
+   "lon": 70.845836
+  },
+  {
+   "id": "LOC-B-MNS-089",
+   "code": "MNS089",
+   "parent": "LOC-S-MNS-SHELKOVOGO-PUTI",
+   "number": "12",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739164,
+   "lon": 70.845432
+  },
+  {
+   "id": "LOC-B-MNS-090",
+   "code": "MNS090",
+   "parent": "LOC-S-MNS-CELINNAYA",
+   "number": null,
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739339,
+   "lon": 70.844579
+  },
+  {
+   "id": "LOC-B-MNS-091",
+   "code": "MNS091",
+   "parent": "LOC-S-MNS-CELINNAYA",
+   "number": "22",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739018,
+   "lon": 70.844125
+  },
+  {
+   "id": "LOC-B-MNS-092",
+   "code": "MNS092",
+   "parent": "LOC-S-MNS-TAUKE-HANA",
+   "number": "20",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.738836,
+   "lon": 70.844822
+  },
+  {
+   "id": "LOC-B-MNS-093",
+   "code": "MNS093",
+   "parent": "LOC-S-MNS-CELINNAYA",
+   "number": "23",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.738517,
+   "lon": 70.844863
+  },
+  {
+   "id": "LOC-B-MNS-094",
+   "code": "MNS094",
+   "parent": "LOC-S-MNS-CELINNAYA",
+   "number": "26",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.73849,
+   "lon": 70.84433
+  },
+  {
+   "id": "LOC-B-MNS-095",
+   "code": "MNS095",
+   "parent": "LOC-S-MNS-CELINNAYA",
+   "number": "25",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.738285,
+   "lon": 70.844943
+  },
+  {
+   "id": "LOC-B-MNS-096",
+   "code": "MNS096",
+   "parent": "LOC-S-MNS-CELINNAYA",
+   "number": null,
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.738754,
+   "lon": 70.844211
+  },
+  {
+   "id": "LOC-B-MNS-097",
+   "code": "MNS097",
+   "parent": "LOC-S-MNS-TAUKE-HANA",
+   "number": "5",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.738758,
+   "lon": 70.847121
+  },
+  {
+   "id": "LOC-B-MNS-098",
+   "code": "MNS098",
+   "parent": "LOC-S-MNS-TAUKE-HANA",
+   "number": "7",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.738815,
+   "lon": 70.847441
+  },
+  {
+   "id": "LOC-B-MNS-099",
+   "code": "MNS099",
+   "parent": "LOC-S-MNS-TAUKE-HANA",
+   "number": null,
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.73887,
+   "lon": 70.847719
+  },
+  {
+   "id": "LOC-B-MNS-100",
+   "code": "MNS100",
+   "parent": "LOC-S-MNS-TAUKE-HANA",
+   "number": "1",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.738637,
+   "lon": 70.846163
+  },
+  {
+   "id": "LOC-B-MNS-101",
+   "code": "MNS101",
+   "parent": "LOC-S-MNS-TAUKE-HANA",
+   "number": null,
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.738692,
+   "lon": 70.846572
+  },
+  {
+   "id": "LOC-B-MNS-102",
+   "code": "MNS102",
+   "parent": "LOC-S-MNS-ABAYA-KUNANBAEVA",
+   "number": "3",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.738283,
+   "lon": 70.84731
+  },
+  {
+   "id": "LOC-B-MNS-103",
+   "code": "MNS103",
+   "parent": "LOC-S-MNS-ABAYA-KUNANBAEVA",
+   "number": "4",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.738319,
+   "lon": 70.847647
+  },
+  {
+   "id": "LOC-B-MNS-104",
+   "code": "MNS104",
+   "parent": "LOC-S-MNS-ABAYA-KUNANBAEVA",
+   "number": "5а",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.738355,
+   "lon": 70.847949
+  },
+  {
+   "id": "LOC-B-MNS-105",
+   "code": "MNS105",
+   "parent": "LOC-S-MNS-POBEDY",
+   "number": "2",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.738199,
+   "lon": 70.846764
+  },
+  {
+   "id": "LOC-B-MNS-106",
+   "code": "MNS106",
+   "parent": "LOC-S-MNS-SHELKOVOGO-PUTI",
+   "number": "1",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.73815,
+   "lon": 70.846318
+  },
+  {
+   "id": "LOC-B-MNS-107",
+   "code": "MNS107",
+   "parent": "LOC-S-MNS-ATAMEKEN",
+   "number": "14",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740783,
+   "lon": 70.847479
+  },
+  {
+   "id": "LOC-B-MNS-108",
+   "code": "MNS108",
+   "parent": "LOC-S-MNS-ATAMEKEN",
+   "number": "16",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740493,
+   "lon": 70.847575
+  },
+  {
+   "id": "LOC-B-MNS-109",
+   "code": "MNS109",
+   "parent": "LOC-S-MNS-ATAMEKEN",
+   "number": "19",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740548,
+   "lon": 70.848069
+  },
+  {
+   "id": "LOC-B-MNS-110",
+   "code": "MNS110",
+   "parent": "LOC-S-MNS-ATAMEKEN",
+   "number": "23",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740382,
+   "lon": 70.848115
+  },
+  {
+   "id": "LOC-B-MNS-111",
+   "code": "MNS111",
+   "parent": "LOC-S-MNS-ATAMEKEN",
+   "number": "16а",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740042,
+   "lon": 70.847676
+  },
+  {
+   "id": "LOC-B-MNS-112",
+   "code": "MNS112",
+   "parent": "LOC-S-MNS-ATAMEKEN",
+   "number": "20",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739803,
+   "lon": 70.847805
+  },
+  {
+   "id": "LOC-B-MNS-113",
+   "code": "MNS113",
+   "parent": "LOC-S-MNS-TAUKE-HANA",
+   "number": "16",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739256,
+   "lon": 70.847983
+  },
+  {
+   "id": "LOC-B-MNS-114",
+   "code": "MNS114",
+   "parent": "LOC-S-MNS-ATAMEKEN",
+   "number": null,
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.74081,
+   "lon": 70.847992
+  },
+  {
+   "id": "LOC-B-MNS-115",
+   "code": "MNS115",
+   "parent": "LOC-S-MNS-DINMUHAMEDA-KONAEVA",
+   "number": "22",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.7405,
+   "lon": 70.849142
+  },
+  {
+   "id": "LOC-B-MNS-116",
+   "code": "MNS116",
+   "parent": "LOC-S-MNS-DINMUHAMEDA-KONAEVA",
+   "number": "24",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740225,
+   "lon": 70.849187
+  },
+  {
+   "id": "LOC-B-MNS-117",
+   "code": "MNS117",
+   "parent": "LOC-S-MNS-ATAMEKEN",
+   "number": "26",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740094,
+   "lon": 70.848228
+  },
+  {
+   "id": "LOC-B-MNS-118",
+   "code": "MNS118",
+   "parent": "LOC-S-MNS-DINMUHAMEDA-KONAEVA",
+   "number": "29",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740401,
+   "lon": 70.849753
+  },
+  {
+   "id": "LOC-B-MNS-119",
+   "code": "MNS119",
+   "parent": "LOC-L-MANSHUK",
+   "number": "26",
+   "title": null,
+   "kind": "прочее",
+   "lat": 50.740539,
+   "lon": 70.850178
+  },
+  {
+   "id": "LOC-B-MNS-120",
+   "code": "MNS120",
+   "parent": "LOC-S-MNS-DINMUHAMEDA-KONAEVA",
+   "number": "31",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.7401,
+   "lon": 70.84982
+  },
+  {
+   "id": "LOC-B-MNS-121",
+   "code": "MNS121",
+   "parent": "LOC-S-MNS-DINMUHAMEDA-KONAEVA",
+   "number": "33",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739805,
+   "lon": 70.849841
+  },
+  {
+   "id": "LOC-B-MNS-122",
+   "code": "MNS122",
+   "parent": "LOC-S-MNS-DINMUHAMEDA-KONAEVA",
+   "number": null,
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739965,
+   "lon": 70.849244
+  },
+  {
+   "id": "LOC-B-MNS-123",
+   "code": "MNS123",
+   "parent": "LOC-S-MNS-DINMUHAMEDA-KONAEVA",
+   "number": null,
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739755,
+   "lon": 70.849237
+  },
+  {
+   "id": "LOC-B-MNS-124",
+   "code": "MNS124",
+   "parent": "LOC-S-MNS-DINMUHAMEDA-KONAEVA",
+   "number": "30",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739557,
+   "lon": 70.849313
+  },
+  {
+   "id": "LOC-B-MNS-125",
+   "code": "MNS125",
+   "parent": "LOC-S-MNS-ATAMEKEN",
+   "number": "27",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739874,
+   "lon": 70.848281
+  },
+  {
+   "id": "LOC-B-MNS-126",
+   "code": "MNS126",
+   "parent": "LOC-S-MNS-ATAMEKEN",
+   "number": "29",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739666,
+   "lon": 70.848339
+  },
+  {
+   "id": "LOC-B-MNS-127",
+   "code": "MNS127",
+   "parent": "LOC-S-MNS-ATAMEKEN",
+   "number": "31",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739379,
+   "lon": 70.848508
+  },
+  {
+   "id": "LOC-B-MNS-128",
+   "code": "MNS128",
+   "parent": "LOC-S-MNS-ULY-DALA",
+   "number": "12",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740496,
+   "lon": 70.85084
+  },
+  {
+   "id": "LOC-B-MNS-129",
+   "code": "MNS129",
+   "parent": "LOC-S-MNS-ULY-DALA",
+   "number": "14",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740265,
+   "lon": 70.850908
+  },
+  {
+   "id": "LOC-B-MNS-130",
+   "code": "MNS130",
+   "parent": "LOC-S-MNS-ULY-DALA",
+   "number": "16",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740054,
+   "lon": 70.850962
+  },
+  {
+   "id": "LOC-B-MNS-131",
+   "code": "MNS131",
+   "parent": "LOC-S-MNS-TAUKE-HANA",
+   "number": "18",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739725,
+   "lon": 70.851071
+  },
+  {
+   "id": "LOC-B-MNS-132",
+   "code": "MNS132",
+   "parent": "LOC-S-MNS-ULY-DALA",
+   "number": "9",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740601,
+   "lon": 70.851519
+  },
+  {
+   "id": "LOC-B-MNS-133",
+   "code": "MNS133",
+   "parent": "LOC-S-MNS-ULY-DALA",
+   "number": "11",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740317,
+   "lon": 70.851602
+  },
+  {
+   "id": "LOC-B-MNS-134",
+   "code": "MNS134",
+   "parent": "LOC-S-MNS-ULY-DALA",
+   "number": "13",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.74003,
+   "lon": 70.851686
+  },
+  {
+   "id": "LOC-B-MNS-135",
+   "code": "MNS135",
+   "parent": "LOC-S-MNS-TAUKE-HANA",
+   "number": "15",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739747,
+   "lon": 70.851746
+  },
+  {
+   "id": "LOC-B-MNS-136",
+   "code": "MNS136",
+   "parent": "LOC-L-MANSHUK",
+   "number": "6",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.740467,
+   "lon": 70.852669
+  },
+  {
+   "id": "LOC-B-MNS-137",
+   "code": "MNS137",
+   "parent": "LOC-S-MNS-TAUKE-HANA",
+   "number": "17",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739363,
+   "lon": 70.851155
+  },
+  {
+   "id": "LOC-B-MNS-138",
+   "code": "MNS138",
+   "parent": "LOC-S-MNS-TAUKE-HANA",
+   "number": "18",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739424,
+   "lon": 70.851606
+  },
+  {
+   "id": "LOC-B-MNS-139",
+   "code": "MNS139",
+   "parent": "LOC-S-MNS-TAUKE-HANA",
+   "number": null,
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739298,
+   "lon": 70.850745
+  },
+  {
+   "id": "LOC-B-MNS-140",
+   "code": "MNS140",
+   "parent": "LOC-S-MNS-TAUKE-HANA",
+   "number": "5",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739231,
+   "lon": 70.850384
+  },
+  {
+   "id": "LOC-B-MNS-141",
+   "code": "MNS141",
+   "parent": "LOC-S-MNS-DINMUHAMEDA-KONAEVA",
+   "number": "35",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739158,
+   "lon": 70.849958
+  },
+  {
+   "id": "LOC-B-MNS-142",
+   "code": "MNS142",
+   "parent": "LOC-S-MNS-TAUKE-HANA",
+   "number": "17",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.739037,
+   "lon": 70.848967
+  },
+  {
+   "id": "LOC-B-MNS-143",
+   "code": "MNS143",
+   "parent": "LOC-S-MNS-TAUKE-HANA",
+   "number": "13",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.738975,
+   "lon": 70.848594
+  },
+  {
+   "id": "LOC-B-MNS-144",
+   "code": "MNS144",
+   "parent": "LOC-S-MNS-TAUKE-HANA",
+   "number": "11",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.738914,
+   "lon": 70.848069
+  },
+  {
+   "id": "LOC-B-MNS-145",
+   "code": "MNS145",
+   "parent": "LOC-L-MANSHUK",
+   "number": null,
+   "title": "ФАП",
+   "kind": "ФАП",
+   "lat": 50.742359,
+   "lon": 70.84538
+  }
+ ],
+ "addresses": [
+  {
+   "id": "ADDR-MNS-001",
+   "location_id": "LOC-B-MNS-001",
+   "name": "с. Маншук, д. 2",
+   "house": "2",
+   "lat": 50.74371,
+   "lon": 70.847594,
+   "serving_box_id": "ORKSPN-MNS-1-2",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/2, ввод 28.3 м до опоры 50/006. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-002",
+   "location_id": "LOC-B-MNS-002",
+   "name": "с. Маншук, д. 5",
+   "house": "5",
+   "lat": 50.74339,
+   "lon": 70.847809,
+   "serving_box_id": "ORKSPN-MNS-1-2",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/2, ввод 35.1 м до опоры 50/006. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-003",
+   "location_id": "LOC-B-MNS-003",
+   "name": "с. Маншук, д. 6",
+   "house": "6",
+   "lat": 50.743201,
+   "lon": 70.84798,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-004",
+   "location_id": "LOC-B-MNS-004",
+   "name": "с. Маншук, д. 1а",
+   "house": "1а",
+   "lat": 50.743084,
+   "lon": 70.847271,
+   "serving_box_id": "ORKSPN-MNS-1-1",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/1, ввод 42.5 м до опоры 50/004. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-005",
+   "location_id": "LOC-B-MNS-005",
+   "name": "с. Маншук, д. 3",
+   "house": "3",
+   "lat": 50.742847,
+   "lon": 70.847364,
+   "serving_box_id": "ORKSPN-MNS-1-1",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/1, ввод 30.9 м до опоры 50/008. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-006",
+   "location_id": "LOC-B-MNS-006",
+   "name": "с. Маншук, д. 4",
+   "house": "4",
+   "lat": 50.742819,
+   "lon": 70.846871,
+   "serving_box_id": "ORKSPN-MNS-1-1",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/1, ввод 39.7 м до опоры 50/007. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-007",
+   "location_id": "LOC-B-MNS-007",
+   "name": "с. Маншук, д. 5",
+   "house": "5",
+   "lat": 50.742664,
+   "lon": 70.847395,
+   "serving_box_id": "ORKSPN-MNS-1-1",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/1, ввод 28.5 м до опоры 50/008. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-008",
+   "location_id": "LOC-B-MNS-008",
+   "name": "с. Маншук, д. 6",
+   "house": "6",
+   "lat": 50.742526,
+   "lon": 70.846897,
+   "serving_box_id": "ORKSPN-MNS-1-1",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/1, ввод 26.0 м до опоры 50/008. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-009",
+   "location_id": "LOC-B-MNS-009",
+   "name": "с. Маншук, д. 7",
+   "house": "7",
+   "lat": 50.742412,
+   "lon": 70.847507,
+   "serving_box_id": "ORKSPN-MNS-1-1",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/1, ввод 27.5 м до опоры 50/009. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-010",
+   "location_id": "LOC-B-MNS-010",
+   "name": "с. Маншук, д. 9",
+   "house": "9",
+   "lat": 50.742169,
+   "lon": 70.847558,
+   "serving_box_id": "ORKSPN-MNS-1-3",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/3, ввод 26.5 м до опоры 50/010. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-011",
+   "location_id": "LOC-B-MNS-011",
+   "name": "с. Маншук, д. 10",
+   "house": "10",
+   "lat": 50.742841,
+   "lon": 70.84822,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-012",
+   "location_id": "LOC-B-MNS-012",
+   "name": "с. Маншук, д. 8/1",
+   "house": "8/1",
+   "lat": 50.741992,
+   "lon": 70.84797,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-013",
+   "location_id": "LOC-B-MNS-013",
+   "name": "с. Маншук, д. 9а",
+   "house": "9а",
+   "lat": 50.741926,
+   "lon": 70.847646,
+   "serving_box_id": "ORKSPN-MNS-1-3",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/3, ввод 32.2 м до опоры 50/011. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-014",
+   "location_id": "LOC-B-MNS-014",
+   "name": "с. Маншук, Школа",
+   "house": "2а",
+   "lat": 50.741938,
+   "lon": 70.846626,
+   "serving_box_id": "ORK-MNS-0-03",
+   "note": "По исполнительной схеме: шкаф 50/0/03. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-015",
+   "location_id": "LOC-B-MNS-015",
+   "name": "с. Маншук, д. 7",
+   "house": "7",
+   "lat": 50.742266,
+   "lon": 70.846073,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-016",
+   "location_id": "LOC-B-MNS-016",
+   "name": "с. Маншук, д. 5",
+   "house": "5",
+   "lat": 50.742081,
+   "lon": 70.845742,
+   "serving_box_id": "ORKSPN-MNS-2-1",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/1, ввод 16.0 м до опоры 50/039. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-017",
+   "location_id": "LOC-B-MNS-017",
+   "name": "с. Маншук, д. 8",
+   "house": "8",
+   "lat": 50.742005,
+   "lon": 70.845401,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-018",
+   "location_id": "LOC-B-MNS-018",
+   "name": "с. Маншук, д. 8а",
+   "house": "8а",
+   "lat": 50.741893,
+   "lon": 70.844573,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-019",
+   "location_id": "LOC-B-MNS-019",
+   "name": "с. Маншук, ул. Независимости, д. 10",
+   "house": "10",
+   "lat": 50.741486,
+   "lon": 70.845638,
+   "serving_box_id": "ORKSPN-MNS-2-1",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/1, ввод 14.6 м до опоры 50/043. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-020",
+   "location_id": "LOC-B-MNS-020",
+   "name": "с. Маншук, ул. Шелкового пути, д. 7",
+   "house": "7",
+   "lat": 50.741459,
+   "lon": 70.845195,
+   "serving_box_id": "ORKSPN-MNS-2-1",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/1, ввод 22.9 м до опоры 50/044. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-021",
+   "location_id": "LOC-B-MNS-021",
+   "name": "с. Маншук, ул. Независимости, д. 8",
+   "house": "8",
+   "lat": 50.741359,
+   "lon": 70.844402,
+   "serving_box_id": "ORKSPN-MNS-2-2",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/2, ввод 42.1 м до опоры 50/047. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-022",
+   "location_id": "LOC-B-MNS-022",
+   "name": "с. Маншук, ул. Независимости, д. 12",
+   "house": "12",
+   "lat": 50.741244,
+   "lon": 70.845709,
+   "serving_box_id": "ORKSPN-MNS-2-1",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/1, ввод 33.7 м до опоры 50/042. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-023",
+   "location_id": "LOC-B-MNS-023",
+   "name": "с. Маншук, ул. Шелкового пути, д. 6",
+   "house": "6",
+   "lat": 50.741195,
+   "lon": 70.845293,
+   "serving_box_id": "ORKSPN-MNS-2-1",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/1, ввод 29.2 м до опоры 50/044. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-024",
+   "location_id": "LOC-B-MNS-024",
+   "name": "с. Маншук, ул. Победы, д. 14",
+   "house": "14",
+   "lat": 50.741051,
+   "lon": 70.84581,
+   "serving_box_id": "ORKSPN-MNS-2-1",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/1, ввод 32.0 м до опоры 50/053. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-025",
+   "location_id": "LOC-B-MNS-025",
+   "name": "с. Маншук, ул. Независимости, д. 11",
+   "house": "11",
+   "lat": 50.741088,
+   "lon": 70.844487,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-026",
+   "location_id": "LOC-B-MNS-026",
+   "name": "с. Маншук, ул. Независимости, д. 9",
+   "house": "9",
+   "lat": 50.741112,
+   "lon": 70.844869,
+   "serving_box_id": "ORKSPN-MNS-2-2",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/2, ввод 30.5 м до опоры 50/045. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-027",
+   "location_id": "LOC-B-MNS-027",
+   "name": "с. Маншук, ул. Независимости, д. 15",
+   "house": "15",
+   "lat": 50.741386,
+   "lon": 70.846934,
+   "serving_box_id": "ORKSPN-MNS-1-3",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/3, ввод 43.0 м до опоры 50/012. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-028",
+   "location_id": "LOC-B-MNS-028",
+   "name": "с. Маншук, ул. Атамекен, д. 8а",
+   "house": "8а",
+   "lat": 50.74132,
+   "lon": 70.847304,
+   "serving_box_id": "ORKSPN-MNS-1-3",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/3, ввод 26.7 м до опоры 50/012. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-029",
+   "location_id": "LOC-B-MNS-029",
+   "name": "с. Маншук, ул. Атамекен, д. 12",
+   "house": "12",
+   "lat": 50.741017,
+   "lon": 70.847399,
+   "serving_box_id": "ORKSPN-MNS-1-3",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/3, ввод 15.8 м до опоры 50/013. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-030",
+   "location_id": "LOC-B-MNS-030",
+   "name": "с. Маншук, ул. Атамекен, д. 15а",
+   "house": "15а",
+   "lat": 50.741116,
+   "lon": 70.847885,
+   "serving_box_id": "ORKSPN-MNS-1-3",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/3, ввод 27.1 м до опоры 50/013. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-031",
+   "location_id": "LOC-B-MNS-031",
+   "name": "с. Маншук, ул. Атамекен, д. 15",
+   "house": "15",
+   "lat": 50.740954,
+   "lon": 70.847923,
+   "serving_box_id": "ORKSPN-MNS-1-3",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/3, ввод 27.4 м до опоры 50/013. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-032",
+   "location_id": "LOC-B-MNS-032",
+   "name": "с. Маншук, ул. Победы, д. 9",
+   "house": "9",
+   "lat": 50.741009,
+   "lon": 70.846316,
+   "serving_box_id": "ORKSPN-MNS-2-1",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/1, ввод 19.6 м до опоры 50/053. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-033",
+   "location_id": "LOC-B-MNS-033",
+   "name": "с. Маншук, Здание №5",
+   "house": "5",
+   "lat": 50.743408,
+   "lon": 70.845925,
+   "serving_box_id": "ORK-MNS-0-04",
+   "note": "По исполнительной схеме: шкаф 50/0/04. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-034",
+   "location_id": "LOC-B-MNS-034",
+   "name": "с. Маншук, Акимат / полиция АТС50",
+   "house": null,
+   "lat": 50.743125,
+   "lon": 70.845145,
+   "serving_box_id": "ORK-MNS-0-01",
+   "note": "По исполнительной схеме: шкаф 50/0/01. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-035",
+   "location_id": "LOC-B-MNS-035",
+   "name": "с. Маншук, ул. Целинная, д. 11",
+   "house": "11",
+   "lat": 50.740993,
+   "lon": 70.844091,
+   "serving_box_id": "ORKSPN-MNS-2-2",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/2, ввод 31.4 м до опоры 50/047. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-036",
+   "location_id": "LOC-B-MNS-036",
+   "name": "с. Маншук, д. 9",
+   "house": "9",
+   "lat": 50.743532,
+   "lon": 70.848504,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-037",
+   "location_id": "LOC-B-MNS-037",
+   "name": "с. Маншук, д. 13",
+   "house": "13",
+   "lat": 50.743172,
+   "lon": 70.848748,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-038",
+   "location_id": "LOC-B-MNS-038",
+   "name": "с. Маншук, д. 15",
+   "house": "15",
+   "lat": 50.742901,
+   "lon": 70.848915,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-039",
+   "location_id": "LOC-B-MNS-039",
+   "name": "с. Маншук, д. 12",
+   "house": "12",
+   "lat": 50.742535,
+   "lon": 70.848412,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-040",
+   "location_id": "LOC-B-MNS-040",
+   "name": "с. Маншук, д. 19",
+   "house": "19",
+   "lat": 50.742278,
+   "lon": 70.84938,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-041",
+   "location_id": "LOC-B-MNS-041",
+   "name": "с. Маншук, д. 14а",
+   "house": "14а",
+   "lat": 50.742281,
+   "lon": 70.848593,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-042",
+   "location_id": "LOC-B-MNS-042",
+   "name": "с. Маншук, д. 10",
+   "house": "10",
+   "lat": 50.742031,
+   "lon": 70.848324,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-043",
+   "location_id": "LOC-B-MNS-043",
+   "name": "с. Маншук, ул. Независимости, д. 25",
+   "house": "25",
+   "lat": 50.741837,
+   "lon": 70.850224,
+   "serving_box_id": "ORKSPN-MNS-1-6",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/6, ввод 43.1 м до опоры 50/023. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-044",
+   "location_id": "LOC-B-MNS-044",
+   "name": "с. Маншук, ул. Улы Дала, д. 4",
+   "house": "4",
+   "lat": 50.741715,
+   "lon": 70.850508,
+   "serving_box_id": "ORKSPN-MNS-1-6",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/6, ввод 27.1 м до опоры 50/024. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-045",
+   "location_id": "LOC-B-MNS-045",
+   "name": "с. Маншук, ул. Динмухамеда Конаева, д. 16",
+   "house": "16",
+   "lat": 50.741647,
+   "lon": 70.849554,
+   "serving_box_id": "ORKSPN-MNS-1-5",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/5, ввод 25.9 м до опоры 50/022. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-046",
+   "location_id": "LOC-B-MNS-046",
+   "name": "с. Маншук, ул. Динмухамеда Конаева, д. 23",
+   "house": "23",
+   "lat": 50.741312,
+   "lon": 70.849605,
+   "serving_box_id": "ORKSPN-MNS-1-5",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/5, ввод 18.4 м до опоры 50/022. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-047",
+   "location_id": "LOC-B-MNS-047",
+   "name": "с. Маншук, ул. Улы Дала, д. 6",
+   "house": "6",
+   "lat": 50.741451,
+   "lon": 70.850626,
+   "serving_box_id": "ORKSPN-MNS-1-6",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/6, ввод 17.7 м до опоры 50/024. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-048",
+   "location_id": "LOC-B-MNS-048",
+   "name": "с. Маншук, ул. Улы Дала, д. 1",
+   "house": "1",
+   "lat": 50.74192,
+   "lon": 70.851139,
+   "serving_box_id": "ORKSPN-MNS-1-6",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/6, ввод 30.6 м до опоры 50/025. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-049",
+   "location_id": "LOC-B-MNS-049",
+   "name": "с. Маншук, ул. Улы Дала, д. 3",
+   "house": "3",
+   "lat": 50.741498,
+   "lon": 70.851296,
+   "serving_box_id": "ORKSPN-MNS-1-6",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/6, ввод 24.5 м до опоры 50/025. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-050",
+   "location_id": "LOC-B-MNS-050",
+   "name": "с. Маншук, ул. Сарыарка, д. 1",
+   "house": "1",
+   "lat": 50.742053,
+   "lon": 70.852245,
+   "serving_box_id": "ORKSPN-MNS-1-8",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/8, ввод 26.0 м до опоры 50/028. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-051",
+   "location_id": "LOC-B-MNS-051",
+   "name": "с. Маншук, ул. Сарыарка, д. 2",
+   "house": "2",
+   "lat": 50.74173,
+   "lon": 70.852337,
+   "serving_box_id": "ORKSPN-MNS-1-8",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/8, ввод 26.4 м до опоры 50/028. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-052",
+   "location_id": "LOC-B-MNS-052",
+   "name": "с. Маншук, ул. Сарыарка, д. 3",
+   "house": "3",
+   "lat": 50.741415,
+   "lon": 70.852422,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-053",
+   "location_id": "LOC-B-MNS-053",
+   "name": "с. Маншук, ул. Сарыарка, д. 4",
+   "house": "4",
+   "lat": 50.741073,
+   "lon": 70.852509,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-054",
+   "location_id": "LOC-B-MNS-054",
+   "name": "с. Маншук, ул. Сарыарка, д. 5",
+   "house": "5",
+   "lat": 50.740739,
+   "lon": 70.852613,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-055",
+   "location_id": "LOC-B-MNS-055",
+   "name": "с. Маншук, ул. Улы Дала, д. 5",
+   "house": "5",
+   "lat": 50.741129,
+   "lon": 70.851363,
+   "serving_box_id": "ORKSPN-MNS-1-6",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/6, ввод 42.9 м до опоры 50/029. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-056",
+   "location_id": "LOC-B-MNS-056",
+   "name": "с. Маншук, ул. Улы Дала, д. 8",
+   "house": "8",
+   "lat": 50.741071,
+   "lon": 70.850689,
+   "serving_box_id": "ORKSPN-MNS-1-6",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/6, ввод 25.6 м до опоры 50/029. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-057",
+   "location_id": "LOC-B-MNS-057",
+   "name": "с. Маншук, ул. Улы Дала, д. 7",
+   "house": "7",
+   "lat": 50.740822,
+   "lon": 70.851437,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-058",
+   "location_id": "LOC-B-MNS-058",
+   "name": "с. Маншук, ул. Улы Дала, д. 10",
+   "house": "10",
+   "lat": 50.740756,
+   "lon": 70.850778,
+   "serving_box_id": "ORKSPN-MNS-1-6",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/6, ввод 18.5 м до опоры 50/030. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-059",
+   "location_id": "LOC-B-MNS-059",
+   "name": "с. Маншук, ул. Динмухамеда Конаева, д. 18",
+   "house": "18",
+   "lat": 50.741033,
+   "lon": 70.849057,
+   "serving_box_id": "ORKSPN-MNS-1-5",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/5, ввод 39.3 м до опоры 50/021. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-060",
+   "location_id": "LOC-B-MNS-060",
+   "name": "с. Маншук, ул. Динмухамеда Конаева, д. 25",
+   "house": "25",
+   "lat": 50.741026,
+   "lon": 70.849673,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-061",
+   "location_id": "LOC-B-MNS-061",
+   "name": "с. Маншук, д. 21",
+   "house": "21",
+   "lat": 50.740781,
+   "lon": 70.850115,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-062",
+   "location_id": "LOC-B-MNS-062",
+   "name": "с. Маншук, ул. Динмухамеда Конаева, д. 20",
+   "house": "20",
+   "lat": 50.74078,
+   "lon": 70.849094,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-063",
+   "location_id": "LOC-B-MNS-063",
+   "name": "с. Маншук, ул. Целинная, б/н",
+   "house": null,
+   "lat": 50.740775,
+   "lon": 70.844091,
+   "serving_box_id": "ORKSPN-MNS-2-2",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/2, ввод 14.9 м до опоры 50/048. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-064",
+   "location_id": "LOC-B-MNS-064",
+   "name": "с. Маншук, ул. Целинная, д. 13",
+   "house": "13",
+   "lat": 50.740521,
+   "lon": 70.844251,
+   "serving_box_id": "ORKSPN-MNS-2-2",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/2, ввод 12.6 м до опоры 50/049. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-065",
+   "location_id": "LOC-B-MNS-065",
+   "name": "с. Маншук, ул. Целинная, б/н",
+   "house": null,
+   "lat": 50.740439,
+   "lon": 70.84366,
+   "serving_box_id": "ORKSPN-MNS-2-2",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/2, ввод 37.1 м до опоры 50/049. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-066",
+   "location_id": "LOC-B-MNS-066",
+   "name": "с. Маншук, ул. Целинная, б/н",
+   "house": null,
+   "lat": 50.739996,
+   "lon": 70.844407,
+   "serving_box_id": "ORKSPN-MNS-2-3",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/3, ввод 40.6 м до опоры 50/051. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-067",
+   "location_id": "LOC-B-MNS-067",
+   "name": "с. Маншук, ул. Шелкового пути, д. 4",
+   "house": "4",
+   "lat": 50.740083,
+   "lon": 70.845068,
+   "serving_box_id": "ORKSPN-MNS-2-5",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/5, ввод 42.4 м до опоры 50/059. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-068",
+   "location_id": "LOC-B-MNS-068",
+   "name": "с. Маншук, ул. Шелкового пути, д. 3",
+   "house": "3",
+   "lat": 50.740152,
+   "lon": 70.845442,
+   "serving_box_id": "ORKSPN-MNS-2-5",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/5, ввод 21.7 м до опоры 50/058. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-069",
+   "location_id": "LOC-B-MNS-069",
+   "name": "с. Маншук, ул. Шелкового пути, д. 6",
+   "house": "6",
+   "lat": 50.739858,
+   "lon": 70.845149,
+   "serving_box_id": "ORKSPN-MNS-2-5",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/5, ввод 14.9 м до опоры 50/059. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-070",
+   "location_id": "LOC-B-MNS-070",
+   "name": "с. Маншук, ул. Шелкового пути, д. 5",
+   "house": "5",
+   "lat": 50.739934,
+   "lon": 70.845556,
+   "serving_box_id": "ORKSPN-MNS-2-5",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/5, ввод 30.0 м до опоры 50/059. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-071",
+   "location_id": "LOC-B-MNS-071",
+   "name": "с. Маншук, ул. Шелкового пути, д. 5",
+   "house": "5",
+   "lat": 50.739658,
+   "lon": 70.845241,
+   "serving_box_id": "ORKSPN-MNS-2-5",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/5, ввод 15.3 м до опоры 50/059. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-072",
+   "location_id": "LOC-B-MNS-072",
+   "name": "с. Маншук, ул. Шелкового пути, д. 7",
+   "house": "7",
+   "lat": 50.739702,
+   "lon": 70.845645,
+   "serving_box_id": "ORKSPN-MNS-2-5",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/5, ввод 30.9 м до опоры 50/059. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-073",
+   "location_id": "LOC-B-MNS-073",
+   "name": "с. Маншук, ул. Победы, д. 16",
+   "house": "16",
+   "lat": 50.740832,
+   "lon": 70.8459,
+   "serving_box_id": "ORKSPN-MNS-2-1",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/1, ввод 45.0 м до опоры 50/053. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-074",
+   "location_id": "LOC-B-MNS-074",
+   "name": "с. Маншук, ул. Победы, д. 14",
+   "house": "14",
+   "lat": 50.740496,
+   "lon": 70.845971,
+   "serving_box_id": "ORKSPN-MNS-2-4",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/4, ввод 41.2 м до опоры 50/056. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-075",
+   "location_id": "LOC-B-MNS-075",
+   "name": "с. Маншук, ул. Победы, д. 20",
+   "house": "20",
+   "lat": 50.740298,
+   "lon": 70.846055,
+   "serving_box_id": "ORKSPN-MNS-2-4",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/4, ввод 16.8 м до опоры 50/056. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-076",
+   "location_id": "LOC-B-MNS-076",
+   "name": "с. Маншук, ул. Победы, д. 12",
+   "house": "12",
+   "lat": 50.740088,
+   "lon": 70.846101,
+   "serving_box_id": "ORKSPN-MNS-2-4",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/4, ввод 13.6 м до опоры 50/056. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-077",
+   "location_id": "LOC-B-MNS-077",
+   "name": "с. Маншук, ул. Победы, д. 11",
+   "house": "11",
+   "lat": 50.740797,
+   "lon": 70.846407,
+   "serving_box_id": "ORKSPN-MNS-2-4",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/4, ввод 19.4 м до опоры 50/054. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-078",
+   "location_id": "LOC-B-MNS-078",
+   "name": "с. Маншук, ул. Победы, д. 13",
+   "house": "13",
+   "lat": 50.740534,
+   "lon": 70.846489,
+   "serving_box_id": "ORKSPN-MNS-2-4",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/4, ввод 42.9 м до опоры 50/055. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-079",
+   "location_id": "LOC-B-MNS-079",
+   "name": "с. Маншук, ул. Победы, д. 15",
+   "house": "15",
+   "lat": 50.740324,
+   "lon": 70.846547,
+   "serving_box_id": "ORKSPN-MNS-2-4",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/4, ввод 16.6 м до опоры 50/055. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-080",
+   "location_id": "LOC-B-MNS-080",
+   "name": "с. Маншук, ул. Победы, д. 15",
+   "house": "15",
+   "lat": 50.739863,
+   "lon": 70.846701,
+   "serving_box_id": "ORKSPN-MNS-2-4",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/4, ввод 44.9 м до опоры 50/055. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-081",
+   "location_id": "LOC-B-MNS-081",
+   "name": "с. Маншук, ул. Победы, д. 21",
+   "house": "21",
+   "lat": 50.739595,
+   "lon": 70.846912,
+   "serving_box_id": "ORKSPN-MNS-2-4",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/4, ввод 23.8 м до опоры 50/060. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-082",
+   "location_id": "LOC-B-MNS-082",
+   "name": "с. Маншук, ул. Победы, д. 22",
+   "house": "22",
+   "lat": 50.739601,
+   "lon": 70.846252,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-083",
+   "location_id": "LOC-B-MNS-083",
+   "name": "с. Маншук, ул. Победы, д. 23",
+   "house": "23",
+   "lat": 50.739409,
+   "lon": 70.846863,
+   "serving_box_id": "ORKSPN-MNS-2-6",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/6, ввод 24.8 м до опоры 50/062. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-084",
+   "location_id": "LOC-B-MNS-084",
+   "name": "с. Маншук, ул. Тауке Хана, д. 25",
+   "house": "25",
+   "lat": 50.739074,
+   "lon": 70.846995,
+   "serving_box_id": "ORKSPN-MNS-2-6",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/6, ввод 15.8 м до опоры 50/063. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-085",
+   "location_id": "LOC-B-MNS-085",
+   "name": "с. Маншук, ул. Шелкового пути, д. 9",
+   "house": "9",
+   "lat": 50.739482,
+   "lon": 70.845752,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-086",
+   "location_id": "LOC-B-MNS-086",
+   "name": "с. Маншук, ул. Победы, д. 26",
+   "house": "26",
+   "lat": 50.739331,
+   "lon": 70.846333,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-087",
+   "location_id": "LOC-B-MNS-087",
+   "name": "с. Маншук, ул. Шелкового пути, д. 10",
+   "house": "10",
+   "lat": 50.739396,
+   "lon": 70.845359,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-088",
+   "location_id": "LOC-B-MNS-088",
+   "name": "с. Маншук, ул. Шелкового пути, д. 11",
+   "house": "11",
+   "lat": 50.739214,
+   "lon": 70.845836,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-089",
+   "location_id": "LOC-B-MNS-089",
+   "name": "с. Маншук, ул. Шелкового пути, д. 12",
+   "house": "12",
+   "lat": 50.739164,
+   "lon": 70.845432,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-090",
+   "location_id": "LOC-B-MNS-090",
+   "name": "с. Маншук, ул. Целинная, б/н",
+   "house": null,
+   "lat": 50.739339,
+   "lon": 70.844579,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-091",
+   "location_id": "LOC-B-MNS-091",
+   "name": "с. Маншук, ул. Целинная, д. 22",
+   "house": "22",
+   "lat": 50.739018,
+   "lon": 70.844125,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-092",
+   "location_id": "LOC-B-MNS-092",
+   "name": "с. Маншук, ул. Тауке Хана, д. 20",
+   "house": "20",
+   "lat": 50.738836,
+   "lon": 70.844822,
+   "serving_box_id": "ORKSPN-MNS-2-3",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/3, ввод 17.4 м до опоры 50/052. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-093",
+   "location_id": "LOC-B-MNS-093",
+   "name": "с. Маншук, ул. Целинная, д. 23",
+   "house": "23",
+   "lat": 50.738517,
+   "lon": 70.844863,
+   "serving_box_id": "ORKSPN-MNS-2-3",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/3, ввод 33.4 м до опоры 50/052. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-094",
+   "location_id": "LOC-B-MNS-094",
+   "name": "с. Маншук, ул. Целинная, д. 26",
+   "house": "26",
+   "lat": 50.73849,
+   "lon": 70.84433,
+   "serving_box_id": "ORKSPN-MNS-2-3",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/3, ввод 41.9 м до опоры 50/052. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-095",
+   "location_id": "LOC-B-MNS-095",
+   "name": "с. Маншук, ул. Целинная, д. 25",
+   "house": "25",
+   "lat": 50.738285,
+   "lon": 70.844943,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-096",
+   "location_id": "LOC-B-MNS-096",
+   "name": "с. Маншук, ул. Целинная, б/н",
+   "house": null,
+   "lat": 50.738754,
+   "lon": 70.844211,
+   "serving_box_id": "ORKSPN-MNS-2-3",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/3, ввод 36.0 м до опоры 50/052. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-097",
+   "location_id": "LOC-B-MNS-097",
+   "name": "с. Маншук, ул. Тауке Хана, д. 5",
+   "house": "5",
+   "lat": 50.738758,
+   "lon": 70.847121,
+   "serving_box_id": "ORKSPN-MNS-2-6",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/6, ввод 22.3 м до опоры 50/064. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-098",
+   "location_id": "LOC-B-MNS-098",
+   "name": "с. Маншук, ул. Тауке Хана, д. 7",
+   "house": "7",
+   "lat": 50.738815,
+   "lon": 70.847441,
+   "serving_box_id": "ORKSPN-MNS-2-6",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/6, ввод 42.5 м до опоры 50/064. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-099",
+   "location_id": "LOC-B-MNS-099",
+   "name": "с. Маншук, ул. Тауке Хана, б/н",
+   "house": null,
+   "lat": 50.73887,
+   "lon": 70.847719,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-100",
+   "location_id": "LOC-B-MNS-100",
+   "name": "с. Маншук, ул. Тауке Хана, д. 1",
+   "house": "1",
+   "lat": 50.738637,
+   "lon": 70.846163,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-101",
+   "location_id": "LOC-B-MNS-101",
+   "name": "с. Маншук, ул. Тауке Хана, б/н",
+   "house": null,
+   "lat": 50.738692,
+   "lon": 70.846572,
+   "serving_box_id": "ORKSPN-MNS-2-6",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/6, ввод 41.2 м до опоры 50/064. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-102",
+   "location_id": "LOC-B-MNS-102",
+   "name": "с. Маншук, ул. Абая Кунанбаева, д. 3",
+   "house": "3",
+   "lat": 50.738283,
+   "lon": 70.84731,
+   "serving_box_id": "ORKSPN-MNS-2-6",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/6, ввод 16.3 м до опоры 50/065. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-103",
+   "location_id": "LOC-B-MNS-103",
+   "name": "с. Маншук, ул. Абая Кунанбаева, д. 4",
+   "house": "4",
+   "lat": 50.738319,
+   "lon": 70.847647,
+   "serving_box_id": "ORKSPN-MNS-2-6",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/6, ввод 41.6 м до опоры 50/065. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-104",
+   "location_id": "LOC-B-MNS-104",
+   "name": "с. Маншук, ул. Абая Кунанбаева, д. 5а",
+   "house": "5а",
+   "lat": 50.738355,
+   "lon": 70.847949,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-105",
+   "location_id": "LOC-B-MNS-105",
+   "name": "с. Маншук, ул. Победы, д. 2",
+   "house": "2",
+   "lat": 50.738199,
+   "lon": 70.846764,
+   "serving_box_id": "ORKSPN-MNS-2-6",
+   "note": "По исполнительной схеме: шкаф 50/001(2)/6, ввод 33.3 м до опоры 50/065. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-106",
+   "location_id": "LOC-B-MNS-106",
+   "name": "с. Маншук, ул. Шелкового пути, д. 1",
+   "house": "1",
+   "lat": 50.73815,
+   "lon": 70.846318,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-107",
+   "location_id": "LOC-B-MNS-107",
+   "name": "с. Маншук, ул. Атамекен, д. 14",
+   "house": "14",
+   "lat": 50.740783,
+   "lon": 70.847479,
+   "serving_box_id": "ORKSPN-MNS-1-4",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/4, ввод 35.6 м до опоры 50/014. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-108",
+   "location_id": "LOC-B-MNS-108",
+   "name": "с. Маншук, ул. Атамекен, д. 16",
+   "house": "16",
+   "lat": 50.740493,
+   "lon": 70.847575,
+   "serving_box_id": "ORKSPN-MNS-1-4",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/4, ввод 16.1 м до опоры 50/014. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-109",
+   "location_id": "LOC-B-MNS-109",
+   "name": "с. Маншук, ул. Атамекен, д. 19",
+   "house": "19",
+   "lat": 50.740548,
+   "lon": 70.848069,
+   "serving_box_id": "ORKSPN-MNS-1-4",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/4, ввод 26.1 м до опоры 50/014. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-110",
+   "location_id": "LOC-B-MNS-110",
+   "name": "с. Маншук, ул. Атамекен, д. 23",
+   "house": "23",
+   "lat": 50.740382,
+   "lon": 70.848115,
+   "serving_box_id": "ORKSPN-MNS-1-4",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/4, ввод 37.2 м до опоры 50/014. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-111",
+   "location_id": "LOC-B-MNS-111",
+   "name": "с. Маншук, ул. Атамекен, д. 16а",
+   "house": "16а",
+   "lat": 50.740042,
+   "lon": 70.847676,
+   "serving_box_id": "ORKSPN-MNS-1-4",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/4, ввод 22.8 м до опоры 50/015. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-112",
+   "location_id": "LOC-B-MNS-112",
+   "name": "с. Маншук, ул. Атамекен, д. 20",
+   "house": "20",
+   "lat": 50.739803,
+   "lon": 70.847805,
+   "serving_box_id": "ORKSPN-MNS-1-4",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/4, ввод 22.5 м до опоры 50/015. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-113",
+   "location_id": "LOC-B-MNS-113",
+   "name": "с. Маншук, ул. Тауке Хана, д. 16",
+   "house": "16",
+   "lat": 50.739256,
+   "lon": 70.847983,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-114",
+   "location_id": "LOC-B-MNS-114",
+   "name": "с. Маншук, ул. Атамекен, б/н",
+   "house": null,
+   "lat": 50.74081,
+   "lon": 70.847992,
+   "serving_box_id": "ORKSPN-MNS-1-3",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/3, ввод 40.7 м до опоры 50/013. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-115",
+   "location_id": "LOC-B-MNS-115",
+   "name": "с. Маншук, ул. Динмухамеда Конаева, д. 22",
+   "house": "22",
+   "lat": 50.7405,
+   "lon": 70.849142,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-116",
+   "location_id": "LOC-B-MNS-116",
+   "name": "с. Маншук, ул. Динмухамеда Конаева, д. 24",
+   "house": "24",
+   "lat": 50.740225,
+   "lon": 70.849187,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-117",
+   "location_id": "LOC-B-MNS-117",
+   "name": "с. Маншук, ул. Атамекен, д. 26",
+   "house": "26",
+   "lat": 50.740094,
+   "lon": 70.848228,
+   "serving_box_id": "ORKSPN-MNS-1-4",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/4, ввод 29.3 м до опоры 50/015. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-118",
+   "location_id": "LOC-B-MNS-118",
+   "name": "с. Маншук, ул. Динмухамеда Конаева, д. 29",
+   "house": "29",
+   "lat": 50.740401,
+   "lon": 70.849753,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-119",
+   "location_id": "LOC-B-MNS-119",
+   "name": "с. Маншук, д. 26",
+   "house": "26",
+   "lat": 50.740539,
+   "lon": 70.850178,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-120",
+   "location_id": "LOC-B-MNS-120",
+   "name": "с. Маншук, ул. Динмухамеда Конаева, д. 31",
+   "house": "31",
+   "lat": 50.7401,
+   "lon": 70.84982,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-121",
+   "location_id": "LOC-B-MNS-121",
+   "name": "с. Маншук, ул. Динмухамеда Конаева, д. 33",
+   "house": "33",
+   "lat": 50.739805,
+   "lon": 70.849841,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-122",
+   "location_id": "LOC-B-MNS-122",
+   "name": "с. Маншук, ул. Динмухамеда Конаева, б/н",
+   "house": null,
+   "lat": 50.739965,
+   "lon": 70.849244,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-123",
+   "location_id": "LOC-B-MNS-123",
+   "name": "с. Маншук, ул. Динмухамеда Конаева, б/н",
+   "house": null,
+   "lat": 50.739755,
+   "lon": 70.849237,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-124",
+   "location_id": "LOC-B-MNS-124",
+   "name": "с. Маншук, ул. Динмухамеда Конаева, д. 30",
+   "house": "30",
+   "lat": 50.739557,
+   "lon": 70.849313,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-125",
+   "location_id": "LOC-B-MNS-125",
+   "name": "с. Маншук, ул. Атамекен, д. 27",
+   "house": "27",
+   "lat": 50.739874,
+   "lon": 70.848281,
+   "serving_box_id": "ORKSPN-MNS-1-4",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/4, ввод 30.5 м до опоры 50/015. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-126",
+   "location_id": "LOC-B-MNS-126",
+   "name": "с. Маншук, ул. Атамекен, д. 29",
+   "house": "29",
+   "lat": 50.739666,
+   "lon": 70.848339,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-127",
+   "location_id": "LOC-B-MNS-127",
+   "name": "с. Маншук, ул. Атамекен, д. 31",
+   "house": "31",
+   "lat": 50.739379,
+   "lon": 70.848508,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-128",
+   "location_id": "LOC-B-MNS-128",
+   "name": "с. Маншук, ул. Улы Дала, д. 12",
+   "house": "12",
+   "lat": 50.740496,
+   "lon": 70.85084,
+   "serving_box_id": "ORKSPN-MNS-1-7",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/7, ввод 23.1 м до опоры 50/031. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-129",
+   "location_id": "LOC-B-MNS-129",
+   "name": "с. Маншук, ул. Улы Дала, д. 14",
+   "house": "14",
+   "lat": 50.740265,
+   "lon": 70.850908,
+   "serving_box_id": "ORKSPN-MNS-1-7",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/7, ввод 33.8 м до опоры 50/032. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-130",
+   "location_id": "LOC-B-MNS-130",
+   "name": "с. Маншук, ул. Улы Дала, д. 16",
+   "house": "16",
+   "lat": 50.740054,
+   "lon": 70.850962,
+   "serving_box_id": "ORKSPN-MNS-1-7",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/7, ввод 19.4 м до опоры 50/032. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-131",
+   "location_id": "LOC-B-MNS-131",
+   "name": "с. Маншук, ул. Тауке Хана, д. 18",
+   "house": "18",
+   "lat": 50.739725,
+   "lon": 70.851071,
+   "serving_box_id": "ORKSPN-MNS-1-7",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/7, ввод 16.9 м до опоры 50/033. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-132",
+   "location_id": "LOC-B-MNS-132",
+   "name": "с. Маншук, ул. Улы Дала, д. 9",
+   "house": "9",
+   "lat": 50.740601,
+   "lon": 70.851519,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-133",
+   "location_id": "LOC-B-MNS-133",
+   "name": "с. Маншук, ул. Улы Дала, д. 11",
+   "house": "11",
+   "lat": 50.740317,
+   "lon": 70.851602,
+   "serving_box_id": "ORKSPN-MNS-1-7",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/7, ввод 44.6 м до опоры 50/032. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-134",
+   "location_id": "LOC-B-MNS-134",
+   "name": "с. Маншук, ул. Улы Дала, д. 13",
+   "house": "13",
+   "lat": 50.74003,
+   "lon": 70.851686,
+   "serving_box_id": "ORKSPN-MNS-1-7",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/7, ввод 39.5 м до опоры 50/032. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-135",
+   "location_id": "LOC-B-MNS-135",
+   "name": "с. Маншук, ул. Тауке Хана, д. 15",
+   "house": "15",
+   "lat": 50.739747,
+   "lon": 70.851746,
+   "serving_box_id": "ORKSPN-MNS-1-7",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/7, ввод 38.0 м до опоры 50/033. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-136",
+   "location_id": "LOC-B-MNS-136",
+   "name": "с. Маншук, д. 6",
+   "house": "6",
+   "lat": 50.740467,
+   "lon": 70.852669,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-137",
+   "location_id": "LOC-B-MNS-137",
+   "name": "с. Маншук, ул. Тауке Хана, д. 17",
+   "house": "17",
+   "lat": 50.739363,
+   "lon": 70.851155,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-138",
+   "location_id": "LOC-B-MNS-138",
+   "name": "с. Маншук, ул. Тауке Хана, д. 18",
+   "house": "18",
+   "lat": 50.739424,
+   "lon": 70.851606,
+   "serving_box_id": "ORKSPN-MNS-1-7",
+   "note": "По исполнительной схеме: шкаф 50/001(1)/7, ввод 44.9 м до опоры 50/033. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-139",
+   "location_id": "LOC-B-MNS-139",
+   "name": "с. Маншук, ул. Тауке Хана, б/н",
+   "house": null,
+   "lat": 50.739298,
+   "lon": 70.850745,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-140",
+   "location_id": "LOC-B-MNS-140",
+   "name": "с. Маншук, ул. Тауке Хана, д. 5",
+   "house": "5",
+   "lat": 50.739231,
+   "lon": 70.850384,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-141",
+   "location_id": "LOC-B-MNS-141",
+   "name": "с. Маншук, ул. Динмухамеда Конаева, д. 35",
+   "house": "35",
+   "lat": 50.739158,
+   "lon": 70.849958,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-142",
+   "location_id": "LOC-B-MNS-142",
+   "name": "с. Маншук, ул. Тауке Хана, д. 17",
+   "house": "17",
+   "lat": 50.739037,
+   "lon": 70.848967,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-143",
+   "location_id": "LOC-B-MNS-143",
+   "name": "с. Маншук, ул. Тауке Хана, д. 13",
+   "house": "13",
+   "lat": 50.738975,
+   "lon": 70.848594,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-144",
+   "location_id": "LOC-B-MNS-144",
+   "name": "с. Маншук, ул. Тауке Хана, д. 11",
+   "house": "11",
+   "lat": 50.738914,
+   "lon": 70.848069,
+   "serving_box_id": null,
+   "note": "По исполнительной схеме: не в зоне шкафа. Порт и линия не подтверждены обследованием."
+  },
+  {
+   "id": "ADDR-MNS-145",
+   "location_id": "LOC-B-MNS-145",
+   "name": "с. Маншук, ФАП",
+   "house": null,
+   "lat": 50.742359,
+   "lon": 70.84538,
+   "serving_box_id": "ORK-MNS-0-02",
+   "note": "По исполнительной схеме: шкаф 50/0/02. Порт и линия не подтверждены обследованием."
+  }
+ ],
+ "resource_specs": [
+  {
+   "id": "ORKSPN-1x8",
+   "category": "box",
+   "name": "ОРКСПн 1×8 (на опоре, со сплиттером)",
+   "port_count": 8,
+   "attrs": {
+    "technology": "GPON",
+    "splitter": "1×8, 2-й каскад",
+    "mount": "опора"
+   }
+  },
+  {
+   "id": "ORK-1x8",
+   "category": "box",
+   "name": "ОРК 1×8 без сплиттера",
+   "port_count": 8,
+   "attrs": {
+    "technology": "GPON",
+    "mount": "здание"
+   }
+  },
+  {
+   "id": "OMSP",
+   "category": "closure",
+   "name": "Муфта оптическая со сплиттером (ОМСп)",
+   "attrs": {
+    "splitter": "1×8, 1-й каскад",
+    "mount": "колодец ККС"
+   }
+  },
+  {
+   "id": "POLE",
+   "category": "structure",
+   "name": "Опора линии связи",
+   "attrs": {}
+  },
+  {
+   "id": "MANHOLE-KKS",
+   "category": "structure",
+   "name": "Колодец кабельной канализации (ККС)",
+   "attrs": {}
+  },
+  {
+   "id": "CABLE-OK2",
+   "category": "cable",
+   "name": "Оптический кабель ОК-2",
+   "port_count": 2,
+   "attrs": {
+    "fibers": 2
+   }
+  },
+  {
+   "id": "CABLE-OK4",
+   "category": "cable",
+   "name": "Оптический кабель ОК-4",
+   "port_count": 4,
+   "attrs": {
+    "fibers": 4
+   }
+  },
+  {
+   "id": "CABLE-OK8",
+   "category": "cable",
+   "name": "Оптический кабель ОК-8",
+   "port_count": 8,
+   "attrs": {
+    "fibers": 8
+   }
+  },
+  {
+   "id": "CABLE-OK12",
+   "category": "cable",
+   "name": "Оптический кабель ОК-12",
+   "port_count": 12,
+   "attrs": {
+    "fibers": 12
+   }
+  },
+  {
+   "id": "CABLE-OK24",
+   "category": "cable",
+   "name": "Оптический кабель ОК-24",
+   "port_count": 24,
+   "attrs": {
+    "fibers": 24
+   }
+  }
+ ],
+ "olt": {
+  "id": "OLT-MNS",
+  "name": "OLT АТС50",
+  "site": "АТС50, с. Маншук (здание акимата)",
+  "pon_capacity": 16
+ },
+ "olt_ports": [
+  {
+   "id": "OLT-MNS/PON-1",
+   "olt_id": "OLT-MNS",
+   "name": "PON дерева (1)",
+   "slot": 1,
+   "number": 1
+  },
+  {
+   "id": "OLT-MNS/PON-2",
+   "olt_id": "OLT-MNS",
+   "name": "PON дерева (2)",
+   "slot": 1,
+   "number": 2
+  }
+ ],
+ "switch": {
+  "id": "SW-MNS",
+  "name": "Коммутатор АТС50",
+  "spec": "SW-AGG-24",
+  "model": "не указана на схеме",
+  "serial": "НЕ-УКАЗАН-SW-MNS",
+  "site": "АТС50, с. Маншук",
+  "cabinet": "не указан",
+  "locks": 0,
+  "ports": {
+   "1": "Аплинк: СЛ2/1/002 ОК8 → АТС Жалгызкудук (17 651 м)",
+   "2": "OLT АТС50"
+  }
+ },
+ "site": {
+  "id": "MNS-SITE-ATS50",
+  "lat": 50.743146,
+  "lon": 70.845183
+ },
+ "splitters": [
+  {
+   "id": "SPL-MNS-1",
+   "name": "Сплиттер 1-го каскада №1",
+   "ratio": "1x8",
+   "outputs": 8,
+   "olt_port_id": "OLT-MNS/PON-1",
+   "odf_id": null,
+   "spec": "SPL-1x8",
+   "parent": null,
+   "parent_output": null,
+   "location": "ОМСп №1 в ККС у акимата (колодец 301)",
+   "closure": "MNS-OMSP-50-001"
+  },
+  {
+   "id": "SPL-MNS-1-1",
+   "name": "Сплиттер 2-го каскада в 50/001(1)/1",
+   "ratio": "1x8",
+   "outputs": 8,
+   "olt_port_id": "OLT-MNS/PON-1",
+   "odf_id": null,
+   "spec": "SPL-1x8",
+   "parent": "SPL-MNS-1",
+   "parent_output": 1,
+   "location": "шкаф 50/001(1)/1",
+   "closure": null
+  },
+  {
+   "id": "SPL-MNS-1-2",
+   "name": "Сплиттер 2-го каскада в 50/001(1)/2",
+   "ratio": "1x8",
+   "outputs": 8,
+   "olt_port_id": "OLT-MNS/PON-1",
+   "odf_id": null,
+   "spec": "SPL-1x8",
+   "parent": "SPL-MNS-1",
+   "parent_output": 2,
+   "location": "шкаф 50/001(1)/2",
+   "closure": null
+  },
+  {
+   "id": "SPL-MNS-1-3",
+   "name": "Сплиттер 2-го каскада в 50/001(1)/3",
+   "ratio": "1x8",
+   "outputs": 8,
+   "olt_port_id": "OLT-MNS/PON-1",
+   "odf_id": null,
+   "spec": "SPL-1x8",
+   "parent": "SPL-MNS-1",
+   "parent_output": 3,
+   "location": "шкаф 50/001(1)/3",
+   "closure": null
+  },
+  {
+   "id": "SPL-MNS-1-4",
+   "name": "Сплиттер 2-го каскада в 50/001(1)/4",
+   "ratio": "1x8",
+   "outputs": 8,
+   "olt_port_id": "OLT-MNS/PON-1",
+   "odf_id": null,
+   "spec": "SPL-1x8",
+   "parent": "SPL-MNS-1",
+   "parent_output": 4,
+   "location": "шкаф 50/001(1)/4",
+   "closure": null
+  },
+  {
+   "id": "SPL-MNS-1-5",
+   "name": "Сплиттер 2-го каскада в 50/001(1)/5",
+   "ratio": "1x8",
+   "outputs": 8,
+   "olt_port_id": "OLT-MNS/PON-1",
+   "odf_id": null,
+   "spec": "SPL-1x8",
+   "parent": "SPL-MNS-1",
+   "parent_output": 5,
+   "location": "шкаф 50/001(1)/5",
+   "closure": null
+  },
+  {
+   "id": "SPL-MNS-1-6",
+   "name": "Сплиттер 2-го каскада в 50/001(1)/6",
+   "ratio": "1x8",
+   "outputs": 8,
+   "olt_port_id": "OLT-MNS/PON-1",
+   "odf_id": null,
+   "spec": "SPL-1x8",
+   "parent": "SPL-MNS-1",
+   "parent_output": 6,
+   "location": "шкаф 50/001(1)/6",
+   "closure": null
+  },
+  {
+   "id": "SPL-MNS-1-7",
+   "name": "Сплиттер 2-го каскада в 50/001(1)/7",
+   "ratio": "1x8",
+   "outputs": 8,
+   "olt_port_id": "OLT-MNS/PON-1",
+   "odf_id": null,
+   "spec": "SPL-1x8",
+   "parent": "SPL-MNS-1",
+   "parent_output": 7,
+   "location": "шкаф 50/001(1)/7",
+   "closure": null
+  },
+  {
+   "id": "SPL-MNS-1-8",
+   "name": "Сплиттер 2-го каскада в 50/001(1)/8",
+   "ratio": "1x8",
+   "outputs": 8,
+   "olt_port_id": "OLT-MNS/PON-1",
+   "odf_id": null,
+   "spec": "SPL-1x8",
+   "parent": "SPL-MNS-1",
+   "parent_output": 8,
+   "location": "шкаф 50/001(1)/8",
+   "closure": null
+  },
+  {
+   "id": "SPL-MNS-2",
+   "name": "Сплиттер 1-го каскада №2",
+   "ratio": "1x8",
+   "outputs": 8,
+   "olt_port_id": "OLT-MNS/PON-2",
+   "odf_id": null,
+   "spec": "SPL-1x8",
+   "parent": null,
+   "parent_output": null,
+   "location": "ОПСп №2 в ККС у ФАП (колодец 307)",
+   "closure": "MNS-OMSP-50-001-1"
+  },
+  {
+   "id": "SPL-MNS-2-1",
+   "name": "Сплиттер 2-го каскада в 50/001(2)/1",
+   "ratio": "1x8",
+   "outputs": 8,
+   "olt_port_id": "OLT-MNS/PON-2",
+   "odf_id": null,
+   "spec": "SPL-1x8",
+   "parent": "SPL-MNS-2",
+   "parent_output": 1,
+   "location": "шкаф 50/001(2)/1",
+   "closure": null
+  },
+  {
+   "id": "SPL-MNS-2-2",
+   "name": "Сплиттер 2-го каскада в 50/001(2)/2",
+   "ratio": "1x8",
+   "outputs": 8,
+   "olt_port_id": "OLT-MNS/PON-2",
+   "odf_id": null,
+   "spec": "SPL-1x8",
+   "parent": "SPL-MNS-2",
+   "parent_output": 2,
+   "location": "шкаф 50/001(2)/2",
+   "closure": null
+  },
+  {
+   "id": "SPL-MNS-2-3",
+   "name": "Сплиттер 2-го каскада в 50/001(2)/3",
+   "ratio": "1x8",
+   "outputs": 8,
+   "olt_port_id": "OLT-MNS/PON-2",
+   "odf_id": null,
+   "spec": "SPL-1x8",
+   "parent": "SPL-MNS-2",
+   "parent_output": 3,
+   "location": "шкаф 50/001(2)/3",
+   "closure": null
+  },
+  {
+   "id": "SPL-MNS-2-4",
+   "name": "Сплиттер 2-го каскада в 50/001(2)/4",
+   "ratio": "1x8",
+   "outputs": 8,
+   "olt_port_id": "OLT-MNS/PON-2",
+   "odf_id": null,
+   "spec": "SPL-1x8",
+   "parent": "SPL-MNS-2",
+   "parent_output": 4,
+   "location": "шкаф 50/001(2)/4",
+   "closure": null
+  },
+  {
+   "id": "SPL-MNS-2-5",
+   "name": "Сплиттер 2-го каскада в 50/001(2)/5",
+   "ratio": "1x8",
+   "outputs": 8,
+   "olt_port_id": "OLT-MNS/PON-2",
+   "odf_id": null,
+   "spec": "SPL-1x8",
+   "parent": "SPL-MNS-2",
+   "parent_output": 5,
+   "location": "шкаф 50/001(2)/5",
+   "closure": null
+  },
+  {
+   "id": "SPL-MNS-2-6",
+   "name": "Сплиттер 2-го каскада в 50/001(2)/6",
+   "ratio": "1x8",
+   "outputs": 8,
+   "olt_port_id": "OLT-MNS/PON-2",
+   "odf_id": null,
+   "spec": "SPL-1x8",
+   "parent": "SPL-MNS-2",
+   "parent_output": 6,
+   "location": "шкаф 50/001(2)/6",
+   "closure": null
+  }
+ ],
+ "boxes": [
+  {
+   "id": "ORKSPN-MNS-1-1",
+   "name": "ОРКСПн 50/001(1)/1",
+   "capacity": 8,
+   "splitter_id": "SPL-MNS-1-1",
+   "spec": "ORKSPN-1x8",
+   "location": "опора 50/004, с. Маншук",
+   "location_id": null,
+   "lit_ports": {
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5,
+    "6": 6,
+    "7": 7,
+    "8": 8
+   },
+   "pole": "MNS-POLE-50-004",
+   "lat": 50.743368,
+   "lon": 70.846868
+  },
+  {
+   "id": "ORKSPN-MNS-1-2",
+   "name": "ОРКСПн 50/001(1)/2",
+   "capacity": 8,
+   "splitter_id": "SPL-MNS-1-2",
+   "spec": "ORKSPN-1x8",
+   "location": "опора 50/006, с. Маншук",
+   "location_id": null,
+   "lit_ports": {
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5,
+    "6": 6,
+    "7": 7,
+    "8": 8
+   },
+   "pole": "MNS-POLE-50-006",
+   "lat": 50.743705,
+   "lon": 70.847909
+  },
+  {
+   "id": "ORKSPN-MNS-1-3",
+   "name": "ОРКСПн 50/001(1)/3",
+   "capacity": 8,
+   "splitter_id": "SPL-MNS-1-3",
+   "spec": "ORKSPN-1x8",
+   "location": "опора 50/012, с. Маншук",
+   "location_id": null,
+   "lit_ports": {
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5,
+    "6": 6,
+    "7": 7,
+    "8": 8
+   },
+   "pole": "MNS-POLE-50-012",
+   "lat": 50.741505,
+   "lon": 70.847348
+  },
+  {
+   "id": "ORKSPN-MNS-1-4",
+   "name": "ОРКСПн 50/001(1)/4",
+   "capacity": 8,
+   "splitter_id": "SPL-MNS-1-4",
+   "spec": "ORKSPN-1x8",
+   "location": "опора 50/015, с. Маншук",
+   "location_id": null,
+   "lit_ports": {
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5,
+    "6": 6,
+    "7": 7,
+    "8": 8
+   },
+   "pole": "MNS-POLE-50-015",
+   "lat": 50.739951,
+   "lon": 70.84785
+  },
+  {
+   "id": "ORKSPN-MNS-1-5",
+   "name": "ОРКСПн 50/001(1)/5",
+   "capacity": 8,
+   "splitter_id": "SPL-MNS-1-5",
+   "spec": "ORKSPN-1x8",
+   "location": "опора 50/022, с. Маншук",
+   "location_id": null,
+   "lit_ports": {
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5,
+    "6": 6,
+    "7": 7,
+    "8": 8
+   },
+   "pole": "MNS-POLE-50-022",
+   "lat": 50.741496,
+   "lon": 70.849492
+  },
+  {
+   "id": "ORKSPN-MNS-1-6",
+   "name": "ОРКСПн 50/001(1)/6",
+   "capacity": 8,
+   "splitter_id": "SPL-MNS-1-6",
+   "spec": "ORKSPN-1x8",
+   "location": "опора 50/024, с. Маншук",
+   "location_id": null,
+   "lit_ports": {
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5,
+    "6": 6,
+    "7": 7,
+    "8": 8
+   },
+   "pole": "MNS-POLE-50-024",
+   "lat": 50.741616,
+   "lon": 70.850731
+  },
+  {
+   "id": "ORKSPN-MNS-1-7",
+   "name": "ОРКСПн 50/001(1)/7",
+   "capacity": 8,
+   "splitter_id": "SPL-MNS-1-7",
+   "spec": "ORKSPN-1x8",
+   "location": "опора 50/033, с. Маншук",
+   "location_id": null,
+   "lit_ports": {
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5,
+    "6": 6,
+    "7": 7,
+    "8": 8
+   },
+   "pole": "MNS-POLE-50-033",
+   "lat": 50.739661,
+   "lon": 70.85129
+  },
+  {
+   "id": "ORKSPN-MNS-1-8",
+   "name": "ОРКСПн 50/001(1)/8",
+   "capacity": 8,
+   "splitter_id": "SPL-MNS-1-8",
+   "spec": "ORKSPN-1x8",
+   "location": "опора 50/028, с. Маншук",
+   "location_id": null,
+   "lit_ports": {
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5,
+    "6": 6,
+    "7": 7,
+    "8": 8
+   },
+   "pole": "MNS-POLE-50-028",
+   "lat": 50.741867,
+   "lon": 70.852504
+  },
+  {
+   "id": "ORKSPN-MNS-2-1",
+   "name": "ОРКСПн 50/001(2)/1",
+   "capacity": 8,
+   "splitter_id": "SPL-MNS-2-1",
+   "spec": "ORKSPN-1x8",
+   "location": "опора 50/042, с. Маншук",
+   "location_id": null,
+   "lit_ports": {
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5,
+    "6": 6,
+    "7": 7,
+    "8": 8
+   },
+   "pole": "MNS-POLE-50-042",
+   "lat": 50.741387,
+   "lon": 70.846151
+  },
+  {
+   "id": "ORKSPN-MNS-2-2",
+   "name": "ОРКСПн 50/001(2)/2",
+   "capacity": 8,
+   "splitter_id": "SPL-MNS-2-2",
+   "spec": "ORKSPN-1x8",
+   "location": "опора 50/047, с. Маншук",
+   "location_id": null,
+   "lit_ports": {
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5,
+    "6": 6,
+    "7": 7,
+    "8": 8
+   },
+   "pole": "MNS-POLE-50-047",
+   "lat": 50.741207,
+   "lon": 70.843848
+  },
+  {
+   "id": "ORKSPN-MNS-2-3",
+   "name": "ОРКСПн 50/001(2)/3",
+   "capacity": 8,
+   "splitter_id": "SPL-MNS-2-3",
+   "spec": "ORKSPN-1x8",
+   "location": "опора 50/052, с. Маншук",
+   "location_id": null,
+   "lit_ports": {
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5,
+    "6": 6,
+    "7": 7,
+    "8": 8
+   },
+   "pole": "MNS-POLE-50-052",
+   "lat": 50.738694,
+   "lon": 70.844681
+  },
+  {
+   "id": "ORKSPN-MNS-2-4",
+   "name": "ОРКСПн 50/001(2)/4",
+   "capacity": 8,
+   "splitter_id": "SPL-MNS-2-4",
+   "spec": "ORKSPN-1x8",
+   "location": "опора 50/055, с. Маншук",
+   "location_id": null,
+   "lit_ports": {
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5,
+    "6": 6,
+    "7": 7,
+    "8": 8
+   },
+   "pole": "MNS-POLE-50-055",
+   "lat": 50.740206,
+   "lon": 70.846585
+  },
+  {
+   "id": "ORKSPN-MNS-2-5",
+   "name": "ОРКСПн 50/001(2)/5",
+   "capacity": 8,
+   "splitter_id": "SPL-MNS-2-5",
+   "spec": "ORKSPN-1x8",
+   "location": "опора 50/059, с. Маншук",
+   "location_id": null,
+   "lit_ports": {
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5,
+    "6": 6,
+    "7": 7,
+    "8": 8
+   },
+   "pole": "MNS-POLE-50-059",
+   "lat": 50.739762,
+   "lon": 70.845202
+  },
+  {
+   "id": "ORKSPN-MNS-2-6",
+   "name": "ОРКСПн 50/001(2)/6",
+   "capacity": 8,
+   "splitter_id": "SPL-MNS-2-6",
+   "spec": "ORKSPN-1x8",
+   "location": "опора 50/065, с. Маншук",
+   "location_id": null,
+   "lit_ports": {
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5,
+    "6": 6,
+    "7": 7,
+    "8": 8
+   },
+   "pole": "MNS-POLE-50-065",
+   "lat": 50.738138,
+   "lon": 70.847206
+  },
+  {
+   "id": "ORK-MNS-0-01",
+   "name": "ОРК 50/0/01",
+   "capacity": 8,
+   "splitter_id": null,
+   "spec": "ORK-1x8",
+   "location": "Акимат / полиция АТС50",
+   "location_id": "LOC-B-MNS-034",
+   "lit_ports": {},
+   "pole": null,
+   "lat": 50.743103,
+   "lon": 70.845013
+  },
+  {
+   "id": "ORK-MNS-0-02",
+   "name": "ОРК 50/0/02",
+   "capacity": 8,
+   "splitter_id": null,
+   "spec": "ORK-1x8",
+   "location": "ФАП",
+   "location_id": "LOC-B-MNS-145",
+   "lit_ports": {},
+   "pole": null,
+   "lat": 50.742361,
+   "lon": 70.845378
+  },
+  {
+   "id": "ORK-MNS-0-03",
+   "name": "ОРК 50/0/03",
+   "capacity": 8,
+   "splitter_id": null,
+   "spec": "ORK-1x8",
+   "location": "школа (2а)",
+   "location_id": "LOC-B-MNS-014",
+   "lit_ports": {},
+   "pole": null,
+   "lat": 50.742148,
+   "lon": 70.846645
+  },
+  {
+   "id": "ORK-MNS-0-04",
+   "name": "ОРК 50/0/04",
+   "capacity": 8,
+   "splitter_id": null,
+   "spec": "ORK-1x8",
+   "location": "здание №5",
+   "location_id": "LOC-B-MNS-033",
+   "lit_ports": {},
+   "pole": null,
+   "lat": 50.743301,
+   "lon": 70.846015
+  }
+ ],
+ "structures": [
+  {
+   "id": "MNS-POLE-50-034",
+   "kind": "pole",
+   "name": "Опора 50/034",
+   "lat": 50.742313,
+   "lon": 70.845082,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-001",
+   "kind": "pole",
+   "name": "Опора 50/001",
+   "lat": 50.743121,
+   "lon": 70.845607,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-002",
+   "kind": "pole",
+   "name": "Опора 50/002",
+   "lat": 50.743203,
+   "lon": 70.846203,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-003",
+   "kind": "pole",
+   "name": "Опора 50/003",
+   "lat": 50.743249,
+   "lon": 70.846588,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-004",
+   "kind": "pole",
+   "name": "Опора 50/004",
+   "lat": 50.743319,
+   "lon": 70.846893,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-005",
+   "kind": "pole",
+   "name": "Опора 50/005",
+   "lat": 50.74347,
+   "lon": 70.84745,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-007",
+   "kind": "pole",
+   "name": "Опора 50/007",
+   "lat": 50.743132,
+   "lon": 70.8469,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-008",
+   "kind": "pole",
+   "name": "Опора 50/008",
+   "lat": 50.742707,
+   "lon": 70.847049,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-009",
+   "kind": "pole",
+   "name": "Опора 50/009",
+   "lat": 50.742365,
+   "lon": 70.847175,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-011",
+   "kind": "pole",
+   "name": "Опора 50/011",
+   "lat": 50.741744,
+   "lon": 70.847368,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-006",
+   "kind": "pole",
+   "name": "Опора 50/006",
+   "lat": 50.743655,
+   "lon": 70.847935,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-012",
+   "kind": "pole",
+   "name": "Опора 50/012",
+   "lat": 50.741516,
+   "lon": 70.847427,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-015",
+   "kind": "pole",
+   "name": "Опора 50/015",
+   "lat": 50.739963,
+   "lon": 70.847929,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-013",
+   "kind": "pole",
+   "name": "Опора 50/013",
+   "lat": 50.741008,
+   "lon": 70.847595,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-014",
+   "kind": "pole",
+   "name": "Опора 50/014",
+   "lat": 50.740559,
+   "lon": 70.847746,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-010",
+   "kind": "pole",
+   "name": "Опора 50/010",
+   "lat": 50.742084,
+   "lon": 70.847257,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-016",
+   "kind": "pole",
+   "name": "Опора 50/016",
+   "lat": 50.741567,
+   "lon": 70.847811,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-017",
+   "kind": "pole",
+   "name": "Опора 50/017",
+   "lat": 50.741637,
+   "lon": 70.84825,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-018",
+   "kind": "pole",
+   "name": "Опора 50/018",
+   "lat": 50.741704,
+   "lon": 70.848784,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-019",
+   "kind": "pole",
+   "name": "Опора 50/019",
+   "lat": 50.741527,
+   "lon": 70.848853,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-020",
+   "kind": "pole",
+   "name": "Опора 50/020",
+   "lat": 50.741329,
+   "lon": 70.848887,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-021",
+   "kind": "pole",
+   "name": "Опора 50/021",
+   "lat": 50.741339,
+   "lon": 70.849142,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-022",
+   "kind": "pole",
+   "name": "Опора 50/022",
+   "lat": 50.741444,
+   "lon": 70.849509,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-023",
+   "kind": "pole",
+   "name": "Опора 50/023",
+   "lat": 50.741507,
+   "lon": 70.850096,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-024",
+   "kind": "pole",
+   "name": "Опора 50/024",
+   "lat": 50.741566,
+   "lon": 70.850749,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-025",
+   "kind": "pole",
+   "name": "Опора 50/025",
+   "lat": 50.741681,
+   "lon": 70.851198,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-026",
+   "kind": "pole",
+   "name": "Опора 50/026",
+   "lat": 50.741761,
+   "lon": 70.851585,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-027",
+   "kind": "pole",
+   "name": "Опора 50/027",
+   "lat": 50.741836,
+   "lon": 70.851971,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-028",
+   "kind": "pole",
+   "name": "Опора 50/028",
+   "lat": 50.741916,
+   "lon": 70.852484,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-029",
+   "kind": "pole",
+   "name": "Опора 50/029",
+   "lat": 50.741241,
+   "lon": 70.850861,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-030",
+   "kind": "pole",
+   "name": "Опора 50/030",
+   "lat": 50.740833,
+   "lon": 70.850973,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-031",
+   "kind": "pole",
+   "name": "Опора 50/031",
+   "lat": 50.740421,
+   "lon": 70.8511,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-032",
+   "kind": "pole",
+   "name": "Опора 50/032",
+   "lat": 50.740074,
+   "lon": 70.851201,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-033",
+   "kind": "pole",
+   "name": "Опора 50/033",
+   "lat": 50.739712,
+   "lon": 70.851279,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-037",
+   "kind": "pole",
+   "name": "Опора 50/037",
+   "lat": 50.742111,
+   "lon": 70.845508,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-038",
+   "kind": "pole",
+   "name": "Опора 50/038",
+   "lat": 50.741946,
+   "lon": 70.845624,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-039",
+   "kind": "pole",
+   "name": "Опора 50/039",
+   "lat": 50.74198,
+   "lon": 70.845861,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-040",
+   "kind": "pole",
+   "name": "Опора 50/040",
+   "lat": 50.741742,
+   "lon": 70.845972,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-041",
+   "kind": "pole",
+   "name": "Опора 50/041",
+   "lat": 50.741529,
+   "lon": 70.846043,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-035",
+   "kind": "pole",
+   "name": "Опора 50/035",
+   "lat": 50.742178,
+   "lon": 70.845127,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-036",
+   "kind": "pole",
+   "name": "Опора 50/036",
+   "lat": 50.74204,
+   "lon": 70.845168,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-042",
+   "kind": "pole",
+   "name": "Опора 50/042",
+   "lat": 50.741375,
+   "lon": 70.846074,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-053",
+   "kind": "pole",
+   "name": "Опора 50/053",
+   "lat": 50.741138,
+   "lon": 70.846183,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-054",
+   "kind": "pole",
+   "name": "Опора 50/054",
+   "lat": 50.740648,
+   "lon": 70.846352,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-056",
+   "kind": "pole",
+   "name": "Опора 50/056",
+   "lat": 50.740171,
+   "lon": 70.845993,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-057",
+   "kind": "pole",
+   "name": "Опора 50/057",
+   "lat": 50.740099,
+   "lon": 70.845627,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-058",
+   "kind": "pole",
+   "name": "Опора 50/058",
+   "lat": 50.739981,
+   "lon": 70.845419,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-060",
+   "kind": "pole",
+   "name": "Опора 50/060",
+   "lat": 50.739705,
+   "lon": 70.846673,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-061",
+   "kind": "pole",
+   "name": "Опора 50/061",
+   "lat": 50.739461,
+   "lon": 70.84673,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-062",
+   "kind": "pole",
+   "name": "Опора 50/062",
+   "lat": 50.739215,
+   "lon": 70.846821,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-063",
+   "kind": "pole",
+   "name": "Опора 50/063",
+   "lat": 50.738956,
+   "lon": 70.846931,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-064",
+   "kind": "pole",
+   "name": "Опора 50/064",
+   "lat": 50.738586,
+   "lon": 70.847055,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-055",
+   "kind": "pole",
+   "name": "Опора 50/055",
+   "lat": 50.740195,
+   "lon": 70.846507,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-059",
+   "kind": "pole",
+   "name": "Опора 50/059",
+   "lat": 50.739776,
+   "lon": 70.845279,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-065",
+   "kind": "pole",
+   "name": "Опора 50/065",
+   "lat": 50.738186,
+   "lon": 70.847175,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-043",
+   "kind": "pole",
+   "name": "Опора 50/043",
+   "lat": 50.741471,
+   "lon": 70.845818,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-044",
+   "kind": "pole",
+   "name": "Опора 50/044",
+   "lat": 50.741399,
+   "lon": 70.845462,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-045",
+   "kind": "pole",
+   "name": "Опора 50/045",
+   "lat": 50.741348,
+   "lon": 70.84495,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-048",
+   "kind": "pole",
+   "name": "Опора 50/048",
+   "lat": 50.74088,
+   "lon": 70.844007,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-047",
+   "kind": "pole",
+   "name": "Опора 50/047",
+   "lat": 50.741219,
+   "lon": 70.843928,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-049",
+   "kind": "pole",
+   "name": "Опора 50/049",
+   "lat": 50.74047,
+   "lon": 70.844117,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-050",
+   "kind": "pole",
+   "name": "Опора 50/050",
+   "lat": 50.740085,
+   "lon": 70.844251,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-051",
+   "kind": "pole",
+   "name": "Опора 50/051",
+   "lat": 50.739676,
+   "lon": 70.844362,
+   "note": null
+  },
+  {
+   "id": "MNS-POLE-50-052",
+   "kind": "pole",
+   "name": "Опора 50/052",
+   "lat": 50.738747,
+   "lon": 70.844658,
+   "note": null
+  },
+  {
+   "id": "MNS-MH-301",
+   "kind": "manhole",
+   "name": "Колодец ККС 301",
+   "lat": 50.74315,
+   "lon": 70.845441,
+   "note": "метка «0+1»"
+  },
+  {
+   "id": "MNS-MH-302",
+   "kind": "manhole",
+   "name": "Колодец ККС 302",
+   "lat": 50.743311,
+   "lon": 70.845385,
+   "note": "метка «0+1»"
+  },
+  {
+   "id": "MNS-MH-303",
+   "kind": "manhole",
+   "name": "Колодец ККС 303",
+   "lat": 50.743246,
+   "lon": 70.844945,
+   "note": "метка «0+1»"
+  },
+  {
+   "id": "MNS-MH-304",
+   "kind": "manhole",
+   "name": "Колодец ККС 304",
+   "lat": 50.742854,
+   "lon": 70.845069,
+   "note": "метка «0+1»"
+  },
+  {
+   "id": "MNS-MH-305",
+   "kind": "manhole",
+   "name": "Колодец ККС 305",
+   "lat": 50.742901,
+   "lon": 70.845342,
+   "note": "метка «0+1»"
+  },
+  {
+   "id": "MNS-MH-306",
+   "kind": "manhole",
+   "name": "Колодец ККС 306",
+   "lat": 50.742603,
+   "lon": 70.845387,
+   "note": "метка «0+1»"
+  },
+  {
+   "id": "MNS-MH-307",
+   "kind": "manhole",
+   "name": "Колодец ККС 307",
+   "lat": 50.742552,
+   "lon": 70.845087,
+   "note": "метка «0+1»"
+  },
+  {
+   "id": "MNS-MH-308",
+   "kind": "manhole",
+   "name": "Колодец ККС 308",
+   "lat": 50.742386,
+   "lon": 70.845147,
+   "note": "метка «0+1»"
+  },
+  {
+   "id": "MNS-OMSP-50-001",
+   "kind": "closure",
+   "name": "ОМСп 50/001",
+   "lat": 50.74315,
+   "lon": 70.845441,
+   "note": "в колодце 301 (ККС у акимата)",
+   "parent": "MNS-MH-301"
+  },
+  {
+   "id": "MNS-OMSP-50-001-1",
+   "kind": "closure",
+   "name": "ОМСп 50/001/1",
+   "lat": 50.742552,
+   "lon": 70.845087,
+   "note": "в колодце 307 (ККС у ФАП)",
+   "parent": "MNS-MH-307"
+  },
+  {
+   "id": "MNS-EXT-ZHALGYZKUDUK",
+   "kind": "site",
+   "name": "АТС Жалгызкудук",
+   "lat": null,
+   "lon": null,
+   "note": "Магистраль СЛ2/1/002 ОК8 уходит за пределы схемы"
+  },
+  {
+   "id": "MNS-SITE-ATS50",
+   "kind": "site",
+   "name": "АТС50 (узел связи, здание акимата)",
+   "lat": 50.743146,
+   "lon": 70.845183,
+   "note": "в здании акимата / полиции; коммутатор и OLT"
+  }
+ ],
+ "cable_segments": [
+  {
+   "id": "MNS-CBL-00A",
+   "cable_name": "СЛ2/1/002 ОК8",
+   "fibers": 8,
+   "from_id": "MNS-EXT-ZHALGYZKUDUK",
+   "to_id": "MNS-MH-301",
+   "length_m": 17651.0,
+   "geometry": [
+    [
+     70.84584,
+     50.743239
+    ],
+    [
+     70.845441,
+     50.74315
+    ]
+   ],
+   "note": "АТС Жалгызкудук – Маншук, 17,651 м по подписи"
+  },
+  {
+   "id": "MNS-CBL-01A",
+   "cable_name": "PON50/06 ОК24",
+   "fibers": 24,
+   "from_id": "MNS-MH-301",
+   "to_id": "MNS-MH-302",
+   "length_m": 28.0,
+   "geometry": [
+    [
+     70.845441,
+     50.74315
+    ],
+    [
+     70.845385,
+     50.743311
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-02A",
+   "cable_name": "PON50/06 ОК24",
+   "fibers": 24,
+   "from_id": "MNS-MH-302",
+   "to_id": "MNS-MH-303",
+   "length_m": 30.0,
+   "geometry": [
+    [
+     70.845385,
+     50.743311
+    ],
+    [
+     70.844945,
+     50.743246
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-03A",
+   "cable_name": "PON50/06 ОК24",
+   "fibers": 24,
+   "from_id": "MNS-MH-303",
+   "to_id": "MNS-MH-304",
+   "length_m": 34.0,
+   "geometry": [
+    [
+     70.844945,
+     50.743246
+    ],
+    [
+     70.845069,
+     50.742854
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-04A",
+   "cable_name": "PON50/06 ОК24",
+   "fibers": 24,
+   "from_id": "MNS-MH-304",
+   "to_id": "MNS-MH-305",
+   "length_m": 17.0,
+   "geometry": [
+    [
+     70.845069,
+     50.742854
+    ],
+    [
+     70.845342,
+     50.742901
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-05A",
+   "cable_name": "PON50/06 ОК24",
+   "fibers": 24,
+   "from_id": "MNS-MH-305",
+   "to_id": "MNS-MH-306",
+   "length_m": 32.0,
+   "geometry": [
+    [
+     70.845342,
+     50.742901
+    ],
+    [
+     70.845387,
+     50.742603
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-06A",
+   "cable_name": "PON50/06 ОК24",
+   "fibers": 24,
+   "from_id": "MNS-MH-306",
+   "to_id": "MNS-MH-307",
+   "length_m": 34.0,
+   "geometry": [
+    [
+     70.845387,
+     50.742603
+    ],
+    [
+     70.845087,
+     50.742552
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-07A",
+   "cable_name": "PON50/06 ОК12",
+   "fibers": 12,
+   "from_id": "MNS-MH-307",
+   "to_id": "MNS-MH-308",
+   "length_m": 36.0,
+   "geometry": [
+    [
+     70.845087,
+     50.742552
+    ],
+    [
+     70.845147,
+     50.742386
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-07B",
+   "cable_name": "PON50/03 ОК2 (школа)",
+   "fibers": 2,
+   "from_id": "MNS-MH-307",
+   "to_id": "MNS-MH-308",
+   "length_m": 36.0,
+   "geometry": [
+    [
+     70.845087,
+     50.742552
+    ],
+    [
+     70.845147,
+     50.742386
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-07C",
+   "cable_name": "PON50/02 ОК2 (ФАП)",
+   "fibers": 2,
+   "from_id": "MNS-MH-307",
+   "to_id": "MNS-MH-308",
+   "length_m": 36.0,
+   "geometry": [
+    [
+     70.845087,
+     50.742552
+    ],
+    [
+     70.845147,
+     50.742386
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-08A",
+   "cable_name": "PON50/06 ОК12",
+   "fibers": 12,
+   "from_id": "MNS-MH-308",
+   "to_id": "MNS-POLE-50-034",
+   "length_m": null,
+   "geometry": [
+    [
+     70.845147,
+     50.742386
+    ],
+    [
+     70.845082,
+     50.742313
+    ]
+   ],
+   "note": "длина на схеме не подписана"
+  },
+  {
+   "id": "MNS-CBL-08B",
+   "cable_name": "PON50/03 ОК2 (школа)",
+   "fibers": 2,
+   "from_id": "MNS-MH-308",
+   "to_id": "MNS-POLE-50-034",
+   "length_m": null,
+   "geometry": [
+    [
+     70.845147,
+     50.742386
+    ],
+    [
+     70.845082,
+     50.742313
+    ]
+   ],
+   "note": "длина на схеме не подписана"
+  },
+  {
+   "id": "MNS-CBL-09A",
+   "cable_name": "PON50/06 ОК12",
+   "fibers": 12,
+   "from_id": "MNS-POLE-50-034",
+   "to_id": "MNS-POLE-50-035",
+   "length_m": 27.7,
+   "geometry": [
+    [
+     70.845082,
+     50.742313
+    ],
+    [
+     70.845127,
+     50.742178
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-09B",
+   "cable_name": "PON50/03 ОК2 (школа)",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-034",
+   "to_id": "MNS-POLE-50-035",
+   "length_m": 27.7,
+   "geometry": [
+    [
+     70.845082,
+     50.742313
+    ],
+    [
+     70.845127,
+     50.742178
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-10A",
+   "cable_name": "PON50/06 ОК12",
+   "fibers": 12,
+   "from_id": "MNS-POLE-50-035",
+   "to_id": "MNS-POLE-50-036",
+   "length_m": 15.1,
+   "geometry": [
+    [
+     70.845127,
+     50.742178
+    ],
+    [
+     70.845168,
+     50.74204
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-10B",
+   "cable_name": "PON50/03 ОК2 (школа)",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-035",
+   "to_id": "MNS-POLE-50-036",
+   "length_m": 15.1,
+   "geometry": [
+    [
+     70.845127,
+     50.742178
+    ],
+    [
+     70.845168,
+     50.74204
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-11A",
+   "cable_name": "PON50/06 ОК12",
+   "fibers": 12,
+   "from_id": "MNS-POLE-50-036",
+   "to_id": "MNS-POLE-50-037",
+   "length_m": 32.1,
+   "geometry": [
+    [
+     70.845168,
+     50.74204
+    ],
+    [
+     70.845508,
+     50.742111
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-11B",
+   "cable_name": "PON50/03 ОК2 (школа)",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-036",
+   "to_id": "MNS-POLE-50-037",
+   "length_m": 32.1,
+   "geometry": [
+    [
+     70.845168,
+     50.74204
+    ],
+    [
+     70.845508,
+     50.742111
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-12A",
+   "cable_name": "PON41/06 ОК12",
+   "fibers": 12,
+   "from_id": "MNS-POLE-50-037",
+   "to_id": "MNS-POLE-50-038",
+   "length_m": 36.4,
+   "geometry": [
+    [
+     70.845508,
+     50.742111
+    ],
+    [
+     70.845624,
+     50.741946
+    ]
+   ],
+   "note": "префикс PON41 вместо PON50 — уточнить"
+  },
+  {
+   "id": "MNS-CBL-13A",
+   "cable_name": "PON41/06 ОК12",
+   "fibers": 12,
+   "from_id": "MNS-POLE-50-038",
+   "to_id": "MNS-POLE-50-039",
+   "length_m": 15.9,
+   "geometry": [
+    [
+     70.845624,
+     50.741946
+    ],
+    [
+     70.845861,
+     50.74198
+    ]
+   ],
+   "note": "префикс PON41 вместо PON50 — уточнить"
+  },
+  {
+   "id": "MNS-CBL-14A",
+   "cable_name": "PON41/06 ОК12",
+   "fibers": 12,
+   "from_id": "MNS-POLE-50-039",
+   "to_id": "MNS-POLE-50-040",
+   "length_m": 25.4,
+   "geometry": [
+    [
+     70.845861,
+     50.74198
+    ],
+    [
+     70.845972,
+     50.741742
+    ]
+   ],
+   "note": "префикс PON41 вместо PON50 — уточнить"
+  },
+  {
+   "id": "MNS-CBL-15A",
+   "cable_name": "PON41/06 ОК12",
+   "fibers": 12,
+   "from_id": "MNS-POLE-50-040",
+   "to_id": "MNS-POLE-50-041",
+   "length_m": 26.8,
+   "geometry": [
+    [
+     70.845972,
+     50.741742
+    ],
+    [
+     70.846043,
+     50.741529
+    ]
+   ],
+   "note": "префикс PON41 вместо PON50 — уточнить"
+  },
+  {
+   "id": "MNS-CBL-16A",
+   "cable_name": "PON41/06 ОК12",
+   "fibers": 12,
+   "from_id": "MNS-POLE-50-041",
+   "to_id": "MNS-POLE-50-042",
+   "length_m": 21.0,
+   "geometry": [
+    [
+     70.846043,
+     50.741529
+    ],
+    [
+     70.846074,
+     50.741375
+    ]
+   ],
+   "note": "префикс PON41 вместо PON50 — уточнить"
+  },
+  {
+   "id": "MNS-CBL-17A",
+   "cable_name": "PON50/03 ОК2 (школа)",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-037",
+   "to_id": "ORK-MNS-0-03",
+   "length_m": null,
+   "geometry": [
+    [
+     70.845508,
+     50.742111
+    ],
+    [
+     70.845802,
+     50.742328
+    ],
+    [
+     70.846605,
+     50.742403
+    ],
+    [
+     70.846645,
+     50.742148
+    ]
+   ],
+   "note": "длина ответвления не подписана"
+  },
+  {
+   "id": "MNS-CBL-18A",
+   "cable_name": "PON50/02 ОК2 (ФАП)",
+   "fibers": 2,
+   "from_id": "MNS-MH-308",
+   "to_id": "ORK-MNS-0-02",
+   "length_m": 10.0,
+   "geometry": [
+    [
+     70.845147,
+     50.742386
+    ],
+    [
+     70.845378,
+     50.742361
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-19A",
+   "cable_name": "PON50/03 ОК2 (Акимат)",
+   "fibers": 2,
+   "from_id": "MNS-MH-301",
+   "to_id": "ORK-MNS-0-01",
+   "length_m": null,
+   "geometry": [
+    [
+     70.845441,
+     50.74315
+    ],
+    [
+     70.845013,
+     50.743103
+    ]
+   ],
+   "note": "ответвление не нарисовано, длина неизвестна; линия ответвления на схеме не нарисована"
+  },
+  {
+   "id": "MNS-CBL-20A",
+   "cable_name": "PON50/04 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-MH-301",
+   "to_id": "MNS-POLE-50-001",
+   "length_m": 27.7,
+   "geometry": [
+    [
+     70.845441,
+     50.74315
+    ],
+    [
+     70.845607,
+     50.743121
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-20B",
+   "cable_name": "PON50/05 ОК24",
+   "fibers": 24,
+   "from_id": "MNS-MH-301",
+   "to_id": "MNS-POLE-50-001",
+   "length_m": 27.7,
+   "geometry": [
+    [
+     70.845441,
+     50.74315
+    ],
+    [
+     70.845607,
+     50.743121
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-21A",
+   "cable_name": "PON50/04 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-001",
+   "to_id": "MNS-POLE-50-002",
+   "length_m": 33.8,
+   "geometry": [
+    [
+     70.845607,
+     50.743121
+    ],
+    [
+     70.846203,
+     50.743203
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-21B",
+   "cable_name": "PON50/05 ОК24",
+   "fibers": 24,
+   "from_id": "MNS-POLE-50-001",
+   "to_id": "MNS-POLE-50-002",
+   "length_m": 33.8,
+   "geometry": [
+    [
+     70.845607,
+     50.743121
+    ],
+    [
+     70.846203,
+     50.743203
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-22A",
+   "cable_name": "PON50/04 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-002",
+   "to_id": "ORK-MNS-0-04",
+   "length_m": null,
+   "geometry": [
+    [
+     70.846203,
+     50.743203
+    ],
+    [
+     70.846015,
+     50.743301
+    ]
+   ],
+   "note": "длина ответвления не подписана"
+  },
+  {
+   "id": "MNS-CBL-23A",
+   "cable_name": "PON50/05 ОК24",
+   "fibers": 24,
+   "from_id": "MNS-POLE-50-002",
+   "to_id": "MNS-POLE-50-003",
+   "length_m": 37.1,
+   "geometry": [
+    [
+     70.846203,
+     50.743203
+    ],
+    [
+     70.846588,
+     50.743249
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-24A",
+   "cable_name": "PON50/05 ОК24",
+   "fibers": 24,
+   "from_id": "MNS-POLE-50-003",
+   "to_id": "MNS-POLE-50-004",
+   "length_m": 30.2,
+   "geometry": [
+    [
+     70.846588,
+     50.743249
+    ],
+    [
+     70.846893,
+     50.743319
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-25A",
+   "cable_name": "PON50/05/1 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-004",
+   "to_id": "MNS-POLE-50-005",
+   "length_m": 46.3,
+   "geometry": [
+    [
+     70.846893,
+     50.743319
+    ],
+    [
+     70.84745,
+     50.74347
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-26A",
+   "cable_name": "PON50/05/1 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-005",
+   "to_id": "MNS-POLE-50-006",
+   "length_m": 49.1,
+   "geometry": [
+    [
+     70.84745,
+     50.74347
+    ],
+    [
+     70.847935,
+     50.743655
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-27A",
+   "cable_name": "PON50/05/2 ОК12",
+   "fibers": 12,
+   "from_id": "MNS-POLE-50-004",
+   "to_id": "MNS-POLE-50-007",
+   "length_m": 27.6,
+   "geometry": [
+    [
+     70.846893,
+     50.743319
+    ],
+    [
+     70.8469,
+     50.743132
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-28A",
+   "cable_name": "PON50/05/2 ОК12",
+   "fibers": 12,
+   "from_id": "MNS-POLE-50-007",
+   "to_id": "MNS-POLE-50-008",
+   "length_m": 44.3,
+   "geometry": [
+    [
+     70.8469,
+     50.743132
+    ],
+    [
+     70.847049,
+     50.742707
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-29A",
+   "cable_name": "PON50/05/2 ОК12",
+   "fibers": 12,
+   "from_id": "MNS-POLE-50-008",
+   "to_id": "MNS-POLE-50-009",
+   "length_m": 46.4,
+   "geometry": [
+    [
+     70.847049,
+     50.742707
+    ],
+    [
+     70.847175,
+     50.742365
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-30A",
+   "cable_name": "PON50/05/2 ОК12",
+   "fibers": 12,
+   "from_id": "MNS-POLE-50-009",
+   "to_id": "MNS-POLE-50-010",
+   "length_m": 39.3,
+   "geometry": [
+    [
+     70.847175,
+     50.742365
+    ],
+    [
+     70.847257,
+     50.742084
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-31A",
+   "cable_name": "PON50/05/2 ОК12",
+   "fibers": 12,
+   "from_id": "MNS-POLE-50-010",
+   "to_id": "MNS-POLE-50-011",
+   "length_m": 47.6,
+   "geometry": [
+    [
+     70.847257,
+     50.742084
+    ],
+    [
+     70.847368,
+     50.741744
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-32A",
+   "cable_name": "PON50/05/2 ОК12",
+   "fibers": 12,
+   "from_id": "MNS-POLE-50-011",
+   "to_id": "MNS-POLE-50-012",
+   "length_m": 29.2,
+   "geometry": [
+    [
+     70.847368,
+     50.741744
+    ],
+    [
+     70.847427,
+     50.741516
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-33A",
+   "cable_name": "PON41/05/2/1 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-012",
+   "to_id": "MNS-POLE-50-013",
+   "length_m": 30.7,
+   "geometry": [
+    [
+     70.847427,
+     50.741516
+    ],
+    [
+     70.847595,
+     50.741008
+    ]
+   ],
+   "note": "префикс PON41 вместо PON50 — уточнить"
+  },
+  {
+   "id": "MNS-CBL-34A",
+   "cable_name": "PON41/05/2/1 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-013",
+   "to_id": "MNS-POLE-50-014",
+   "length_m": 53.0,
+   "geometry": [
+    [
+     70.847595,
+     50.741008
+    ],
+    [
+     70.847746,
+     50.740559
+    ]
+   ],
+   "note": "префикс PON41 вместо PON50 — уточнить"
+  },
+  {
+   "id": "MNS-CBL-35A",
+   "cable_name": "PON41/05/2/1 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-014",
+   "to_id": "MNS-POLE-50-015",
+   "length_m": 13.1,
+   "geometry": [
+    [
+     70.847746,
+     50.740559
+    ],
+    [
+     70.847929,
+     50.739963
+    ]
+   ],
+   "note": "префикс PON41 вместо PON50 — уточнить"
+  },
+  {
+   "id": "MNS-CBL-36A",
+   "cable_name": "PON41/05/2/2 ОК8",
+   "fibers": 8,
+   "from_id": "MNS-POLE-50-012",
+   "to_id": "MNS-POLE-50-016",
+   "length_m": 12.0,
+   "geometry": [
+    [
+     70.847427,
+     50.741516
+    ],
+    [
+     70.847811,
+     50.741567
+    ]
+   ],
+   "note": "на соседнем участке подписано PON50/05/2/2 ОК8 — уточнить"
+  },
+  {
+   "id": "MNS-CBL-37A",
+   "cable_name": "PON41/05/2/2 ОК8",
+   "fibers": 8,
+   "from_id": "MNS-POLE-50-016",
+   "to_id": "MNS-POLE-50-017",
+   "length_m": 32.7,
+   "geometry": [
+    [
+     70.847811,
+     50.741567
+    ],
+    [
+     70.84825,
+     50.741637
+    ]
+   ],
+   "note": "на соседнем участке подписано PON50/05/2/2 ОК8 — уточнить"
+  },
+  {
+   "id": "MNS-CBL-38A",
+   "cable_name": "PON41/05/2/2 ОК8",
+   "fibers": 8,
+   "from_id": "MNS-POLE-50-017",
+   "to_id": "MNS-POLE-50-018",
+   "length_m": 35.4,
+   "geometry": [
+    [
+     70.84825,
+     50.741637
+    ],
+    [
+     70.848784,
+     50.741704
+    ]
+   ],
+   "note": "на соседнем участке подписано PON50/05/2/2 ОК8 — уточнить"
+  },
+  {
+   "id": "MNS-CBL-39A",
+   "cable_name": "PON50/05/2/2 ОК8",
+   "fibers": 8,
+   "from_id": "MNS-POLE-50-018",
+   "to_id": "MNS-POLE-50-019",
+   "length_m": 38.2,
+   "geometry": [
+    [
+     70.848784,
+     50.741704
+    ],
+    [
+     70.848853,
+     50.741527
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-40A",
+   "cable_name": "PON50/05/2/2 ОК8",
+   "fibers": 8,
+   "from_id": "MNS-POLE-50-019",
+   "to_id": "MNS-POLE-50-020",
+   "length_m": 38.8,
+   "geometry": [
+    [
+     70.848853,
+     50.741527
+    ],
+    [
+     70.848887,
+     50.741329
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-41A",
+   "cable_name": "PON50/05/2/2 ОК8",
+   "fibers": 8,
+   "from_id": "MNS-POLE-50-020",
+   "to_id": "MNS-POLE-50-021",
+   "length_m": 52.7,
+   "geometry": [
+    [
+     70.848887,
+     50.741329
+    ],
+    [
+     70.849142,
+     50.741339
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-42A",
+   "cable_name": "PON50/05/2/2 ОК8",
+   "fibers": 8,
+   "from_id": "MNS-POLE-50-021",
+   "to_id": "MNS-POLE-50-022",
+   "length_m": 31.7,
+   "geometry": [
+    [
+     70.849142,
+     50.741339
+    ],
+    [
+     70.849509,
+     50.741444
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-43A",
+   "cable_name": "PON50/05/2/2/1 ОК8",
+   "fibers": 8,
+   "from_id": "MNS-POLE-50-022",
+   "to_id": "MNS-POLE-50-023",
+   "length_m": 67.6,
+   "geometry": [
+    [
+     70.849509,
+     50.741444
+    ],
+    [
+     70.850096,
+     50.741507
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-44A",
+   "cable_name": "PON50/05/2/2/1 ОК8",
+   "fibers": 8,
+   "from_id": "MNS-POLE-50-023",
+   "to_id": "MNS-POLE-50-024",
+   "length_m": 50.0,
+   "geometry": [
+    [
+     70.850096,
+     50.741507
+    ],
+    [
+     70.850749,
+     50.741566
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-45A",
+   "cable_name": "PON50/05/2/2/1/2 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-024",
+   "to_id": "MNS-POLE-50-025",
+   "length_m": 19.9,
+   "geometry": [
+    [
+     70.850749,
+     50.741566
+    ],
+    [
+     70.851198,
+     50.741681
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-46A",
+   "cable_name": "PON50/05/2/2/1/2 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-025",
+   "to_id": "MNS-POLE-50-026",
+   "length_m": 43.2,
+   "geometry": [
+    [
+     70.851198,
+     50.741681
+    ],
+    [
+     70.851585,
+     50.741761
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-47A",
+   "cable_name": "PON50/05/2/2/1/2 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-026",
+   "to_id": "MNS-POLE-50-027",
+   "length_m": 56.8,
+   "geometry": [
+    [
+     70.851585,
+     50.741761
+    ],
+    [
+     70.851971,
+     50.741836
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-48A",
+   "cable_name": "PON50/05/2/2/1/2 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-027",
+   "to_id": "MNS-POLE-50-028",
+   "length_m": 44.8,
+   "geometry": [
+    [
+     70.851971,
+     50.741836
+    ],
+    [
+     70.852484,
+     50.741916
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-49A",
+   "cable_name": "PON41/05/2/2/1/1 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-024",
+   "to_id": "MNS-POLE-50-029",
+   "length_m": 27.0,
+   "geometry": [
+    [
+     70.850749,
+     50.741566
+    ],
+    [
+     70.850861,
+     50.741241
+    ]
+   ],
+   "note": "префикс PON41 вместо PON50 — уточнить"
+  },
+  {
+   "id": "MNS-CBL-50A",
+   "cable_name": "PON41/05/2/2/1/1 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-029",
+   "to_id": "MNS-POLE-50-030",
+   "length_m": 52.8,
+   "geometry": [
+    [
+     70.850861,
+     50.741241
+    ],
+    [
+     70.850973,
+     50.740833
+    ]
+   ],
+   "note": "префикс PON41 вместо PON50 — уточнить"
+  },
+  {
+   "id": "MNS-CBL-51A",
+   "cable_name": "PON41/05/2/2/1/1 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-030",
+   "to_id": "MNS-POLE-50-031",
+   "length_m": 60.3,
+   "geometry": [
+    [
+     70.850973,
+     50.740833
+    ],
+    [
+     70.8511,
+     50.740421
+    ]
+   ],
+   "note": "префикс PON41 вместо PON50 — уточнить"
+  },
+  {
+   "id": "MNS-CBL-52A",
+   "cable_name": "PON41/05/2/2/1/1 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-031",
+   "to_id": "MNS-POLE-50-032",
+   "length_m": 50.7,
+   "geometry": [
+    [
+     70.8511,
+     50.740421
+    ],
+    [
+     70.851201,
+     50.740074
+    ]
+   ],
+   "note": "префикс PON41 вместо PON50 — уточнить"
+  },
+  {
+   "id": "MNS-CBL-53A",
+   "cable_name": "PON41/05/2/2/1/1 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-032",
+   "to_id": "MNS-POLE-50-033",
+   "length_m": 44.1,
+   "geometry": [
+    [
+     70.851201,
+     50.740074
+    ],
+    [
+     70.851279,
+     50.739712
+    ]
+   ],
+   "note": "префикс PON41 вместо PON50 — уточнить"
+  },
+  {
+   "id": "MNS-CBL-54A",
+   "cable_name": "PON50/06/1 ОК4",
+   "fibers": 4,
+   "from_id": "MNS-POLE-50-042",
+   "to_id": "MNS-POLE-50-043",
+   "length_m": 20.3,
+   "geometry": [
+    [
+     70.846074,
+     50.741375
+    ],
+    [
+     70.845818,
+     50.741471
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-55A",
+   "cable_name": "PON50/06/1 ОК4",
+   "fibers": 4,
+   "from_id": "MNS-POLE-50-043",
+   "to_id": "MNS-POLE-50-044",
+   "length_m": 25.3,
+   "geometry": [
+    [
+     70.845818,
+     50.741471
+    ],
+    [
+     70.845462,
+     50.741399
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-56A",
+   "cable_name": "PON50/06/1 ОК4",
+   "fibers": 4,
+   "from_id": "MNS-POLE-50-044",
+   "to_id": "MNS-POLE-50-045",
+   "length_m": 47.8,
+   "geometry": [
+    [
+     70.845462,
+     50.741399
+    ],
+    [
+     70.84495,
+     50.741348
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-57A",
+   "cable_name": "PON50/06/1 ОК4",
+   "fibers": 4,
+   "from_id": "MNS-POLE-50-045",
+   "to_id": "MNS-POLE-50-047",
+   "length_m": null,
+   "geometry": [
+    [
+     70.84495,
+     50.741348
+    ],
+    [
+     70.843928,
+     50.741219
+    ]
+   ],
+   "note": "на участке две подписи: 52,6 и 38,1 м; опора 50/046 на схеме не обозначена"
+  },
+  {
+   "id": "MNS-CBL-58A",
+   "cable_name": "PON41/06/1/1 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-047",
+   "to_id": "MNS-POLE-50-048",
+   "length_m": null,
+   "geometry": [
+    [
+     70.843928,
+     50.741219
+    ],
+    [
+     70.844007,
+     50.74088
+    ]
+   ],
+   "note": "длина на схеме не подписана; префикс PON41 вместо PON50 — уточнить"
+  },
+  {
+   "id": "MNS-CBL-59A",
+   "cable_name": "PON41/06/1/1 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-048",
+   "to_id": "MNS-POLE-50-049",
+   "length_m": null,
+   "geometry": [
+    [
+     70.844007,
+     50.74088
+    ],
+    [
+     70.844117,
+     50.74047
+    ]
+   ],
+   "note": "длина на схеме не подписана; префикс PON41 вместо PON50 — уточнить"
+  },
+  {
+   "id": "MNS-CBL-60A",
+   "cable_name": "PON41/06/1/1 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-049",
+   "to_id": "MNS-POLE-50-050",
+   "length_m": null,
+   "geometry": [
+    [
+     70.844117,
+     50.74047
+    ],
+    [
+     70.844251,
+     50.740085
+    ]
+   ],
+   "note": "длина на схеме не подписана; префикс PON41 вместо PON50 — уточнить"
+  },
+  {
+   "id": "MNS-CBL-61A",
+   "cable_name": "PON41/06/1/1 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-050",
+   "to_id": "MNS-POLE-50-051",
+   "length_m": null,
+   "geometry": [
+    [
+     70.844251,
+     50.740085
+    ],
+    [
+     70.844362,
+     50.739676
+    ]
+   ],
+   "note": "длина на схеме не подписана; префикс PON41 вместо PON50 — уточнить"
+  },
+  {
+   "id": "MNS-CBL-62A",
+   "cable_name": "PON41/06/1/1 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-051",
+   "to_id": "MNS-POLE-50-052",
+   "length_m": null,
+   "geometry": [
+    [
+     70.844362,
+     50.739676
+    ],
+    [
+     70.844658,
+     50.738747
+    ]
+   ],
+   "note": "длина на схеме не подписана; префикс PON41 вместо PON50 — уточнить"
+  },
+  {
+   "id": "MNS-CBL-63A",
+   "cable_name": "PON50/06/2 ОК8",
+   "fibers": 8,
+   "from_id": "MNS-POLE-50-042",
+   "to_id": "MNS-POLE-50-053",
+   "length_m": 30.2,
+   "geometry": [
+    [
+     70.846074,
+     50.741375
+    ],
+    [
+     70.846183,
+     50.741138
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-64A",
+   "cable_name": "PON50/06/2 ОК8",
+   "fibers": 8,
+   "from_id": "MNS-POLE-50-053",
+   "to_id": "MNS-POLE-50-054",
+   "length_m": 40.9,
+   "geometry": [
+    [
+     70.846183,
+     50.741138
+    ],
+    [
+     70.846352,
+     50.740648
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-65A",
+   "cable_name": "PON50/06/2 ОК8",
+   "fibers": 8,
+   "from_id": "MNS-POLE-50-054",
+   "to_id": "MNS-POLE-50-055",
+   "length_m": 44.3,
+   "geometry": [
+    [
+     70.846352,
+     50.740648
+    ],
+    [
+     70.846507,
+     50.740195
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-66A",
+   "cable_name": "PON41/06/2/1 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-055",
+   "to_id": "MNS-POLE-50-056",
+   "length_m": 19.0,
+   "geometry": [
+    [
+     70.846507,
+     50.740195
+    ],
+    [
+     70.845993,
+     50.740171
+    ]
+   ],
+   "note": "префикс PON41 вместо PON50 — уточнить"
+  },
+  {
+   "id": "MNS-CBL-67A",
+   "cable_name": "PON41/06/2/1 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-056",
+   "to_id": "MNS-POLE-50-057",
+   "length_m": 54.3,
+   "geometry": [
+    [
+     70.845993,
+     50.740171
+    ],
+    [
+     70.845627,
+     50.740099
+    ]
+   ],
+   "note": "префикс PON41 вместо PON50 — уточнить"
+  },
+  {
+   "id": "MNS-CBL-68A",
+   "cable_name": "PON41/06/2/1 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-057",
+   "to_id": "MNS-POLE-50-058",
+   "length_m": 28.4,
+   "geometry": [
+    [
+     70.845627,
+     50.740099
+    ],
+    [
+     70.845419,
+     50.739981
+    ]
+   ],
+   "note": "префикс PON41 вместо PON50 — уточнить"
+  },
+  {
+   "id": "MNS-CBL-69A",
+   "cable_name": "PON41/06/2/1 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-058",
+   "to_id": "MNS-POLE-50-059",
+   "length_m": 25.6,
+   "geometry": [
+    [
+     70.845419,
+     50.739981
+    ],
+    [
+     70.845279,
+     50.739776
+    ]
+   ],
+   "note": "префикс PON41 вместо PON50 — уточнить"
+  },
+  {
+   "id": "MNS-CBL-70A",
+   "cable_name": "PON50/06/2/2 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-055",
+   "to_id": "MNS-POLE-50-060",
+   "length_m": 45.4,
+   "geometry": [
+    [
+     70.846507,
+     50.740195
+    ],
+    [
+     70.846673,
+     50.739705
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-71A",
+   "cable_name": "PON50/06/2/2 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-060",
+   "to_id": "MNS-POLE-50-061",
+   "length_m": 45.7,
+   "geometry": [
+    [
+     70.846673,
+     50.739705
+    ],
+    [
+     70.84673,
+     50.739461
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-72A",
+   "cable_name": "PON50/06/2/2 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-061",
+   "to_id": "MNS-POLE-50-062",
+   "length_m": 61.8,
+   "geometry": [
+    [
+     70.84673,
+     50.739461
+    ],
+    [
+     70.846821,
+     50.739215
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-73A",
+   "cable_name": "PON50/06/2/2 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-062",
+   "to_id": "MNS-POLE-50-063",
+   "length_m": 50.1,
+   "geometry": [
+    [
+     70.846821,
+     50.739215
+    ],
+    [
+     70.846931,
+     50.738956
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-74A",
+   "cable_name": "PON50/06/2/2 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-063",
+   "to_id": "MNS-POLE-50-064",
+   "length_m": 45.2,
+   "geometry": [
+    [
+     70.846931,
+     50.738956
+    ],
+    [
+     70.847055,
+     50.738586
+    ]
+   ],
+   "note": null
+  },
+  {
+   "id": "MNS-CBL-75A",
+   "cable_name": "PON50/06/2/2 ОК2",
+   "fibers": 2,
+   "from_id": "MNS-POLE-50-064",
+   "to_id": "MNS-POLE-50-065",
+   "length_m": 59.8,
+   "geometry": [
+    [
+     70.847055,
+     50.738586
+    ],
+    [
+     70.847175,
+     50.738186
+    ]
+   ],
+   "note": null
+  }
+ ],
+ "todo": [
+  "Опора 50/046 на схеме не обозначена (нумерация идёт 50/045 → 50/047).",
+  "Участок 50/045 – 50/047: две подписи длины (52,6 и 38,1 м) на одном пролёте.",
+  "Длины пролётов 50/047 → 50/052 (ул. Целинная, 5 пролётов) на схеме не подписаны.",
+  "Длина 308 → 50/034 не подписана.",
+  "Длины ответвлений к ОРК 50/0/01 (Акимат), 50/0/03 (школа), 50/0/04 (здание №5) не подписаны.",
+  "Префикс PON41 вместо PON50 у 6 кабелей: PON41/06 ОК12, PON41/05/2/1, PON41/05/2/2, PON41/05/2/2/1/1, PON41/06/1/1, PON41/06/2/1.",
+  "Кабель 50/012 → 50/022 подписан двумя марками: PON41/05/2/2 ОК8 и PON50/05/2/2 ОК8.",
+  "На схеме указаны опоры до 50/065; в задании — до 50/063.",
+  "Трасса 012 → 018 подписана «улица Таульсыздык», на подложке эта улица — Независимости.",
+  "Номер здания акимата на схеме не читается.",
+  "Дома без номера на подложке показаны как «б/н» (11 шт.).",
+  "Оборудование АТС50 (коммутатор, OLT): модели, серийные номера, IP, номера PON-портов, загрузка каналов и GPS-координаты на схеме не указаны — заполняются в паспорте объекта.",
+  "Фактическая занятость портов в шкафах ОРКСПн на схеме не указана; «домов в зоне» — расчётная оценка."
+ ]
+}

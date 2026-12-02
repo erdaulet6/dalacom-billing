@@ -7,6 +7,17 @@ import type { Snap } from './useLive.ts';
 type Geo = { lat: number; lon: number; source: string | null; source_label: string | null; accuracy_m: number | null; measured_at: string | null } | null;
 type Obj = { type: 'olt' | 'switch' | 'building' | 'box'; id: string; name: string; sub: string; status: 'ok' | 'warn' | 'bad' | 'none'; geo: Geo; facts: string[][]; ports?: Array<{ number: number; connected_to: string }>; link: string | null };
 type Pending = { lat: number; lon: number; source: 'map' | 'gps'; accuracy_m?: number };
+type Structure = { id: string; kind: 'pole' | 'manhole' | 'closure' | 'site'; kind_label: string; name: string; lat: number; lon: number; note: string | null;
+  source_label: string | null; accuracy_m: number | null; splitters: Array<{ id: string; name: string; ratio: string }> };
+type Cable = { id: string; cable_name: string; fibers: number; from_id: string; to_id: string; length_m: number | null; note: string | null; path: Array<[number, number]> };
+
+/** Цвет и толщина кабеля по ёмкости (как на карте Маншука). */
+const CABLE_STYLE: Record<number, { color: string; weight: number }> = {
+  24: { color: '#7c3aed', weight: 5 }, 12: { color: '#2563eb', weight: 4 }, 8: { color: '#0b8aa6', weight: 3.2 }, 4: { color: '#0f9466', weight: 2.6 }, 2: { color: '#4b5563', weight: 2 },
+};
+const cableStyle = (f: number) => CABLE_STYLE[f] ?? { color: '#4b5563', weight: 2 };
+const isManshuk = (o: { id: string }) => o.id.includes('MNS');
+const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
 const TYPE_RU: Record<Obj['type'], string> = { olt: 'Узел · OLT', switch: 'Коммутатор', building: 'Дом', box: 'ОРК' };
 const GLYPH: Record<Obj['type'], string> = { olt: 'O', switch: 'S', building: 'Д', box: 'К' };
@@ -23,13 +34,16 @@ const keyOf = (o: { type: string; id: string }) => `${o.type}:${o.id}`;
 export function MapView({ snap }: { snap: Snap }) {
   const objects: Obj[] = snap.map?.objects ?? [];
   const history: Array<Record<string, any>> = snap.map?.history ?? [];
+  const structures: Structure[] = snap.map?.plant?.structures ?? [];
+  const cables: Cable[] = snap.map?.plant?.cables ?? [];
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const layer = useRef<L.LayerGroup | null>(null);
+  const plantLayer = useRef<L.LayerGroup | null>(null);
   const pendingLayer = useRef<L.LayerGroup | null>(null);
   const fitted = useRef(false);
   const [sel, setSel] = useState<string | null>(null);
-  const [layers, setLayers] = useState<Record<string, boolean>>({ building: true, box: true, node: true });
+  const [layers, setLayers] = useState<Record<string, boolean>>({ building: true, box: true, node: true, cable: true, plant: true });
   const [pick, setPick] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
   const [tilesFailed, setTilesFailed] = useState(false);
@@ -44,12 +58,14 @@ export function MapView({ snap }: { snap: Snap }) {
   // Карта создаётся один раз
   useEffect(() => {
     if (!el.current || map.current) return;
-    const m = L.map(el.current, { zoomControl: true, attributionControl: true }).setView([51.12, 71.43], 13);
+    // Старт — с. Маншук (Целиноградский р-н); демо-объекты Астаны доступны кнопками сверху
+    const m = L.map(el.current, { zoomControl: true, attributionControl: true }).setView([50.7424, 70.8451], 16);
     const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© участники OpenStreetMap' });
     let ok = 0, bad = 0;
     tiles.on('tileload', () => { ok++; setTilesFailed(false); });
     tiles.on('tileerror', () => { bad++; if (!ok && bad >= 3) setTilesFailed(true); });
     tiles.addTo(m);
+    plantLayer.current = L.layerGroup().addTo(m);
     layer.current = L.layerGroup().addTo(m);
     pendingLayer.current = L.layerGroup().addTo(m);
     m.on('click', (e: L.LeafletMouseEvent) => {
@@ -69,18 +85,52 @@ export function MapView({ snap }: { snap: Snap }) {
     g.clearLayers();
     for (const o of visible) {
       if (!o.geo) continue;
-      const icon = L.divIcon({ className: '', iconSize: [34, 34], iconAnchor: [17, 17],
-        html: `<span class="mk mk--${o.type} mk--${o.status} ${keyOf(o) === sel ? 'is-sel' : ''}" data-obj="${keyOf(o)}">${GLYPH[o.type]}</span>` });
+      // Частные дома Маншука — мелкие точки, чтобы не закрывать трассу; ОРК, OLT и коммутатор — крупные метки
+      const dot = o.type === 'building' && isManshuk(o);
+      const sz = dot ? 14 : 34;
+      const icon = L.divIcon({ className: '', iconSize: [sz, sz], iconAnchor: [sz / 2, sz / 2],
+        html: `<span class="mk mk--${o.type} mk--${o.status} ${dot ? 'mk--dot' : ''} ${keyOf(o) === sel ? 'is-sel' : ''}" data-obj="${keyOf(o)}">${GLYPH[o.type]}</span>` });
       const mk = L.marker([o.geo.lat, o.geo.lon], { icon, title: `${TYPE_RU[o.type]}: ${o.name}`, riseOnHover: true, zIndexOffset: o.type === 'building' ? 0 : o.type === 'box' ? 200 : 400 });
       mk.on('click', () => { setSel(keyOf(o)); setPending(null); setMsg(null); });
       mk.bindTooltip(`<b>${o.name}</b><br>${TYPE_RU[o.type]}`, { direction: 'top', offset: [0, -14] });
       g.addLayer(mk);
     }
     if (!fitted.current) {
-      const pts = objects.filter((o) => o.geo).map((o) => [o.geo!.lat, o.geo!.lon] as [number, number]);
-      if (pts.length) { m.fitBounds(L.latLngBounds(pts), { padding: [40, 40], maxZoom: 15 }); fitted.current = true; }
+      // Сначала показываем реальную сеть Маншука; если её нет — все объекты
+      const geo = objects.filter((o) => o.geo);
+      const main = geo.some(isManshuk) ? geo.filter(isManshuk) : geo;
+      const pts = main.map((o) => [o.geo!.lat, o.geo!.lon] as [number, number]);
+      if (pts.length) { m.fitBounds(L.latLngBounds(pts), { padding: [40, 40], maxZoom: 17 }); fitted.current = true; }
     }
   }, [visible, sel, objects]);
+
+  // Линейная часть: кабели (цвет и толщина — ёмкость), опоры, колодцы, муфты
+  useEffect(() => {
+    const g = plantLayer.current; if (!g) return;
+    g.clearLayers();
+    if (layers.cable) {
+      for (const c of cables) {
+        const st = cableStyle(c.fibers);
+        const line = L.polyline(c.path, { color: st.color, weight: st.weight, opacity: 0.9, dashArray: c.length_m == null ? '6 5' : undefined, lineCap: 'round' });
+        line.bindTooltip(`<b>${esc(c.cable_name)}</b><br>${c.length_m != null ? `${c.length_m.toLocaleString('ru-RU')} м` : 'длина не подписана'} · ОК-${c.fibers}`, { sticky: true });
+        line.bindPopup(`<b>${esc(c.cable_name)}</b><br>Участок: ${esc(c.from_id)} → ${esc(c.to_id)}<br>Длина: ${c.length_m != null ? `${c.length_m.toLocaleString('ru-RU')} м` : '<b>уточнить</b>'}<br>Волокон: ${c.fibers}${c.note ? `<br><small>${esc(c.note)}</small>` : ''}<br><small class="w-mono">${esc(c.id)}</small>`);
+        g.addLayer(line);
+      }
+    }
+    if (layers.plant) {
+      for (const s of structures) {
+        if (s.kind === 'site') continue; // узел связи показан меткой OLT / коммутатора
+        const mk = s.kind === 'pole'
+          ? L.circleMarker([s.lat, s.lon], { radius: 4, color: '#fff', weight: 1.5, fillColor: '#1f2937', fillOpacity: 1 })
+          : s.kind === 'manhole'
+            ? L.circleMarker([s.lat, s.lon], { radius: 5, color: '#d13c3c', weight: 2, fillColor: '#fff', fillOpacity: 1 })
+            : L.circleMarker([s.lat, s.lon], { radius: 7, color: '#8b3fd9', weight: 2.5, fillColor: '#f3e8ff', fillOpacity: 1 });
+        mk.bindTooltip(`<b>${esc(s.name)}</b><br>${esc(s.kind_label)}`, { direction: 'top', offset: [0, -4] });
+        mk.bindPopup(`<b>${esc(s.name)}</b><br>${esc(s.kind_label)}${s.splitters.length ? `<br>${s.splitters.map((x) => `${esc(x.name)} (${esc(x.ratio).replace('x', '×')})`).join('<br>')}` : ''}${s.note ? `<br><small>${esc(s.note)}</small>` : ''}<br><small>${s.lat.toFixed(6)}, ${s.lon.toFixed(6)} · ${esc(s.source_label)}${s.accuracy_m != null ? `, ±${s.accuracy_m} м` : ''}</small><br><small class="w-mono">${esc(s.id)}</small>`);
+        g.addLayer(mk);
+      }
+    }
+  }, [cables, structures, layers.cable, layers.plant]);
 
   // Предпросмотр новой точки + круг точности
   useEffect(() => {
@@ -135,11 +185,16 @@ export function MapView({ snap }: { snap: Snap }) {
               <i className={`mp-dot mp-dot--${l.k}`} />{l.label}
             </button>
           ))}
+          {[{ k: 'cable', label: 'Кабели' }, { k: 'plant', label: 'Опоры и колодцы' }].map((l) => (
+            <button key={l.k} type="button" className={`mp-chip ${layers[l.k] ? 'is-on' : ''}`} aria-pressed={layers[l.k]} onClick={() => setLayers((x) => ({ ...x, [l.k]: !x[l.k] }))} data-layer={l.k}>
+              <i className={`mp-dot mp-dot--${l.k}`} />{l.label}
+            </button>
+          ))}
           <span className="mp-sep" />
-          <button type="button" className="mp-chip" onClick={() => fly(['building', 'box'], (o) => /Алтын|ALTYN|ORK-0[123]/.test(o.name + o.id))}>ЖК «Алтын Дала»</button>
-          <button type="button" className="mp-chip" onClick={() => fly(['building', 'box'], (o) => /Береке|BEREKE|ORK-0[45]/.test(o.name + o.id))}>ЖК «Береке»</button>
-          <button type="button" className="mp-chip" onClick={() => fly(['olt', 'switch'])}>Узел связи</button>
-          <button type="button" className="mp-chip" onClick={() => fly(['olt', 'switch', 'building', 'box'])}>Вся сеть</button>
+          <button type="button" className="mp-chip" onClick={() => fly(['olt', 'switch', 'building', 'box'], isManshuk)} data-testid="map-manshuk">с. Маншук</button>
+          <button type="button" className="mp-chip" onClick={() => fly(['olt', 'switch'], isManshuk)}>АТС50 (OLT)</button>
+          <button type="button" className="mp-chip" title="Демо-данные" onClick={() => fly(['building', 'box'], (o) => /Алтын|ALTYN|ORK-0[123]/.test(o.name + o.id))}>Демо: ЖК «Алтын Дала»</button>
+          <button type="button" className="mp-chip" title="Демо-данные" onClick={() => fly(['building', 'box'], (o) => /Береке|BEREKE|ORK-0[45]/.test(o.name + o.id))}>Демо: ЖК «Береке»</button>
         </div>
         {pick && <div className="mp-hint" role="status"><Icon name="info" />Кликните на карте, где стоит «{cur?.name}». <button type="button" onClick={() => setPick(false)}>Отмена</button></div>}
         {tilesFailed && <div className="mp-offline" role="status" data-testid="map-offline"><Icon name="alert" />Подложка карты не загрузилась — нет интернета. Точки и координаты показаны, но без улиц.</div>}
@@ -147,6 +202,9 @@ export function MapView({ snap }: { snap: Snap }) {
           <li><i className="mp-dot mp-dot--ok" />Всё в порядке / есть свободные порты</li>
           <li><i className="mp-dot mp-dot--warn" />Нет свободных портов / требует проверки</li>
           <li><i className="mp-dot mp-dot--bad" />Авария</li>
+          {cables.length > 0 && <li className="mp-legend__cables">
+            {[24, 12, 8, 4, 2].map((f) => <span key={f}><i style={{ background: cableStyle(f).color, height: Math.max(2, cableStyle(f).weight - 1) }} />ОК{f}</span>)}
+          </li>}
         </ul>
       </div>
 

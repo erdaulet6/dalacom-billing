@@ -332,9 +332,11 @@ export function createService(db: Db) {
     const r = db.prepare(
       `SELECT b.id box_id, b.name box_name, s.id splitter_id, s.name splitter_name, s.ratio, s.outputs,
               s.odf_port, o.id odf_id, o.name odf_name, o.capacity odf_capacity, op.id olt_port_id, op.name olt_port_name, op.slot, op.number pon_number,
-              ol.id olt_id, ol.name olt_name, ol.pon_capacity
+              ol.id olt_id, ol.name olt_name, ol.pon_capacity,
+              ps.id parent_id, ps.name parent_name, ps.ratio parent_ratio, s.parent_output, ps.location parent_location
          FROM boxes b
          LEFT JOIN splitters s ON s.id = b.splitter_id
+         LEFT JOIN splitters ps ON ps.id = s.parent_splitter_id
          LEFT JOIN odfs o ON o.id = s.odf_id
          LEFT JOIN olt_ports op ON op.id = s.olt_port_id
          LEFT JOIN olts ol ON ol.id = op.olt_id
@@ -347,7 +349,12 @@ export function createService(db: Db) {
       odf: { id: r.odf_id, name: r.odf_name, capacity: r.odf_capacity, port: r.odf_port },
       splitter: { id: r.splitter_id, name: r.splitter_name, ratio: r.ratio, outputs: r.outputs },
       box: { id: r.box_id, name: r.box_name },
-      text: `${r.olt_name} ${r.olt_port_name} → ${r.odf_name} → ${r.splitter_name} (${String(r.ratio).replace('x', '×')}) → ${r.box_name}`,
+      // Каскад: сплиттер 1-го каскада (в муфте) → выход → сплиттер 2-го каскада (в шкафу)
+      parent_splitter: r.parent_id ? { id: r.parent_id, name: r.parent_name, ratio: r.parent_ratio, output: r.parent_output, location: r.parent_location } : null,
+      text: r.splitter_id == null
+        ? `${r.box_name}: без сплиттера (прямое волокно)`
+        : [`${r.olt_name} ${r.olt_port_name}`, r.odf_name, r.parent_id ? `${r.parent_name} (${String(r.parent_ratio).replace('x', '×')}), выход ${r.parent_output}` : null,
+            `${r.splitter_name} (${String(r.ratio).replace('x', '×')})`, r.box_name].filter(Boolean).join(' → '),
     };
   }
 
@@ -1314,6 +1321,8 @@ export function createService(db: Db) {
         relatedParty: t.order_id ? [{ role: 'serviceOrder', id: t.order_id }] : [],
       };
     }
+    const other = tmfNetworkResource(id);
+    if (other) return other;
     const p = q.port(id) ?? fail('PORT_NOT_FOUND', `Ресурс ${idRaw} не найден.`, { id: idRaw });
     const box = q.box(p.box_id)!;
     return {
@@ -1329,11 +1338,106 @@ export function createService(db: Db) {
     };
   }
 
+  /**
+   * TMF639 Resource для сетевых элементов: OLT, PON-порт, коммутатор, сплиттер, ОРК, опора, колодец, муфта, узел, участок кабеля.
+   * Связи — resourceRelationship (contains / connectsTo / isFedBy), место — place (GeographicAddress) и GeographicLocation (TMF675, GeoJSON).
+   */
+  function tmfNetworkResource(id: string) {
+    const href = `/tmf-api/resourceInventoryManagement/v5/resource/${id}`;
+    const point = (lat: number | null | undefined, lon: number | null | undefined, src?: string | null, acc?: number | null, at?: string | null) =>
+      lat == null ? null : { '@type': 'GeographicLocation', geometryType: 'point', geometry: { type: 'Point', coordinates: [lon, lat] },
+        source: src ?? null, accuracy_m: acc ?? null, measuredAt: at ?? null };
+    const spec = (sid: string | null | undefined) => sid ? { id: sid, href: `/tmf-api/resourceCatalog/v5/resourceSpecification/${sid}`, '@referredType': 'ResourceSpecification' } : null;
+    const rel = (type: string, rid: string | null | undefined, kind: string) => rid ? [{ relationshipType: type, resource: { id: rid, href: `/tmf-api/resourceInventoryManagement/v5/resource/${rid}`, '@referredType': kind } }] : [];
+    const ch = (o: Record<string, unknown>) => Object.entries(o).filter(([, v]) => v != null).map(([name, value]) => ({ name, value }));
+    const geoRow = (type: string) => geoOf(type, id);
+
+    const olt = db.prepare('SELECT * FROM olts WHERE id = ?').get(id) as { id: string; name: string; site: string | null; pon_capacity: number } | undefined;
+    if (olt) {
+      const g = geoRow('olt');
+      return { id, href, '@type': 'LogicalResource', category: 'OLT', name: olt.name, resourceSpecification: null,
+        resourceCharacteristic: ch({ site: olt.site, ponCapacity: olt.pon_capacity }),
+        resourceRelationship: (db.prepare('SELECT id FROM olt_ports WHERE olt_id = ?').all(id) as Array<{ id: string }>).flatMap((p) => rel('contains', p.id, 'PhysicalPort')),
+        place: g ? [point(g.lat, g.lon, g.source, g.accuracy_m, g.measured_at)] : [] };
+    }
+    const op = db.prepare('SELECT * FROM olt_ports WHERE id = ?').get(id) as { id: string; olt_id: string; name: string; slot: number; number: number } | undefined;
+    if (op) {
+      return { id, href, '@type': 'PhysicalPort', category: 'PON', name: op.name, resourceCharacteristic: ch({ slot: op.slot, portNumber: op.number }),
+        resourceRelationship: [...rel('isContainedIn', op.olt_id, 'LogicalResource'),
+          ...(db.prepare('SELECT id FROM splitters WHERE olt_port_id = ? AND parent_splitter_id IS NULL').all(id) as Array<{ id: string }>).flatMap((s) => rel('feeds', s.id, 'PhysicalResource'))] };
+    }
+    const sw = db.prepare('SELECT * FROM switches WHERE id = ?').get(id) as { id: string; name: string; spec_id: string | null; model: string; serial: string; port_count: number; site: string | null; status: string } | undefined;
+    if (sw) {
+      const g = geoRow('switch');
+      const ports = db.prepare('SELECT * FROM switch_ports WHERE switch_id = ? ORDER BY number').all(id) as Array<{ number: number; state: string; connected_to: string | null }>;
+      return { id, href, '@type': 'PhysicalResource', category: 'switch', name: sw.name, serialNumber: sw.serial, resourceSpecification: spec(sw.spec_id),
+        resourceStatus: sw.status === 'installed' ? 'installed' : 'unknown',
+        resourceCharacteristic: ch({ model: sw.model, site: sw.site, portCount: sw.port_count, portsOccupied: ports.filter((p) => p.state === 'occupied').length,
+          connections: ports.filter((p) => p.connected_to).map((p) => ({ port: p.number, connectedTo: p.connected_to })) }),
+        place: g ? [point(g.lat, g.lon, g.source, g.accuracy_m, g.measured_at)] : [] };
+    }
+    const spl = db.prepare('SELECT * FROM splitters WHERE id = ?').get(id) as { id: string; name: string; ratio: string; outputs: number; olt_port_id: string; spec_id: string | null;
+      parent_splitter_id: string | null; parent_output: number | null; location: string | null; closure_id: string | null } | undefined;
+    if (spl) {
+      const children = db.prepare('SELECT id, parent_output FROM splitters WHERE parent_splitter_id = ? ORDER BY parent_output').all(id) as Array<{ id: string; parent_output: number }>;
+      const box = db.prepare('SELECT id FROM boxes WHERE splitter_id = ?').get(id) as { id: string } | undefined;
+      return { id, href, '@type': 'PhysicalResource', category: 'splitter', name: spl.name, resourceSpecification: spec(spl.spec_id),
+        resourceCharacteristic: ch({ ratio: spl.ratio, outputs: spl.outputs, outputsUsed: children.length || (box ? null : 0), cascade: spl.parent_splitter_id ? 2 : 1,
+          parentOutput: spl.parent_output, location: spl.location }),
+        resourceRelationship: [...(spl.parent_splitter_id ? rel('isFedBy', spl.parent_splitter_id, 'PhysicalResource') : rel('isFedBy', spl.olt_port_id, 'PhysicalPort')),
+          ...children.flatMap((c) => rel('feeds', c.id, 'PhysicalResource')), ...rel('isContainedIn', spl.closure_id, 'PhysicalResource'), ...rel('isContainedIn', box?.id, 'Equipment')] };
+    }
+    const bx = q.box(id);
+    if (bx) {
+      const g = geoRow('box'); const c = boxCounts(q.ports(id));
+      return { id, href, '@type': 'Equipment', category: 'ОРК', name: bx.name, resourceSpecification: spec(bx.spec_id),
+        resourceCharacteristic: ch({ capacity: bx.capacity, portsLit: c.lit, portsAvailable: c.available, portsReserved: c.reserved, portsOccupied: c.occupied, location: bx.location,
+          networkPath: networkPath(id)?.text }),
+        resourceRelationship: [...rel('isFedBy', bx.splitter_id, 'PhysicalResource'), ...q.ports(id).flatMap((p) => rel('contains', p.id, 'PhysicalPort'))],
+        place: [...(bx.location_id ? [{ id: bx.location_id, '@referredType': 'GeographicAddress' }] : []), ...(g ? [point(g.lat, g.lon, g.source, g.accuracy_m, g.measured_at)] : [])] };
+    }
+    const st = db.prepare('SELECT * FROM structures WHERE id = ?').get(id) as StructureRow | undefined;
+    if (st) {
+      const segs = db.prepare('SELECT id FROM cable_segments WHERE from_id = ? OR to_id = ?').all(id, id) as Array<{ id: string }>;
+      return { id, href, '@type': 'PhysicalResource', category: st.kind, name: st.name, resourceSpecification: spec(st.spec_id),
+        resourceCharacteristic: ch({ kind: STRUCT_RU[st.kind] ?? st.kind, note: st.note }),
+        resourceRelationship: [...rel('isContainedIn', st.parent_id, 'PhysicalResource'), ...segs.flatMap((s) => rel('connectsTo', s.id, 'PhysicalResource')),
+          ...(db.prepare('SELECT id FROM splitters WHERE closure_id = ?').all(id) as Array<{ id: string }>).flatMap((s) => rel('contains', s.id, 'PhysicalResource'))],
+        place: [...(st.locality_id ? [{ id: st.locality_id, '@referredType': 'GeographicAddress' }] : []), ...(st.lat != null ? [point(st.lat, st.lon, st.geo_source, st.geo_accuracy_m, st.geo_measured_at)] : [])] };
+    }
+    const seg = db.prepare('SELECT * FROM cable_segments WHERE id = ?').get(id) as SegmentRow | undefined;
+    if (seg) {
+      return { id, href, '@type': 'PhysicalResource', category: 'cable', name: seg.cable_name, resourceSpecification: spec(seg.spec_id),
+        resourceCharacteristic: ch({ fibers: seg.fibers, length_m: seg.length_m, lengthKnown: seg.length_m != null, note: seg.note }),
+        resourceRelationship: [...rel('connectsTo', seg.from_id, 'PhysicalResource'), ...rel('connectsTo', seg.to_id, 'PhysicalResource')],
+        place: [{ '@type': 'GeographicLocation', geometryType: 'line', geometry: { type: 'LineString', coordinates: JSON.parse(seg.geometry) } }] };
+    }
+    return null;
+  }
+
   /* ───────────── Карта: геоточки домов и оборудования (TMF675) ───────────── */
 
   type GeoRow = { object_type: string; object_id: string; lat: number; lon: number; source: string; accuracy_m: number | null; measured_at: string; actor: string | null };
   const geoOf = (type: string, id: string) => db.prepare('SELECT * FROM geo_points WHERE object_type = ? AND object_id = ?').get(type, id) as GeoRow | undefined;
-  const GEO_SOURCE_RU: Record<string, string> = { map: 'Карта (вручную)', gps: 'GPS телефона', survey: 'Обследование', '2GIS': '2GIS', OSM: 'OpenStreetMap', seed: 'Демо-данные' };
+  const GEO_SOURCE_RU: Record<string, string> = { map: 'Карта (вручную)', gps: 'GPS телефона', survey: 'Обследование', '2GIS': '2GIS', OSM: 'OpenStreetMap', seed: 'Демо-данные',
+    scheme: 'Исполнительная схема, привязка к OSM' };
+  type StructureRow = { id: string; kind: string; name: string; spec_id: string | null; locality_id: string | null; parent_id: string | null; lat: number | null; lon: number | null;
+    geo_source: string | null; geo_accuracy_m: number | null; geo_measured_at: string | null; note: string | null };
+  type SegmentRow = { id: string; cable_name: string; spec_id: string | null; fibers: number; from_id: string; to_id: string; length_m: number | null; geometry: string; locality_id: string | null; note: string | null };
+  const STRUCT_RU: Record<string, string> = { pole: 'Опора', manhole: 'Колодец ККС', closure: 'Муфта', site: 'Узел связи' };
+
+  /** Линейная часть для карты: опоры, колодцы, муфты, узлы и участки кабеля. */
+  function plantObjects() {
+    const structures = (db.prepare('SELECT * FROM structures ORDER BY id').all() as unknown as StructureRow[])
+      .filter((s) => s.lat != null)
+      .map((s) => ({ id: s.id, kind: s.kind, kind_label: STRUCT_RU[s.kind] ?? s.kind, name: s.name, lat: s.lat, lon: s.lon, note: s.note,
+        source_label: GEO_SOURCE_RU[s.geo_source ?? ''] ?? s.geo_source, accuracy_m: s.geo_accuracy_m,
+        splitters: (db.prepare('SELECT id, name, ratio, outputs FROM splitters WHERE closure_id = ?').all(s.id) as Array<Record<string, unknown>>) }));
+    const cables = (db.prepare('SELECT * FROM cable_segments ORDER BY id').all() as unknown as SegmentRow[])
+      .map((c) => ({ id: c.id, cable_name: c.cable_name, fibers: c.fibers, from_id: c.from_id, to_id: c.to_id, length_m: c.length_m, note: c.note,
+        path: (JSON.parse(c.geometry) as number[][]).map(([lon, lat]) => [lat, lon]) }));
+    return { structures, cables };
+  }
 
   function mapObjects() {
     const out: Array<Record<string, unknown>> = [];
@@ -1366,7 +1470,9 @@ export function createService(db: Db) {
       out.push({ type: 'building', id: b.id, name: b.full_name.split(',')[0].startsWith('ЖК') ? b.full_name.split(',')[0] : b.full_name.replace(/^[^,]+,\s*/, ''), sub: b.full_name,
         status: b.lat == null ? 'none' : (b.origin === 'manual' ? 'warn' : 'ok'),
         geo: geo({ lat: b.lat, lon: b.lon, source: b.geo_source, accuracy_m: b.geo_accuracy_m, measured_at: b.geo_measured_at }),
-        facts: [['Код РКА', b.rka_id ?? 'нет в РКА'], ['Квартир', String(units)], ['Заказов', String(orders.n)], ['Модель', b.build_model === 'preinstalled' ? 'ONT в каждой квартире' : 'ONT по заявке']],
+        facts: [['Код РКА', b.rka_id ?? 'нет в РКА'], ...(units ? [['Квартир', String(units)]] : []), ['Заказов', String(orders.n)],
+          ['Модель', b.build_model === 'preinstalled' ? 'ONT в каждой квартире' : 'ONT по заявке'],
+          ...(firstBox ? [['Шкаф (ОРК)', q.box(firstBox.serving_box_id)?.name ?? firstBox.serving_box_id]] : [])],
         link: firstBox ? `#/port/${firstBox.serving_box_id}-P01` : '#/network' });
     }
     // ОРК
@@ -1380,7 +1486,7 @@ export function createService(db: Db) {
     }
     const history = (db.prepare('SELECT * FROM geo_history ORDER BY id DESC LIMIT 200').all() as Array<Record<string, unknown>>)
       .map((h) => ({ ...h, source_label: GEO_SOURCE_RU[String(h.source)] ?? h.source }));
-    return { objects: out, history };
+    return { objects: out, history, plant: plantObjects() };
   }
 
   /** Поставить / поправить точку объекта: кликом по карте (map), GPS телефона (gps) или по обследованию (survey). */

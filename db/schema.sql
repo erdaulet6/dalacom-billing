@@ -2,7 +2,8 @@
 -- Одна база для MCP-сервера, API дашборда и демо. Разделы по TM Forum ODA:
 --   Location (TMF673/674/675) : locations — свой адресный справочник: неизменяемый ID, РКА как атрибут, геоданные с источником
 --   Resource Catalog (TMF634) : resource_specs, service_profiles
---   Resource Inventory (TMF639): olts, olt_ports, odfs, splitters, boxes, box_ports, terminals (+история)
+--   Resource Inventory (TMF639): olts, olt_ports, odfs, splitters, boxes, box_ports, terminals (+история),
+--                                линейная часть: structures (опоры, колодцы, муфты, узлы), cable_segments (кабели)
 --   Resource Pool (TMF685)    : box_ports.state = reserved + reserved_until (TTL)
 --   Service Inventory (TMF638): services — услуга отдельно от заказа и от ресурса
 --   Event Management (TMF688) : events (журнал), outbox (транзакционный), bus_messages (топики с offset, как в Kafka)
@@ -41,7 +42,7 @@ CREATE INDEX IF NOT EXISTS ix_locations_parent ON locations(parent_id);
 -- ───────────── Resource Catalog ─────────────
 CREATE TABLE IF NOT EXISTS resource_specs (
   id           TEXT PRIMARY KEY,                     -- ORK-FTTH-18
-  category     TEXT NOT NULL CHECK (category IN ('olt','splitter','box','ont','cpe')),
+  category     TEXT NOT NULL CHECK (category IN ('olt','splitter','box','ont','cpe','closure','structure','cable')),
   name         TEXT NOT NULL,
   version      INTEGER NOT NULL DEFAULT 1,
   port_count   INTEGER,
@@ -135,8 +136,44 @@ CREATE TABLE IF NOT EXISTS splitters (
   olt_port_id  TEXT NOT NULL REFERENCES olt_ports(id),
   odf_id       TEXT REFERENCES odfs(id),
   spec_id      TEXT REFERENCES resource_specs(id),
-  odf_port     INTEGER                         -- порт ОРШ, через который идёт ветка
+  odf_port     INTEGER,                        -- порт ОРШ, через который идёт ветка
+  parent_splitter_id TEXT REFERENCES splitters(id),  -- каскад: сплиттер 2-го каскада питается выходом сплиттера 1-го каскада
+  parent_output      INTEGER,                        -- номер выхода родительского сплиттера
+  location           TEXT,                           -- где стоит: муфта в колодце, шкаф на опоре
+  closure_id         TEXT                            -- муфта (structures.id), в которой стоит сплиттер
 );
+
+-- ───────────── Линейная часть (TMF639 PhysicalResource): опоры, колодцы ККС, муфты, узлы связи ─────────────
+CREATE TABLE IF NOT EXISTS structures (
+  id               TEXT PRIMARY KEY,                 -- MNS-POLE-50-001, MNS-MH-301, MNS-OMSP-50-001, MNS-SITE-ATS50
+  kind             TEXT NOT NULL CHECK (kind IN ('pole','manhole','closure','site')),
+  name             TEXT NOT NULL,
+  spec_id          TEXT REFERENCES resource_specs(id),
+  locality_id      TEXT REFERENCES locations(id),
+  parent_id        TEXT REFERENCES structures(id),   -- муфта → колодец, в котором она лежит
+  lat              REAL,
+  lon              REAL,
+  geo_source       TEXT,
+  geo_accuracy_m   REAL,
+  geo_measured_at  TEXT,
+  note             TEXT
+);
+
+-- Участок кабеля между двумя точками трассы. Один участок — одна марка кабеля на одном пролёте.
+CREATE TABLE IF NOT EXISTS cable_segments (
+  id           TEXT PRIMARY KEY,                     -- MNS-CBL-12A
+  cable_name   TEXT NOT NULL,                        -- марка по схеме: PON50/05/2 ОК12
+  spec_id      TEXT REFERENCES resource_specs(id),   -- CABLE-OK12
+  fibers       INTEGER NOT NULL,
+  from_id      TEXT NOT NULL,                        -- structures.id или boxes.id
+  to_id        TEXT NOT NULL,
+  length_m     REAL,                                 -- NULL: длина на схеме не подписана
+  geometry     TEXT NOT NULL,                        -- GeoJSON LineString: [[lon, lat], …]
+  locality_id  TEXT REFERENCES locations(id),
+  note         TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_cable_segments_from ON cable_segments(from_id);
+CREATE INDEX IF NOT EXISTS ix_cable_segments_to ON cable_segments(to_id);
 
 CREATE TABLE IF NOT EXISTS boxes (                   -- ОРК — оптическая распределительная коробка
   id           TEXT PRIMARY KEY,

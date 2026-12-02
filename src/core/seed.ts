@@ -41,7 +41,7 @@ interface Seed {
 }
 
 export const TABLES_IN_DELETE_ORDER = [
-  'device_diag', 'device_mgmt', 'bus_consumers', 'bus_messages', 'outbox', 'events', 'incidents', 'service_events', 'activation_events', 'services', 'terminal_history',
+  'cable_segments', 'structures', 'device_diag', 'device_mgmt', 'bus_consumers', 'bus_messages', 'outbox', 'events', 'incidents', 'service_events', 'activation_events', 'services', 'terminal_history',
   'box_ports', 'terminals', 'orders', 'addresses', 'boxes', 'splitters', 'odfs', 'olt_ports', 'olts', 'installers', 'warehouses',
   'geo_history', 'geo_points', 'switch_ports', 'switches', 'service_profiles', 'resource_specs', 'locations',
 ];
@@ -306,6 +306,9 @@ export function resetDemo(db: Db) {
         ins('INSERT INTO geo_history(object_type, object_id, lat, lon, source, accuracy_m, at, actor) VALUES(?,?,?,?,?,?,?,?)', type, id, g.lat, g.lon, g.source, g.accuracy_m, g.measured_at, SEED_ACTOR);
       }
     }
+    /* ── Реальная сеть с. Маншук (исполнительная схема) ── */
+    loadManshuk(db, ins, loc, RECEIVED_AT, SEED_ACTOR);
+
     /* ── TR-069 (симулятор ACS): исключения. Остальные установленные роутеры на связи — это выводится из учёта ── */
     const DAY = 86_400_000;
     const offlineAt = new Date(Date.now() - 5 * DAY - 3 * 3_600_000).toISOString();
@@ -320,4 +323,89 @@ export function resetDemo(db: Db) {
     ins(`INSERT INTO events(at, action, channel, actor, summary) VALUES(?, 'demo_reset', 'seed', ?, ?)`, NOW, SEED_ACTOR,
       'Демо-данные загружены: ЖК «Алтын Дала» (ONT по заявке), ЖК «Береке» (ONT в каждой квартире), ADDR-02 без РКА. ORD-1001 ждёт резерва, DAL-ONT-003 на складе.');
   });
+}
+
+/* ───────────── Сеть с. Маншук: db/seed-manshuk.json ───────────── */
+
+type ManshukSeed = {
+  geo: { source: string; accuracy_m: number; measured_at: string };
+  locality: { id: string; parent: string; name: string; rka_id: string | null; kato: string };
+  streets: Array<{ id: string; name: string }>;
+  buildings: Array<{ id: string; code: string; parent: string; number: string | null; title: string | null; kind: string; lat: number; lon: number }>;
+  addresses: Array<{ id: string; location_id: string; name: string; house: string | null; lat: number; lon: number; serving_box_id: string | null; note: string }>;
+  resource_specs: Array<{ id: string; category: string; name: string; port_count?: number; attrs: object }>;
+  olt: { id: string; name: string; site: string; pon_capacity: number };
+  olt_ports: Array<{ id: string; olt_id: string; name: string; slot: number; number: number }>;
+  switch: { id: string; name: string; spec: string; model: string; serial: string; site: string; cabinet: string; locks: number; ports: Record<string, string> };
+  site: { id: string; lat: number; lon: number };
+  splitters: Array<{ id: string; name: string; ratio: string; outputs: number; olt_port_id: string; spec: string; parent: string | null; parent_output: number | null; location: string; closure: string | null }>;
+  boxes: Array<{ id: string; name: string; capacity: number; splitter_id: string | null; spec: string; location: string; location_id: string | null; lit_ports: Record<string, number>; lat: number; lon: number }>;
+  structures: Array<{ id: string; kind: string; name: string; lat: number | null; lon: number | null; note: string | null; parent?: string }>;
+  cable_segments: Array<{ id: string; cable_name: string; fibers: number; from_id: string; to_id: string; length_m: number | null; geometry: number[][]; note: string | null }>;
+};
+
+/**
+ * Загружает сеть Маншука в те же таблицы, что и демо (адреса TMF673, каталог TMF634, ресурсы TMF639, геоточки TMF675).
+ * Чего нет на схеме, не выдумываем: адреса «требуют проверки» (unverified), модель и серийный номер коммутатора — «не указаны».
+ */
+function loadManshuk(db: Db, ins: (sql: string, ...a: Array<string | number | null>) => unknown,
+  loc: (l: { id: string; parent: string | null; level: string; name: string; full_name: string; rka_id: string | null; origin: string; number?: string | null; b?: Building | null }) => unknown,
+  at: string, actor: string) {
+  const M = JSON.parse(readFileSync(resolve(ROOT, 'db/seed-manshuk.json'), 'utf8')) as ManshukSeed;
+  const g = M.geo;
+  const geoB = (lat: number, lon: number) => ({ lat, lon, geo_source: g.source, geo_accuracy_m: g.accuracy_m, geo_measured_at: g.measured_at, geo_status: 'unconfirmed' as const,
+    developer: null, build_model: 'classic' as const }) as unknown as Building;
+  const L = M.locality;
+  loc({ id: L.id, parent: L.parent, level: 'locality', name: L.name, full_name: L.name, rka_id: L.rka_id, origin: 'manual' });
+  const street = new Map(M.streets.map((s) => [s.id, s.name]));
+  for (const s of M.streets) loc({ id: s.id, parent: L.id, level: 'street', name: s.name, full_name: `${L.name}, ${s.name}`, rka_id: null, origin: 'manual' });
+  for (const b of M.buildings) {
+    const name = b.title ?? (b.number ? `д. ${b.number}` : 'б/н');
+    const full = `${L.name}, ${street.get(b.parent) ? `${street.get(b.parent)}, ${b.title ?? (b.number ?? 'б/н')}` : (b.title ?? (b.number ? `д. ${b.number}` : 'дом б/н'))}`;
+    loc({ id: b.id, parent: b.parent, level: 'building', name, full_name: full, rka_id: null, origin: 'manual', number: b.number, b: geoB(b.lat, b.lon) });
+    ins('INSERT INTO geo_history(object_type, object_id, lat, lon, source, accuracy_m, at, actor) VALUES(?,?,?,?,?,?,?,?)', 'building', b.id, b.lat, b.lon, g.source, g.accuracy_m, g.measured_at, actor);
+  }
+  for (const s of M.resource_specs) ins('INSERT INTO resource_specs(id, category, name, version, port_count, attrs) VALUES(?,?,?,1,?,?)', s.id, s.category, s.name, s.port_count ?? null, JSON.stringify(s.attrs));
+
+  ins('INSERT INTO olts(id, name, site, pon_capacity) VALUES(?,?,?,?)', M.olt.id, M.olt.name, M.olt.site, M.olt.pon_capacity);
+  for (const p of M.olt_ports) ins('INSERT INTO olt_ports VALUES(?,?,?,?,?)', p.id, p.olt_id, p.name, p.slot, p.number);
+  const sw = M.switch;
+  ins(`INSERT INTO switches(id, name, spec_id, model, serial, port_count, site, cabinet, locks, status) VALUES(?,?,?,?,?,?,?,?,?, 'installed')`,
+    sw.id, sw.name, sw.spec, sw.model, sw.serial, 24, sw.site, sw.cabinet, sw.locks);
+  for (let k = 1; k <= 24; k++) ins('INSERT INTO switch_ports VALUES(?,?,?,?)', sw.id, k, sw.ports[String(k)] ? 'occupied' : 'free', sw.ports[String(k)] ?? null);
+  for (const [type, id] of [['olt', M.olt.id], ['switch', sw.id]] as const) {
+    ins('INSERT INTO geo_points VALUES(?,?,?,?,?,?,?,?)', type, id, M.site.lat, M.site.lon, g.source, g.accuracy_m, g.measured_at, actor);
+    ins('INSERT INTO geo_history(object_type, object_id, lat, lon, source, accuracy_m, at, actor) VALUES(?,?,?,?,?,?,?,?)', type, id, M.site.lat, M.site.lon, g.source, g.accuracy_m, g.measured_at, actor);
+  }
+
+  const specOf = (k: string) => ({ pole: 'POLE', manhole: 'MANHOLE-KKS', closure: 'OMSP', site: null } as Record<string, string | null>)[k];
+  for (const s of M.structures) {
+    ins(`INSERT INTO structures(id, kind, name, spec_id, locality_id, parent_id, lat, lon, geo_source, geo_accuracy_m, geo_measured_at, note) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+      s.id, s.kind, s.name, specOf(s.kind), L.id, s.parent ?? null, s.lat, s.lon, s.lat == null ? null : g.source, s.lat == null ? null : g.accuracy_m, s.lat == null ? null : g.measured_at, s.note);
+  }
+  for (const s of M.splitters) {
+    ins(`INSERT INTO splitters(id, name, ratio, outputs, olt_port_id, odf_id, spec_id, odf_port, parent_splitter_id, parent_output, location, closure_id) VALUES(?,?,?,?,?, NULL, ?, NULL, ?,?,?,?)`,
+      s.id, s.name, s.ratio, s.outputs, s.olt_port_id, s.spec, s.parent, s.parent_output, s.location, s.closure);
+  }
+  for (const b of M.boxes) {
+    ins('INSERT INTO boxes(id, name, spec_id, capacity, splitter_id, location_id, location) VALUES(?,?,?,?,?,?,?)', b.id, b.name, b.spec, b.capacity, b.splitter_id, b.location_id, b.location);
+    for (let n = 1; n <= b.capacity; n++) {
+      ins(`INSERT INTO box_ports(id, box_id, number, splitter_output, condition, state, updated_at) VALUES(?,?,?,?, 'ok', 'free', ?)`,
+        `${b.id}-P${String(n).padStart(2, '0')}`, b.id, n, b.lit_ports[String(n)] ?? null, at);
+    }
+    ins('INSERT INTO geo_points VALUES(?,?,?,?,?,?,?,?)', 'box', b.id, b.lat, b.lon, g.source, g.accuracy_m, g.measured_at, actor);
+    ins('INSERT INTO geo_history(object_type, object_id, lat, lon, source, accuracy_m, at, actor) VALUES(?,?,?,?,?,?,?,?)', 'box', b.id, b.lat, b.lon, g.source, g.accuracy_m, g.measured_at, actor);
+  }
+  for (const a of M.addresses) {
+    // Точка обслуживания по схеме: шкаф известен, но порт и линия не подтверждены обследованием → «требуется проверка».
+    ins('INSERT INTO addresses(id, location_id, name, house, entrance, lat, lon, serving_box_id, feasibility, note) VALUES(?,?,?,?, NULL, ?,?,?, ?, ?)',
+      a.id, a.location_id, a.name, a.house, a.lat, a.lon, a.serving_box_id, 'unverified', a.note);
+  }
+  for (const c of M.cable_segments) {
+    ins(`INSERT INTO cable_segments(id, cable_name, spec_id, fibers, from_id, to_id, length_m, geometry, locality_id, note) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+      c.id, c.cable_name, `CABLE-OK${c.fibers}`, c.fibers, c.from_id, c.to_id, c.length_m, JSON.stringify(c.geometry), L.id, c.note);
+  }
+  ins(`INSERT INTO events(at, action, channel, actor, summary, data) VALUES(?, 'network_imported', 'seed', ?, ?, ?)`, at, actor,
+    `Сеть с. Маншук загружена по исполнительной схеме: ${M.boxes.length} шкафов, ${M.structures.filter((s) => s.kind === 'pole').length} опор, ${M.cable_segments.length} участков кабеля, ${M.buildings.length} домов. Координаты — привязка к OSM, ±${g.accuracy_m} м.`,
+    JSON.stringify({ locality: L.id, kato: L.kato }));
 }
