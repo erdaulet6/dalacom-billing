@@ -204,8 +204,9 @@ QR-наклейка ONT: `DALACOM:ONT:<серийный номер>` или пр
 | GET | `/tmf-api/geographicAddressManagement/v4/geographicAddress[/:id]?rkaId=&q=` | TMF673 |
 | GET | `/tmf-api/resourceInventoryManagement/v5/resource/:id` | TMF639 v5.0.0: порт (`ORK-01-P03`), ONT, OLT, PON-порт, коммутатор, сплиттер, ОРК, опора, колодец, муфта, участок кабеля |
 | GET | `/tmf-api/geographicLocation/v4/geographicLocation/:id` | TMF675 v4.0.0: `GEO-<id объекта>` → GeoJsonPoint / GeoJsonLineString |
-| GET | `/tmf-api/resourceCatalog/v5/resourceSpecification` | TMF634 |
-| GET | `/tmf-api/serviceQualificationManagement/v5/checkServiceQualification/:address` | TMF645 |
+| GET | `/tmf-api/resourceCatalog/v5/resourceSpecification[/:id]` | TMF634 v5.0.0: `PhysicalResourceSpecification`, характеристики — `CharacteristicSpecification` |
+| POST | `/tmf-api/serviceQualificationManagement/v5/checkServiceQualification` | TMF645 v5.0.0: адрес в `serviceQualificationItem[].service.place[].place.id` (ADDR-…, LOC-… или РКА); ответ `state: done`, `qualificationResult: qualified / unqualified`, причина — `eligibilityResultReason` |
+| GET | `/tmf-api/serviceQualificationManagement/v5/checkServiceQualification/:id` | TMF645: повторное чтение проверки (пересчёт по текущему состоянию) |
 | POST | `/api/integration/activation-events` | Событие сетевой активации (формат выше). Токен системы `network` |
 | POST | `/api/integration/orders` | `{ order_id, address_id? \| unit_id? \| rka_id?, apartment?, customer?, tariff? }`. Токен `orders` |
 | POST | `/api/integration/service-events` | `{ event_id, order_id, type, profile_id? }`. Токен `billing` |

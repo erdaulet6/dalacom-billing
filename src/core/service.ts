@@ -418,7 +418,7 @@ export function createService(db: Db) {
       origin: loc?.origin ?? null, ...(a.lat != null ? { lat: a.lat, lon: a.lon } : {}),
     };
     const unitInfo = unit ? { ...locView(unit), line: unitLine(unit.id) } : null;
-    const tmf = (f: Feasibility) => ({ qualificationResult: f === 'available' ? 'qualified' : f === 'no_free_ports' ? 'unqualified' : 'unableToProvide',
+    const tmf = (f: Feasibility) => ({ qualificationResult: f === 'available' ? 'qualified' : 'unqualified',
       expirationDate: addMin(nowIso(), 24 * 60) });
     if (a.feasibility !== 'confirmed' || !a.serving_box_id) {
       return {

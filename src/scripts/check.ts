@@ -400,8 +400,15 @@ await test('Дашборд получает обновление по SSE пос
 
     const ga = await (await fetch(`${base}/tmf-api/geographicAddressManagement/v4/geographicAddress?rkaId=DEMO-RKA-01-001-0522-0012-007`)).json();
     const rsc = await (await fetch(`${base}/tmf-api/resourceInventoryManagement/v5/resource/ORK-01-P03`)).json();
-    const sq = await (await fetch(`${base}/tmf-api/serviceQualificationManagement/v5/checkServiceQualification/ADDR-02`)).json();
-    tmfNote = `TMF673 ${ga[0]?.id}, TMF639 ${rsc['@type']} usage=${rsc.usageState}, TMF645 ADDR-02 → ${sq.qualificationResult}`;
+    const sqBody = { '@type': 'CheckServiceQualification', serviceQualificationItem: [{ '@type': 'CheckServiceQualificationItem', id: '1',
+      service: { '@type': 'Service', place: [{ '@type': 'RelatedPlaceRefOrValue', role: 'installationAddress', place: { '@type': 'PlaceRef', id: 'ADDR-02', '@referredType': 'GeographicAddress' } }] } }] };
+    const sqPost = await fetch(`${base}/tmf-api/serviceQualificationManagement/v5/checkServiceQualification`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sqBody) });
+    const sq = await sqPost.json();
+    const sqGet = await (await fetch(`${base}${sq.href}`)).json();
+    const spec = await (await fetch(`${base}/tmf-api/resourceCatalog/v5/resourceSpecification/ORK-FTTH-18`)).json();
+    if (sqPost.status !== 201 || sq.state !== 'done' || sqGet.id !== sq.id || sq.serviceQualificationItem?.[0]?.eligibilityResultReason?.[0]?.code !== 'requires_check'
+      || spec['@type'] !== 'PhysicalResourceSpecification' || spec.resourceSpecCharacteristic?.[0]?.['@type'] !== 'CharacteristicSpecification') throw new Error('TMF645/TMF634: ' + JSON.stringify(sq).slice(0, 300));
+    tmfNote = `TMF673 ${ga[0]?.id}, TMF639 ${rsc['@type']} usage=${rsc.usageState}, TMF645 ADDR-02 → ${sq.qualificationResult} (${sq.serviceQualificationItem?.[0]?.eligibilityResultReason?.[0]?.code}), TMF634 ${spec['@type']}`;
     const gl = ga[0]?.geographicLocation?.href ? await (await fetch(`${base}${ga[0].geographicLocation.href}`)).json() : null;
     const rel = await (await fetch(`${base}/tmf-api/resourceInventoryManagement/v5/resource/DAL-ONT-003`)).json();
     tmfNote += `, TMF675 ${gl?.['@type']} [${gl?.geoJson?.coordinates}]`;
@@ -409,7 +416,7 @@ await test('Дашборд получает обновление по SSE пос
     if (ga[0]?.id !== 'LOC-U-BEREKE-007' || 'externalIdentifier' in ga[0] || ga[0]?.geographicSubAddress?.[1]?.subUnitType !== 'FLAT'
       || rsc['@type'] !== 'PhysicalResource' || rsc.usageState !== 'active' || rsc.operationalState !== 'enabled' || 'resourceStatus' in rsc || 'category' in rsc
       || 'relatedParty' in rel || rsc.resourceRelationship?.some((r: any) => r.resource?.['@type'] !== 'ResourceRef')
-      || gl?.['@type'] !== 'GeoJsonPoint' || gl?.geoJson?.coordinates?.length !== 2 || sq.qualificationResult !== 'unableToProvide') throw new Error(tmfNote);
+      || gl?.['@type'] !== 'GeoJsonPoint' || gl?.geoJson?.coordinates?.length !== 2 || sq.qualificationResult !== 'unqualified') throw new Error(tmfNote);
     return sseNote;
   } finally { api.kill(); }
 });

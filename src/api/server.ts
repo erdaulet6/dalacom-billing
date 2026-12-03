@@ -313,16 +313,71 @@ app.get(`${TMF}/geographicAddressManagement/v4/geographicAddress`, raw((req) => 
 }));
 app.get(`${TMF}/geographicLocation/v4/geographicLocation/:id`, raw((req) => svc.tmfGeographicLocation(String(req.params.id))));
 app.get(`${TMF}/resourceInventoryManagement/v5/resource/:id`, raw((req) => svc.tmfResource(String(req.params.id))));
-app.get(`${TMF}/resourceCatalog/v5/resourceSpecification`, raw(() => svc.getCatalog().resource_specifications.map((s) => ({
-  id: s.id, '@type': 'ResourceSpecification', name: s.name, category: s.category, version: String(s.version),
-  resourceSpecCharacteristic: [...(s.port_count ? [{ name: 'portCount', value: s.port_count }] : []), ...Object.entries(s.attrs).map(([name, value]) => ({ name, value }))],
-}))));
-app.get(`${TMF}/serviceQualificationManagement/v5/checkServiceQualification/:address`, raw((req) => {
-  const r = svc.checkAddress(String(req.params.address));
-  return { '@type': 'CheckServiceQualification', state: 'done', qualificationResult: r.tmf.qualificationResult, expirationDate: r.tmf.expirationDate,
-    place: { id: r.address.location_id, rka: r.address.rka_id }, serviceQualificationItem: [{ qualificationItemResult: r.tmf.qualificationResult,
-      eligibilityUnavailabilityReason: r.feasibility === 'available' ? [] : [{ code: r.feasibility, label: r.reason }], connectionMode: r.connection_mode }], detail: r };
+/* TMF634 Resource Catalog v5.0.0: ResourceSpecification. Все типы каталога — физическое оборудование и сооружения → PhysicalResourceSpecification. */
+const tmfSpec = (s: { id: string; category: string; name: string; version: number; port_count: number | null; attrs: Record<string, unknown> }) => {
+  const chars: Record<string, unknown> = { ...(s.port_count != null ? { portCount: s.port_count } : {}), ...s.attrs };
+  return {
+    id: s.id, href: `${TMF}/resourceCatalog/v5/resourceSpecification/${encodeURIComponent(s.id)}`, '@type': 'PhysicalResourceSpecification',
+    name: s.name, version: String(s.version), category: s.category,
+    resourceSpecCharacteristic: Object.entries(chars).map(([name, value]) => {
+      const valueType = typeof value === 'number' ? (Number.isInteger(value) ? 'integer' : 'number') : typeof value === 'boolean' ? 'boolean' : 'string';
+      const vt = valueType[0].toUpperCase() + valueType.slice(1);
+      // Тип значения — как в примерах официальной схемы TMF634 v5 (IntegerCharacteristicValueSpecification / StringCharacteristicValueSpecification)
+      return { '@type': 'CharacteristicSpecification', name, valueType, configurable: false, minCardinality: 1, maxCardinality: 1,
+        characteristicValueSpecification: [{ '@type': `${vt}CharacteristicValueSpecification`, valueType, isDefault: true, value }] };
+    }),
+  };
+};
+app.get(`${TMF}/resourceCatalog/v5/resourceSpecification`, raw(() => svc.getCatalog().resource_specifications.map(tmfSpec)));
+app.get(`${TMF}/resourceCatalog/v5/resourceSpecification/:id`, raw((req) => {
+  const s = svc.getCatalog().resource_specifications.find((x) => x.id === String(req.params.id));
+  return s ? tmfSpec(s) : fail('ELEMENT_NOT_FOUND', `Спецификация ${req.params.id} не найдена.`, { id: req.params.id });
 }));
+
+/* TMF645 Service Qualification v5.0.0: CheckServiceQualification.
+ * POST создаёт проверку; адрес — serviceQualificationItem[].service.place[].place.id (ADDR-…, LOC-… или код РКА).
+ * Проверка синхронная (state = done). id кодирует адреса, поэтому GET /{id} пересчитывает результат по текущему состоянию. */
+const SQ = `${TMF}/serviceQualificationManagement/v5/checkServiceQualification`;
+const sqId = (places: string[]) => `CSQ-${Buffer.from(JSON.stringify(places)).toString('base64url')}`;
+const sqPlaces = (id: string): string[] => {
+  try {
+    const v = JSON.parse(Buffer.from(id.replace(/^CSQ-/, ''), 'base64url').toString());
+    if (Array.isArray(v) && v.length && v.every((x) => typeof x === 'string')) return v;
+  } catch { /* не наш id */ }
+  return fail('ELEMENT_NOT_FOUND', `Проверка ${id} не найдена.`, { id });
+};
+const tmfCheck = (places: string[]) => {
+  const now = new Date().toISOString();
+  const items = places.map((place, i) => {
+    const r = svc.checkAddress(place) as any;
+    const addrId = r.address.location_id ?? r.address.id;
+    return {
+      '@type': 'CheckServiceQualificationItem', id: String(i + 1), state: 'done', qualificationResult: r.tmf.qualificationResult, expirationDate: r.tmf.expirationDate,
+      service: { '@type': 'Service', place: [{ '@type': 'RelatedPlaceRefOrValue', role: 'installationAddress',
+        place: { '@type': 'PlaceRef', id: addrId, href: `${TMF}/geographicAddressManagement/v4/geographicAddress/${encodeURIComponent(addrId)}`, '@referredType': 'GeographicAddress' } }] },
+      eligibilityResultReason: r.feasibility === 'available' ? [] : [{ '@type': 'EligibilityResultReason', code: r.feasibility, label: r.reason ?? r.label }],
+    };
+  });
+  const id = sqId(places);
+  return {
+    id, href: `${SQ}/${id}`, '@type': 'CheckServiceQualification', state: 'done', provideResultReason: true,
+    checkServiceQualificationDate: now, effectiveQualificationDate: now,
+    qualificationResult: items.every((x) => x.qualificationResult === 'qualified') ? 'qualified' : 'unqualified',
+    serviceQualificationItem: items,
+  };
+};
+app.post(SQ, (req, res, next) => {
+  try {
+    const items: any[] = Array.isArray(req.body?.serviceQualificationItem) && req.body.serviceQualificationItem.length
+      ? req.body.serviceQualificationItem : fail('VALIDATION_ERROR', 'serviceQualificationItem обязателен (TMF645).');
+    const places = items.map((it) => {
+      const p = (it?.service?.place ?? []).map((x: any) => x?.place?.id).find(Boolean);
+      return p ? String(p) : fail('VALIDATION_ERROR', 'Нужен serviceQualificationItem[].service.place[].place.id — адрес проверки.');
+    });
+    res.status(201).json(tmfCheck(places));
+  } catch (e) { next(e); }
+});
+app.get(`${SQ}/:id`, raw((req) => tmfCheck(sqPlaces(String(req.params.id)))));
 
 /* ── Интеграционные события командных сервисов (только с токеном) ── */
 app.post('/api/integration/activation-events', wrap((req) => {
