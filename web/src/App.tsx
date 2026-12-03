@@ -810,15 +810,28 @@ function Atlas({ t, lang, snap, portId, site, setSite, go, flash }: { t: T; lang
     const prev = byUnit.get(o.unit.id);
     if (!prev || (prev.order_status === 'cancelled' && o.order_status !== 'cancelled')) byUnit.set(o.unit.id, o);
   }
+  const pickHouse = (v: string) => {
+    setSelUnit(null);
+    const h = houses.find((x: any) => x.b.id === v);
+    if (!h) return;
+    const first = h.ents.find((e: any) => e.addr?.address.id === 'ADDR-01') ?? h.ents[0];
+    setSite(first?.addr?.address.id ?? h.self?.address.id ?? site); go({ page: 'network' });
+  };
+  // Многоквартирные дома — вкладками; частные дома с. Маншук (их сотни) — выпадающим списком, чтобы не ломать вёрстку
+  const village = houses.filter((h: any) => String(h.b.id).includes('-MNS-'));
+  const blocks = houses.filter((h: any) => !String(h.b.id).includes('-MNS-'));
   const switcher = (
-    <Seg<string> label={t('houses_l')} value={house.b.id}
-      onChange={(v) => {
-        setSelUnit(null);
-        const h = houses.find((x: any) => x.b.id === v)!;
-        const first = h.ents.find((e: any) => e.addr?.address.id === 'ADDR-01') ?? h.ents[0];
-        setSite(first?.addr?.address.id ?? h.self?.address.id ?? site); go({ page: 'network' });
-      }}
-      items={houses.map((h: any) => ({ v: h.b.id, label: h.b.full_name.startsWith('ЖК') ? h.b.full_name.split(',')[0] : `${h.street?.name}, ${h.b.number}` }))} />
+    <div className="a-house-switch">
+      <Seg<string> label={t('houses_l')} value={house.b.id} onChange={pickHouse}
+        items={blocks.map((h: any) => ({ v: h.b.id, label: h.b.full_name.startsWith('ЖК') ? h.b.full_name.split(',')[0] : `${h.street?.name}, ${h.b.number}` }))} />
+      {village.length > 0 && (
+        <select className="a-house-select" aria-label={kk ? 'Мәншүк ауылының үйлері' : 'Дома с. Маншук'} data-testid="house-select-manshuk"
+          value={village.some((h: any) => h.b.id === house.b.id) ? house.b.id : ''} onChange={(e) => e.target.value && pickHouse(e.target.value)}>
+          <option value="">{kk ? `Мәншүк ауылы — үйді таңдаңыз (${village.length})` : `с. Маншук — выберите дом (${village.length})`}</option>
+          {village.map((h: any) => <option key={h.b.id} value={h.b.id}>{h.b.full_name.replace(/^с\. Маншук,\s*/, '')}</option>)}
+        </select>
+      )}
+    </div>
   );
   const meta = (
     <div className="a-house__meta" data-testid="house-meta">

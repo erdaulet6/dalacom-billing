@@ -617,3 +617,8 @@ body.has-pult .toast { bottom: auto; top: 84px; }
   .a-dev__log li { grid-template-columns: 1fr; gap: 2px; }
 }
 .a-dev__act .a-btn:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
+
+/* Атлас: переключатель домов — вкладки для многоквартирных домов, список для частного сектора (с. Маншук) */
+.a-house-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.a-house-switch .w-seg { flex-wrap: wrap; }
+.a-house-select { max-width: 320px; min-width: 0; padding: 7px 10px; border: 1px solid var(--a-line, #d8e0ea); border-radius: 10px; background: #fff; font: inherit; font-size: 13px; color: inherit; }
