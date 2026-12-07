@@ -280,6 +280,13 @@
       "kind": "tariff",
       "down_mbps": 500,
       "up_mbps": 500
+    },
+    {
+      "id": "BB-1000",
+      "name": "Интернет 1000 Мбит/с",
+      "kind": "tariff",
+      "down_mbps": 1000,
+      "up_mbps": 1000
     }
   ],
   "olts": [

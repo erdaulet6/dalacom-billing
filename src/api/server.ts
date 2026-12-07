@@ -41,7 +41,7 @@ function systemOf(req: Request, allowed: System): System {
 
 const STATUS: Record<string, number> = {
   VALIDATION_ERROR: 422, ADDRESS_NOT_FOUND: 404, ORDER_NOT_FOUND: 404, INSTALLER_NOT_FOUND: 404, TERMINAL_NOT_FOUND: 404,
-  PORT_NOT_FOUND: 404, ELEMENT_NOT_FOUND: 404, UNAUTHORIZED: 401, FORBIDDEN: 403,
+  PORT_NOT_FOUND: 404, ELEMENT_NOT_FOUND: 404, UNAUTHORIZED: 401, FORBIDDEN: 403, PROFILE_EXCEEDS_ONT: 409, EVENT_CONFLICT: 409,
 };
 const wrap = (fn: (req: Request) => unknown) => (req: Request, res: Response, next: NextFunction) => {
   try { res.json({ ok: true, ...(fn(req) as object) }); } catch (e) { next(e); }
@@ -379,6 +379,38 @@ app.post(SQ, (req, res, next) => {
 });
 app.get(`${SQ}/:id`, raw((req) => tmfCheck(sqPlaces(String(req.params.id)))));
 
+
+/* ── TM Forum: стык с Биллингом (TMF641 v4.2.0 Service Ordering, TMF638 v5.0.0 Service Inventory) ── */
+const SO = `${TMF}/serviceOrdering/v4`;
+const SI = `${TMF}/serviceInventory/v5`;
+app.post(`${SO}/serviceOrder`, (req, res, next) => {
+  try {
+    const sys = systemOf(req, 'billing');
+    const r = svc.createServiceOrder(integ('TMF641 POST /serviceOrder', sys), req.body);
+    res.status(r.created ? 201 : 200).json(r.order);
+  } catch (e) { next(e); }
+});
+app.get(`${SO}/serviceOrder`, raw((req) => svc.listServiceOrders({ externalId: qs(req.query.externalId), state: qs(req.query.state) })));
+app.get(`${SO}/serviceOrder/:id`, raw((req) => svc.getServiceOrder(String(req.params.id))));
+for (const [base, api] of [[SO, 'serviceOrdering'], [SI, 'serviceInventory']] as const) {
+  app.post(`${base}/hub`, (req, res, next) => { try { systemOf(req, 'billing'); res.status(201).json(svc.registerHub(api, req.body ?? {})); } catch (e) { next(e); } });
+  app.delete(`${base}/hub/:id`, (req, res, next) => { try { systemOf(req, 'billing'); svc.deleteHub(api, String(req.params.id)); res.status(204).end(); } catch (e) { next(e); } });
+}
+app.get(`${SI}/service`, raw((req) => svc.listTmfServices({ state: qs(req.query.state), operatingStatus: qs(req.query.operatingStatus) })));
+app.get(`${SI}/service/:id`, raw((req) => svc.tmfService(String(req.params.id))));
+app.get('/api/integration/tmf-deliveries', wrap(() => svc.tmfDeliveryStats()));
+
+/* Обработчик заказов и доставка уведомлений слушателям. Токен слушателя — по адресу (DALACOM_LISTENER_TOKENS, JSON {origin: token}). */
+const LISTENER_TOKENS: Record<string, string> = (() => {
+  try { return process.env.DALACOM_LISTENER_TOKENS ? JSON.parse(process.env.DALACOM_LISTENER_TOKENS) : { 'http://localhost:8787': 'demo-oss-token' }; } catch { return {}; }
+})();
+let tmfBusy = false;
+setInterval(async () => {
+  if (tmfBusy) return; tmfBusy = true;
+  try { svc.processServiceOrders(); await svc.deliverTmf(20, (url) => { try { return LISTENER_TOKENS[new URL(url).origin]; } catch { return undefined; } }); }
+  catch (e) { console.error('TMF relay:', (e as Error).message); } finally { tmfBusy = false; }
+}, 500).unref();
+
 /* ── Интеграционные события командных сервисов (только с токеном) ── */
 app.post('/api/integration/activation-events', wrap((req) => {
   const sys = systemOf(req, 'network');
@@ -420,7 +452,14 @@ if (existsSync(dist)) {
   app.get(/^(?!\/(api|tmf-api)\/).*/, (_req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(resolve(dist, 'index.html')); });
 }
 
-app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+  // Ошибки TM Forum API — в формате Error (code, reason, message, status)
+  if (req.path.startsWith('/tmf-api/')) {
+    const st = err instanceof DomainError ? (STATUS[err.code] ?? 409) : 500;
+    res.status(st).json({ '@type': 'Error', code: err instanceof DomainError ? err.code : 'INTERNAL_ERROR', reason: err instanceof DomainError ? err.code : 'Internal error',
+      message: String((err as Error)?.message ?? err), status: String(st) });
+    return;
+  }
   if (err instanceof DomainError) { res.status(STATUS[err.code] ?? 409).json(err.toJSON()); return; }
   res.status(500).json({ ok: false, error: { code: 'INTERNAL_ERROR', message: String((err as Error)?.message ?? err) } });
 });

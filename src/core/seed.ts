@@ -41,7 +41,7 @@ interface Seed {
 }
 
 export const TABLES_IN_DELETE_ORDER = [
-  'cable_segments', 'structures', 'device_diag', 'device_mgmt', 'bus_consumers', 'bus_messages', 'outbox', 'events', 'incidents', 'service_events', 'activation_events', 'services', 'terminal_history',
+  'tmf_deliveries', 'service_orders', 'cable_segments', 'structures', 'device_diag', 'device_mgmt', 'bus_consumers', 'bus_messages', 'outbox', 'events', 'incidents', 'service_events', 'activation_events', 'services', 'terminal_history',
   'box_ports', 'terminals', 'orders', 'addresses', 'boxes', 'splitters', 'odfs', 'olt_ports', 'olts', 'installers', 'warehouses',
   'geo_history', 'geo_points', 'switch_ports', 'switches', 'service_profiles', 'resource_specs', 'locations',
 ];
@@ -53,7 +53,7 @@ export const entranceIdOf = (buildingCode: string, n: number | string) => `LOC-E
 export const qrPayloadOf = (serial: string) => `DALACOM:ONT:${serial}`;
 /** Профиль скорости по названию тарифа (в общей сборке его задаёт продуктовый каталог). */
 export const profileForTariff = (tariff?: string | null) => {
-  const m = String(tariff ?? '').match(/(100|300|500)/);
+  const m = String(tariff ?? '').match(/(1000|500|300|100)/);
   return m ? `BB-${m[1]}` : null;
 };
 

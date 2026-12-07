@@ -356,9 +356,9 @@ await test('Карта: точка ставится через MCP set_geo_locat
 });
 
 /* ── Дашборд обновляется после вызова MCP (SSE); HTTP-интеграция и TMF REST — на том же поднятом API ── */
-let sseNote = '', httpNote = '', tmfNote = '';
+let sseNote = '', httpNote = '', tmfNote = '', billNote = '';
 await test('Дашборд получает обновление по SSE после вызова MCP-инструмента', async () => {
-  const PORT = 4099;
+  const PORT = Number(process.env.CHECK_API_PORT ?? 4099);
   const env = { ...process.env, DALACOM_DB: DB, PORT: String(PORT), NODE_NO_WARNINGS: '1' };
   const api = spawn(process.execPath, ['--import', 'tsx', resolve(ROOT, 'src/api/server.ts')], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
   try {
@@ -417,9 +417,30 @@ await test('Дашборд получает обновление по SSE пос
       || rsc['@type'] !== 'PhysicalResource' || rsc.usageState !== 'active' || rsc.operationalState !== 'enabled' || 'resourceStatus' in rsc || 'category' in rsc
       || 'relatedParty' in rel || rsc.resourceRelationship?.some((r: any) => r.resource?.['@type'] !== 'ResourceRef')
       || gl?.['@type'] !== 'GeoJsonPoint' || gl?.geoJson?.coordinates?.length !== 2 || sq.qualificationResult !== 'unqualified') throw new Error(tmfNote);
+    // Стык с Биллингом: TMF641 ServiceOrder (modify, accessMode) → TMF638 v5 operatingStatus + уведомления слушателю
+    const { createServer } = await import('node:http');
+    const heard: Array<{ path: string; body: any }> = [];
+    const lis = createServer((rq, rs) => { let b = ''; rq.on('data', (c) => (b += c)); rq.on('end', () => { heard.push({ path: rq.url ?? '', body: JSON.parse(b || '{}') }); rs.writeHead(201).end(); }); });
+    await new Promise<void>((ok) => lis.listen(0, ok));
+    const cb = `http://localhost:${(lis.address() as any).port}/tmf-api/ossListener/v4`;
+    const bh = { 'Content-Type': 'application/json', Authorization: 'Bearer demo-billing-token' };
+    for (const api of ['serviceOrdering/v4', 'serviceInventory/v5']) {
+      const h = await fetch(`${base}/tmf-api/${api}/hub`, { method: 'POST', headers: bh, body: JSON.stringify({ callback: cb }) });
+      if (h.status !== 201) throw new Error(`hub ${api}: ${h.status}`);
+    }
+    const so = await (await fetch(`${base}/tmf-api/serviceOrdering/v4/serviceOrder`, { method: 'POST', headers: bh, body: JSON.stringify({ externalId: 'CHK-LIMIT-1', category: 'restriction',
+      serviceOrderItem: [{ id: '1', action: 'modify', service: { id: 'SVC-ORD-0901', serviceCharacteristic: [{ name: 'accessMode', value: 'limited' }] } }] }) })).json();
+    for (let i = 0; i < 40 && !heard.some((x) => x.path.endsWith('serviceOperatingStatusChangeEvent')); i++) await new Promise((r) => setTimeout(r, 150));
+    const svc638 = await (await fetch(`${base}/tmf-api/serviceInventory/v5/service/SVC-ORD-0901`)).json();
+    const so2 = await (await fetch(`${base}/tmf-api/serviceOrdering/v4/serviceOrder/${so.id}`)).json();
+    lis.close();
+    billNote = `${so.id}: ${so.state} → ${so2.state}; TMF638 ${svc638.state}/${svc638.operatingStatus}; слушатель: ${[...new Set(heard.map((x) => x.path.split('/').pop()))].join(', ')}`;
+    if (so.state !== 'acknowledged' || so2.state !== 'completed' || svc638.state !== 'active' || svc638.operatingStatus !== 'limited'
+      || !heard.some((x) => x.path.endsWith('serviceOperatingStatusChangeEvent') && x.body.event?.service?.operatingStatus === 'limited')) throw new Error(billNote);
     return sseNote;
   } finally { api.kill(); }
 });
+await test('Стык с Биллингом по TM Forum: TMF641 ServiceOrder (accessMode = limited) → TMF638 v5 active/limited, уведомления на hub', async () => { if (!billNote) throw new Error('не выполнено'); return billNote; });
 await test('HTTP-интеграция: без токена 401, чужая система 403, источник определяется токеном', async () => { if (!httpNote) throw new Error('не выполнено'); return httpNote; });
 await test('REST в формате TM Forum: адрес по РКА (TMF673), порт (TMF639), квалификация (TMF645)', async () => { if (!tmfNote) throw new Error('не выполнено'); return tmfNote; });
 

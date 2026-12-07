@@ -417,3 +417,43 @@ CREATE TABLE IF NOT EXISTS device_diag (
   actor       TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_device_diag ON device_diag(serial, id);
+
+-- ───────────── Стык с Биллингом по TM Forum ─────────────
+-- TMF641 Service Ordering v4.2.0: заказы на изменение услуги (ограничение за неуплату, снятие, смена профиля скорости).
+CREATE TABLE IF NOT EXISTS service_orders (
+  id                TEXT PRIMARY KEY,                -- SO-000001
+  external_id       TEXT UNIQUE,                     -- externalId от биллинга: ключ идемпотентности
+  category          TEXT,
+  description       TEXT,
+  state             TEXT NOT NULL CHECK (state IN ('acknowledged','rejected','pending','held','inProgress','cancelled','completed','failed','partial','assessingCancellation','pendingCancellation')),
+  requester         TEXT NOT NULL,                   -- система по токену: billing
+  body              TEXT NOT NULL,                   -- принятый ServiceOrder_Create (JSON)
+  items             TEXT NOT NULL,                   -- serviceOrderItem с состояниями (JSON)
+  error_message     TEXT,                            -- errorMessage (JSON)
+  order_date        TEXT NOT NULL,
+  start_date        TEXT,
+  completion_date   TEXT
+);
+-- Подписки на уведомления (hub): TMF641 и TMF638. Не стираются при сбросе демо — это настройка интеграции.
+CREATE TABLE IF NOT EXISTS tmf_hubs (
+  id          TEXT PRIMARY KEY,
+  api         TEXT NOT NULL CHECK (api IN ('serviceOrdering','serviceInventory')),
+  callback    TEXT NOT NULL,
+  query       TEXT,
+  created_at  TEXT NOT NULL
+);
+-- Исходящие уведомления (transactional outbox для HTTP-слушателей): пишутся в одной транзакции с изменением.
+CREATE TABLE IF NOT EXISTS tmf_deliveries (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  hub_id       TEXT NOT NULL,
+  url          TEXT NOT NULL,
+  event_type   TEXT NOT NULL,
+  payload      TEXT NOT NULL,
+  status       TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','delivered','failed')),
+  attempts     INTEGER NOT NULL DEFAULT 0,
+  next_try_at  TEXT NOT NULL,
+  last_error   TEXT,
+  created_at   TEXT NOT NULL,
+  delivered_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_tmf_deliveries_pending ON tmf_deliveries(status, next_try_at);

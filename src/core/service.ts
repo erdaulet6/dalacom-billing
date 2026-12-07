@@ -111,8 +111,8 @@ const EVENT_MAP: Record<string, { type: string; topic: string; api: string; enti
   activation_succeeded: { type: 'ServiceStateChangeEvent', topic: TOPICS.service, api: 'TMF638', entity: 'service' },
   activation_failed: { type: 'ServiceStateChangeEvent', topic: TOPICS.service, api: 'TMF638', entity: 'service' },
   service_profile_changed: { type: 'ServiceAttributeValueChangeEvent', topic: TOPICS.service, api: 'TMF638', entity: 'service' },
-  commercial_block: { type: 'ServiceStateChangeEvent', topic: TOPICS.service, api: 'TMF638', entity: 'service' },
-  commercial_unblock: { type: 'ServiceStateChangeEvent', topic: TOPICS.service, api: 'TMF638', entity: 'service' },
+  commercial_block: { type: 'ServiceOperatingStatusChangeEvent', topic: TOPICS.service, api: 'TMF638', entity: 'service' },
+  commercial_unblock: { type: 'ServiceOperatingStatusChangeEvent', topic: TOPICS.service, api: 'TMF638', entity: 'service' },
   incident_started: { type: 'AlarmCreateEvent', topic: TOPICS.alarm, api: 'TMF642', entity: 'alarm' },
   incident_cleared: { type: 'AlarmStateChangeEvent', topic: TOPICS.alarm, api: 'TMF642', entity: 'alarm' },
   geo_updated: { type: 'GeographicLocationAttributeValueChangeEvent', topic: TOPICS.resource, api: 'TMF675', entity: 'geographicLocation' },
@@ -801,8 +801,10 @@ export function createService(db: Db) {
         ? `Услуга по ${who} активна. Подтверждение получено: ${LABEL_RU.source[norm.source]}.`
         : `Ошибка активации по ${who}: ${reason}. Порт остаётся занятым, ONT — установленным. Источник: ${LABEL_RU.source[norm.source]}.`,
       data: { event_id: norm.event_id, reason },
-      entity: { service: { id: s!.id, state: newStatus === 'active' ? 'active' : 'inactive', '@type': 'CFS_InternetAccess' } },
+      entity: { service: { id: s!.id, state: newStatus === 'active' ? 'active' : 'inactive', operatingStatus: newStatus === 'active' ? 'running' : 'failed', '@type': 'Service' } },
     });
+    queueTmf('serviceInventory', 'ServiceStateChangeEvent', 'service', tmfService(s!.id), at);
+    queueTmf('serviceInventory', 'ServiceOperatingStatusChangeEvent', 'service', tmfService(s!.id), at);
     return {
       duplicate: false, applied: true, event_id: norm.event_id, order_id: s!.order_id, service_id: s!.id, ont_serial: norm.ont_serial,
       service_status: newStatus, service_status_label: LABEL_RU.service[newStatus],
@@ -1216,10 +1218,254 @@ export function createService(db: Db) {
       logEvent(ctx, { action: block ? 'commercial_block' : 'commercial_unblock', order_id: o.id, ont_serial: port.ont_serial, port_id: port.id, source: norm.source,
         summary: block ? `Коммерческая блокировка ${o.id} (из биллинга). Порт ${port.number} и ONT ${port.ont_serial} остаются закреплены.`
           : `Блокировка ${o.id} снята (оплата поступила). Физическая привязка не менялась.`, data: { event_id: norm.event_id },
-        entity: { service: { id: svc!.id, state: block ? 'suspended' : 'active' } } });
+        entity: { service: { id: svc!.id, state: 'active', operatingStatus: block ? 'limited' : 'running' } } });
+      queueTmf('serviceInventory', 'ServiceOperatingStatusChangeEvent', 'service', tmfService(svc!.id), at);
       return { duplicate: false, applied: true, order_id: o.id, commercial_block: block, port_id: port.id, port_state_label: LABEL_RU.port.occupied,
         ont_serial: port.ont_serial, terminal_status_label: LABEL_RU.terminal.installed };
     });
+  }
+
+  /* ───────────── Стык с Биллингом строго по TM Forum ─────────────
+   * Биллинг решает (ограничить за неуплату, снять, сменить скорость) → TMF641 v4.2.0 ServiceOrder (action = modify,
+   * serviceCharacteristic accessMode = limited | full, speedProfile = BB-…). OSS применяет на линии и сообщает:
+   *   TMF641 ServiceOrderStateChangeEvent (event.serviceOrder) и TMF638 v5.0.0 ServiceOperatingStatusChangeEvent /
+   *   ServiceAttributeValueChangeEvent (event.service). Подписка — POST /hub {callback}, уведомление — POST {callback}/listener/<event>.
+   * При неуплате услуга остаётся state = active, operatingStatus = limited (TMF638 v5; 1 Мбит/с и белый список на BNG). */
+
+  const TMF_SO = '/tmf-api/serviceOrdering/v4';
+  const TMF_SI = '/tmf-api/serviceInventory/v5';
+  const SO_STATES = ['acknowledged', 'rejected', 'pending', 'held', 'inProgress', 'cancelled', 'completed', 'failed', 'partial', 'assessingCancellation', 'pendingCancellation'];
+  type SoRow = { id: string; external_id: string | null; category: string | null; description: string | null; state: string; requester: string; body: string; items: string;
+    error_message: string | null; order_date: string; start_date: string | null; completion_date: string | null };
+  type SoItem = { id: string; action: string; state: string; service: { id: string; '@type'?: string; serviceCharacteristic?: Array<{ name: string; value: unknown; valueType?: string }> } };
+
+  /** TMF638 v5.0.0: состояние услуги по учёту OSS. */
+  function serviceStateOf(s: ServiceRow) {
+    const state = s.status === 'active' ? 'active' : s.status === 'terminated' ? 'terminated' : 'inactive';
+    const operatingStatus = s.status === 'active' ? (s.commercial_block ? 'limited' : 'running')
+      : s.status === 'activation_failed' ? 'failed' : s.status === 'terminated' ? 'stopped' : 'pending';
+    return { state, operatingStatus };
+  }
+
+  function tmfService(idRaw: string) {
+    const id = up(idRaw);
+    const s = db.prepare('SELECT * FROM services WHERE id = ?').get(id) as unknown as ServiceRow | undefined ?? fail('ELEMENT_NOT_FOUND', `Услуга ${idRaw} не найдена.`, { id: idRaw });
+    const { state, operatingStatus } = serviceStateOf(s);
+    const port = s.port_id ? q.port(s.port_id) : undefined;
+    const ch = (name: string, value: string | number | null | undefined) => value == null ? [] : [{
+      '@type': typeof value === 'number' ? 'IntegerCharacteristic' : 'StringCharacteristic', name, valueType: typeof value === 'number' ? 'integer' : 'string', value }];
+    const rref = (rid: string | null | undefined) => rid ? [{ '@type': 'ResourceRef', id: rid, href: `/tmf-api/resourceInventoryManagement/v5/resource/${encodeURIComponent(rid)}`, '@referredType': 'PhysicalResource' }] : [];
+    const placeId = s.unit_id ?? (s.order_id ? q.order(s.order_id)?.address_id : null) ?? null;
+    return {
+      id: s.id, href: `${TMF_SI}/service/${encodeURIComponent(s.id)}`, '@type': 'Service', name: 'Доступ в интернет GPON',
+      state, operatingStatus, isServiceEnabled: state === 'active',
+      ...(s.activated_at ? { startDate: s.activated_at } : {}),
+      serviceCharacteristic: [...ch('accessMode', s.commercial_block ? 'limited' : 'full'), ...ch('speedProfile', s.profile_id),
+        ...ch('lineId', port ? lineIdOf(port) : null), ...ch('orderId', s.order_id)],
+      supportingResource: [...rref(s.port_id), ...rref(s.ont_serial)],
+      ...(placeId ? { place: [{ '@type': 'RelatedPlaceRefOrValue', role: 'installationAddress',
+        place: { '@type': 'PlaceRef', id: placeId, href: `/tmf-api/geographicAddressManagement/v4/geographicAddress/${encodeURIComponent(placeId)}`, '@referredType': 'GeographicAddress' } }] } : {}),
+      ...(s.order_id ? { externalIdentifier: [{ '@type': 'ExternalIdentifier', owner: 'DALACOM OSS', externalIdentifierType: 'serviceOrder', id: s.order_id }] } : {}),
+    };
+  }
+  function listTmfServices(filter: { state?: string; operatingStatus?: string }) {
+    const ids = (db.prepare('SELECT id FROM services ORDER BY id').all() as Array<{ id: string }>).map((r) => r.id);
+    return ids.map(tmfService).filter((x) => (!filter.state || x.state === filter.state) && (!filter.operatingStatus || x.operatingStatus === filter.operatingStatus));
+  }
+
+  /** Уведомление всем подписчикам API: в той же транзакции, доставка — ретранслятором (deliverTmf). */
+  function queueTmf(api: 'serviceOrdering' | 'serviceInventory', eventType: string, entityKey: 'serviceOrder' | 'service', entity: unknown, at: string) {
+    const hubs = db.prepare('SELECT * FROM tmf_hubs WHERE api = ?').all(api) as Array<{ id: string; callback: string; query: string | null }>;
+    for (const h of hubs) {
+      if (h.query && !new URLSearchParams(h.query).getAll('eventType').every(Boolean)) continue;
+      const wanted = h.query ? new URLSearchParams(h.query).get('eventType') : null;
+      if (wanted && !wanted.split(',').includes(eventType)) continue;
+      const payload = { '@type': eventType, eventId: `EVT-${randomUUID()}`, eventTime: at, eventType, domain: 'DALACOM.OSS',
+        title: eventType, priority: 'normal', reportingSystem: { id: 'dalacom-tech-accounting', name: 'DALACOM OSS · техучёт' }, event: { [entityKey]: entity } };
+      const listener = eventType.charAt(0).toLowerCase() + eventType.slice(1);
+      db.prepare('INSERT INTO tmf_deliveries(hub_id, url, event_type, payload, next_try_at, created_at) VALUES(?,?,?,?,?,?)')
+        .run(h.id, `${h.callback.replace(/\/+$/, '')}/listener/${listener}`, eventType, JSON.stringify(payload), at, at);
+    }
+  }
+
+  function registerHub(api: 'serviceOrdering' | 'serviceInventory', input: { callback?: unknown; query?: unknown }) {
+    const callback = typeof input?.callback === 'string' ? input.callback.trim() : '';
+    if (!/^https?:\/\/\S+$/.test(callback)) fail('VALIDATION_ERROR', 'callback обязателен: URL слушателя (http/https).', { callback: input?.callback ?? null });
+    return tx(db, () => {
+      const existing = db.prepare('SELECT * FROM tmf_hubs WHERE api = ? AND callback = ? AND coalesce(query, \'\') = ?').get(api, callback, typeof input.query === 'string' ? input.query : '') as { id: string } | undefined;
+      const id = existing?.id ?? `HUB-${randomUUID().slice(0, 8)}`;
+      if (!existing) db.prepare('INSERT INTO tmf_hubs VALUES(?,?,?,?,?)').run(id, api, callback, typeof input.query === 'string' ? input.query : null, nowIso());
+      return { id, callback, ...(typeof input.query === 'string' ? { query: input.query } : {}) };
+    });
+  }
+  function deleteHub(api: string, id: string) {
+    return tx(db, () => {
+      const r = db.prepare('DELETE FROM tmf_hubs WHERE id = ? AND api = ?').run(id, api);
+      if (!r.changes) fail('ELEMENT_NOT_FOUND', `Подписка ${id} не найдена.`, { id });
+      return { deleted: id };
+    });
+  }
+
+  function tmfServiceOrder(r: SoRow) {
+    const items = JSON.parse(r.items) as SoItem[];
+    return {
+      id: r.id, href: `${TMF_SO}/serviceOrder/${r.id}`, '@type': 'ServiceOrder',
+      ...(r.external_id ? { externalId: r.external_id } : {}), ...(r.category ? { category: r.category } : {}), ...(r.description ? { description: r.description } : {}),
+      state: r.state, orderDate: r.order_date, ...(r.start_date ? { startDate: r.start_date } : {}), ...(r.completion_date ? { completionDate: r.completion_date } : {}),
+      serviceOrderItem: items.map((i) => ({ '@type': 'ServiceOrderItem', id: i.id, action: i.action, state: i.state,
+        service: { ...i.service, href: `${TMF_SI}/service/${encodeURIComponent(i.service.id)}` } })),
+      ...(r.error_message ? { errorMessage: JSON.parse(r.error_message) } : {}),
+    };
+  }
+  const soRow = (id: string) => db.prepare('SELECT * FROM service_orders WHERE id = ?').get(id) as unknown as SoRow | undefined;
+  function getServiceOrder(id: string) { return tmfServiceOrder(soRow(id) ?? fail('ORDER_NOT_FOUND', `Заказ ${id} не найден.`, { id })); }
+  function listServiceOrders(filter: { externalId?: string; state?: string }) {
+    const rows = db.prepare('SELECT * FROM service_orders ORDER BY order_date DESC LIMIT 200').all() as unknown as SoRow[];
+    return rows.filter((r) => (!filter.externalId || r.external_id === filter.externalId) && (!filter.state || r.state === filter.state)).map(tmfServiceOrder);
+  }
+
+  /** TMF641 POST /serviceOrder: проверка по ServiceOrder_Create (serviceOrderItem обязателен; у пункта обязательны id, action, service). */
+  function createServiceOrder(ctx: Ctx, body: any) {
+    if (!body || typeof body !== 'object') fail('VALIDATION_ERROR', 'Тело запроса — ServiceOrder_Create (JSON).');
+    if (!Array.isArray(body.serviceOrderItem) || !body.serviceOrderItem.length) fail('VALIDATION_ERROR', 'serviceOrderItem обязателен (TMF641 ServiceOrder_Create).');
+    const items: SoItem[] = body.serviceOrderItem.map((it: any, n: number) => {
+      if (!it || it.id == null || !it.action || !it.service) fail('VALIDATION_ERROR', `serviceOrderItem[${n}]: обязательны id, action, service (TMF641 ServiceOrderItem).`, { index: n });
+      if (!['add', 'modify', 'delete', 'noChange', 'other'].includes(it.action)) fail('VALIDATION_ERROR', `serviceOrderItem[${n}].action: add | modify | delete | noChange | other.`, { action: it.action });
+      if (!it.service.id) fail('VALIDATION_ERROR', `serviceOrderItem[${n}].service.id обязателен для action = ${it.action}.`, { index: n });
+      for (const c of it.service.serviceCharacteristic ?? []) if (!c || !c.name || !('value' in c)) fail('VALIDATION_ERROR', `serviceOrderItem[${n}]: у Characteristic обязательны name и value.`, { index: n });
+      return { id: String(it.id), action: it.action, state: 'acknowledged', service: { id: up(String(it.service.id)), '@type': it.service['@type'] ?? 'Service',
+        ...(it.service.serviceCharacteristic ? { serviceCharacteristic: it.service.serviceCharacteristic.map((c: any) => ({ name: c.name, valueType: c.valueType ?? typeof c.value, value: c.value })) } : {}) } };
+    });
+    return tx(db, () => {
+      const ext = body.externalId != null ? String(body.externalId) : null;
+      if (ext) {
+        const dup = db.prepare('SELECT * FROM service_orders WHERE external_id = ?').get(ext) as unknown as SoRow | undefined;
+        if (dup) {
+          const same = JSON.stringify(JSON.parse(dup.items).map((i: SoItem) => ({ ...i, state: undefined }))) === JSON.stringify(items.map((i) => ({ ...i, state: undefined })));
+          if (!same) fail('EVENT_CONFLICT', `Заказ с externalId ${ext} уже получен с другими данными (${dup.id}).`, { externalId: ext, id: dup.id });
+          return { created: false, order: tmfServiceOrder(dup) };
+        }
+      }
+      const n = ((db.prepare(`SELECT count(*) n FROM service_orders`).get() as { n: number }).n ?? 0) + 1;
+      const id = `SO-${String(n).padStart(6, '0')}`;
+      const at = nowIso();
+      db.prepare(`INSERT INTO service_orders(id, external_id, category, description, state, requester, body, items, order_date) VALUES(?,?,?,?, 'acknowledged', ?,?,?,?)`)
+        .run(id, ext, body.category ?? null, body.description ?? null, ctx.actor ?? 'unknown', JSON.stringify(body), JSON.stringify(items), at);
+      const order = tmfServiceOrder(soRow(id)!);
+      queueTmf('serviceOrdering', 'ServiceOrderCreateEvent', 'serviceOrder', order, at);
+      logEvent(ctx, { action: 'service_order_received', summary: `${id}: заказ на изменение услуги от ${ctx.actor ?? 'системы'} (${items.map((i) => `${i.action} ${i.service.id}`).join(', ')}).`, data: { id, externalId: ext } });
+      return { created: true, order };
+    });
+  }
+
+  /** Применение одного пункта к учёту услуги: accessMode (limited | full) и speedProfile. Ошибка — исключение DomainError. */
+  function applyItem(ctx: Ctx, so: SoRow, it: SoItem) {
+    if (it.action !== 'modify') fail('VALIDATION_ERROR', `Действие ${it.action} для услуги из биллинга не поддерживается: только modify (ограничение, снятие, смена профиля).`);
+    const s = db.prepare('SELECT * FROM services WHERE id = ?').get(it.service.id) as unknown as ServiceRow | undefined ?? fail('ELEMENT_NOT_FOUND', `Услуга ${it.service.id} не найдена в учёте OSS.`);
+    if (s.status !== 'active') fail('NOT_INSTALLED', `Услуга ${s.id} не активна (state ${serviceStateOf(s).state}): ограничение и смену профиля применить нельзя.`);
+    const chars = it.service.serviceCharacteristic ?? [];
+    const known = ['accessMode', 'speedProfile'];
+    const unknown = chars.filter((c) => !known.includes(c.name)).map((c) => c.name);
+    if (unknown.length) fail('VALIDATION_ERROR', `Характеристики не поддерживаются: ${unknown.join(', ')}. Поддерживаются: accessMode, speedProfile.`);
+    if (!chars.length) fail('VALIDATION_ERROR', 'Нет serviceCharacteristic: укажите accessMode (limited | full) или speedProfile.');
+    const before = serviceStateOf(s);
+    const at = nowIso();
+    for (const c of chars) {
+      if (c.name === 'accessMode') {
+        if (c.value !== 'limited' && c.value !== 'full') fail('VALIDATION_ERROR', 'accessMode: limited | full.');
+        const block = c.value === 'limited' ? 1 : 0;
+        if (s.commercial_block !== block) {
+          db.prepare('UPDATE services SET commercial_block = ?, commercial_block_at = ?, updated_at = ? WHERE id = ?').run(block, block ? at : null, at, s.id);
+          const port = s.port_id ? q.port(s.port_id) : undefined;
+          logEvent(ctx, { action: block ? 'commercial_block' : 'commercial_unblock', order_id: s.order_id, ont_serial: s.ont_serial, port_id: s.port_id, source: 'billing',
+            summary: block ? `Ограничение за неуплату по ${so.id}: ${s.id} — 1 Мбит/с и белый список на BNG по линии ${port ? lineIdOf(port) : '—'} (симуляция). Порт и ONT остаются закреплены.`
+              : `Ограничение снято по ${so.id}: ${s.id} — тарифный профиль ${s.profile_id ?? '—'} восстановлен (симуляция BNG).`,
+            data: { serviceOrder: so.id, externalId: so.external_id }, entity: { service: { id: s.id, state: 'active', operatingStatus: block ? 'limited' : 'running' } } });
+        }
+      } else {
+        const prof = q.profile(up(String(c.value))) ?? fail('VALIDATION_ERROR', `Профиль ${String(c.value)} не найден в каталоге.`);
+        const t = s.ont_serial ? q.terminal(s.ont_serial) : undefined;
+        const spec = q.spec(t?.spec_id ?? null);
+        const max = spec ? Number(JSON.parse(spec.attrs).max_speed_mbps ?? 0) : 0;
+        if (max && prof.down_mbps > max) fail('PROFILE_EXCEEDS_ONT', `Профиль ${prof.id} (${prof.down_mbps} Мбит/с) выше возможностей ONT ${t!.serial} (до ${max} Мбит/с).`);
+        if (s.profile_id !== prof.id) {
+          db.prepare('UPDATE services SET profile_id = ?, updated_at = ? WHERE id = ?').run(prof.id, at, s.id);
+          logEvent(ctx, { action: 'service_profile_changed', order_id: s.order_id, ont_serial: s.ont_serial, port_id: s.port_id, source: 'billing',
+            summary: `Профиль ${s.id} по ${so.id}: ${s.profile_id ?? '—'} → ${prof.id} (симуляция BNG).`, data: { serviceOrder: so.id, from: s.profile_id, to: prof.id },
+            entity: { service: { id: s.id, serviceCharacteristic: [{ name: 'speedProfile', value: prof.id }] } } });
+        }
+      }
+    }
+    const after = db.prepare('SELECT * FROM services WHERE id = ?').get(s.id) as unknown as ServiceRow;
+    const svcNow = tmfService(s.id);
+    if (serviceStateOf(after).operatingStatus !== before.operatingStatus) queueTmf('serviceInventory', 'ServiceOperatingStatusChangeEvent', 'service', svcNow, at);
+    if (after.profile_id !== s.profile_id || after.commercial_block !== s.commercial_block) queueTmf('serviceInventory', 'ServiceAttributeValueChangeEvent', 'service', svcNow, at);
+  }
+
+  /** Обработка принятых заказов: acknowledged → inProgress → completed | failed | partial (TMF641 ServiceOrderStateType). */
+  function processServiceOrders(limit = 20) {
+    const ids = (db.prepare(`SELECT id FROM service_orders WHERE state = 'acknowledged' ORDER BY order_date LIMIT ?`).all(limit) as Array<{ id: string }>).map((r) => r.id);
+    for (const id of ids) {
+      const ctx: Ctx = { channel: 'integration', tool: 'TMF641 serviceOrder', actor: 'system:oss-order-processor' };
+      tx(db, () => {
+        const so = soRow(id)!; if (so.state !== 'acknowledged') return;
+        const at = nowIso();
+        db.prepare(`UPDATE service_orders SET state = 'inProgress', start_date = ? WHERE id = ?`).run(at, id);
+        queueTmf('serviceOrdering', 'ServiceOrderStateChangeEvent', 'serviceOrder', tmfServiceOrder(soRow(id)!), at);
+      });
+      const so = soRow(id)!;
+      const items = JSON.parse(so.items) as SoItem[];
+      const errors: Array<Record<string, unknown>> = [];
+      for (const it of items) {
+        try { tx(db, () => applyItem(ctx, so, it)); it.state = 'completed'; }
+        catch (e) {
+          it.state = 'failed';
+          errors.push({ '@type': 'ServiceOrderErrorMessage', code: e instanceof DomainError ? e.code : 'INTERNAL', reason: e instanceof DomainError ? e.code : 'internal error',
+            message: e instanceof Error ? e.message : String(e), status: 'failed', timestamp: nowIso(), serviceOrderItem: [{ itemId: it.id, serviceOrderId: id }] });
+        }
+      }
+      tx(db, () => {
+        const at = nowIso();
+        const done = items.filter((i) => i.state === 'completed').length;
+        const state = done === items.length ? 'completed' : done === 0 ? 'failed' : 'partial';
+        db.prepare('UPDATE service_orders SET state = ?, items = ?, error_message = ?, completion_date = ? WHERE id = ?')
+          .run(state, JSON.stringify(items), errors.length ? JSON.stringify(errors) : null, at, id);
+        queueTmf('serviceOrdering', 'ServiceOrderStateChangeEvent', 'serviceOrder', tmfServiceOrder(soRow(id)!), at);
+        logEvent(ctx, { action: 'service_order_' + state, summary: `${id}: ${state === 'completed' ? 'выполнен' : state === 'failed' ? 'не выполнен' : 'выполнен частично'}${errors.length ? ` — ${errors.map((x) => x.message).join('; ')}` : ''}.`, data: { id } });
+      });
+    }
+    return ids.length;
+  }
+
+  /** Ретранслятор уведомлений слушателям (повторы с паузой; после 8 попыток — failed). Вызывается сервером по таймеру. */
+  async function deliverTmf(limit = 20, tokenFor?: (url: string) => string | undefined) {
+    const rows = db.prepare(`SELECT * FROM tmf_deliveries WHERE status = 'pending' AND next_try_at <= ? ORDER BY id LIMIT ?`).all(nowIso(), limit) as Array<{ id: number; url: string; payload: string; attempts: number }>;
+    let ok = 0;
+    for (const r of rows) {
+      let err: string | null = null;
+      try {
+        const token = tokenFor?.(r.url);
+        const res = await fetch(r.url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: r.payload, signal: AbortSignal.timeout(5000) });
+        if (!res.ok) err = `HTTP ${res.status}`;
+        // 4xx (кроме 429) — слушатель не принимает это событие: повтор не поможет
+        if (!res.ok && res.status >= 400 && res.status < 500 && res.status !== 429) {
+          db.prepare(`UPDATE tmf_deliveries SET status = 'failed', attempts = attempts + 1, last_error = ? WHERE id = ?`).run(err, r.id); continue;
+        }
+      } catch (e) { err = e instanceof Error ? e.message : String(e); }
+      const at = nowIso();
+      if (!err) { db.prepare(`UPDATE tmf_deliveries SET status = 'delivered', attempts = attempts + 1, delivered_at = ?, last_error = NULL WHERE id = ?`).run(at, r.id); ok++; }
+      else {
+        const attempts = r.attempts + 1;
+        const next = new Date(Date.now() + Math.min(60_000, 2 ** attempts * 1000)).toISOString();
+        db.prepare(`UPDATE tmf_deliveries SET status = ?, attempts = ?, next_try_at = ?, last_error = ? WHERE id = ?`).run(attempts >= 8 ? 'failed' : 'pending', attempts, next, err, r.id);
+      }
+    }
+    return ok;
+  }
+  function tmfDeliveryStats() {
+    return { hubs: db.prepare('SELECT * FROM tmf_hubs ORDER BY created_at').all(),
+      deliveries: db.prepare(`SELECT status, count(*) n FROM tmf_deliveries GROUP BY status`).all(),
+      recent: db.prepare(`SELECT id, url, event_type, status, attempts, last_error, created_at, delivered_at FROM tmf_deliveries ORDER BY id DESC LIMIT 20`).all() };
   }
 
   /* ───────────── Шина событий: ретранслятор outbox и чтение топиков ───────────── */
@@ -2008,7 +2254,8 @@ export function createService(db: Db) {
     checkAddress, findLocation, resolveQr, reservePort, releaseReservation, issueTerminal, confirmInstallation, confirmTerminalReturn,
     submitActivationResult, simulateActivation, registerOrder, getTerminal, getOrderStatus, listTerminals,
     replaceTerminal, simulateNetworkIncident, submitServiceEvent, getCatalog, getEventFeed, busStats, publishOutbox, expireDue,
-    tmfGeographicAddress, tmfGeographicLocation, tmfResource, mapObjects, setGeoLocation, confirmSurvey,
+    tmfGeographicAddress, tmfGeographicLocation, tmfResource, mapObjects,
+    tmfService, listTmfServices, createServiceOrder, getServiceOrder, listServiceOrders, processServiceOrders, registerHub, deleteHub, deliverTmf, tmfDeliveryStats, setGeoLocation, confirmSurvey,
     receiveTerminals, transferTerminals, installerStock, inventoryCount, addOlt, stockOverview,
     deviceStatus, runPing, rebootDevice, simulateDeviceInform, snapshot,
   };
