@@ -57,7 +57,7 @@ async function newPage(opts: BrowserContextOptions & { lang?: 'ru' | 'kk'; noInt
   if (!anon) await ctx.addCookies([{ name: 'dl_session', value: SESSION!, domain: 'localhost', path: '/', httpOnly: true, sameSite: 'Lax' }]);
   await ctx.addInitScript(FIRST_FRAME);
   if (lang) await ctx.addInitScript((l) => localStorage.setItem('dalacom-lang', l), lang);
-  if (noIntro) await ctx.addInitScript(() => sessionStorage.setItem('dalacom-intro-v1', '1'));
+  if (noIntro) await ctx.addInitScript(() => sessionStorage.setItem('dalacom-intro-v2', '1'));
   const page = await ctx.newPage();
   page.on('pageerror', (e) => console.log('    pageerror:', e.message));
   return page;
@@ -68,7 +68,7 @@ const introGone = (p: Page, timeout = 4500) => p.waitForSelector('#dl-intro', { 
 console.log('\nDALACOM · UI-проверки (браузер: ' + (channel ?? 'msedge') + ')\n');
 
 /* ── Интро (защищённая часть: index.html не меняется) ── */
-await test('Интро: фон на первом кадре, ≈2,5 с, глобус встаёт точно в логотип; повторов в вкладке нет', async () => {
+await test('Интро (WebGL): фон на первом кадре, село → сигнал → стеклянная лента → D → DALACOM ≈6,5 с, логотип встаёт точно в шапку; повторов в вкладке нет', async () => {
   const p = await newPage();
   await p.addInitScript(() => {
     (window as any).__fly = null;
@@ -85,11 +85,11 @@ await test('Интро: фон на первом кадре, ≈2,5 с, глоб
   expect(f.cls && f.display === 'flex' && f.before.includes('radial-gradient'), `первый кадр: ${JSON.stringify(f)}`);
   await p.waitForTimeout(1300);
   await p.screenshot({ path: resolve(SHOTS, '00-intro.png') });
-  await introGone(p);
+  await introGone(p, 10000);
   const dt = Date.now() - t0;
-  expect(dt < 4000, `интро длилось ${dt} мс`);
+  expect(dt > 5000 && dt < 9000, `интро длилось ${dt} мс`);
   const fly = await p.evaluate(() => (window as any).__fly);
-  expect(fly && /translate\(.+\) scale\(/.test(fly), 'нет перелёта глобуса в шапку');
+  expect(fly && /translate\(.+\) scale\(/.test(fly), 'нет перелёта логотипа в шапку');
   expect(await p.locator('#brand-mark').isVisible(), 'нет логотипа в шапке');
   await p.reload();
   expect(!(await first(p)).cls, 'интро повторилось после обновления');

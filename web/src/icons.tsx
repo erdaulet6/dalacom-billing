@@ -1,25 +1,11 @@
-import { useId } from 'react';
+/** Фирменная эмблема DALACOM — буква D из изумрудного стекла (официальный рисунок, фон убран). */
+export function Emblem({ className }: { className?: string }) {
+  return <img className={className} src="/brand/d-emblem.webp" alt="" aria-hidden="true" width={706} height={457} decoding="async" draggable={false} />;
+}
 
-/** Фирменный глобус DALACOM (тот же рисунок, что в интро). */
-export function Globe({ className }: { className?: string }) {
-  const id = useId().replace(/:/g, '');
-  return (
-    // overflow: visible — точка-спутник (cx 62, r 3.6) выходит за рамку 64×64 и иначе обрезается
-    <svg className={className} viewBox="0 0 64 64" aria-hidden="true" overflow="visible" style={{ overflow: 'visible' }}>
-      <defs>
-        <linearGradient id={`g${id}`} x1="0" y1="1" x2="1" y2="0">
-          <stop offset="0" stopColor="#16B262" /><stop offset=".5" stopColor="#12B5C2" /><stop offset="1" stopColor="#0B6BDB" />
-        </linearGradient>
-      </defs>
-      <g fill="none" stroke={`url(#g${id})`} strokeLinecap="round">
-        <circle cx="32" cy="32" r="26" strokeWidth="4.2" />
-        <ellipse cx="32" cy="32" rx="11" ry="26" strokeWidth="3" />
-        <path d="M7 32h50M11 19.5h42M11 44.5h42" strokeWidth="2.6" />
-        <ellipse cx="32" cy="32" rx="34" ry="10" strokeWidth="2.4" transform="rotate(-24 32 32)" />
-      </g>
-      <circle cx="62" cy="18" r="3.6" fill="#16B262" />
-    </svg>
-  );
+/** Полное название DALACOM: стеклянная D + буквы ALACOM (официальный логотип). */
+export function Wordmark({ className, alt = 'DALACOM' }: { className?: string; alt?: string }) {
+  return <img className={className} src="/brand/wordmark.webp" alt={alt} width={815} height={133} decoding="async" draggable={false} />;
 }
 
 const P: Record<string, string> = {

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { DeviceMgmt, deviceLine } from './tr069.tsx';
 import { DICT, PORT_STATE, TERMINAL_STATUS, SERVICE_STATUS, FEASIBILITY, SOURCE, HISTORY_ACTION, eventText, fmt, type Lang } from './i18n.ts';
 import { useLiveSnapshot, useRoute, toHash, type Snap, type Route, type Page } from './useLive.ts';
-import { Globe, Icon } from './icons.tsx';
+import { Emblem, Icon, Wordmark } from './icons.tsx';
 import qrcode from 'qrcode-generator';
 import { createPortal } from 'react-dom';
 import { LoginScreen, Profile, setPerms, canDo, type User } from './handbook.tsx';
@@ -246,7 +246,7 @@ function Seg<V extends string>({ items, value, onChange, label }: { items: Array
 function Hero({ title, accent, kicker, sub, right, stats, compact }: { title: ReactNode; accent?: ReactNode; kicker?: ReactNode; sub?: ReactNode; right?: ReactNode; stats?: ReactNode; compact?: boolean }) {
   return (
     <section className={`a-hero ${compact ? 'a-hero--compact' : ''}`}>
-      <div className="a-hero__fx" aria-hidden="true"><i /><i /><Globe className="a-hero__globe" /></div>
+      <div className="a-hero__fx" aria-hidden="true"><i /><i /><Emblem className="a-hero__globe" /></div>
       <div className="a-hero__in">
         <div className="a-hero__l">
           {kicker && <div className="a-hero__kicker">{kicker}</div>}
@@ -255,7 +255,7 @@ function Hero({ title, accent, kicker, sub, right, stats, compact }: { title: Re
         </div>
         {right ? <div className="a-hero__r">{right}</div> : (
           <div className="a-hero__logo" aria-hidden="true">
-            <span className="a-hero__plate"><Globe className="a-hero__plate-globe" /><span className="a-hero__plate-word">DALA<b>COM</b></span></span>
+            <span className="a-hero__plate"><Wordmark className="a-hero__plate-wm" alt="" /></span>
           </div>
         )}
       </div>
@@ -339,7 +339,7 @@ export function App() {
     };
   }, [snap]);
 
-  if (!authReady) return <div className="lg-boot" aria-busy="true"><Globe className="lg-boot__globe" /></div>;
+  if (!authReady) return <div className="lg-boot" aria-busy="true"><Emblem className="lg-boot__globe" /></div>;
   setPerms(user);
   if (!user) return <LoginScreen kk={lang === 'kk'} setLang={setLang} onLogin={(u) => { setUser(u); if (route.page === 'login') go({ page: 'main' }); }} />;
 
@@ -399,7 +399,7 @@ function Header({ t, lang, setLang, live, snap, onPick }: { t: T; lang: Lang; se
     <header className="header">
       <div className="header__inner">
         <a className="brand" href="#/" aria-label="DALACOM">
-          <span id="brand-mark" className="brand__mark"><Globe className="brand__globe" /><span className="brand__word">DALA<b>COM</b></span></span>
+          <span id="brand-mark" className="brand__mark"><Wordmark className="brand__wm" alt="" /></span>
         </a>
         <div className="header__title">
           <h1 id="module-title" tabIndex={-1}>{t('module_title')}</h1>

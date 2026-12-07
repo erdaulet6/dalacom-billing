@@ -138,7 +138,7 @@ export function MapView({ snap }: { snap: Snap }) {
     const g = pendingLayer.current; if (!g) return;
     g.clearLayers();
     if (!pending) return;
-    if (pending.accuracy_m) g.addLayer(L.circle([pending.lat, pending.lon], { radius: pending.accuracy_m, color: '#0B6BDB', weight: 1, fillOpacity: 0.08 }));
+    if (pending.accuracy_m) g.addLayer(L.circle([pending.lat, pending.lon], { radius: pending.accuracy_m, color: '#0A5C3D', weight: 1, fillOpacity: 0.08 }));
     g.addLayer(L.marker([pending.lat, pending.lon], { icon: L.divIcon({ className: '', iconSize: [36, 36], iconAnchor: [18, 18], html: '<span class="mk mk--pending">+</span>' }) }));
     map.current?.panTo([pending.lat, pending.lon]);
   }, [pending]);

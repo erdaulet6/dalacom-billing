@@ -16,3 +16,8 @@ import './v2.css';
 import { App } from './App.tsx';
 
 createRoot(document.getElementById('root')!).render(<App />);
+
+// Интро (Three.js) — отдельный модуль: грузится только когда интро показывается, системе не мешает
+if (document.documentElement.classList.contains('dl-intro')) {
+  import('./intro/intro.ts').then((m) => m.runIntro()).catch(() => (window as any).__dlIntro?.skip?.());
+}

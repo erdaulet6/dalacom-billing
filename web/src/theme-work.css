@@ -6,7 +6,7 @@
 :root {
   --r: 8px; --r-sm: 6px; --r-xs: 4px;
   --shadow: none;
-  --line: #DDE3EA; --line-soft: #EBEFF4; --bg: #F4F6F9; --bg-2: #F8F9FB;
+  --line: #DDE3EA; --line-soft: #EBEFF4; --bg: #F8F4EC; --bg-2: #F8F9FB;
   --text: #1F2937; --ink: #111827; --ink-2: #1F2937; --muted: #5B6573; --muted-2: #8A94A3;
 }
 body { background: var(--bg); font-size: 14.5px; }
@@ -24,7 +24,7 @@ body { background: var(--bg); font-size: 14.5px; }
 .live, .mode { height: 28px; border-radius: 4px; font-weight: 500; font-size: 12.5px; padding: 0 10px; }
 .live i { width: 7px; height: 7px; }
 .search { border-radius: 6px; height: 38px; background: #fff; }
-.search:focus-within { box-shadow: 0 0 0 3px rgba(11, 107, 219, .15); }
+.search:focus-within { box-shadow: 0 0 0 3px rgba(10, 92, 61, .15); }
 .search__list { border-radius: 6px; box-shadow: 0 6px 20px rgba(17, 24, 39, .12); }
 .search__list li { border-radius: 4px; }
 .search__kind { border-radius: 3px; text-transform: none; letter-spacing: 0; font-weight: 600; }
@@ -32,8 +32,8 @@ body { background: var(--bg); font-size: 14.5px; }
 .layout .tab, .tab { border-radius: 6px; font-family: var(--font); font-weight: 500; height: 40px; }
 .tab__n { display: none; }
 .tab__b { border-radius: 10px; font-weight: 600; height: 20px; }
-.layout .tab.is-active, .tab.is-active { background: #EEF4FD; border-color: transparent; color: var(--brand-dark); box-shadow: inset 3px 0 0 var(--brand); font-weight: 600; }
-.tab:hover { background: #F4F6F9; }
+.layout .tab.is-active, .tab.is-active { background: #F1F7EE; border-color: transparent; color: var(--brand-dark); box-shadow: inset 3px 0 0 var(--brand); font-weight: 600; }
+.tab:hover { background: #F8F4EC; }
 
 /* Карточки и заголовки */
 .card, .story, .pageintro, .kpi, .tcard, .feas { border-radius: var(--r); box-shadow: none; }
@@ -92,12 +92,12 @@ body { background: var(--bg); font-size: 14.5px; }
 .scheme { background: var(--bg-2); border-radius: 6px; border: 1px solid var(--line-soft); }
 .node { border-radius: 6px; border: 1px solid var(--line); box-shadow: none; }
 .node--wide { border-color: var(--line); }
-.node__ico { background: #EEF4FD !important; color: var(--brand); box-shadow: none; border-radius: 6px; }
+.node__ico { background: #F1F7EE !important; color: var(--brand); box-shadow: none; border-radius: 6px; }
 .node__t { font-family: var(--font); font-weight: 600; }
 .node.is-click:hover { transform: none; box-shadow: none; border-color: var(--brand); }
 .node.is-alarm { background: #FFF5F5; border-color: #E5A3A5; }
 .node.is-alarm .node__ico { background: #FDE5E5 !important; color: #A61B1F; }
-.link__line { height: 2px !important; width: auto !important; background: #9AA6B5 !important; border-radius: 0; }
+.link__line { height: 2px !important; width: auto !important; background: #97A39E !important; border-radius: 0; }
 .link__line::after { display: none; }
 .link.is-active .link__line { background: var(--brand) !important; }
 .link.is-alarm .link__line { background: repeating-linear-gradient(90deg, #D92D33 0 6px, transparent 6px 10px) !important; }
@@ -137,12 +137,12 @@ body { background: var(--bg); font-size: 14.5px; }
 .chip { border-radius: 4px; height: 20px; font-weight: 600; }
 .ovl { border-radius: 4px; border: 0; }
 .fchip { border-radius: 4px; height: 28px; font-weight: 500; }
-.fchip.is-on { background: #EEF4FD; color: var(--brand-dark); border-color: #B9D1F2; }
+.fchip.is-on { background: #F1F7EE; color: var(--brand-dark); border-color: #B9D1F2; }
 .table-wrap { border-radius: 6px; }
 .table th { font-size: 12.5px; font-weight: 600; background: #F8F9FB; }
-.table tbody tr.is-sel { background: #EEF4FD; box-shadow: inset 3px 0 0 var(--brand); }
+.table tbody tr.is-sel { background: #F1F7EE; box-shadow: inset 3px 0 0 var(--brand); }
 .tcard { background: #fff; }
-.tcard__ico { background: #EEF4FD; color: var(--brand); border-radius: 6px; }
+.tcard__ico { background: #F1F7EE; color: var(--brand); border-radius: 6px; }
 .tcard__head b { font-family: var(--font); font-weight: 600; }
 .facts dt { font-size: 12px; font-weight: 500; color: var(--muted-2); }
 .tl > i { width: 10px; height: 10px; border-width: 2px; margin-top: 5px; }
@@ -173,8 +173,8 @@ body { background: var(--bg); font-size: 14.5px; }
 .ports--compact .port__apt { font-size: 11px; line-height: 1.1; }
 .apts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow-y: auto; }
 .apt { width: 100%; display: grid; grid-template-columns: 72px 1fr auto; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; text-align: left; }
-.apt:hover { background: #F4F6F9; }
-.apt.is-sel { background: #EEF4FD; border-color: #B9D1F2; }
+.apt:hover { background: #F8F4EC; }
+.apt.is-sel { background: #F1F7EE; border-color: #B9D1F2; }
 .apt__n { font-weight: 600; color: var(--ink); }
 .apt__o { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .apt .pill { font-size: 12px; white-space: nowrap; }
@@ -184,7 +184,7 @@ body { background: var(--bg); font-size: 14.5px; }
 .path__item { position: relative; display: flex; flex-direction: column; gap: 1px; padding: 9px 12px 9px 22px; min-width: 0; border-right: 1px solid var(--line-soft); }
 .path__item:first-child { padding-left: 12px; }
 .path__item:last-child { border-right: 0; }
-.path__item:not(:first-child)::before { content: ''; position: absolute; left: 6px; top: 50%; width: 7px; height: 7px; border-top: 1.5px solid #9AA6B5; border-right: 1.5px solid #9AA6B5; transform: translateY(-50%) rotate(45deg); }
+.path__item:not(:first-child)::before { content: ''; position: absolute; left: 6px; top: 50%; width: 7px; height: 7px; border-top: 1.5px solid #97A39E; border-right: 1.5px solid #97A39E; transform: translateY(-50%) rotate(45deg); }
 .path__k { font-size: 12px; color: var(--muted-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .path__v { font-size: 14.5px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .path__s { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

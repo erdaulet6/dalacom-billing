@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
-import { Globe, Icon } from './icons.tsx';
+import { Icon, Wordmark } from './icons.tsx';
 import type { Snap } from './useLive.ts';
 import { HandbookSearch } from './hbsearch.tsx';
 
@@ -46,7 +46,7 @@ export function LoginScreen({ kk, onLogin, setLang }: { kk: boolean; onLogin: (u
           <button type="button" className={!kk ? 'is-on' : ''} aria-pressed={!kk} onClick={() => setLang('ru')}>РУС</button>
         </div>
         <form key={shake} className={`lg-card ${shake ? 'is-shake' : ''}`} onSubmit={submit} data-testid="login-form" noValidate>
-          <span id="brand-mark" className="lg-card__logo"><Globe className="lg-card__globe" /><span>DALA<b>COM</b></span></span>
+          <span id="brand-mark" className="lg-card__logo"><Wordmark className="lg-card__wm" /></span>
           <h1>{T.title}</h1>
           <p>{T.sub}</p>
           <label className={`lg-field ${err ? 'is-err' : ''}`}>

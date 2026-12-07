@@ -5,14 +5,14 @@
    Шапка и интро не трогаются (styles.css, index.html).
    ═══════════════════════════════════════════════════════════════════════ */
 :root {
-  --w-navy: #0E2545; --w-navy-2: #17345E; --w-nav-text: #C3D0E3;
-  --w-link: #0B63CE; --w-sel-bg: #E7F0FC; --w-sel-line: #B7CFF0;
-  --w-ink: #13203A; --w-text: #1E2A3E; --w-muted: #5D6A7E; --w-faint: #8A95A6;
-  --w-line: #DCE2EA; --w-line-2: #EBEEF3; --w-bg: #F2F4F7; --w-surface: #fff;
+  --w-navy: #003A45; --w-navy-2: #004B59; --w-nav-text: #CFE3DF;
+  --w-link: #0A5C3D; --w-sel-bg: #E6F3E7; --w-sel-line: #A9D9B1;
+  --w-ink: #0F2629; --w-text: #1D2B2B; --w-muted: #596966; --w-faint: #87958F;
+  --w-line: #E6DFD2; --w-line-2: #F0EBE2; --w-bg: #F8F3EA; --w-surface: #fff;
   --w-ok: #16794A; --w-ok-bg: #E4F3EB; --w-ok-c: #2FA86A;
   --w-warn: #8A5A00; --w-warn-bg: #FCF0D6; --w-warn-c: #E2A23B;
   --w-bad: #B3261E; --w-bad-bg: #FCE9E7; --w-bad-c: #E5484D;
-  --w-info: #0B57B5; --w-info-bg: #E3EDFA; --w-info-c: #4C8DF0;
+  --w-info: #004B59; --w-info-bg: #E1EFEE; --w-info-c: #2E8C93;
   --w-mute: #556274; --w-mute-bg: #EDF0F4;
   --w-mono: 'IBM Plex Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
 }
@@ -85,7 +85,7 @@ body { background: var(--w-bg); }
 .w-seg { display: inline-flex; border: 1px solid var(--w-line); border-radius: 6px; background: #fff; overflow: hidden; }
 .w-seg button { height: 34px; padding: 0 12px; border: 0; border-right: 1px solid var(--w-line); background: transparent; font-size: 14px; font-weight: 500; color: var(--w-text); display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; cursor: pointer; }
 .w-seg button:last-child { border-right: 0; }
-.w-seg button:hover { background: #F6F8FB; }
+.w-seg button:hover { background: #FAF6EF; }
 .w-seg button.is-on { background: var(--w-sel-bg); color: var(--w-info); font-weight: 600; box-shadow: inset 0 -2px 0 var(--w-link); }
 .w-seg button:focus-visible { outline: 2px solid var(--w-link); outline-offset: -2px; }
 .w-seg__n { font: 600 12px var(--w-mono); color: var(--w-muted); }
@@ -106,7 +106,7 @@ body { background: var(--w-bg); }
 .w-table td { padding: 10px 12px; border-bottom: 1px solid var(--w-line-2); vertical-align: top; }
 .w-table tbody tr:last-child td { border-bottom: 0; }
 .w-table tbody tr[data-order], .w-table tbody tr[data-serial] { cursor: pointer; }
-.w-table tbody tr:hover td { background: #F7FAFE; }
+.w-table tbody tr:hover td { background: #FDF9F2; }
 .w-num { text-align: right; white-space: nowrap; }
 .w-table--orders tr.is-bad td:first-child { box-shadow: inset 3px 0 0 var(--w-bad-c); }
 .w-table--orders tr.is-warn td:first-child { box-shadow: inset 3px 0 0 var(--w-warn-c); }
@@ -139,12 +139,12 @@ body { background: var(--w-bg); }
 .w-cn { position: relative; padding: 12px 14px 12px 26px; border-right: 1px solid var(--w-line-2); min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .w-cn:first-child { padding-left: 16px; }
 .w-cn:last-child { border-right: 0; }
-.w-cn:not(:first-child)::before { content: ''; position: absolute; left: 8px; top: 50%; width: 8px; height: 8px; border-top: 2px solid #9AA6B5; border-right: 2px solid #9AA6B5; transform: translateY(-50%) rotate(45deg); }
+.w-cn:not(:first-child)::before { content: ''; position: absolute; left: 8px; top: 50%; width: 8px; height: 8px; border-top: 2px solid #97A39E; border-right: 2px solid #97A39E; transform: translateY(-50%) rotate(45deg); }
 .w-cn__k { font-size: 12px; color: var(--w-faint); }
 .w-cn__v { font-size: 15px; font-weight: 600; color: var(--w-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .w-cn__v.w-mono { font-size: 14px; }
 .w-cn__s { font-size: 12.5px; color: var(--w-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.w-cn.is-hot { background: #F3F8FF; box-shadow: inset 0 -3px 0 var(--w-link); }
+.w-cn.is-hot { background: #F6FAF2; box-shadow: inset 0 -3px 0 var(--w-link); }
 .w-cn.is-hot .w-cn__v { color: var(--w-info); }
 .w-cn.is-alarm { background: var(--w-bad-bg); box-shadow: inset 0 -3px 0 var(--w-bad-c); }
 .w-cn.is-alarm .w-cn__v { color: var(--w-bad); }
@@ -180,12 +180,12 @@ body { background: var(--w-bg); }
 .w-key.st-free { border-color: var(--w-ok-c); background: var(--w-ok-c); }
 .w-key.st-reserved { border-color: var(--w-warn-c); background: var(--w-warn-c); }
 .w-key.st-occupied { border-color: var(--w-info-c); background: var(--w-info-c); }
-.w-key.st-not_lit { border-color: #9AA6B5; border-style: dashed; }
+.w-key.st-not_lit { border-color: #97A39E; border-style: dashed; }
 .w-key.st-faulty { border-color: var(--w-bad-c); background: var(--w-bad-c); }
 .w-portcard { border-left: 4px solid var(--w-line); }
 .w-portcard.tone-ok { border-left-color: var(--w-ok-c); } .w-portcard.tone-warn { border-left-color: var(--w-warn-c); }
 .w-portcard.tone-info { border-left-color: var(--w-info-c); } .w-portcard.tone-bad { border-left-color: var(--w-bad-c); }
-.w-portcard.tone-mute { border-left-color: #9AA6B5; }
+.w-portcard.tone-mute { border-left-color: #97A39E; }
 .w-portcard h3 .w-mono { font-size: 15px; }
 .w-unavail { border-left: 4px solid var(--w-warn-c); }
 .w-unavail h3 { color: var(--w-warn); margin-bottom: 12px; }
@@ -217,7 +217,7 @@ body { background: var(--w-bg); }
 .w-olist a .w-mono { grid-area: id; }
 .w-olist__a { grid-area: apt; font-size: 12.5px; color: var(--w-muted); }
 .w-olist a .w-tag { grid-area: tag; font-size: 12px; }
-.w-olist a:hover { background: #F7FAFE; }
+.w-olist a:hover { background: #FDF9F2; }
 .w-olist a.is-on { background: var(--w-sel-bg); box-shadow: inset 3px 0 0 var(--w-link); }
 .w-olist a.q-attention .w-mono::after { content: ' •'; color: var(--w-bad-c); }
 .w-odetail > .w-crumb { margin-bottom: 0; }
@@ -269,7 +269,7 @@ body { background: var(--w-bg); }
 .w-day td { background: #F3F5F8 !important; font: 600 12.5px var(--w-mono); color: var(--w-muted); padding: 5px 12px !important; position: sticky; top: 36px; }
 
 /* Уведомление о действии (поверх старого стиля) */
-.toast { border-radius: 6px; background: #13203A; }
+.toast { border-radius: 6px; background: #0F2629; }
 
 /* ───── Адаптив ───── */
 @media (max-width: 1280px) {
