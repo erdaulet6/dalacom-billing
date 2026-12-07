@@ -478,7 +478,7 @@ await test('Пульт демо: без входа его нет; admin прох
   expect(chips.length === 6 && chips.every((c, i) => c.includes(who[i])), `роли шагов: ${chips.join(' | ')}`);
   await p.locator('[data-testid=pult-roles-btn]').click();
   const rows = await p.locator('[data-testid=pult-roles] tr').count();
-  expect(rows === 7, `в таблице прав ${rows} ролей, ожидалось 7`);
+  expect(rows === 9, `в таблице прав ${rows} ролей, ожидалось 9`);
   await p.screenshot({ path: 'docs/screenshots/pult-roles.png' });
   await p.locator('[data-testid=pult-roles-btn]').click();
   for (let i = 1; i <= 6; i++) {

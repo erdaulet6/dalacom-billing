@@ -3,7 +3,7 @@
  * (в проде — свой токен; в демо — переменная DALACOM_MCP_ROLE у процесса MCP-сервера).
  * Команды на изменение разрешены только «своей» роли; чтение — всем.
  */
-export type RoleId = 'orders' | 'storekeeper' | 'installer' | 'engineer' | 'network' | 'billing' | 'resident' | 'admin';
+export type RoleId = 'orders' | 'storekeeper' | 'installer' | 'engineer' | 'network' | 'billing' | 'noc' | 'viewer' | 'resident' | 'admin';
 
 export const ROLES: Record<RoleId, { name: string; kind: string; does: string; tools: string[] }> = {
   orders: { name: 'Модуль заказов', kind: 'система (CRM)', does: 'принимает заявку, резервирует порт под заказ, отменяет резерв',
@@ -18,6 +18,10 @@ export const ROLES: Record<RoleId, { name: string; kind: string; does: string; t
     tools: ['submit_activation_result', 'simulate_activation', 'simulate_network_incident', 'run_ping', 'reboot_device', 'simulate_device_inform'] },
   billing: { name: 'Биллинг', kind: 'система', does: 'блокирует за долг, снимает блокировку, меняет скорость после оплаты',
     tools: ['submit_service_event'] },
+  noc: { name: 'Дежурный инженер ЦУС', kind: 'сотрудник центра управления сетью', does: 'следит за сетью: пинг и перезагрузка роутера, повторная проверка включения, отметка аварии и её устранения',
+    tools: ['run_ping', 'reboot_device', 'simulate_activation', 'simulate_network_incident', 'simulate_device_inform'] },
+  viewer: { name: 'Руководитель', kind: 'сотрудник, только просмотр', does: 'смотрит всё: карту, дома, порты, роутеры, заказы, отчёты; ничего не меняет',
+    tools: [] },
   resident: { name: 'Жилец', kind: 'мобильное приложение', does: 'сканирует QR на роутере, получает события о своей услуге',
     tools: [] },
   admin: { name: 'Администратор', kind: 'полный доступ', does: 'всё (вход admin в дашборд, ИИ-агент в Claude Code)', tools: ['*'] },

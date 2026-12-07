@@ -1,11 +1,16 @@
-import { useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { Globe, Icon } from './icons.tsx';
 import type { Snap } from './useLive.ts';
 import { HandbookSearch } from './hbsearch.tsx';
 
 /* ═══════════════ Вход в систему: один пользователь (admin), сессия — HttpOnly-cookie ═══════════════ */
 
-export type User = { login: string; role: string; since: string };
+export type User = { login: string; name: string; role_id: string; role: string; does: string; can: string[]; party_role: string; permission_set: string; since: string };
+
+/* Права вошедшего сотрудника (TMF672 PermissionSet): интерфейс прячет то, что роли нельзя; сервер всё равно проверяет сам. */
+let CAN: string[] = [];
+export const setPerms = (u: User | null) => { CAN = u?.can ?? []; };
+export const canDo = (fn: string) => CAN.includes(fn);
 
 export function LoginScreen({ kk, onLogin, setLang }: { kk: boolean; onLogin: (u: User) => void; setLang: (l: 'kk' | 'ru') => void }) {
   const [login, setLogin] = useState('');
@@ -15,6 +20,8 @@ export function LoginScreen({ kk, onLogin, setLang }: { kk: boolean; onLogin: (u
   const [err, setErr] = useState('');
   const [shake, setShake] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [accounts, setAccounts] = useState<Array<{ login: string; name: string; role: string; does: string }>>([]);
+  useEffect(() => { fetch('/api/auth/accounts').then((r) => r.json()).then((j) => { if (j.ok) setAccounts(j.accounts); }).catch(() => {}); }, []);
   const T = kk
     ? { title: 'Жүйеге кіру', sub: 'Желі мен терминалдық жабдықты техникалық есепке алу', login: 'Логин', pass: 'Құпиясөз', show: 'Көрсету', hide: 'Жасыру', caps: 'Caps Lock қосулы', btn: 'Кіру', wait: 'Тексерілуде…', bad: 'Логин немесе құпиясөз қате', net: 'Сервермен байланыс жоқ' }
     : { title: 'Вход в систему', sub: 'Технический учёт сети и терминального оборудования', login: 'Логин', pass: 'Пароль', show: 'Показать', hide: 'Скрыть', caps: 'Включён Caps Lock', btn: 'Войти', wait: 'Проверяем…', bad: 'Неверный логин или пароль', net: 'Нет связи с сервером' };
@@ -60,6 +67,20 @@ export function LoginScreen({ kk, onLogin, setLang }: { kk: boolean; onLogin: (u
           {err && <div className="lg-err" role="alert">{err}</div>}
           <button type="submit" className="lg-btn" disabled={busy || !login || !password}>{busy ? <><i className="lg-spin" />{T.wait}</> : <>{T.btn}<Icon name="arrow" /></>}</button>
         </form>
+        {accounts.length > 0 && (
+          <section className="lg-demo" aria-label={kk ? 'Демо қызметкерлер' : 'Демо-сотрудники'} data-testid="demo-accounts">
+            <h2>{kk ? 'Демо қызметкерлер' : 'Демо-сотрудники'} <small>{kk ? 'құпиясөз: demo, admin үшін — admin' : 'пароль: demo, у admin — admin'}</small></h2>
+            <ul>
+              {accounts.map((a) => (
+                <li key={a.login}>
+                  <button type="button" onClick={() => { setLogin(a.login); setPassword(a.login === 'admin' ? 'admin' : 'demo'); setErr(''); }} title={a.does} data-login={a.login}>
+                    <b>{a.login}</b><span>{a.role}</span><small>{a.name}</small>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         <footer className="lg-foot">{kk ? 'Демо-режим · жабдыққа команда жіберілмейді' : 'Демо-режим · команды на оборудование не отправляются'}</footer>
       </main>
     </div>
@@ -129,8 +150,14 @@ export function Profile({ snap, user, onLogout, section, header }: { snap: Snap;
       {header}
       <section className="a-card h-user a-rise" data-testid="profile-card">
         <span className="h-user__ava" aria-hidden="true">{user.login.slice(0, 1).toUpperCase()}</span>
-        <div className="h-user__txt"><b>{user.login}</b><span>{user.role} · вход {since}</span></div>
+        <div className="h-user__txt"><b>{user.name} · {user.login}</b><span>{user.role} · вход {since}</span></div>
         <button type="button" className="a-btn a-btn--ghost" onClick={onLogout} data-testid="logout"><Icon name="back" />Выйти</button>
+      </section>
+      <section className="a-card h-perms a-rise" data-testid="profile-perms">
+        <h2>Мои права</h2>
+        <p>{user.does}</p>
+        <p className="h-perms__can">{user.role_id === 'admin' ? 'Полный доступ: все изменения, пульт демо.' : user.can.length ? <>Может менять: {user.can.map((c) => <code key={c}>{c}</code>)}</> : 'Только просмотр: ничего не меняет.'}</p>
+        <p className="h-perms__tmf">TM Forum: роль <code>{user.party_role}</code> (TMF669 PartyRole) · права <code>{user.permission_set}</code> (TMF672 PermissionSet) · смотреть всё остальное может каждый сотрудник.</p>
       </section>
 
       <HandbookSearch snap={snap} />

@@ -356,7 +356,7 @@ await test('Карта: точка ставится через MCP set_geo_locat
 });
 
 /* ── Дашборд обновляется после вызова MCP (SSE); HTTP-интеграция и TMF REST — на том же поднятом API ── */
-let sseNote = '', httpNote = '', tmfNote = '', billNote = '';
+let sseNote = '', httpNote = '', tmfNote = '', billNote = '', accNote = '';
 await test('Дашборд получает обновление по SSE после вызова MCP-инструмента', async () => {
   const PORT = Number(process.env.CHECK_API_PORT ?? 4099);
   const env = { ...process.env, DALACOM_DB: DB, PORT: String(PORT), NODE_NO_WARNINGS: '1' };
@@ -437,10 +437,42 @@ await test('Дашборд получает обновление по SSE пос
     billNote = `${so.id}: ${so.state} → ${so2.state}; TMF638 ${svc638.state}/${svc638.operatingStatus}; слушатель: ${[...new Set(heard.map((x) => x.path.split('/').pop()))].join(', ')}`;
     if (so.state !== 'acknowledged' || so2.state !== 'completed' || svc638.state !== 'active' || svc638.operatingStatus !== 'limited'
       || !heard.some((x) => x.path.endsWith('serviceOperatingStatusChangeEvent') && x.body.event?.service?.operatingStatus === 'limited')) throw new Error(billNote);
+
+    // Сотрудники и права: TMF632 Individual, TMF669 PartyRole, TMF672 PermissionSet / CheckPermission
+    const loginAs = async (login: string, password = 'demo') => {
+      const r = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login, password }) });
+      return { status: r.status, user: (await r.json()).user, cookie: (r.headers.get('set-cookie') ?? '').split(';')[0] };
+    };
+    const asUser = (ck: string, path: string, body: object) => fetch(`${base}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', cookie: ck }, body: JSON.stringify(body) });
+    const boss = await loginAs('boss'), inst = await loginAs('montazh'), noc = await loginAs('noc');
+    if ((await loginAs('boss', 'wrong')).status !== 401) throw new Error('неверный пароль принят');
+    if (boss.user?.role_id !== 'viewer' || boss.user.can.length !== 0) throw new Error(`boss: ${JSON.stringify(boss.user)}`);
+    const bossGeo = await asUser(boss.cookie, '/api/geo', { element_id: 'ADDR-01', lat: 51.1, lon: 71.4 });
+    const bossPult = await fetch(`${base}/api/demo`, { headers: { cookie: boss.cookie } });
+    const bossSnap = await fetch(`${base}/api/snapshot`, { headers: { cookie: boss.cookie } });
+    const instPing = await asUser(inst.cookie, '/api/device/ping', { ont_serial: 'DAL-ONT-013' });
+    const nocPing = await asUser(noc.cookie, '/api/device/ping', { ont_serial: 'DAL-ONT-013' });
+    if (bossGeo.status !== 403 || bossPult.status !== 403 || bossSnap.status !== 200 || instPing.status !== 403 || nocPing.status !== 200)
+      throw new Error(`boss geo ${bossGeo.status}, boss пульт ${bossPult.status}, boss снимок ${bossSnap.status}, монтажник пинг ${instPing.status}, ЦУС пинг ${nocPing.status}`);
+    const PERM = `${base}/tmf-api/rolesAndPermissionsManagement/v5`;
+    if ((await fetch(`${PERM}/permissionSet`)).status !== 401) throw new Error('справочник прав открыт без входа');
+    const ps = await (await fetch(`${PERM}/permissionSet/PS-montazh`, { headers: { cookie: boss.cookie } })).json();
+    const pr = await (await fetch(`${base}/tmf-api/partyRoleManagement/v5/partyRole/PR-montazh`, { headers: { Authorization: 'Bearer demo-billing-token' } })).json();
+    const ind = await (await fetch(`${base}/tmf-api/partyManagement/v5/individual/${pr.engagedParty.id}`, { headers: { cookie: boss.cookie } })).json();
+    const chk = async (principal: string, spec: string) => (await (await fetch(`${PERM}/checkPermission`, { method: 'POST', headers: { 'Content-Type': 'application/json', cookie: boss.cookie },
+      body: JSON.stringify({ user: { role: 'x', securityPrincipal: { id: principal, '@type': 'PartyRoleRef' } }, permissionSpecification: { id: spec, '@type': 'PermissionSpecificationRef' } }) })).json());
+    const c1 = await chk('PR-montazh', 'PSP-confirm_installation-write'), c2 = await chk('PR-montazh', 'PSP-issue_terminal-write'), c3 = await chk('SYS-billing', 'PSP-submit_service_event-write');
+    const granted = (c: any) => c.characteristic?.[0]?.value;
+    if (ps['@type'] !== 'PermissionSet' || ps.user.securityPrincipal['@type'] !== 'PartyRoleRef' || !ps.permission.some((p: any) => p.permissionSpecification.id === 'PSP-confirm_installation-write')
+      || pr.partyRoleSpecification?.id !== 'PRS-installer' || ind['@type'] !== 'Individual' || !ind.givenName || !ind.familyName
+      || c1.state !== 'done' || granted(c1) !== true || granted(c2) !== false || granted(c3) !== true)
+      throw new Error(`PS ${ps['@type']}, PR ${pr.partyRoleSpecification?.id}, IND ${ind['@type']}, check ${granted(c1)}/${granted(c2)}/${granted(c3)}`);
+    accNote = `boss: смотреть да, менять 403; монтажник: пинг 403; ЦУС: пинг 200; TMF672 монтаж ${granted(c1)}, выдача ONT ${granted(c2)}, биллинг ${granted(c3)}`;
     return sseNote;
   } finally { api.kill(); }
 });
 await test('Стык с Биллингом по TM Forum: TMF641 ServiceOrder (accessMode = limited) → TMF638 v5 active/limited, уведомления на hub', async () => { if (!billNote) throw new Error('не выполнено'); return billNote; });
+await test('Сотрудники и права по TM Forum: TMF632 Individual, TMF669 PartyRole, TMF672 PermissionSet и CheckPermission; дашборд режет запрещённое', async () => { if (!accNote) throw new Error('не выполнено'); return accNote; });
 await test('HTTP-интеграция: без токена 401, чужая система 403, источник определяется токеном', async () => { if (!httpNote) throw new Error('не выполнено'); return httpNote; });
 await test('REST в формате TM Forum: адрес по РКА (TMF673), порт (TMF639), квалификация (TMF645)', async () => { if (!tmfNote) throw new Error('не выполнено'); return tmfNote; });
 

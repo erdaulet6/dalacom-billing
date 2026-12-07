@@ -5,7 +5,7 @@ import { useLiveSnapshot, useRoute, toHash, type Snap, type Route, type Page } f
 import { Globe, Icon } from './icons.tsx';
 import qrcode from 'qrcode-generator';
 import { createPortal } from 'react-dom';
-import { LoginScreen, Profile, type User } from './handbook.tsx';
+import { LoginScreen, Profile, setPerms, canDo, type User } from './handbook.tsx';
 import { DemoPult, openPultFor } from './pult.tsx';
 import { MapView } from './mapview.tsx';
 
@@ -340,6 +340,7 @@ export function App() {
   }, [snap]);
 
   if (!authReady) return <div className="lg-boot" aria-busy="true"><Globe className="lg-boot__globe" /></div>;
+  setPerms(user);
   if (!user) return <LoginScreen kk={lang === 'kk'} setLang={setLang} onLogin={(u) => { setUser(u); if (route.page === 'login') go({ page: 'main' }); }} />;
 
   return (
@@ -367,7 +368,7 @@ export function App() {
         </main>
       </div>
       {toast && <Toast t={t} lang={lang} ev={toast.ev} key={toast.id} onClose={() => setToast(null)} />}
-      <DemoPult />
+      {canDo('demoConsole') && <DemoPult />}
     </div>
   );
 }
@@ -782,7 +783,7 @@ function WhyRed({ t, order, line, devices }: { t: T; order: any; line: any; devi
       {(() => { const sn = info.ont ?? order?.terminal?.serial ?? line?.ont_serial; const dl = sn ? deviceLine(devices?.[sn]) : null;
         return dl ? <p className="a-why__dev" data-testid="why-tr069"><a href={toHash({ page: 'equipment', id: sn })}>{dl}</a></p> : null; })()}
       <dl className="mp-facts"><div><dt>Что сделать</dt><dd>{info.next}</dd></div><div><dt>Кто отвечает</dt><dd className="a-owner">{info.owner}</dd></div></dl>
-      {info.ont && <button type="button" className="a-btn a-btn--ghost a-btn--sm" disabled={busy} onClick={recheck} data-testid="why-recheck">{busy ? 'Проверяем…' : 'Проверить ещё раз (симулятор)'}</button>}
+      {info.ont && canDo('simulate_activation') && <button type="button" className="a-btn a-btn--ghost a-btn--sm" disabled={busy} onClick={recheck} data-testid="why-recheck">{busy ? 'Проверяем…' : 'Проверить ещё раз (симулятор)'}</button>}
       {res && <p className="a-why__res">{res}</p>}
     </div>
   );
@@ -865,7 +866,7 @@ function Atlas({ t, lang, snap, portId, site, setSite, go, flash }: { t: T; lang
           </>)}
           <div className="a-survey">
             <div><b>Как снять «Требуется проверка»</b><span>Техник выезжает на адрес, ставит точку GPS и подтверждает обследование: какая ОРК и сколько портов. После этого заказ подключается обычным путём.</span></div>
-            {a.address.id === 'ADDR-02' && <button type="button" className="a-btn a-btn--primary a-btn--sm a-pultbtn" onClick={() => openPultFor('survey')} data-testid="survey-pult"><Icon name="mcp" />Провести обследование через пульт</button>}
+            {a.address.id === 'ADDR-02' && canDo('demoConsole') && <button type="button" className="a-btn a-btn--primary a-btn--sm a-pultbtn" onClick={() => openPultFor('survey')} data-testid="survey-pult"><Icon name="mcp" />Провести обследование через пульт</button>}
           </div>
         </section>
       </>
@@ -1007,7 +1008,7 @@ function Atlas({ t, lang, snap, portId, site, setSite, go, flash }: { t: T; lang
             <WhyRed t={t} devices={snap.devices} order={order} line={port.unit_id ? allUnits.find((u: any) => u.id === port.unit_id)?.line : null} />
             {port.state === 'free' && <p className="a-note">{t('reserve_via')}</p>}
             {port.state === 'occupied' && !port.order_id && allUnits.find((u: any) => u.id === port.unit_id)?.line?.service_status === 'active' && <p className="a-note">{t('line_free_text')}</p>}
-            {port.state === 'occupied' && !port.order_id && port.unit_id && allUnits.find((u: any) => u.id === port.unit_id)?.line?.service_status === 'active' && (
+            {port.state === 'occupied' && !port.order_id && port.unit_id && allUnits.find((u: any) => u.id === port.unit_id)?.line?.service_status === 'active' && canDo('demoConsole') && (
               <button type="button" className="a-btn a-btn--primary a-btn--sm a-pultbtn" onClick={() => openPultFor('developer', port.unit_id)} data-testid="port-pult"><Icon name="mcp" />Подключить жильца через пульт</button>
             )}
             {port.state === 'not_lit' && <p className="a-note"><b>{t('can_reserve')}: {t('no')}.</b> {t('not_lit_text')}</p>}
@@ -1053,10 +1054,10 @@ function AptCard({ t, lang, unit, order, box, pre }: { t: T; lang: Lang; unit: a
       {live && <a className="a-btn a-btn--primary a-btn--sm" href={toHash({ page: 'orders', id: live.order_id })}>{t('open_order')} →</a>}
       {!live && line?.ont_serial && <p className="a-note">{t('line_free_text')} <code>{t('line_register_via')}</code></p>}
       {!live && !line && <p className="a-note">{order ? t('cancelled_l') + '. ' : ''}{box.counts.available ? t('apt_can_connect') : t('apt_no_ports')}</p>}
-      {!pre && !line && (!order || order.order_status === 'new' || order.order_status === 'cancelled') && box.counts.available > 0 && (
+      {!pre && !line && (!order || order.order_status === 'new' || order.order_status === 'cancelled') && box.counts.available > 0 && canDo('demoConsole') && (
         <button type="button" className="a-btn a-btn--primary a-btn--sm a-pultbtn" onClick={() => openPultFor('classic', unit.id)} data-testid="apt-pult"><Icon name="mcp" />Подключить через пульт</button>
       )}
-      {pre && !live && line?.ont_serial && line.service_status === 'active' && (
+      {pre && !live && line?.ont_serial && line.service_status === 'active' && canDo('demoConsole') && (
         <button type="button" className="a-btn a-btn--primary a-btn--sm a-pultbtn" onClick={() => openPultFor('developer', unit.id)} data-testid="apt-pult"><Icon name="mcp" />Подключить через пульт</button>
       )}
     </section>

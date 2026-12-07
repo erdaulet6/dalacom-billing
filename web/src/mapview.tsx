@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Icon } from './icons.tsx';
+import { canDo } from './handbook.tsx';
 import type { Snap } from './useLive.ts';
 
 type Geo = { lat: number; lon: number; source: string | null; source_label: string | null; accuracy_m: number | null; measured_at: string | null } | null;
@@ -253,7 +254,7 @@ export function MapView({ snap }: { snap: Snap }) {
                   <button type="button" className="a-btn a-btn--ghost a-btn--sm" onClick={() => setPending(null)}>Отмена</button>
                 </div>
               </div>
-            ) : (
+            ) : canDo('set_geo_location') && (
               <div className="mp-actions">
                 <button type="button" className="a-btn a-btn--primary a-btn--sm" onClick={() => { setPick(true); setMsg(null); }} data-testid="map-pick"><Icon name="route" />Указать на карте</button>
                 <button type="button" className="a-btn a-btn--ghost a-btn--sm" disabled={busy} onClick={useGps} data-testid="map-gps"><Icon name="user" />Моё местоположение</button>

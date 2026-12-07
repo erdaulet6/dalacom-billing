@@ -17,6 +17,7 @@ import { DomainError, fail } from '../core/errors.ts';
 import { SCENARIOS, unitOptions, buildCtx, type RunCtx } from '../core/demo-steps.ts';
 import { connectMcp } from '../scripts/mcp-client.ts';
 import { ROLES, READ_TOOLS, stepRoles, roleForCall, type RoleId } from '../core/roles.ts';
+import * as acc from '../core/access.ts';
 
 const db = openDb();
 if (isEmpty(db)) resetDemo(db);
@@ -52,11 +53,9 @@ const raw = (fn: (req: Request) => unknown) => (req: Request, res: Response, nex
 const integ = (tool: string, sys: System): Ctx => ({ channel: 'integration', tool, actor: `integration:${sys}` });
 const qs = (v: unknown) => (v == null ? undefined : String(v));
 
-/* ── Вход в систему: один пользователь (по умолчанию admin / admin, меняется переменными окружения) ──
+/* ── Вход в систему: демо-сотрудники с ролями (src/core/access.ts — TMF632/TMF669/TMF672); admin — полный доступ ──
  * Сессия — HttpOnly-cookie (работает и для SSE), хранится в базе: перезапуск сервера во время показа не разлогинивает.
  * Без входа закрыты данные дашборда. Открыты: интеграции (свои токены), TMF REST и шина событий для соседних систем. */
-const ADMIN_LOGIN = process.env.DALACOM_ADMIN_LOGIN ?? 'admin';
-const ADMIN_PASSWORD = process.env.DALACOM_ADMIN_PASSWORD ?? 'admin';
 const COOKIE = 'dl_session';
 const SESSION_HOURS = 12;
 type Session = { login: string; since: string; until: string };
@@ -81,25 +80,35 @@ const sessionOf = (req: Request): Session | undefined => {
   if (s.until < new Date().toISOString()) { db.prepare('DELETE FROM meta WHERE key = ?').run(sessionKey(t)); return undefined; }
   return s;
 };
-const userOf = (s: Session) => ({ login: s.login, role: 'Администратор', since: s.since });
+const employeeOf = (s: Session) => acc.employeeByLogin(s.login);
+const userOf = (s: Session) => { const e = employeeOf(s)!; return { ...acc.userView(e), since: s.since }; };
+/** Роль вошедшего сотрудника (иначе 401). */
+const roleOf = (req: Request): RoleId => {
+  const s = sessionOf(req);
+  const e = s && employeeOf(s);
+  return (e ?? fail('UNAUTHORIZED', 'Нужно войти в систему.')).role;
+};
 
 app.post('/api/auth/login', (req, res) => {
   const { login, password } = (req.body ?? {}) as { login?: string; password?: string };
-  if (String(login ?? '').trim() !== ADMIN_LOGIN || String(password ?? '') !== ADMIN_PASSWORD) {
+  const emp = acc.authenticate(String(login ?? ''), String(password ?? ''));
+  if (!emp) {
     res.status(401).json({ ok: false, error: { code: 'UNAUTHORIZED', message: 'Неверный логин или пароль.' } }); return;
   }
   const token = randomUUID();
   const now = new Date();
-  const s: Session = { login: ADMIN_LOGIN, since: now.toISOString(), until: new Date(now.getTime() + SESSION_HOURS * 3_600_000).toISOString() };
+  const s: Session = { login: emp.login, since: now.toISOString(), until: new Date(now.getTime() + SESSION_HOURS * 3_600_000).toISOString() };
   db.prepare('INSERT INTO meta(key, value) VALUES(?, ?)').run(sessionKey(token), JSON.stringify(s));
   res.setHeader('Set-Cookie', `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_HOURS * 3600}`);
   res.json({ ok: true, user: userOf(s) });
 });
 app.get('/api/auth/me', (req, res) => {
   const s = sessionOf(req);
-  if (!s) { res.status(401).json({ ok: false, error: { code: 'UNAUTHORIZED', message: 'Нужно войти.' } }); return; }
+  if (!s || !employeeOf(s)) { res.status(401).json({ ok: false, error: { code: 'UNAUTHORIZED', message: 'Нужно войти.' } }); return; }
   res.json({ ok: true, user: userOf(s) });
 });
+/** Демо-учётки для экрана входа (без паролей): кто есть и что делает. */
+app.get('/api/auth/accounts', (_req, res) => { res.json({ ok: true, accounts: acc.demoAccounts() }); });
 app.post('/api/auth/logout', (req, res) => {
   const t = tokenOf(req);
   if (t) db.prepare('DELETE FROM meta WHERE key = ?').run(sessionKey(t));
@@ -112,7 +121,7 @@ const OPEN_API = [/^\/api\/auth\//, /^\/api\/health$/, /^\/api\/integration\//, 
 app.use('/api', (req, res, next) => {
   const path = `/api${req.path}`;
   if (OPEN_API.some((r) => r.test(path)) || sessionOf(req)) { next(); return; }
-  res.status(401).json({ ok: false, error: { code: 'UNAUTHORIZED', message: 'Нужно войти в систему (admin).' } });
+  res.status(401).json({ ok: false, error: { code: 'UNAUTHORIZED', message: 'Нужно войти в систему.' } });
 });
 
 /* ── Пульт демо (только admin): шаги сценария выполняются настоящим MCP-клиентом, как ИИ-агент ── */
@@ -202,7 +211,7 @@ const TOOLS: Record<string, string[][]> = {
 };
 const toolNames = (id: string, i: number) => TOOLS[id]?.[i] ?? [];
 const safeView = (x: { view: (c: RunCtx) => string }, c: RunCtx) => { try { return x.view(c); } catch { return ''; } };
-const requireAdmin = (req: Request) => { if (!sessionOf(req)) fail('UNAUTHORIZED', 'Пульт доступен после входа (admin).'); };
+const requireAdmin = (req: Request) => acc.requireFunction(roleOf(req), 'demoConsole');
 app.get('/api/demo', wrap((req) => { requireAdmin(req); return demoState(); }));
 app.post('/api/demo/select', wrap((req) => {
   requireAdmin(req);
@@ -256,8 +265,9 @@ app.post('/api/demo/reset', wrap((req) => {
 /* ── Точка на карте: дашборд не пишет в базу сам — координаты сохраняет MCP-инструмент set_geo_location ── */
 app.post('/api/geo', async (req, res, next) => {
   try {
-    if (!sessionOf(req)) fail('UNAUTHORIZED', 'Нужно войти в систему (admin).');
-    const mcp = await getMcp();
+    const role = roleOf(req);
+    acc.requireFunction(role, 'set_geo_location');
+    const mcp = await getMcp(role);
     const r = await mcp.call('set_geo_location', req.body ?? {});
     if (!r.ok) { res.status(r.data?.error?.code === 'VALIDATION_ERROR' ? 422 : 409).json(r.data); return; }
     res.json(r.data);
@@ -267,10 +277,11 @@ app.post('/api/geo', async (req, res, next) => {
 /* ── «Проверить ещё раз» для красной квартиры: повторная активация через MCP (в демо — симулятор) ── */
 app.post('/api/recheck', async (req, res, next) => {
   try {
-    if (!sessionOf(req)) fail('UNAUTHORIZED', 'Нужно войти в систему (admin).');
+    const role = roleOf(req);
+    acc.requireFunction(role, 'simulate_activation');
     const { order_id, ont_serial } = (req.body ?? {}) as { order_id?: string; ont_serial?: string };
     if (!order_id && !ont_serial) fail('VALIDATION_ERROR', 'Укажите order_id или ont_serial.');
-    const mcp = await getMcp();
+    const mcp = await getMcp(role);
     const r = await mcp.call('simulate_activation', { ...(order_id ? { order_id } : { ont_serial }), outcome: 'success' });
     res.status(r.ok ? 200 : 409).json(r.data);
   } catch (e) { next(e); }
@@ -279,11 +290,12 @@ app.post('/api/recheck', async (req, res, next) => {
 /* ── TR-069 из паспорта роутера: пинг и перезагрузка через MCP от имени инженера техучёта ── */
 app.post('/api/device/:action', async (req, res, next) => {
   try {
-    if (!sessionOf(req)) fail('UNAUTHORIZED', 'Нужно войти в систему (admin).');
+    const role = roleOf(req);
     const tool = ({ ping: 'run_ping', reboot: 'reboot_device' } as Record<string, string>)[String(req.params.action)] ?? fail('VALIDATION_ERROR', 'Действие: ping или reboot.');
     const { ont_serial, host } = (req.body ?? {}) as { ont_serial?: string; host?: string };
     if (!ont_serial) fail('VALIDATION_ERROR', 'Укажите ont_serial.');
-    const r = await (await getMcp('engineer')).call(tool, tool === 'run_ping' ? { ont_serial, ...(host ? { host } : {}) } : { ont_serial });
+    acc.requireFunction(role, tool);
+    const r = await (await getMcp(role)).call(tool, tool === 'run_ping' ? { ont_serial, ...(host ? { host } : {}) } : { ont_serial });
     res.status(r.ok ? 200 : r.data?.error?.code === 'VALIDATION_ERROR' ? 422 : 409).json(r.data);
   } catch (e) { next(e); }
 });
@@ -398,6 +410,27 @@ for (const [base, api] of [[SO, 'serviceOrdering'], [SI, 'serviceInventory']] as
 }
 app.get(`${SI}/service`, raw((req) => svc.listTmfServices({ state: qs(req.query.state), operatingStatus: qs(req.query.operatingStatus) })));
 app.get(`${SI}/service/:id`, raw((req) => svc.tmfService(String(req.params.id))));
+/* ── TM Forum: сотрудники, роли, права (TMF632 / TMF669 / TMF672). Чтение — вошедший сотрудник или система с токеном ── */
+const requireDirectory = (req: Request) => {
+  const t = tokenOf(req);
+  if (!sessionOf(req) && !(t && TOKENS[t])) fail('UNAUTHORIZED', 'Нужен вход сотрудника или токен системы.');
+};
+const directory = (fn: (req: Request) => unknown) => raw((req) => { requireDirectory(req); return fn(req); });
+app.get(`${acc.TMF_PARTY}/individual`, directory(() => acc.listIndividuals()));
+app.get(`${acc.TMF_PARTY}/individual/:id`, directory((req) => acc.getIndividual(String(req.params.id))));
+app.get(`${acc.TMF_PARTY_ROLE}/partyRole`, directory(() => acc.listPartyRoles()));
+app.get(`${acc.TMF_PARTY_ROLE}/partyRole/:id`, directory((req) => acc.getPartyRole(String(req.params.id))));
+app.get(`${acc.TMF_PARTY_ROLE}/partyRoleSpecification`, directory(() => acc.listPartyRoleSpecifications()));
+app.get(`${acc.TMF_PARTY_ROLE}/partyRoleSpecification/:id`, directory((req) => acc.getPartyRoleSpecification(String(req.params.id))));
+app.get(`${acc.TMF_PERM}/permissionSpecification`, directory(() => acc.listPermissionSpecifications()));
+app.get(`${acc.TMF_PERM}/permissionSpecification/:id`, directory((req) => acc.getPermissionSpecification(String(req.params.id))));
+app.get(`${acc.TMF_PERM}/permissionSpecificationSet`, directory(() => acc.listPermissionSpecificationSets()));
+app.get(`${acc.TMF_PERM}/permissionSpecificationSet/:id`, directory((req) => acc.getPermissionSpecificationSet(String(req.params.id))));
+app.get(`${acc.TMF_PERM}/permissionSet`, directory((req) => acc.listPermissionSets({ principal: qs(req.query['user.securityPrincipal.id']) })));
+app.get(`${acc.TMF_PERM}/permissionSet/:id`, directory((req) => acc.getPermissionSet(String(req.params.id))));
+app.post(`${acc.TMF_PERM}/checkPermission`, (req, res, next) => { try { requireDirectory(req); res.status(201).json(acc.checkPermission(req.body)); } catch (e) { next(e); } });
+app.get(`${acc.TMF_PERM}/checkPermission/:id`, directory((req) => acc.getCheckPermission(String(req.params.id))));
+
 app.get('/api/integration/tmf-deliveries', wrap(() => svc.tmfDeliveryStats()));
 
 /* Обработчик заказов и доставка уведомлений слушателям. Токен слушателя — по адресу (DALACOM_LISTENER_TOKENS, JSON {origin: token}). */

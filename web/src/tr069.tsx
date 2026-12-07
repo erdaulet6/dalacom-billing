@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Icon } from './icons.tsx';
+import { canDo } from './handbook.tsx';
 
 /** «Сколько назад» простыми словами. */
 export const agoText = (min: number | null | undefined) => {
@@ -59,19 +60,19 @@ export function DeviceMgmt({ dev }: { dev: any }) {
           <div><dt>Сервер ACS</dt><dd className="w-mono" title={`Inform каждые ${dev.inform_interval_min} мин, модель данных ${dev.data_model}`}>{dev.acs_url}</dd></div>
         </dl>
       )}
-      {dev.managed && (
+      {dev.managed && (canDo('run_ping') || canDo('reboot_device')) && (
         <div className="a-dev__act">
           <label className="a-dev__host">
             <span>Пинг с роутера до</span>
             <input value={host} onChange={(e) => setHost(e.target.value)} spellCheck={false} aria-label="Адрес для пинга" data-testid="device-host" />
           </label>
-          <button type="button" className="a-btn a-btn--primary" disabled={!!busy} onClick={() => void act('ping')} data-testid="device-ping">
+          {canDo('run_ping') && <button type="button" className="a-btn a-btn--primary" disabled={!!busy} onClick={() => void act('ping')} data-testid="device-ping">
             {busy === 'ping' ? 'Роутер пингует…' : 'Пинг с роутера'}
-          </button>
-          {confirm
+          </button>}
+          {canDo('reboot_device') && (confirm
             ? <button type="button" className="a-btn a-btn--ghost is-warn" disabled={!!busy} onClick={() => void act('reboot')} data-testid="device-reboot-confirm">Точно перезагрузить?</button>
             : <button type="button" className="a-btn a-btn--ghost" disabled={!!busy || !dev.online} title={dev.online ? 'Интернет у абонента пропадёт примерно на минуту' : 'Роутер не на связи — команду не доставить'}
-                onClick={() => { setConfirm(true); setTimeout(() => setConfirm(false), 4000); }} data-testid="device-reboot">{busy === 'reboot' ? 'Перезагрузка…' : 'Перезагрузить'}</button>}
+                onClick={() => { setConfirm(true); setTimeout(() => setConfirm(false), 4000); }} data-testid="device-reboot">{busy === 'reboot' ? 'Перезагрузка…' : 'Перезагрузить'}</button>)}
         </div>
       )}
       {res && <div className={`a-dev__res ${res.ok ? 'is-ok' : 'is-bad'}`} role="status" data-testid="device-result"><Icon name={res.ok ? 'check' : 'alert'} />{res.text}</div>}
