@@ -57,7 +57,7 @@ export const entranceIdOf = (buildingCode: string, n: number | string) => `LOC-E
 export const qrPayloadOf = (serial: string) => `DALACOM:ONT:${serial}`;
 /** Профиль скорости по названию тарифа (в общей сборке его задаёт продуктовый каталог). */
 export const profileForTariff = (tariff?: string | null) => {
-  const m = String(tariff ?? '').match(/(1000|500|300|100)/);
+  const m = String(tariff ?? '').match(/(1000|500|300|200|100)/);
   return m ? `BB-${m[1]}` : null;
 };
 
