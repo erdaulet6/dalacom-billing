@@ -10,7 +10,7 @@ import { DemoPult, openPultFor } from './pult.tsx';
 import { MapView } from './mapview.tsx';
 import { UtoFlow, UtoActions, PassportActions, ActorChip } from './uto.tsx';
 import { WorkPage } from './wfm.tsx';
-import { FaultsPage, LimitsPage, UploadsPage, OverviewPage, NoAccess } from './oss.tsx';
+import { FaultsPage, LimitsPage, UploadsPage, OverviewPage, NoAccess, SchemePage } from './oss.tsx';
 import { canSee, homeOf, navOf, navLabel, MORE_LABEL, NO_ACCESS } from './screens.ts';
 
 /* ═══════════════ Язык ═══════════════ */
@@ -376,7 +376,7 @@ export function App() {
                 : <Registry t={t} lang={lang} snap={snap} go={go} />)}
               {route.page === 'orders' && <Orders t={t} lang={lang} snap={snap} orderId={route.id} go={go} />}
               {route.page === 'log' && <Journal t={t} lang={lang} snap={snap} go={go} />}
-              {route.page === 'map' && <><Hero title={navLabel({ label: ['Схема села', 'Ауыл сызбасы'] } as any, lang)} sub={<span>{t('map_sub')}</span>} /><MapView snap={snap} /></>}
+              {route.page === 'map' && <SchemePage lang={lang} header={hdr} live={<MapView snap={snap} />} />}
               {route.page === 'integration' && <Integration t={t} lang={lang} snap={snap} tab={route.id} go={go} />}
               {route.page === 'profile' && user && <Profile snap={snap} user={user} onLogout={logout} section={route.id}
                 header={<Hero title={lang === 'kk' ? 'Профиль және анықтамалық' : 'Профиль и справочник'} sub={<span>GPON · MVP · TM Forum · {lang === 'kk' ? 'жоба терминдері' : 'термины проекта'}</span>} />} />}

@@ -522,3 +522,28 @@ function Hbar({ l, v, w, color }: { l: string; v: string; w: number; color: stri
 export function NoAccess({ title, text }: { title: string; text: string }) {
   return <section className="a-card os-noacc" role="alert"><span className="os-ico is-mute"><Icon name="lock" /></span><h2>{title}</h2><p className="w-muted">{text}</p></section>;
 }
+
+/* ═══════════════ 3а. Схема села: 3D-макет Маншук (исполнительная схема ВОЛС) и живая схема из учёта ═══════════════ */
+export function SchemePage({ lang, header, live }: { lang: Lang; header: H; live: ReactNode }) {
+  const kk = lang === 'kk';
+  const [tab, setTab] = useState<'3d' | 'live'>(() => (localStorage.getItem('dalacom-scheme-tab') === 'live' ? 'live' : '3d'));
+  const pick = (t: '3d' | 'live') => { setTab(t); localStorage.setItem('dalacom-scheme-tab', t); };
+  const seg = (
+    <div className="w-seg os-seg--hero" role="group" aria-label={kk ? 'Ауыл сызбасы' : 'Схема села'}>
+      <button type="button" className={tab === '3d' ? 'is-on' : ''} aria-pressed={tab === '3d'} onClick={() => pick('3d')}>{kk ? '3D-макет' : '3D-макет'}</button>
+      <button type="button" className={tab === 'live' ? 'is-on' : ''} aria-pressed={tab === 'live'} onClick={() => pick('live')}>{kk ? 'Тірі сызба' : 'Живая схема'}</button>
+    </div>
+  );
+  return (
+    <>
+      {header(kk ? 'Ауыл сызбасы' : 'Схема села',
+        <span>{tab === '3d'
+          ? (kk ? 'Маншұқ · GPON желісі: шкафтар, тіректер, құдықтар, кабельдер мен үйлер · нысанды басыңыз — OLT-ге дейінгі тізбек жанады'
+            : 'Маншук · сеть GPON: шкафы, опоры, колодцы, кабели и дома · нажмите на объект — подсветится цепочка до OLT')
+          : (kk ? 'Үйлер, ОРК, OLT және коммутатор — есептен, нүктені картада немесе GPS арқылы қоюға болады' : 'Дома, ОРК, OLT и коммутатор из учёта · точку можно поставить на карте или по GPS')}</span>, seg)}
+      {tab === '3d'
+        ? <div className="os-scheme"><iframe src="scheme/manshuk.html?nointro=1" title={kk ? 'Маншұқ · GPON желісі, 3D-макет' : 'Маншук · сеть GPON, 3D-макет'} allow="fullscreen" /></div>
+        : live}
+    </>
+  );
+}
