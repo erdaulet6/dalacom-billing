@@ -795,7 +795,7 @@ body.has-pult .toast { bottom: auto; top: 84px; }
 .wf-mat li b { font-variant-numeric: tabular-nums; font-weight: 600; }
 .wf-mat li small { color: var(--a-muted-2); }
 .wf-mat li.is-low b { color: #8A5A00; }
-.wf-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.wf-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-top: 16px; }
 .wf-stat { background: #fff; border: 1px solid var(--a-line); border-radius: 18px; padding: 14px 18px; box-shadow: var(--a-shadow); }
 .wf-stat b { display: block; font: 600 30px/1.1 var(--a-display); color: var(--a-ink); font-variant-numeric: tabular-nums; }
 .wf-stat span { font-size: 13px; color: var(--a-muted); }
@@ -985,3 +985,41 @@ a.os-row > .ico:last-child { width: 16px; height: 16px; color: var(--a-muted-2);
 .os-scheme iframe { display: block; width: 100%; height: 100%; border: 0; }
 .is-embed .os-scheme { height: max(520px, calc(100dvh - 170px)); }
 @media (max-width: 760px) { .os-scheme { height: calc(100dvh - 210px); border-radius: 14px; } }
+
+/* ═══ WFM 08.12: смена монтажника, проверка услуги, невыход и переназначения ═══ */
+.a-btn--danger { background: #C02626; color: #fff; border-color: #C02626; }
+.a-btn--danger:hover { background: #A51F1F; }
+.wf-dot.is-bad { background: #C02626; }
+.wf-link { border: 0; background: none; padding: 0; font: inherit; font-size: 12.5px; color: var(--a-brand); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.wf-2col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.wf-shiftbar { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; }
+.wf-shiftbar__m { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.wf-shiftbar__m b { font-size: 15.5px; color: var(--a-ink); }
+.wf-shiftbar__m small { color: var(--a-muted); font-size: 13px; }
+.wf-shiftbar__a { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.wf-shiftbar .wf-msg, .wf-shiftbar .u-err { flex-basis: 100%; margin: 0; }
+.wf-sys-go { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
+.wf-sys-go small { color: var(--a-muted); font-size: 13px; }
+.wf-sys { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; padding: 12px 14px; border-radius: 12px; border: 1px solid; }
+.wf-sys > svg { flex: none; width: 20px; height: 20px; margin-top: 1px; }
+.wf-sys b { display: block; font-size: 14.5px; }
+.wf-sys small { display: block; margin-top: 2px; font-size: 13px; }
+.wf-sys.is-ok { background: #ECFDF3; border-color: #ABEFC6; color: #085D3A; }
+.wf-sys.is-checking { background: #EEF6FF; border-color: #CFE3FB; color: #0B3A75; }
+.wf-sys.is-warn { background: #FFFAEB; border-color: #FEDF89; color: #93370D; }
+.wf-sys.is-fail { flex-direction: column; background: #FEF3F2; border-color: #FECDCA; color: var(--a-text); }
+.wf-sys.is-fail .wf-facts { margin: 4px 0 0; }
+.wf-sys > div { flex: 1; min-width: 0; }
+.wf-prog { display: block; height: 4px; margin-top: 8px; border-radius: 4px; background: linear-gradient(90deg, #0B6BDB 0 30%, #CFE3FB 30%) 0 0 / 200% 100%; animation: wf-prog 1.2s linear infinite; }
+@keyframes wf-prog { to { background-position: -100% 0; } }
+.wf-rsg { list-style: none; margin: 0; padding: 0; }
+.wf-rsg > li { padding: 12px 0; border-top: 1px solid var(--a-line-2); }
+.wf-rsg > li:first-child { border-top: 0; }
+.wf-rsg__who { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wf-rsg__who svg { width: 16px; height: 16px; color: #B54708; }
+.wf-rsg__who small { color: var(--a-muted); }
+.wf-rsg ul { list-style: none; margin: 8px 0 0; padding: 0 0 0 24px; display: grid; gap: 8px; }
+.wf-rsg ul li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 14px; }
+.wf-rsg ul li small { flex-basis: 100%; color: var(--a-muted); font-size: 12.5px; }
+@media (max-width: 700px) { .wf-2col { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .wf-prog { animation: none; } }

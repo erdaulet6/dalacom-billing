@@ -13,11 +13,13 @@ type Ins = (sql: string, ...a: Array<string | number | null>) => unknown;
 const SPECS: Array<[string, string, string, number, number, string, number, number | null, string[], Record<string, number>]> = [
   // id, название, описание, визит, норматив (мин), навык, приоритет, SLA (ч), обязательно для закрытия, норма материалов
   ['WS-INSTALL-ONT', 'Подключение с монтажом ONT', 'Прокладка дропа от ОРК, установка ONT, проверка сигнала', 1, 120, 'ftth_install', 3, 72,
-    ['geo', 'scan_port', 'scan_ont', 'photo_before', 'photo_after', 'materials', 'signature'], { 'MAT-DROP': 60, 'MAT-CONN': 2, 'MAT-ROSETTE': 1, 'MAT-PATCH': 1, 'MAT-CLAMP': 2 }],
+    ['geo', 'scan_port', 'scan_ont', 'photo_before', 'photo_after', 'materials', 'signature', 'service_ok'], { 'MAT-DROP': 60, 'MAT-CONN': 2, 'MAT-ROSETTE': 1, 'MAT-PATCH': 1, 'MAT-CLAMP': 2 }],
   ['WS-REPAIR', 'Устранение неисправности', 'Нет сигнала / низкий сигнал у абонента', 1, 60, 'ftth_repair', 2, 24, ['geo', 'photo_after', 'note', 'signature'], { 'MAT-CONN': 2, 'MAT-PATCH': 1 }],
   ['WS-OUTAGE', 'Авария на сети', 'Восстановление линии: обрыв, ОРК, сплиттер', 0, 120, 'fiber_splice', 1, 4, ['geo', 'photo_before', 'photo_after', 'note'], { 'MAT-CONN': 4 }],
   ['WS-REPLACE-ONT', 'Замена ONT', 'Замена неисправного терминала', 1, 30, 'ftth_install', 3, 48, ['geo', 'scan_ont', 'signature'], {}],
   ['WS-MOVE', 'Перенос подключения', 'Перенос ONT в другую квартиру / адрес', 1, 120, 'ftth_install', 4, 120, ['geo', 'photo_after', 'materials', 'signature'], { 'MAT-DROP': 60, 'MAT-CONN': 2, 'MAT-ROSETTE': 1 }],
+  ['WS-CONNECT-FIX', 'Устранение неисправности при подключении', 'Подключение без выезда не прошло автотест 3 раза: исправить по диагностике OSS', 1, 60, 'ftth_repair', 2, 24,
+    ['geo', 'note', 'photo_after', 'service_ok'], { 'MAT-CONN': 2, 'MAT-PATCH': 1 }],
   ['WS-SURVEY', 'Обследование адреса', 'Найти ОРК и свободный порт, подтвердить техвозможность', 0, 60, 'survey', 4, 72, ['geo', 'photo_after', 'note'], {}],
   ['WS-PLANNED', 'Плановые работы', 'Профилактика, ревизия ОРК', 0, 240, 'fiber_splice', 5, null, ['note'], {}],
 ];
@@ -35,9 +37,11 @@ export function seedWfm(db: Db, ins: Ins, actor: string) {
   const day0 = new Date(now); day0.setHours(0, 0, 0, 0);
   const at = (d: number, h: number) => day0.getTime() + d * 24 * H + h * H;
 
+  // «Сложная работа» (бриф 14, разд. 1): авария на сети и плановые работы со сваркой — при выборе учитывается уровень навыка.
+  const COMPLEX = new Set(['WS-OUTAGE', 'WS-PLANNED']);
   for (const [id, name, desc, appt, dur, skill, prio, sla, req, norm] of SPECS) {
-    ins(`INSERT INTO wfm_work_specs(id, name, description, is_appointment_required, standard_duration_min, skill, priority, sla_hours, required_close, material_norm)
-         VALUES(?,?,?,?,?,?,?,?,?,?)`, id, name, desc, appt, dur, skill, prio, sla, JSON.stringify(req), JSON.stringify(norm));
+    ins(`INSERT INTO wfm_work_specs(id, name, description, is_appointment_required, standard_duration_min, skill, priority, sla_hours, required_close, material_norm, complex)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?)`, id, name, desc, appt, dur, skill, prio, sla, JSON.stringify(req), JSON.stringify(norm), COMPLEX.has(id) ? 1 : 0);
   }
   for (const [id, name, unit, min] of MATERIALS) ins('INSERT INTO wfm_materials VALUES(?,?,?,?)', id, name, unit, min);
 
@@ -64,7 +68,22 @@ export function seedWfm(db: Db, ins: Ins, actor: string) {
       ins('INSERT INTO wfm_shifts(installer_id, start_at, end_at, type) VALUES(?,?,?,?)', inst, iso(s), iso(e), 'shift');
     }
   }
-  ins('INSERT INTO wfm_shifts(installer_id, start_at, end_at, type) VALUES(?,?,?,?)', 'INST-04', iso(at(-2, 0)), iso(at(8, 0)), 'vacation');
+  ins('INSERT INTO wfm_shifts(installer_id, start_at, end_at, type, source, reason) VALUES(?,?,?,?,?,?)', 'INST-04', iso(at(-2, 0)), iso(at(8, 0)), 'vacation', 'lead', 'Ежегодный отпуск');
+
+  // Точка выезда в начале смены (профиль монтажника): склад или дом — от неё считается близость к первой работе дня.
+  const pts = db.prepare('SELECT lat, lon FROM addresses WHERE lat IS NOT NULL').all() as Array<{ lat: number; lon: number }>;
+  const c0 = pts.length ? { lat: pts.reduce((a, p) => a + p.lat, 0) / pts.length, lon: pts.reduce((a, p) => a + p.lon, 0) / pts.length } : { lat: 51.16, lon: 71.44 };
+  const bases: Array<[string, string, number, number]> = [
+    ['INST-01', 'Склад DALACOM', 0.004, -0.006], ['INST-02', 'Склад DALACOM', 0.004, -0.006], ['INST-03', 'Дом', -0.012, 0.018],
+    ['INST-04', 'Дом', 0.02, 0.01], ['INST-05', 'Дом', -0.03, -0.04], ['INST-06', 'Дом', 0.05, 0.06],
+  ];
+  for (const [i, n, dLat, dLon] of bases) ins('INSERT INTO wfm_profiles VALUES(?,?,?,?)', i, n, c0.lat + dLat, c0.lon + dLon);
+
+  // «Начать смену» сегодня отметили все в смене, кроме Санжара Касенова — у руководителя исключение «Не вышел на смену».
+  const today = new Date(now); const dayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  for (const inst of ['INST-01', 'INST-02', 'INST-03', 'INST-05']) {
+    ins('INSERT INTO wfm_shift_marks(installer_id, day, kind, at, actor) VALUES(?,?,?,?,?)', inst, dayKey, 'started', iso(Math.min(at(0, 9), T0 - 4 * H) + 5 * M), 'montazh');
+  }
 
   // Материалы на руках: у Сапарова дропа меньше нормы на 3 подключения — подсветится «мало».
   const stock: Record<string, Record<string, number>> = {
@@ -101,6 +120,10 @@ export function seedWfm(db: Db, ins: Ins, actor: string) {
       ch: { stages: { accepted: { at: iso(T0 - 2 * H) } } }, aptStatus: 'confirmed', asgState: 'acknowledged' },
     { id: 'WO-0407', spec: 'WS-SURVEY', state: 'pending', order: 'ORD-1004', addr: 'ADDR-02', customer: 'Абонент Л. (тест)', apt: '5', created: T0 - 28 * H,
       reason: 'Назначить некого: монтажник с навыком «survey» в отпуске' },
+    { id: 'WO-0409', spec: 'WS-REPLACE-ONT', state: 'acknowledged', addr: 'ADDR-04', customer: 'Абонент П. (тест)', apt: '30', inst: 'INST-06', start: T0 + 3 * H, created: T0 - 20 * H,
+      aptStatus: 'confirmed', asgState: 'acknowledged' },
+    { id: 'WO-0410', spec: 'WS-INSTALL-ONT', state: 'acknowledged', addr: 'ADDR-06', customer: 'Абонент Р. (тест)', apt: '11', inst: 'INST-06', start: T0 + 5 * H, created: T0 - 18 * H,
+      ch: { needs_pickup: true }, aptStatus: 'confirmed', asgState: 'acknowledged' },
     { id: 'WO-0408', spec: 'WS-REPAIR', state: 'held', addr: 'ADDR-04', customer: 'Абонент Н. (тест)', apt: '22', inst: 'INST-03', start: T0 - 6 * H, created: T0 - 24 * H,
       reason: 'Абонента нет дома, телефон не отвечает', ch: { stages: { accepted: { at: iso(T0 - 6.5 * H) }, enroute: { at: iso(T0 - 6.3 * H) }, onsite: { at: iso(T0 - 6 * H), distance_m: 22, in_zone: true } } },
       aptStatus: 'failed', asgState: 'held' },
@@ -150,4 +173,11 @@ export function seedWfm(db: Db, ins: Ins, actor: string) {
       }
     }
   }
+
+  // Переназначения сегодня: Ержан Жумабеков ушёл в отпуск — его визит WO-0405 передан Тимуру Сапарову с тем же временем.
+  const w5 = list.find((w) => w.id === 'WO-0405')!;
+  ins(`INSERT INTO wfm_assignments(id, work_id, installer_id, skill_type, description, start_at, end_at, state, method, reason, score, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+    'ASG-0405-0', 'WRK-0405-1', 'INST-04', 'ftth_install', 'Подключение с монтажом ONT', iso(w5.start!), iso(w5.start! + 120 * M), 'cancelled', 'auto', 'отсутствие', null, iso(w5.created + M));
+  ins('INSERT INTO wfm_reassignments(id, at, installer_id, reason_code, reason_text, actor, items) VALUES(?,?,?,?,?,?,?)', 'RSG-0001', iso(at(0, 7.8)), 'INST-04', 'absence',
+    'Отпуск · внёс Бауыржан Тлеуов', 'brigadir', JSON.stringify([{ wo: 'WO-0405', what: 'Подключение с монтажом ONT', start: iso(w5.start!), to: 'INST-01', to_name: 'Тимур Сапаров', score: 78, kept_time: true }]));
 }

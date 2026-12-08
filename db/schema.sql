@@ -471,7 +471,8 @@ CREATE TABLE IF NOT EXISTS wfm_work_specs (
   sla_hours                 REAL,
   required_close            TEXT NOT NULL,             -- JSON: ['scan_port','scan_ont','photo_before','photo_after','signature','materials','geo']
   material_norm             TEXT NOT NULL,             -- JSON: { 'MAT-DROP': 60, 'MAT-CONN': 2, 'MAT-ROSETTE': 1 }
-  lifecycle_status          TEXT NOT NULL DEFAULT 'active'
+  lifecycle_status          TEXT NOT NULL DEFAULT 'active',
+  complex                   INTEGER NOT NULL DEFAULT 0   -- признак «сложная работа»: при выборе учитывается уровень навыка (бриф 14, разд. 1 и 8)
 );
 -- Навыки монтажника — Individual.skill (TMF632): skillCode, skillName, evaluatedLevel
 CREATE TABLE IF NOT EXISTS wfm_skills (
@@ -487,7 +488,48 @@ CREATE TABLE IF NOT EXISTS wfm_shifts (
   installer_id  TEXT NOT NULL REFERENCES installers(id),
   start_at      TEXT NOT NULL,
   end_at        TEXT NOT NULL,
-  type          TEXT NOT NULL CHECK (type IN ('shift','duty','vacation','sick','training'))
+  type          TEXT NOT NULL CHECK (type IN ('shift','duty','vacation','sick','training','no_show','off_line')),
+  source        TEXT,                        -- кто внёс: руководитель, монтажник («Не выйду», «Не могу продолжить»), система
+  reason        TEXT
+);
+-- Профиль монтажника (PartyRole.characteristic): точка выезда в начале смены — для расчёта близости
+CREATE TABLE IF NOT EXISTS wfm_profiles (
+  installer_id  TEXT PRIMARY KEY REFERENCES installers(id),
+  base_name     TEXT NOT NULL,               -- «Склад DALACOM» / «Дом»
+  base_lat      REAL,
+  base_lon      REAL
+);
+-- Отметки смены: «Начать смену» (с геоотметкой) и «Опаздывает» (руководитель)
+CREATE TABLE IF NOT EXISTS wfm_shift_marks (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  installer_id  TEXT NOT NULL REFERENCES installers(id),
+  day           TEXT NOT NULL,               -- YYYY-MM-DD (местная дата)
+  kind          TEXT NOT NULL CHECK (kind IN ('started','late')),
+  at            TEXT NOT NULL,
+  lat           REAL,
+  lon           REAL,
+  actor         TEXT
+);
+-- «Не выйду» — заявка монтажника, подтверждает руководитель полевой службы
+CREATE TABLE IF NOT EXISTS wfm_absence_requests (
+  id            TEXT PRIMARY KEY,            -- ABR-0001
+  installer_id  TEXT NOT NULL REFERENCES installers(id),
+  day           TEXT NOT NULL,
+  reason        TEXT NOT NULL,
+  state         TEXT NOT NULL CHECK (state IN ('pending','confirmed','rejected')),
+  created_at    TEXT NOT NULL,
+  decided_by    TEXT,
+  decided_at    TEXT
+);
+-- Переназначения из-за отсутствия: кто выбыл, причина, что с каждой работой
+CREATE TABLE IF NOT EXISTS wfm_reassignments (
+  id            TEXT PRIMARY KEY,            -- RSG-0001
+  at            TEXT NOT NULL,
+  installer_id  TEXT NOT NULL REFERENCES installers(id),
+  reason_code   TEXT NOT NULL,               -- absence | no_show | off_line
+  reason_text   TEXT NOT NULL,
+  actor         TEXT,
+  items         TEXT NOT NULL DEFAULT '[]'   -- JSON [{wo, what, start, to, to_name, score, kept_time, result}]
 );
 -- Наряд — WorkOrder (TMF697 v4.0.0)
 CREATE TABLE IF NOT EXISTS wfm_work_orders (
@@ -679,3 +721,20 @@ CREATE TABLE IF NOT EXISTS discrepancies (
   work_order_id TEXT,
   created_at   TEXT NOT NULL
 );
+
+-- ═══════════════════ Проверка услуги при подключении: ServiceTest (TMF653), до 3 попыток в цикле ═══════════════════
+CREATE TABLE IF NOT EXISTS service_tests (
+  id            TEXT PRIMARY KEY,            -- ST-ORD-0805-1-2 (цикл 1, попытка 2)
+  order_id      TEXT,
+  service_id    TEXT NOT NULL,
+  cycle         INTEGER NOT NULL,            -- 1, 2… («Исправил — повторить тест» начинает новый цикл)
+  attempt       INTEGER NOT NULL,            -- 1..3
+  state         TEXT NOT NULL CHECK (state IN ('acknowledged','inProgress','completed','failed','cancelled')),
+  reason        TEXT NOT NULL,               -- characteristic «причина запуска»: приёмка при подключении
+  result        TEXT,                        -- passed | failed
+  violation     TEXT,                        -- JSON ruleViolation + диагностика {metric, value, norm, cause, check, network}
+  event_id      TEXT,
+  started_at    TEXT NOT NULL,
+  completed_at  TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_service_tests_order ON service_tests(order_id);

@@ -45,12 +45,26 @@ export function registerWfm(app: Express, svc: Svc, whoOf: (req: Request) => acc
     acc.requireFunction(e.role, 'wfm_execute');
     const b = req.body ?? {};
     if (b.action === 'complete') return w.complete(ctxOf(e, 'wfm_complete'), String(req.params.id), installerScope(e));
+    if (b.action === 'install_ready' || b.action === 'retest') return w.installReady(ctxOf(e, `wfm_${b.action}`), String(req.params.id), installerScope(e), b.action === 'retest');
     return w.act(ctxOf(e, `wfm_${String(b.action)}`), String(req.params.id), installerScope(e), b);
   }));
   app.post('/api/wfm/wo/:id/lead', ok((req) => {
     const e = whoOf(req);
     acc.requireFunction(e.role, 'wfm_dispatch');
     return w.lead(ctxOf(e, 'wfm_dispatch'), String(req.params.id), req.body ?? {});
+  }));
+  /** Смена монтажника: «Начать смену», «Не выйду», «Не могу продолжить». */
+  app.post('/api/wfm/my/shift', ok((req) => {
+    const e = whoOf(req);
+    acc.requireFunction(e.role, 'wfm_execute');
+    const inst = e.installerId ?? (e.role === 'admin' ? String(req.body?.installer_id ?? 'INST-01') : fail('FORBIDDEN', 'Смена — у монтажника.'));
+    return w.shiftAct(ctxOf(e, `wfm_shift_${String(req.body?.action)}`), inst, req.body ?? {});
+  }));
+  /** Руководитель полевой службы: «Внести отсутствие», «Подтвердить невыход» / «Опаздывает», «Снять с линии», решение по «Не выйду». */
+  app.post('/api/wfm/crew/:id', ok((req) => {
+    const e = whoOf(req);
+    acc.requireFunction(e.role, 'wfm_dispatch');
+    return w.crewAct(ctxOf(e, `wfm_crew_${String(req.body?.action)}`), String(req.params.id), req.body ?? {});
   }));
   app.post('/api/wfm/materials/issue', ok((req) => {
     const e = whoOf(req);

@@ -501,10 +501,12 @@ await test('REST в формате TM Forum: адрес по РКА (TMF673), п
 
 /* ── WFM: наряд создаётся из заказа, монтажник закрывает его только с полным чек-листом (TMF697 / TMF646) ── */
 await test('WFM: резерв порта → наряд и визит с автоназначением; закрытие только с полным чек-листом подтверждает монтаж; отмена заказа отменяет наряд', async () => {
+  process.env.DALACOM_TEST_STEP_MS = '5';
   const mem = openDb(':memory:'); resetDemo(mem);
   const s = createService(mem); const w = s.wfm;
   const C = { channel: 'staff' as const, actor: 'check' };
   const code = (f: () => unknown) => { try { f(); return 'OK'; } catch (e: any) { return e.code as string; } };
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   // 1. Резерв порта → наряд, визит TMF646, назначение с навыком
   s.reservePort(C, 'ORD-1001', 'ADDR-01');
   const wo = w.listWorkOrders().find((v) => v.order_id === 'ORD-1001')!;
@@ -522,6 +524,18 @@ await test('WFM: резерв порта → наряд и визит с авт�
   expect(code(() => w.complete(C, 'WO-0405', 'INST-01')) === 'VALIDATION_ERROR', 'закрыт без чек-листа');
   for (const a of [{ action: 'scan_port', value: 'DALACOM:PORT:ORK-02-P05' }, { action: 'scan_ont', value: 'DALACOM:ONT:DAL-ONT-003' }, { action: 'photo_before', url: 'x' },
     { action: 'photo_after', url: 'y' }, { action: 'materials', items: { 'MAT-DROP': 80, 'MAT-CONN': 2 } }, { action: 'signature', url: 's' }]) w.act(C, 'WO-0405', 'INST-01', a as any);
+  // «Монтаж готов»: сканы в OSS, проверка до 3 попыток; «Выполнено» — только после подтверждения системы
+  expect(code(() => w.complete(C, 'WO-0405', 'INST-01')) === 'VALIDATION_ERROR', 'закрыт без подтверждения услуги');
+  w.installReady(C, 'WO-0405', 'INST-01');
+  await sleep(120);
+  const f1 = w.view('WO-0405').characteristic.service_check;
+  expect(f1?.state === 'fail' && f1.attempt === 3 && /−27/.test(f1.diagnosis?.metric ?? ''), `после 3 попыток нет диагностики: ${JSON.stringify(f1)}`);
+  const tests = mem.prepare(`SELECT count(*) n FROM service_tests WHERE order_id = 'ORD-0805' AND result = 'failed'`).get() as { n: number };
+  expect(tests.n === 3, `попыток ServiceTest: ${tests.n}`);
+  expect((s.getOrderStatus('ORD-0805') as any).status !== 'failed', 'заказ failed без решения оператора');
+  w.installReady(C, 'WO-0405', 'INST-01', true);   // «Исправил — повторить тест»
+  await sleep(60);
+  expect(!!w.view('WO-0405').characteristic.service_ok, 'после «Исправил» услуга не подтверждена');
   w.complete(C, 'WO-0405', 'INST-01');
   const done = w.view('WO-0405');
   const ord = s.getOrderStatus('ORD-0805') as any;
@@ -537,7 +551,43 @@ await test('WFM: резерв порта → наряд и визит с авт�
   const t = w.tmfWorkOrder('WO-0404') as any;
   expect(t['@type'] === 'WorkOrder' && t.workOrderItem[0].work.workforceEmployeeAssignment[0].skillType, 'TMF697 без назначения');
   mem.close();
-  return `ORD-1001 → ${wo.id} (${wo.assignment!.installer_name}) → отменён; WO-0405: 7/7 → монтаж подтверждён, перерасход дропа отмечен; угроза срыва → ${risk!.proposal!.installer_name}`;
+  return `ORD-1001 → ${wo.id} (${wo.assignment!.installer_name}) → отменён; WO-0405: чек-лист → «Монтаж готов» → 3 попытки, диагностика → «Исправил» → подтверждено → закрыт; угроза срыва → ${risk!.proposal!.installer_name} (балл ${risk!.proposal!.score})`;
+});
+
+/* ── WFM 08.12: баллы выбора, невыход и отсутствия с переназначением, выезд после автотеста без выезда ── */
+await test('WFM: баллы выбора сохраняются в назначении; «Не вышел на смену» → подтверждение → работы переназначены; «Не могу продолжить»; подключение без выезда, 3 неудачи → наряд с диагностикой', async () => {
+  const mem = openDb(':memory:'); resetDemo(mem);
+  const s = createService(mem); const w = s.wfm;
+  const C = { channel: 'staff' as const, actor: 'Руководитель полевой службы Бауыржан Тлеуов (brigadir)' };
+  // 1. Баллы: новое автоназначение пишет «баллы выбора» (близость, загрузка, навык) и всех кандидатов
+  s.reservePort(C, 'ORD-1001', 'ADDR-01');
+  const wo = w.listWorkOrders().find((v) => v.order_id === 'ORD-1001')!;
+  const sc = JSON.parse((mem.prepare(`SELECT score FROM wfm_assignments WHERE work_id = ? AND state <> 'cancelled'`).get(`WRK-${wo.id.slice(3)}-1`) as { score: string }).score);
+  expect(sc.total >= 0 && sc.total <= 100 && 'proximity' in sc && 'load' in sc && sc.candidates.length >= 1, `баллы: ${JSON.stringify(sc)}`);
+  // 2. Невыход: у Санжара Касенова нет «Начать смену» → исключение; подтверждение → его работы переданы
+  const b = w.board();
+  const ns = b.people.find((p: any) => p.kind === 'no_show' && p.installer_id === 'INST-06') as any;
+  expect(ns && ns.works.length === 2, `нет исключения «Не вышел на смену»: ${JSON.stringify(b.people)}`);
+  const r = w.crewAct(C, 'INST-06', { action: 'confirm_no_show' }) as any;
+  expect(r.reassignment.items.length === 2 && w.listWorkOrders({ installer_id: 'INST-06' }).every((v) => !['acknowledged', 'inProgress'].includes(v.state)), 'работы невышедшего не переназначены');
+  expect(!w.board().people.some((p: any) => p.installer_id === 'INST-06'), 'исключение не снято');
+  // 3. «Не могу продолжить»: Данияр Ахметов на месте (WO-0404 в работе) → наряд переназначен, сам — снят с линии
+  const m = w.shiftAct({ ...C, actor: 'montazh2' }, 'INST-02', { action: 'cant_continue', reason: 'сломалась машина' }) as any;
+  const v4 = w.view('WO-0404');
+  expect(v4.assignment?.installer_id !== 'INST-02', `WO-0404 остался за выбывшим: ${v4.state}`);
+  // 4. Без выезда: сеть сообщила о сбое → 3 попытки → событие в CRM и наряд «Устранение неисправности при подключении»
+  const unitOrder = (mem.prepare(`SELECT o.id FROM orders o JOIN services sv ON sv.order_id = o.id WHERE o.no_truck_roll = 1 AND sv.status <> 'active' LIMIT 1`).get() as { id: string } | undefined)?.id
+    ?? (mem.prepare(`SELECT order_id id FROM services WHERE status = 'pending_activation' AND order_id IS NOT NULL LIMIT 1`).get() as { id: string } | undefined)?.id;
+  let fix = 'нет заказа без выезда в демо-данных';
+  if (unitOrder) {
+    s.simulateActivation(C, { order_id: unitOrder }, 'failure', 'ONT не зарегистрировался на OLT: таймаут авторизации');
+    const n = (mem.prepare(`SELECT count(*) n FROM service_tests WHERE order_id = ? AND result = 'failed'`).get(unitOrder) as { n: number }).n;
+    const fw = w.listWorkOrders().find((v) => v.order_id === unitOrder && v.spec.id === 'WS-CONNECT-FIX');
+    expect(n === 3 && fw && fw.characteristic.service_check?.diagnosis?.metric === 'ONT не зарегистрирован на OLT', `попыток ${n}, наряд ${fw?.id}`);
+    fix = `${unitOrder}: 3 попытки → ${fw!.id} «${fw!.category}»`;
+  }
+  mem.close();
+  return `балл ${sc.total} (кандидатов ${sc.candidates.length}); невыход Касенова → ${r.reassignment.items.map((i: any) => `${i.wo}→${i.to_name ?? 'не назначено'}`).join(', ')}; Ахметов снят с линии (${m.message}); ${fix}`;
 });
 
 /* ── Экраны 5, 6, 7 пакета: аварии (TMF656/642), ограничения и белый список, загрузки и расхождения ── */

@@ -44,7 +44,7 @@ interface Seed {
 
 export const TABLES_IN_DELETE_ORDER = [
   'alarms', 'service_problems', 'whitelist_versions', 'discrepancies', 'doc_uploads',
-  'wfm_geo_marks', 'wfm_material_moves', 'wfm_material_stock', 'wfm_materials', 'wfm_appointments', 'wfm_assignments', 'wfm_works', 'wfm_work_orders', 'wfm_shifts', 'wfm_skills', 'wfm_work_specs',
+  'service_tests', 'wfm_reassignments', 'wfm_absence_requests', 'wfm_shift_marks', 'wfm_profiles', 'wfm_geo_marks', 'wfm_material_moves', 'wfm_material_stock', 'wfm_materials', 'wfm_appointments', 'wfm_assignments', 'wfm_works', 'wfm_work_orders', 'wfm_shifts', 'wfm_skills', 'wfm_work_specs',
   'tmf_deliveries', 'service_orders', 'cable_segments', 'structures', 'device_diag', 'device_mgmt', 'bus_consumers', 'bus_messages', 'outbox', 'events', 'incidents', 'service_events', 'activation_events', 'services', 'terminal_history',
   'box_ports', 'terminals', 'orders', 'addresses', 'boxes', 'splitters', 'odfs', 'olt_ports', 'olts', 'installers', 'warehouses',
   'geo_history', 'geo_points', 'switch_ports', 'switches', 'service_profiles', 'resource_specs', 'locations',

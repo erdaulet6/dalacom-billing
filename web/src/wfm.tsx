@@ -23,6 +23,20 @@ const D = {
     auto_hint: 'Назначение автоматическое; здесь — только то, что система не решила сама',
     reassign: 'Переназначить', assign_manual: 'Назначить вручную', tomorrow: 'Перенести на завтра', back_auto: 'Вернуть в автоназначение',
     instead: 'вместо {n}', free_at: 'свободен в {t}', km: '{k} км', skill_l: 'навык «{s}», {l}', load_h: 'загрузка за день {h} ч', ont_hand: 'ONT на руках',
+    sh_start: 'Начать смену', sh_started: 'Смена начата в {t}', sh_wont: 'Не выйду', sh_cant: 'Не могу продолжить', sh_none: 'Сегодня смены нет',
+    sh_wait: 'Заявка «Не выйду» у руководителя: {r}', sh_off: 'Вы сняты с линии: {r}', sh_hint: 'Нажмите в начале смены — без отметки через 15 минут руководитель увидит «Не вышел на смену».',
+    sys_wait: 'После «Монтаж готов» система проверит услугу', sys_checking: 'Система проверяет услугу', attempt: 'попытка {n} из 3', sys_ok: 'Услуга работает — система подтвердила',
+    sys_fail: 'Услуга не работает: 3 попытки не прошли', sys_cant: 'Ждёт сети: {r}', mount_ready: 'Монтаж готов — проверить услугу',
+    mount_hint: 'Сканы уйдут в OSS, система включит услугу и проверит её. Не уходите до подтверждения.', dont_leave: 'Не уходите: «Выполнено» станет доступно после подтверждения системы',
+    diag_what: 'Что нарушено', diag_why: 'Вероятная причина', diag_check: 'Что проверить', norm: 'норма', fixed_retry: 'Исправил — повторить тест', cant_fix: 'Не могу исправить',
+    can_leave: 'теперь можно уходить', cant_fix_ph: 'Например: на ветке авария, BNG не применил профиль',
+    k_no_answer: 'Нет ответа системы', no_answer_t: 'Проверка услуги идёт дольше 10 минут — проверьте с оператором центра управления',
+    no_show: 'Не вышел на смену', absent_today: 'Отсутствуют', wont_come: 'Не выйду', shift_from: 'смена с {t}', no_mark: 'Нет отметки «Начать смену» {m} мин.',
+    ahead: 'Впереди работ: {n}', if_confirm: 'Если подтвердить', will_reassign: 'система переназначит работы: {n}; время визитов сохранится, если кто-то свободен',
+    confirm_ns: 'Подтвердить невыход', late: 'Опаздывает', req_confirm: 'Подтвердить', req_reject: 'Отклонить',
+    reassigned: 'Переназначения сегодня', visit_moved: 'визит перенесён', kept: 'время то же', add_abs: 'Внести отсутствие', off_line: 'Снять с линии',
+    abs_type: 'Тип', abs_from: 'С', abs_to: 'По', score: 'балл {s}', free: 'свободен', need_skill: 'нужный навык', load_p: 'загрузка {p}%',
+    s_no_start: 'Нет «Начать смену» · смена с {t}', s_moved: 'работы переданы', abs_t: { vacation: 'Отпуск', sick: 'Больничный', training: 'Обучение' } as Record<string, string>,
     sk: { ftth_install: 'Подключение FTTH', ftth_repair: 'Ремонт FTTH', fiber_splice: 'Сварка волокна', survey: 'Обследование' } as Record<string, string>,
     lvl: { trainee: 'стажёр', regular: 'специалист', senior: 'старший' } as Record<string, string>,
     nobody: 'Нет свободного монтажника с навыком «{s}»', busy: 'занят', until: 'до {d}', wait_crm: 'Новое время визита согласует CRM с абонентом',
@@ -30,7 +44,7 @@ const D = {
     lg: { install: 'Монтаж', repair: 'Ремонт', outage: 'Авария', replace: 'Замена', survey: 'Обследование' } as Record<string, string>,
     k_not_assigned: 'Не назначено', k_held: 'Отложен', k_failed: 'Не выполнен', k_risk: 'Угроза срыва', k_off_zone: 'Отметка вне адреса', k_overuse: 'Перерасход материалов',
     proposal: 'Система предлагает', assign: 'Назначить', manual: 'Вручную', hold: 'Отложить', auto: 'Автоназначение', no_free: 'Свободных с нужным навыком нет',
-    absent: { vacation: 'отпуск', sick: 'больничный', training: 'обучение' } as Record<string, string>, load: 'загрузка', at_now: 'сейчас',
+    absent: { vacation: 'отпуск', sick: 'больничный', training: 'обучение', no_show: 'невыход', off_line: 'снят с линии' } as Record<string, string>, load: 'загрузка', at_now: 'сейчас',
     st: { accepted: 'Принял', enroute: 'В пути', onsite: 'На месте', started: 'Работа', finished: 'Закрыт' } as Record<string, string>,
     go_accept: 'Принять наряд', go_enroute: 'Выехал — в пути', go_onsite: 'Я на месте', go_start: 'Начать работу',
     complete: 'Выполнено', left: 'Осталось: {n}', no_client: 'Абонента нет', fail: 'Не выполнено', need_info: 'Нужна информация',
@@ -56,6 +70,20 @@ const D = {
     auto_hint: 'Тағайындау автоматты; мұнда — тек жүйе өзі шешпегені',
     reassign: 'Қайта тағайындау', assign_manual: 'Қолмен тағайындау', tomorrow: 'Ертеңге ауыстыру', back_auto: 'Автотағайындауға қайтару',
     instead: '{n} орнына', free_at: '{t} бос', km: '{k} км', skill_l: '«{s}» дағдысы, {l}', load_h: 'күндік жүктеме {h} сағ', ont_hand: 'ONT қолында',
+    sh_start: 'Ауысымды бастау', sh_started: 'Ауысым {t} басталды', sh_wont: 'Шықпаймын', sh_cant: 'Жалғастыра алмаймын', sh_none: 'Бүгін ауысым жоқ',
+    sh_wait: '«Шықпаймын» өтінімі басшыда: {r}', sh_off: 'Сіз желіден шығарылдыңыз: {r}', sh_hint: 'Ауысым басында басыңыз — 15 минут белгі болмаса, басшы «Ауысымға шықпады» көреді.',
+    sys_wait: '«Монтаж дайын» кейін жүйе қызметті тексереді', sys_checking: 'Жүйе қызметті тексеруде', attempt: '{n}/3 әрекет', sys_ok: 'Қызмет жұмыс істейді — жүйе растады',
+    sys_fail: 'Қызмет жұмыс істемейді: 3 әрекет өтпеді', sys_cant: 'Желіні күтуде: {r}', mount_ready: 'Монтаж дайын — қызметті тексеру',
+    mount_hint: 'Сканерлер OSS-ке кетеді, жүйе қызметті қосып, тексереді. Растағанға дейін кетпеңіз.', dont_leave: 'Кетпеңіз: «Орындалды» жүйе растағаннан кейін қолжетімді болады',
+    diag_what: 'Не бұзылды', diag_why: 'Ықтимал себеп', diag_check: 'Нені тексеру керек', norm: 'норма', fixed_retry: 'Түзеттім — тестті қайталау', cant_fix: 'Түзете алмаймын',
+    can_leave: 'енді кетуге болады', cant_fix_ph: 'Мысалы: тармақта апат, BNG профильді қолданбады',
+    k_no_answer: 'Жүйеден жауап жоқ', no_answer_t: 'Қызметті тексеру 10 минуттан асты — басқару орталығының операторымен тексеріңіз',
+    no_show: 'Ауысымға шықпады', absent_today: 'Жоқ', wont_come: 'Шықпаймын', shift_from: 'ауысым {t}-тен', no_mark: '«Ауысымды бастау» белгісі {m} мин жоқ.',
+    ahead: 'Алда жұмыс: {n}', if_confirm: 'Растасаңыз', will_reassign: 'жүйе {n} жұмысты қайта тағайындайды; бос адам болса, келу уақыты сақталады',
+    confirm_ns: 'Шықпағанын растау', late: 'Кешігіп жатыр', req_confirm: 'Растау', req_reject: 'Қабылдамау',
+    reassigned: 'Бүгінгі қайта тағайындаулар', visit_moved: 'келу ауыстырылды', kept: 'уақыты сол', add_abs: 'Келмеуді енгізу', off_line: 'Желіден шығару',
+    abs_type: 'Түрі', abs_from: 'Бастап', abs_to: 'Дейін', score: 'балл {s}', free: 'бос', need_skill: 'дағдысы бар', load_p: 'жүктемесі {p}%',
+    s_no_start: '«Ауысымды бастау» жоқ · ауысым {t}-тен', s_moved: 'жұмыстар берілді', abs_t: { vacation: 'Демалыс', sick: 'Ауруханада', training: 'Оқу' } as Record<string, string>,
     sk: { ftth_install: 'FTTH қосу', ftth_repair: 'FTTH жөндеу', fiber_splice: 'Талшықты дәнекерлеу', survey: 'Мекенжайды зерттеу' } as Record<string, string>,
     lvl: { trainee: 'тағылымдамашы', regular: 'маман', senior: 'аға маман' } as Record<string, string>,
     nobody: '«{s}» дағдысы бар бос монтажшы жоқ', busy: 'бос емес', until: '{d} дейін', wait_crm: 'Келудің жаңа уақытын CRM абонентпен келіседі',
@@ -63,7 +91,7 @@ const D = {
     lg: { install: 'Монтаж', repair: 'Жөндеу', outage: 'Апат', replace: 'Ауыстыру', survey: 'Зерттеу' } as Record<string, string>,
     k_not_assigned: 'Тағайындалмаған', k_held: 'Кейінге қалдырылды', k_failed: 'Орындалмады', k_risk: 'Бұзылу қаупі', k_off_zone: 'Мекенжайдан тыс белгі', k_overuse: 'Материал артық жұмсалды',
     proposal: 'Жүйе ұсынады', assign: 'Тағайындау', manual: 'Қолмен', hold: 'Кейінге қалдыру', auto: 'Автотағайындау', no_free: 'Қажетті дағдысы бар бос маман жоқ',
-    absent: { vacation: 'демалыс', sick: 'ауырып жатыр', training: 'оқу' } as Record<string, string>, load: 'жүктеме', at_now: 'қазір',
+    absent: { vacation: 'демалыс', sick: 'ауырып жатыр', training: 'оқу', no_show: 'шықпады', off_line: 'желіден шығарылды' } as Record<string, string>, load: 'жүктеме', at_now: 'қазір',
     st: { accepted: 'Қабылдады', enroute: 'Жолда', onsite: 'Орнында', started: 'Жұмыс', finished: 'Жабық' } as Record<string, string>,
     go_accept: 'Нарядты қабылдау', go_enroute: 'Шықтым — жолда', go_onsite: 'Мен орнындамын', go_start: 'Жұмысты бастау',
     complete: 'Орындалды', left: 'Қалды: {n}', no_client: 'Абонент жоқ', fail: 'Орындалмады', need_info: 'Ақпарат керек',
@@ -89,7 +117,7 @@ const STATE_TONE: Record<string, string> = { acknowledged: 'info', pending: 'war
 const STATE_KK: Record<string, string> = { acknowledged: 'Қабылданды', rejected: 'Қабылданбады', pending: 'Күтуде', held: 'Кейінге қалдырылды', inProgress: 'Жұмыста',
   cancelled: 'Бас тартылды', completed: 'Орындалды', failed: 'Орындалмады', partial: 'Ішінара' };
 const stateLabel = (lang: Lang, v: { state: string; state_label: string }) => (lang === 'kk' ? STATE_KK[v.state] ?? v.state_label : v.state_label);
-const CLOSE_KK: Record<string, string> = { scan_port: 'ОРК портының QR-ы', scan_ont: 'ONT сериялық нөмірі', photo_before: 'Жұмысқа дейінгі сурет', photo_after: 'Жұмыстан кейінгі сурет',
+const CLOSE_KK: Record<string, string> = { service_ok: 'Жүйе растады: қызмет жұмыс істейді', scan_port: 'ОРК портының QR-ы', scan_ont: 'ONT сериялық нөмірі', photo_before: 'Жұмысқа дейінгі сурет', photo_after: 'Жұмыстан кейінгі сурет',
   signature: 'Абоненттің қолы', materials: 'Материалдарды есептен шығару', geo: 'Мекенжайда «орнындамын» белгісі', note: 'Не табылды (ОРК және бос порт)' };
 const MAT_KK: Record<string, string> = { 'MAT-DROP': 'Дроп-кабель', 'MAT-CONN': 'SC/APC коннекторы', 'MAT-ROSETTE': 'Оптикалық розетка', 'MAT-PATCH': 'SC/APC патч-корд 1 м', 'MAT-CLAMP': 'Анкерлік қысқыш' };
 
@@ -171,6 +199,7 @@ function MyDay({ lang, snap, go, head, q }: { lang: Lang; snap: Snap; go: (r: Ro
       {head}
       <div className="wf-my wf-my--one">
         <div className="wf-my__main">
+          <ShiftBar lang={lang} sh={data.shift} onChange={reload} />
           {cur ? <WoWork lang={lang} v={cur} onChange={reload} label={cur.state === 'inProgress' ? d.now : d.next} />
             : <section className="a-card"><p className="w-muted">{data.today.some((v: any) => v.state === 'completed') ? d.all_done : d.none_today}</p></section>}
           {rest.length > 0 && (
@@ -188,6 +217,77 @@ function MyDay({ lang, snap, go, head, q }: { lang: Lang; snap: Snap; go: (r: Ro
         </div>
       </div>
     </>
+  );
+}
+
+/** Смена монтажника: «Начать смену» (с геоотметкой), «Не выйду», «Не могу продолжить» (бриф 14, кнопки монтажника). */
+function ShiftBar({ lang, sh, onChange }: { lang: Lang; sh: any; onChange: () => void }) {
+  const d = D[lang];
+  const [busy, setBusy] = useState(false);
+  const [dlg, setDlg] = useState<null | 'wont_come' | 'cant_continue'>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  if (!sh || !canDo('wfm_execute')) return null;
+  const send = async (body: any) => {
+    setBusy(true); setMsg(null);
+    try { const j = await post('/api/wfm/my/shift', body); setMsg({ ok: true, text: j.message }); onChange(); } catch (e: any) { setMsg({ ok: false, text: e.message }); }
+    setBusy(false);
+  };
+  const start = () => {
+    setBusy(true);
+    if (!navigator.geolocation) { send({ action: 'start' }); return; }
+    navigator.geolocation.getCurrentPosition((p) => send({ action: 'start', lat: p.coords.latitude, lon: p.coords.longitude }), () => send({ action: 'start' }), { timeout: 6000, maximumAge: 60000 });
+  };
+  const pending = sh.request?.state === 'pending';
+  return (
+    <section className="a-card wf-shiftbar" data-testid="wfm-shift">
+      <div className="wf-shiftbar__m">
+        <b>{sh.off ? fmt(d.sh_off, { r: d.absent[sh.off.type] ?? sh.off.type }) : sh.started ? fmt(d.sh_started, { t: hm(sh.started) }) : sh.start ? `${d.shift_from.replace('{t}', hm(sh.start))}` : d.sh_none}</b>
+        {pending && <small>{fmt(d.sh_wait, { r: sh.request.reason })}</small>}
+        {!sh.started && !sh.off && sh.start && <small>{d.sh_hint}</small>}
+      </div>
+      {!sh.off && sh.start && (
+        <div className="wf-shiftbar__a">
+          {!sh.started && <button type="button" className="a-btn a-btn--primary" disabled={busy} onClick={start} data-act="shift_start">{d.sh_start}</button>}
+          {!sh.started && !pending && <button type="button" className="a-btn a-btn--ghost a-btn--sm" onClick={() => setDlg('wont_come')}>{d.sh_wont}</button>}
+          {sh.started && <button type="button" className="a-btn a-btn--ghost a-btn--sm" onClick={() => setDlg('cant_continue')}>{d.sh_cant}</button>}
+        </div>
+      )}
+      {msg && <p className={msg.ok ? 'wf-msg' : 'u-err'} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}
+      {dlg && <ReasonDialog lang={lang} title={dlg === 'wont_come' ? d.sh_wont : d.sh_cant} onClose={() => setDlg(null)} onSubmit={async (reason) => { await send({ action: dlg, reason }); setDlg(null); }} />}
+    </section>
+  );
+}
+
+/** Проверка услуги после «Монтаж готов»: попытки, диагностика, «Исправил — повторить тест» / «Не могу исправить» (бриф 14, «Подтверждение системы перед уходом»). */
+function ServiceCheck({ lang, v, mine, busy, act, ready, onCantFix }: { lang: Lang; v: any; mine: boolean; busy: string; act: (b: any, key?: string) => Promise<void>; ready: boolean; onCantFix: () => void }) {
+  const d = D[lang];
+  const c = v.characteristic.service_check;
+  const ok = v.characteristic.service_ok;
+  if (ok) return <div className="wf-sys is-ok" role="status"><Icon name="check" /><div><b>{d.sys_ok}</b><small>{ok.measures ? `${ok.measures} · ` : ''}{d.can_leave}</small></div></div>;
+  if (!c) return mine && ready ? (
+    <div className="wf-sys-go">
+      <button type="button" className="a-btn a-btn--primary wf-big" disabled={!!busy} onClick={() => act({ action: 'install_ready' })} data-act="install_ready"><Icon name="check" />{busy === 'install_ready' ? '…' : d.mount_ready}</button>
+      <small>{d.mount_hint}</small>
+    </div>) : null;
+  if (c.state === 'checking') return (
+    <div className="wf-sys is-checking" role="status" aria-live="polite"><Icon name="info" /><div><b>{d.sys_checking} · {fmt(d.attempt, { n: c.attempt })}</b><small>{d.dont_leave}</small><i className="wf-prog" aria-hidden="true" /></div></div>);
+  if (c.state === 'cant_fix') return <div className="wf-sys is-warn"><Icon name="alert" /><div><b>{fmt(d.sys_cant, { r: c.reason ?? '' })}</b></div></div>;
+  const g = c.diagnosis ?? {};
+  return (
+    <div className="wf-sys is-fail" data-testid="wfm-diagnosis">
+      <span className="w-tag w-tag--bad">{d.sys_fail}</span>
+      <dl className="wf-facts wf-facts--col">
+        <div><dt>{d.diag_what}</dt><dd><b className="a-bad">{g.metric}{g.value && g.value !== g.metric ? `: ${g.value}` : ''}</b>{g.norm && g.norm !== '—' ? <small> · {d.norm} {g.norm}</small> : null}</dd></div>
+        <div><dt>{d.diag_why}</dt><dd>{g.cause}</dd></div>
+        <div><dt>{d.diag_check}</dt><dd>{g.check}</dd></div>
+      </dl>
+      {mine && (
+        <div className="wf-actions__sec">
+          {!g.network && <button type="button" className="a-btn a-btn--primary a-btn--sm" disabled={!!busy} onClick={() => act({ action: 'retest' })} data-act="retest">{busy === 'retest' ? '…' : d.fixed_retry}</button>}
+          <button type="button" className="a-btn a-btn--ghost a-btn--sm" onClick={onCantFix}>{d.cant_fix}</button>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -234,7 +334,10 @@ function WoWork({ lang, v, onChange, label }: { lang: Lang; v: any; onChange: ()
   const d = D[lang];
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [dlg, setDlg] = useState<null | 'no_client' | 'fail' | 'need_info'>(null);
+  const [dlg, setDlg] = useState<null | 'no_client' | 'fail' | 'need_info' | 'cant_fix'>(null);
+  // Пока система проверяет услугу — обновлять наряд (попытки приходят событиями OSS)
+  const checking = v.characteristic.service_check?.state === 'checking';
+  useEffect(() => { if (!checking) return; const t = setInterval(onChange, 1500); return () => clearInterval(t); }, [checking, onChange]);
   const st = v.characteristic.stages ?? {};
   const mine = canDo('wfm_execute');
   const open = ['acknowledged', 'inProgress'].includes(v.state);
@@ -252,7 +355,9 @@ function WoWork({ lang, v, onChange, label }: { lang: Lang; v: any; onChange: ()
   };
   const nextStage = !st.accepted ? 'accept' : !st.enroute ? 'enroute' : !st.onsite ? 'onsite' : !st.started ? 'start' : null;
   const missing = v.required.filter((r: any) => !r.done);
-  const pickup = v.characteristic.needs_pickup && !(v.ont && v.ont.status === 'issued' && v.ont.installer_id === v.assignment?.installer_id);
+  const needsSys = v.required.some((r: any) => r.key === 'service_ok');
+  const readyForSys = needsSys && missing.every((r: any) => r.key === 'service_ok');
+  const pickup = v.characteristic.needs_pickup && !v.characteristic.scans_sent && !(v.ont && (v.ont.status === 'installed' || (v.ont.status === 'issued' && v.ont.installer_id === v.assignment?.installer_id)));
 
   return (
     <section className={`a-card wf-cur ${v.jeopardy ? 'is-risk' : ''}`} data-wo={v.id}>
@@ -303,13 +408,16 @@ function WoWork({ lang, v, onChange, label }: { lang: Lang; v: any; onChange: ()
                 <div>
                   <b>{lang === 'kk' ? CLOSE_KK[r.key] ?? r.label : r.label}</b>
                   <CheckValue v={v} k={r.key} lang={lang} />
-                  {mine && open && st.started && !r.done && r.key !== 'geo' && <CheckInput k={r.key} v={v} lang={lang} busy={busy} act={act} />}
+                  {r.key === 'service_ok' && !r.done && <small>{v.characteristic.service_check ? '' : d.sys_wait}</small>}
+                  {mine && open && st.started && !r.done && r.key !== 'geo' && r.key !== 'service_ok' && <CheckInput k={r.key} v={v} lang={lang} busy={busy} act={act} />}
                 </div>
               </li>
             ))}
           </ul>
         </div>
       )}
+
+      {needsSys && (st.started || v.characteristic.service_check) && <ServiceCheck lang={lang} v={v} mine={mine && open} busy={busy} act={act} ready={readyForSys} onCantFix={() => setDlg('cant_fix')} />}
 
       {msg && <p className={msg.ok ? 'wf-msg' : 'u-err'} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}
 
@@ -479,7 +587,14 @@ function Board({ lang, snap, go, head }: { lang: Lang; snap: Snap; go: (r: Route
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [manual, setManual] = useState<any>(null);
   const [hold, setHold] = useState<any>(null);
+  const [absence, setAbsence] = useState<any>(null);
+  const [offLine, setOffLine] = useState<any>(null);
   const lead = canDo('wfm_dispatch');
+  const crew = async (id: string, body: any) => {
+    setMsg(null);
+    try { const j = await post(`/api/wfm/crew/${id}`, body); setMsg({ ok: true, text: j.message }); reload(); }
+    catch (e: any) { setMsg({ ok: false, text: e.message }); }
+  };
   if (err) return <>{head}<p className="u-err" role="alert">{err}</p></>;
   if (!data) return <>{head}<div className="w-loading">…</div></>;
   const run = async (id: string, body: any) => {
@@ -489,7 +604,7 @@ function Board({ lang, snap, go, head }: { lang: Lang; snap: Snap; go: (r: Route
   };
   const s = data.stats;
   const KIND_OF: Record<string, string> = { 'WS-INSTALL-ONT': 'install', 'WS-MOVE': 'install', 'WS-REPAIR': 'repair', 'WS-OUTAGE': 'outage', 'WS-PLANNED': 'outage', 'WS-REPLACE-ONT': 'replace', 'WS-SURVEY': 'survey' };
-  const KIND_TONE: Record<string, string> = { not_assigned: 'warn', held: 'warn', failed: 'bad', risk: 'bad', off_zone: 'warn', overuse: 'warn' };
+  const KIND_TONE: Record<string, string> = { no_answer: 'warn', not_assigned: 'warn', held: 'warn', failed: 'bad', risk: 'bad', off_zone: 'warn', overuse: 'warn' };
   // Шкала дня: с 8 до 20 или шире, если смены шире
   const day0 = new Date(); day0.setHours(0, 0, 0, 0);
   const H = 3_600_000;
@@ -502,20 +617,41 @@ function Board({ lang, snap, go, head }: { lang: Lang; snap: Snap; go: (r: Route
     <>
       {head}
       <div className="wf-stats" role="list">
-        {[['stats_today', s.today, ''], ['stats_work', s.in_work, 'ok'], ['stats_na', s.not_assigned, s.not_assigned ? 'warn' : ''], ['stats_risk', s.risk, s.risk ? 'bad' : ''], ['stats_done', s.done_today, '']]
+        {[['stats_today', s.today, ''], ['stats_work', s.in_work, 'ok'], ['stats_na', s.not_assigned, s.not_assigned ? 'warn' : ''], ['stats_risk', s.risk, s.risk ? 'bad' : ''],
+          ['no_show', s.no_show, s.no_show ? 'bad' : ''], ['absent_today', s.absent, ''], ['stats_done', s.done_today, '']]
           .map(([k, n, tone]) => <div key={k as string} role="listitem" className={`wf-stat ${tone ? `is-${tone}` : ''}`}><b>{n as number}</b><span>{d[k as keyof Dict] as string}</span></div>)}
       </div>
       {msg && <p className={msg.ok ? 'wf-msg' : 'u-err'} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}
 
       <section className="a-card" data-testid="wfm-exceptions">
-        <h3 className="a-h3">{d.exceptions} <span className="a-count">{data.exceptions.length}</span></h3>
+        <h3 className="a-h3">{d.exceptions} <span className="a-count">{data.exceptions.length + data.people.length}</span></h3>
         <p className="wf-hint">{d.auto_hint}</p>
-        {!data.exceptions.length && <p className="w-muted">{d.no_exc}</p>}
+        {!data.exceptions.length && !data.people.length && <p className="w-muted">{d.no_exc}</p>}
         <ul className="wf-exc">
+          {data.people.map((p: any) => (
+            <li key={p.kind + p.installer_id} className="is-bad" data-kind={p.kind}>
+              <div className="wf-exc__m">
+                <div className="wf-exc__top"><span className="w-tag w-tag--bad">{p.kind === 'no_show' ? d.no_show : d.wont_come}</span></div>
+                <b className="wf-exc__t">{p.name}{p.shift_start ? ` · ${fmt(d.shift_from, { t: hm(p.shift_start) })}` : ''}</b>
+                <small>{p.kind === 'no_show' ? fmt(d.no_mark, { m: p.minutes }) + ' ' : `${p.reason}. `}{fmt(d.ahead, { n: p.works.length })}{p.works.length ? ` — ${p.works.map((w: any) => `${w.category} ${hm(w.start)}`).join(', ')}` : ''}</small>
+              </div>
+              {p.works.length > 0 && <div className="wf-prop"><Icon name="user" /><div><b>{d.if_confirm}</b><small>{fmt(d.will_reassign, { n: p.works.length })}</small></div></div>}
+              {lead && (
+                <div className="wf-exc__a">
+                  {p.kind === 'no_show'
+                    ? <><button type="button" className="a-btn a-btn--danger a-btn--sm" onClick={() => crew(p.installer_id, { action: 'confirm_no_show' })}>{d.confirm_ns}</button>
+                        <button type="button" className="a-btn a-btn--ghost a-btn--sm" onClick={() => crew(p.installer_id, { action: 'late' })}>{d.late}</button></>
+                    : <><button type="button" className="a-btn a-btn--primary a-btn--sm" onClick={() => crew(p.installer_id, { action: 'request_confirm' })}>{d.req_confirm}</button>
+                        <button type="button" className="a-btn a-btn--ghost a-btn--sm" onClick={() => crew(p.installer_id, { action: 'request_reject' })}>{d.req_reject}</button></>}
+                </div>
+              )}
+            </li>
+          ))}
           {data.exceptions.map((e: any) => {
             const p = e.proposal;
             const why = e.kind === 'risk' ? e.wo.jeopardy?.text : e.kind === 'overuse' ? e.wo.overuse.map((m: string) => (lang === 'kk' ? MAT_KK[m] : MAT_RU[m]) ?? m).join(', ')
               : e.kind === 'not_assigned' && !p ? fmt(d.nobody, { s: d.sk[e.wo.spec.skill] ?? e.skill_name }) + (e.blocked?.length ? ': ' + e.blocked.map((x: any) => `${x.name} — ${x.why === 'busy' ? d.busy : `${d.absent[x.why] ?? x.why}${x.until ? ' ' + fmt(d.until, { d: dm(x.until) }) : ''}`}`).join('; ') : '')
+              : e.kind === 'no_answer' ? d.no_answer_t
               : e.kind === 'held' ? `${e.wo.state_reason ?? ''}${e.wo.appointment?.status === 'failed' ? ` · ${d.wait_crm}` : ''}` : e.wo.state_reason ?? '';
             const visit = e.kind !== 'risk' && e.wo.appointment && e.wo.appointment.status !== 'cancelled' ? `${d.visit} ${dm(e.wo.appointment.start)} ${hm(e.wo.appointment.start)}` : null;
             return (
@@ -531,9 +667,9 @@ function Board({ lang, snap, go, head }: { lang: Lang; snap: Snap; go: (r: Route
                     <Icon name="user" />
                     <div>
                       <b>{d.proposal}: {p.installer_name}</b>
-                      <small>{[p.replaces ? fmt(d.instead, { n: p.replaces }) : null, fmt(d.free_at, { t: `${p.same_time ? '' : dm(p.start) + ' '}${hm(p.start)}` }),
-                        p.km != null ? fmt(d.km, { k: String(p.km).replace('.', ',') }) : null, fmt(d.skill_l, { s: d.sk[e.wo.spec.skill] ?? p.skill, l: d.lvl[p.level] ?? p.level }),
-                        fmt(d.load_h, { h: String(Math.round(p.load_min / 6) / 10).replace('.', ',') }), p.ont_on_hands ? d.ont_hand : null].filter(Boolean).join(' · ')}</small>
+                      <small>{fmt(d.score, { s: p.score })}: {[p.same_time ? d.free : fmt(d.free_at, { t: `${dm(p.start)} ${hm(p.start)}` }),
+                        p.km != null ? fmt(d.km, { k: String(p.km).replace('.', ',') }) : null, fmt(d.load_p, { p: p.load_pct }),
+                        `${d.need_skill} (${d.lvl[p.level] ?? p.level})`, p.ont_on_hands ? d.ont_hand : null].filter(Boolean).join(', ')}{p.replaces ? ` · ${fmt(d.instead, { n: p.replaces })}` : ''}</small>
                     </div>
                   </div>
                 )}
@@ -561,14 +697,16 @@ function Board({ lang, snap, go, head }: { lang: Lang; snap: Snap; go: (r: Route
           const st = c.status ?? { code: 'off_shift' };
           const stText = st.code === 'onsite' ? `${d.s_onsite} · ${addrShort(st.address)}` : st.code === 'enroute' ? `${d.s_enroute} · ${st.wo}`
             : st.code === 'free' ? (st.until ? fmt(d.s_free, { t: hm(st.until) }) : d.s_free_all) : st.code === 'off_shift' ? d.s_off
+            : st.code === 'no_start' ? fmt(d.s_no_start, { t: hm(st.until) })
             : `${d.absent[st.code] ?? st.code}${st.until ? ' ' + fmt(d.until, { d: dm(st.until) }) : ''}`;
-          const tone = st.code === 'onsite' || st.code === 'enroute' ? 'ok' : st.code === 'free' ? 'free' : 'mute';
+          const tone = st.code === 'onsite' || st.code === 'enroute' ? 'ok' : st.code === 'free' ? 'free' : st.code === 'no_start' ? 'bad' : 'mute';
           return (
             <div key={c.id} className={`wf-lane ${c.absent ? 'is-absent' : ''}`}>
               <div className="wf-lane__who">
                 <b>{c.name}</b>
                 <small><i className={`wf-dot is-${tone}`} aria-hidden="true" />{stText}</small>
-                <small className="wf-lane__meta">{c.absent ? '' : `${d.load} ${c.load_pct}%`}{c.materials.items.some((i: any) => i.low) ? <span className="w-tag w-tag--warn">{d.materials}: {d.low}</span> : null}</small>
+                <small className="wf-lane__meta">{c.absent ? '' : `${d.load} ${c.load_pct}%`}{c.materials.items.some((i: any) => i.low) ? <span className="w-tag w-tag--warn">{d.materials}: {d.low}</span> : null}
+                  {lead && !c.absent && ['onsite', 'enroute', 'free'].includes(st.code) && <button type="button" className="wf-link" onClick={() => setOffLine(c)}>{d.off_line}</button>}</small>
               </div>
               <div className="wf-lane__track">
                 {c.shifts.filter((x: any) => x.type === 'shift').map((x: any, i: number) => <i key={i} className="wf-shift" style={{ left: `${pct(x.start_at)}%`, width: `${pct(x.end_at) - pct(x.start_at)}%` }} />)}
@@ -586,14 +724,59 @@ function Board({ lang, snap, go, head }: { lang: Lang; snap: Snap; go: (r: Route
         <div className="wf-legend">{['install', 'repair', 'outage', 'replace', 'survey'].map((k) => <span key={k}><i className={`wf-blk--${k}`} />{d.lg[k]}</span>)}</div>
       </section>
 
+      <section className="a-card" data-testid="wfm-reassigned">
+        <div className="a-card__bar"><h3 className="a-h3">{d.reassigned} <span className="a-count">{data.reassigned.reduce((a: number, r: any) => a + r.items.length, 0)}</span></h3>
+          {lead && <button type="button" className="a-btn a-btn--ghost a-btn--sm" onClick={() => setAbsence({})}>{d.add_abs}</button>}</div>
+        {!data.reassigned.length && <p className="w-muted">—</p>}
+        <ul className="wf-rsg">
+          {data.reassigned.map((r: any) => (
+            <li key={r.id}>
+              <div className="wf-rsg__who"><Icon name="user" /><b>{r.name}</b><small>{hm(r.at)} · {r.reason_text}</small></div>
+              <ul>{r.items.map((i: any) => (
+                <li key={i.wo}>
+                  <a className="wf-exc__id" href={toHash({ page: 'work', id: i.wo })} onClick={(ev) => { ev.preventDefault(); go({ page: 'work', id: i.wo }); }}>{i.wo}</a>
+                  <span>{i.what} · {hm(i.start)}</span>
+                  {i.to_name ? <span className="w-tag w-tag--ok">→ {i.to_name}</span> : <span className="w-tag w-tag--warn">{i.kept_time === false && i.result ? d.visit_moved : d.k_not_assigned}</span>}
+                  <small>{[i.kept_time && i.to_name ? d.kept : i.result, i.score != null ? fmt(d.score, { s: i.score }) : null].filter(Boolean).join(' · ')}</small>
+                </li>))}</ul>
+            </li>
+          ))}
+        </ul>
+      </section>
+
       <section className="a-card a-card--table">
         <div className="a-card__bar"><h3 className="a-h3">{d.all} <span className="a-count">{data.all.length}</span></h3></div>
         <ul className="wf-list wf-list--pad">{data.all.slice().reverse().map((v: any) => <WoRow key={v.id} lang={lang} v={v} go={go} withDate />)}</ul>
       </section>
 
       {manual && <ManualDialog lang={lang} wo={manual} crew={data.crew} onClose={() => setManual(null)} onSubmit={async (b) => { await run(manual.id, b); setManual(null); }} />}
+      {absence && <AbsenceDialog lang={lang} crew={data.crew} onClose={() => setAbsence(null)} onSubmit={async (b) => { await crew(b.installer_id, { action: 'absence', ...b }); setAbsence(null); }} />}
+      {offLine && <ReasonDialog lang={lang} title={`${d.off_line}: ${offLine.name}`} onClose={() => setOffLine(null)} onSubmit={async (reason) => { await crew(offLine.id, { action: 'off_line', reason }); setOffLine(null); }} />}
       {hold && <ReasonDialog lang={lang} title={`${d.hold}: ${hold.id}`} onClose={() => setHold(null)} onSubmit={async (reason) => { await run(hold.id, { action: 'hold', reason }); setHold(null); }} />}
     </>
+  );
+}
+
+/** «Внести отсутствие»: отпуск, больничный, обучение — работы на этот период сразу переназначаются. */
+function AbsenceDialog({ lang, crew, onClose, onSubmit }: { lang: Lang; crew: any[]; onClose: () => void; onSubmit: (b: any) => Promise<void> }) {
+  const d = D[lang];
+  const today = new Date(); const iso = (x: Date) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+  const [inst, setInst] = useState(crew.find((c) => !c.absent)?.id ?? '');
+  const [type, setType] = useState('sick');
+  const [from, setFrom] = useState(iso(today));
+  const [to, setTo] = useState(iso(today));
+  return (
+    <ReasonDialog lang={lang} title={d.add_abs} onClose={onClose}
+      onSubmit={(reason) => onSubmit({ installer_id: inst, type, reason, from: new Date(`${from}T00:00`) < new Date() && from === iso(today) ? new Date().toISOString() : new Date(`${from}T00:00`).toISOString(), to: new Date(new Date(`${to}T00:00`).getTime() + 86_400_000).toISOString() })}>
+      <label className="u-field"><span>{d.pick_inst}</span>
+        <select value={inst} onChange={(e) => setInst(e.target.value)}>{crew.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+      <label className="u-field"><span>{d.abs_type}</span>
+        <select value={type} onChange={(e) => setType(e.target.value)}>{['sick', 'vacation', 'training'].map((k) => <option key={k} value={k}>{d.abs_t[k]}</option>)}</select></label>
+      <div className="wf-2col">
+        <label className="u-field"><span>{d.abs_from}</span><input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+        <label className="u-field"><span>{d.abs_to}</span><input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></label>
+      </div>
+    </ReasonDialog>
   );
 }
 
