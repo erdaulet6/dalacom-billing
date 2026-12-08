@@ -616,7 +616,7 @@ await test('TR-069: паспорт показывает связь с ACS, пи�
 
 await test('Карта: метки домов, ОРК, OLT и коммутатора; точка для дома без координат кликом по карте; без интернета — честное предупреждение', async () => {
   const p = await newPage({ noIntro: true, lang: 'ru', viewport: { width: 1600, height: 950 } });
-  await p.goto(URL + '#/map'); await p.waitForSelector('[data-testid=map]');
+  await p.goto(URL + '#/map'); await p.getByRole('button', { name: 'Живая схема' }).click(); await p.waitForSelector('[data-testid=map]');  // по умолчанию — 3D-макет
   await p.waitForFunction(() => document.querySelectorAll('.mk[data-obj]').length >= 9, null, { timeout: 8000 });
   const objs = await p.locator('.mk[data-obj]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.obj));
   for (const k of ['building:LOC-B-ALTYN', 'building:LOC-B-BEREKE', 'box:ORK-01', 'olt:OLT-01', 'switch:SW-01']) expect(objs.includes(k), `нет метки ${k}`);
@@ -642,7 +642,7 @@ await test('Карта: метки домов, ОРК, OLT и коммутато
   // Без интернета: подложка не грузится — предупреждение, метки остаются
   const off = await newPage({ noIntro: true, lang: 'ru' });
   await off.route(/tile\.openstreetmap\.org/, (r) => r.abort());
-  await off.goto(URL + '#/map'); await off.waitForSelector('[data-testid=map-offline]', { timeout: 10000 });
+  await off.goto(URL + '#/map'); await off.getByRole('button', { name: 'Живая схема' }).click(); await off.waitForSelector('[data-testid=map-offline]', { timeout: 10000 });
   expect(await off.locator('.mk[data-obj]').count() >= 9, 'без интернета пропали метки');
   await off.context().close();
   return `${objs.length} меток; коммутатор с портами, шкафом и замками; ул. Новая, 7 получила точку ${coords.trim()}; офлайн-предупреждение`;

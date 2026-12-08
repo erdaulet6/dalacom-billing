@@ -31,6 +31,11 @@ export const EMPLOYEES: Employee[] = [
   { login: 'noc', role: 'noc', givenName: 'Асель', familyName: 'Жұмабекова' },
   { login: 'sklad', role: 'storekeeper', givenName: 'Гүлнара', familyName: 'Қасымова' },
   { login: 'montazh', role: 'installer', givenName: 'Тимур', familyName: 'Сапаров', installerId: 'INST-01' },
+  { login: 'montazh2', role: 'installer', givenName: 'Данияр', familyName: 'Ахметов', installerId: 'INST-02' },
+  { login: 'montazh3', role: 'installer', givenName: 'Арман', familyName: 'Нурланов', installerId: 'INST-03' },
+  { login: 'montazh4', role: 'installer', givenName: 'Ержан', familyName: 'Жумабеков', installerId: 'INST-04' },
+  { login: 'montazh5', role: 'installer', givenName: 'Мади', familyName: 'Оспанов', installerId: 'INST-05' },
+  { login: 'montazh6', role: 'installer', givenName: 'Санжар', familyName: 'Касенов', installerId: 'INST-06' },
   { login: 'brigadir', role: 'field_lead', givenName: 'Бауыржан', familyName: 'Тлеуов' },
   { login: 'boss', role: 'viewer', givenName: 'Ерлан', familyName: 'Омаров' },
 ];

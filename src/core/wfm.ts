@@ -140,10 +140,20 @@ export function createWfm(db: Db, deps: WfmDeps) {
     const pad = RULES.travelMin * 60_000;
     return !busyOf(inst, excludeWorkId).some(([s, e]) => overlap(s - pad, e + pad, start, end));
   }
+  /** Где монтажник перед работой в момент t: адрес предыдущей работы, иначе последняя геоотметка (бриф 14, «Выбор лучшего»). */
+  function placeOf(inst: string, t: number, excludeWorkId?: string): { lat: number; lon: number } | null {
+    const prev = db.prepare(`SELECT ad.lat, ad.lon FROM wfm_assignments a JOIN wfm_works w ON w.id = a.work_id JOIN wfm_work_orders o ON o.id = w.work_order_id
+      JOIN addresses ad ON ad.id = o.address_id WHERE a.installer_id = ? AND a.state NOT IN ('cancelled','rejected') AND a.end_at <= ? AND w.id <> ?
+      AND ad.lat IS NOT NULL ORDER BY a.end_at DESC LIMIT 1`).get(inst, new Date(t).toISOString(), excludeWorkId ?? '') as { lat: number; lon: number } | undefined;
+    if (prev) return prev;
+    const g = db.prepare(`SELECT lat, lon FROM wfm_geo_marks WHERE installer_id = ? AND lat IS NOT NULL ORDER BY id DESC LIMIT 1`).get(inst) as { lat: number; lon: number } | undefined;
+    return g ?? null;
+  }
   function candidates(skill: string) {
     return q.installers().filter((i) => q.skills(i.id).some((s) => s.skill_code === skill));
   }
   const LEVEL: Record<string, number> = { trainee: 1, regular: 2, senior: 3 };
+  const SKILL_RU: Record<string, string> = { ftth_install: 'Подключение FTTH', ftth_repair: 'Ремонт FTTH', fiber_splice: 'Сварка волокна', survey: 'Обследование' };
 
   function searchTimeSlot(input: { spec_id: string; address_id?: string | null; from?: string; days?: number; exact?: string | null; excludeWorkId?: string; limit?: number }) {
     const spec = q.spec(input.spec_id) ?? fail('VALIDATION_ERROR', `Вид работы ${input.spec_id} не найден в каталоге.`, { spec_id: input.spec_id });
@@ -151,13 +161,15 @@ export function createWfm(db: Db, deps: WfmDeps) {
     const from = input.from ? Date.parse(input.from) : Date.now() + RULES.leadMin * 60_000;
     const step = RULES.slotStepMin * 60_000;
     const people = candidates(spec.skill);
-    const slots: Array<{ start: string; end: string; installer_id: string; installer_name: string; load_min: number; ont_on_hands: number; level: number }> = [];
+    const target = input.address_id ? q.address(input.address_id) : undefined;
+    const slots: Array<{ start: string; end: string; installer_id: string; installer_name: string; load_min: number; ont_on_hands: number; level: number; km: number | null }> = [];
     const tryAt = (t: number) => {
       for (const p of people) {
         if (!freeAt(p.id, t, t + dur * 60_000, input.excludeWorkId)) continue;
         const startIso = new Date(t).toISOString();
         slots.push({ start: startIso, end: new Date(t + dur * 60_000).toISOString(), installer_id: p.id, installer_name: short(p.name),
-          load_min: dayLoadMin(p.id, startIso), ont_on_hands: onHandsOnt(p.id), level: Math.max(0, ...q.skills(p.id).filter((s) => s.skill_code === spec.skill).map((s) => LEVEL[s.evaluated_level] ?? 1)) });
+          load_min: dayLoadMin(p.id, startIso), ont_on_hands: onHandsOnt(p.id), level: Math.max(0, ...q.skills(p.id).filter((s) => s.skill_code === spec.skill).map((s) => LEVEL[s.evaluated_level] ?? 1)),
+          km: (() => { const at = placeOf(p.id, t, input.excludeWorkId); return at && target?.lat != null ? Math.round(distanceM(at.lat, at.lon, target.lat, target.lon!) / 100) / 10 : null; })() });
       }
     };
     if (input.exact) tryAt(Date.parse(input.exact));
@@ -166,8 +178,8 @@ export function createWfm(db: Db, deps: WfmDeps) {
       const until = from + (input.days ?? 3) * 86_400_000;
       for (let t = first; t < until && slots.length < (input.limit ?? 60); t += step) tryAt(t);
     }
-    // Лучший: раньше → меньше загрузка → ONT на руках → выше уровень
-    slots.sort((a, b) => a.start.localeCompare(b.start) || a.load_min - b.load_min || b.ont_on_hands - a.ont_on_hands || b.level - a.level);
+    // Лучший (бриф 14, п. 8.2): раньше → ближе к месту → меньше загрузка за день → выше уровень навыка → ONT на руках
+    slots.sort((a, b) => a.start.localeCompare(b.start) || (a.km ?? 1e9) - (b.km ?? 1e9) || a.load_min - b.load_min || b.level - a.level || b.ont_on_hands - a.ont_on_hands);
     return { spec, slots };
   }
 
@@ -211,13 +223,13 @@ export function createWfm(db: Db, deps: WfmDeps) {
   }
 
   /** Автоназначение (eTOM 1.5.5.5.3 Assign Task): для визита — точное время у конкретного монтажника; некого — «Ожидает» и исключение у руководителя. */
-  function autoAssign(ctx: Ctx, woId: string, opt: { start?: string | null; reason?: string; exclude?: string[] } = {}) {
+  function autoAssign(ctx: Ctx, woId: string, opt: { start?: string | null; from?: string; reason?: string; exclude?: string[] } = {}) {
     const wo = q.wo(woId)!;
     const work = q.works(woId)[0];
     const spec = q.spec(work.spec_id)!;
     const apt = q.apt(woId);
-    const exact = opt.start ?? (apt && apt.status !== 'cancelled' ? apt.start_at : null);
-    let { slots } = searchTimeSlot({ spec_id: spec.id, address_id: wo.address_id, exact, excludeWorkId: work.id });
+    const exact = opt.start ?? (opt.from ? null : apt && apt.status !== 'cancelled' ? apt.start_at : null);
+    let { slots } = searchTimeSlot({ spec_id: spec.id, address_id: wo.address_id, exact, from: opt.from, excludeWorkId: work.id });
     slots = slots.filter((s) => !(opt.exclude ?? []).includes(s.installer_id));
     const at = nowIso();
     const best = slots[0];
@@ -233,7 +245,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
     db.prepare(`INSERT INTO wfm_assignments(id, work_id, installer_id, skill_type, description, start_at, end_at, state, method, reason, score, created_at)
       VALUES(?,?,?,?,?,?,?, 'acknowledged', 'auto', ?, ?, ?)`)
       .run(asgId, work.id, best.installer_id, spec.skill, `${spec.name}: ${best.installer_name}`, best.start, best.end, opt.reason ?? null,
-        JSON.stringify({ load_min: best.load_min, ont_on_hands: best.ont_on_hands, level: best.level }), at);
+        JSON.stringify({ load_min: best.load_min, ont_on_hands: best.ont_on_hands, level: best.level, km: best.km }), at);
     upsertAppointment(ctx, wo, spec, best.start, best.end);
     const ch = J<WorkChar>(work.characteristic, {});
     ch.needs_pickup = spec.id === 'WS-INSTALL-ONT' && !hasOntForOrder(best.installer_id, wo.order_id);
@@ -491,7 +503,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
   }
 
   /* ───────────── Руководитель полевой службы ───────────── */
-  function lead(ctx: Ctx, woId: string, a: { action: 'assign' | 'reassign' | 'hold' | 'auto' | 'resume'; installer_id?: string; start?: string; reason?: string }) {
+  function lead(ctx: Ctx, woId: string, a: { action: 'assign' | 'reassign' | 'hold' | 'auto' | 'resume' | 'tomorrow'; installer_id?: string; start?: string; reason?: string }) {
     return deps.tx(() => {
       const wo = q.wo(woId) ?? fail('ELEMENT_NOT_FOUND', `Наряд ${woId} не найден.`);
       if (!ACTIVE.includes(wo.state)) fail('VALIDATION_ERROR', `Наряд ${wo.id} уже «${WO_STATE_RU[wo.state]}».`);
@@ -502,6 +514,14 @@ export function createWfm(db: Db, deps: WfmDeps) {
         db.prepare(`UPDATE wfm_works SET state = 'held' WHERE id = ?`).run(work.id);
         setState(ctx, wo, 'held', a.reason);
         return { ok: true, message: `${wo.id} отложен.` };
+      }
+      if (a.action === 'tomorrow') {
+        // «Перенести на завтра»: автоназначение с завтрашнего утра (09:00); визиты абонентов на точное время так не переносятся — их время меняет CRM.
+        const apt = q.apt(wo.id);
+        if (apt && apt.status === 'confirmed') fail('VALIDATION_ERROR', `У ${wo.id} визит на точное время — новое время согласует CRM с абонентом.`);
+        const t = new Date(); t.setDate(t.getDate() + 1); t.setHours(9, 0, 0, 0);
+        const r = autoAssign(ctx, wo.id, { from: t.toISOString(), reason: 'перенесено на завтра' });
+        return { ok: true, message: r ? `${wo.id}: назначен ${r.installer_name}, ${fmtLocal(r.start)}.` : `${wo.id}: свободного монтажника нет и в ближайшие дни — наряд ждёт.` };
       }
       if (a.action === 'auto' || a.action === 'resume') {
         const r = autoAssign(ctx, wo.id, { reason: 'возврат в автоназначение', start: a.start ?? null });
@@ -609,14 +629,29 @@ export function createWfm(db: Db, deps: WfmDeps) {
       .concat(all.filter((v) => (v.state === 'failed' && Date.parse(v.completion_date ?? '0') >= d0) || (v.overuse.length && Date.parse(v.completion_date ?? '0') >= d0)))
       .map((v) => {
         const kind = v.state === 'pending' ? 'not_assigned' : v.state === 'held' ? 'held' : v.state === 'failed' ? 'failed' : v.jeopardy ? 'risk' : v.off_zone ? 'off_zone' : 'overuse';
-        let proposal: { installer_id: string; installer_name: string; start: string } | null = null;
+        let proposal: { installer_id: string; installer_name: string; start: string; end: string; skill: string; level: string; load_min: number; ont_on_hands: number; km: number | null;
+          same_time: boolean; replaces: string | null; others: number } | null = null;
+        let blocked: Array<{ name: string; why: string; until: string | null }> = [];
         if (kind === 'risk' || kind === 'not_assigned') {
           const work = q.works(v.id)[0];
-          const { slots } = searchTimeSlot({ spec_id: v.spec.id, address_id: v.address?.id, exact: kind === 'risk' ? v.appointment?.start ?? null : null, excludeWorkId: work.id });
-          const s = slots.find((x) => x.installer_id !== v.assignment?.installer_id);
-          if (s) proposal = { installer_id: s.installer_id, installer_name: s.installer_name, start: s.start };
+          const exact = kind === 'risk' ? v.appointment?.start ?? null : null;
+          const { slots } = searchTimeSlot({ spec_id: v.spec.id, address_id: v.address?.id, exact, excludeWorkId: work.id });
+          const pool = slots.filter((x) => x.installer_id !== v.assignment?.installer_id);
+          const s = pool[0];
+          if (s) {
+            const sk = q.skills(s.installer_id).find((k) => k.skill_code === v.spec.skill);
+            proposal = { installer_id: s.installer_id, installer_name: s.installer_name, start: s.start, end: s.end, skill: sk?.skill_name ?? v.spec.skill,
+              level: sk?.evaluated_level ?? 'regular', load_min: s.load_min, ont_on_hands: s.ont_on_hands, km: s.km, same_time: !!exact,
+              replaces: v.assignment?.installer_name ?? null, others: new Set(pool.filter((x) => x.start === s.start).map((x) => x.installer_id)).size - 1 };
+          } else {
+            // Почему некого: у кого есть навык и что мешает
+            blocked = candidates(v.spec.skill).filter((p) => p.id !== v.assignment?.installer_id).map((p) => {
+              const off = shiftsOf(p.id).find((x) => !['shift', 'duty'].includes(x.type) && Date.parse(x.end_at) > Date.now());
+              return { name: short(p.name), why: off ? off.type : 'busy', until: off?.end_at ?? null };
+            });
+          }
         }
-        return { kind, wo: v, proposal };
+        return { kind, wo: v, proposal, blocked, skill_name: SKILL_RU[v.spec.skill] ?? v.spec.skill };
       });
     const crew = q.installers().map((i) => {
       const own = all.filter((v) => v.assignment?.installer_id === i.id);
@@ -626,9 +661,19 @@ export function createWfm(db: Db, deps: WfmDeps) {
       const now = own.find((v) => v.state === 'inProgress');
       const shiftMin = sh.filter((s) => s.type === 'shift' || s.type === 'duty').reduce((a, s) => a + (Math.min(Date.parse(s.end_at), d1) - Math.max(Date.parse(s.start_at), d0)) / 60_000, 0);
       const busy = day.reduce((a, v) => a + (Date.parse(v.assignment!.end!) - Date.parse(v.assignment!.start!)) / 60_000, 0);
+      // Где сейчас (макет «Монтажники сегодня»): на месте · адрес / в пути · наряд / работа / свободен до … / отсутствует до …
+      const tNow = Date.now();
+      const off = sh.find((s) => !['shift', 'duty'].includes(s.type) && Date.parse(s.start_at) <= tNow && Date.parse(s.end_at) > tNow);
+      const inShift = sh.find((s) => (s.type === 'shift' || s.type === 'duty') && Date.parse(s.start_at) <= tNow && Date.parse(s.end_at) > tNow);
+      const active = own.find((v) => v.state === 'inProgress') ?? own.find((v) => v.state === 'acknowledged' && v.characteristic.stages?.enroute && !v.characteristic.stages?.finished);
+      const nextBlk = day.filter((v) => ACTIVE.includes(v.state) && Date.parse(v.assignment!.start!) > tNow).sort((a, b) => a.assignment!.start!.localeCompare(b.assignment!.start!))[0];
+      const status = off ? { code: off.type, until: off.end_at, wo: null as string | null, address: null as string | null }
+        : active ? { code: active.characteristic.stages?.onsite ? 'onsite' : 'enroute', until: null, wo: active.id, address: active.address?.name ?? null }
+        : inShift ? { code: 'free', until: nextBlk?.assignment?.start ?? inShift.end_at, wo: null, address: null }
+        : { code: 'off_shift', until: null, wo: null, address: null };
       return { id: i.id, name: short(i.name), phone: i.phone, skills: q.skills(i.id), shifts: sh, absent: sh.find((s) => !['shift', 'duty'].includes(s.type))?.type ?? null,
         load_pct: shiftMin ? Math.round((busy / shiftMin) * 100) : 0, now: now ? { id: now.id, category: now.category, address: now.address?.name ?? null } : null,
-        last_mark: last ?? null, blocks: day.map((v) => ({ id: v.id, spec: v.spec.id, start: v.assignment!.start, end: v.assignment!.end, state: v.state })),
+        last_mark: last ?? null, status, blocks: day.map((v) => ({ id: v.id, spec: v.spec.id, name: v.spec.name, start: v.assignment!.start, end: v.assignment!.end, state: v.state })),
         materials: materialsOf(i.id) };
     });
     const stats = {

@@ -41,19 +41,23 @@ export function seedWfm(db: Db, ins: Ins, actor: string) {
   }
   for (const [id, name, unit, min] of MATERIALS) ins('INSERT INTO wfm_materials VALUES(?,?,?,?)', id, name, unit, min);
 
-  ins('INSERT INTO installers VALUES(?,?,?)', 'INST-03', 'Монтажник А. Нурланов (тест)', '+7 700 000 00 03');
-  ins('INSERT INTO installers VALUES(?,?,?)', 'INST-04', 'Монтажник Е. Жумабеков (тест)', '+7 700 000 00 04');
+  // Бригада: 6 монтажников (INST-01/02 — из справочника, остальные — здесь). У каждого свой вход (access.ts, montazh…montazh6).
+  for (const [id, name] of [['INST-03', 'Арман Нурланов'], ['INST-04', 'Ержан Жумабеков'], ['INST-05', 'Мади Оспанов'], ['INST-06', 'Санжар Касенов']]) {
+    ins('INSERT INTO installers VALUES(?,?,?)', id, `Монтажник ${name}`, `+7 700 000 00 0${id.slice(-1)}`);
+  }
   const SK: Record<string, string> = { ftth_install: 'Подключение FTTH', ftth_repair: 'Ремонт FTTH', fiber_splice: 'Сварка волокна', survey: 'Обследование' };
   const skills: Array<[string, string, string]> = [
     ['INST-01', 'ftth_install', 'senior'], ['INST-01', 'ftth_repair', 'regular'],
     ['INST-02', 'ftth_install', 'regular'], ['INST-02', 'ftth_repair', 'regular'],
     ['INST-03', 'ftth_install', 'trainee'], ['INST-03', 'ftth_repair', 'senior'], ['INST-03', 'fiber_splice', 'senior'],
     ['INST-04', 'survey', 'senior'], ['INST-04', 'ftth_install', 'regular'],
+    ['INST-05', 'ftth_install', 'senior'], ['INST-05', 'ftth_repair', 'regular'],
+    ['INST-06', 'ftth_install', 'regular'], ['INST-06', 'fiber_splice', 'regular'],
   ];
   for (const [i, c, l] of skills) ins('INSERT INTO wfm_skills VALUES(?,?,?,?)', i, c, SK[c], l);
 
   // Смены 09:00–18:00; сегодняшняя растянута вокруг текущего часа, чтобы демо работало в любое время.
-  for (const inst of ['INST-01', 'INST-02', 'INST-03']) {
+  for (const inst of ['INST-01', 'INST-02', 'INST-03', 'INST-05', 'INST-06']) {
     for (let d = -1; d <= 4; d++) {
       const s = d === 0 ? Math.min(at(0, 9), T0 - 4 * H) : at(d, 9);
       const e = d === 0 ? Math.max(at(0, 18), T0 + 7 * H) : at(d, 18);
@@ -68,6 +72,8 @@ export function seedWfm(db: Db, ins: Ins, actor: string) {
     'INST-02': { 'MAT-DROP': 240, 'MAT-CONN': 12, 'MAT-ROSETTE': 5, 'MAT-PATCH': 5, 'MAT-CLAMP': 10 },
     'INST-03': { 'MAT-DROP': 90, 'MAT-CONN': 20, 'MAT-ROSETTE': 2, 'MAT-PATCH': 6, 'MAT-CLAMP': 6 },
     'INST-04': { 'MAT-DROP': 200, 'MAT-CONN': 8, 'MAT-ROSETTE': 3, 'MAT-PATCH': 3, 'MAT-CLAMP': 6 },
+    'INST-05': { 'MAT-DROP': 300, 'MAT-CONN': 14, 'MAT-ROSETTE': 6, 'MAT-PATCH': 6, 'MAT-CLAMP': 12 },
+    'INST-06': { 'MAT-DROP': 220, 'MAT-CONN': 16, 'MAT-ROSETTE': 4, 'MAT-PATCH': 4, 'MAT-CLAMP': 8 },
   };
   for (const [i, m] of Object.entries(stock)) for (const [k, v] of Object.entries(m)) {
     ins('INSERT INTO wfm_material_stock VALUES(?,?,?)', i, k, v);

@@ -19,7 +19,15 @@ const D = {
     now: 'Сейчас', next: 'Следующий', later: 'Ещё сегодня', upcoming: 'Ближайшие дни', none_today: 'На сегодня нарядов нет.', all_done: 'Все наряды на сегодня закрыты. Новые появятся здесь сами, как только система их назначит.',
     materials: 'Материалы на руках', onts: 'ONT на руках', to_return: 'Сдать на склад', low: 'мало', min: 'норма', none: 'нет',
     stats_today: 'Нарядов сегодня', stats_work: 'В работе', stats_na: 'Не назначено', stats_risk: 'Угроза срыва', stats_done: 'Выполнено',
-    exceptions: 'Требуют решения', no_exc: 'Исключений нет: всё назначено и идёт по плану.', crew: 'Бригада сегодня', all: 'Все наряды',
+    exceptions: 'Исключения', no_exc: 'Исключений нет: всё назначено и идёт по плану.', crew: 'Монтажники сегодня', all: 'Все наряды',
+    auto_hint: 'Назначение автоматическое; здесь — только то, что система не решила сама',
+    reassign: 'Переназначить', assign_manual: 'Назначить вручную', tomorrow: 'Перенести на завтра', back_auto: 'Вернуть в автоназначение',
+    instead: 'вместо {n}', free_at: 'свободен в {t}', km: '{k} км', skill_l: 'навык «{s}», {l}', load_h: 'загрузка за день {h} ч', ont_hand: 'ONT на руках',
+    sk: { ftth_install: 'Подключение FTTH', ftth_repair: 'Ремонт FTTH', fiber_splice: 'Сварка волокна', survey: 'Обследование' } as Record<string, string>,
+    lvl: { trainee: 'стажёр', regular: 'специалист', senior: 'старший' } as Record<string, string>,
+    nobody: 'Нет свободного монтажника с навыком «{s}»', busy: 'занят', until: 'до {d}', wait_crm: 'Новое время визита согласует CRM с абонентом',
+    s_onsite: 'На месте', s_enroute: 'В пути', s_free: 'Свободен до {t}', s_off: 'Не в смене', s_free_all: 'Свободен',
+    lg: { install: 'Монтаж', repair: 'Ремонт', outage: 'Авария', replace: 'Замена', survey: 'Обследование' } as Record<string, string>,
     k_not_assigned: 'Не назначено', k_held: 'Отложен', k_failed: 'Не выполнен', k_risk: 'Угроза срыва', k_off_zone: 'Отметка вне адреса', k_overuse: 'Перерасход материалов',
     proposal: 'Система предлагает', assign: 'Назначить', manual: 'Вручную', hold: 'Отложить', auto: 'Автоназначение', no_free: 'Свободных с нужным навыком нет',
     absent: { vacation: 'отпуск', sick: 'больничный', training: 'обучение' } as Record<string, string>, load: 'загрузка', at_now: 'сейчас',
@@ -44,7 +52,15 @@ const D = {
     now: 'Қазір', next: 'Келесі', later: 'Бүгін тағы', upcoming: 'Жақын күндер', none_today: 'Бүгінге наряд жоқ.', all_done: 'Бүгінгі нарядтардың бәрі жабылды. Жаңалары жүйе тағайындағанда осында өзі шығады.',
     materials: 'Қолдағы материалдар', onts: 'Қолдағы ONT', to_return: 'Қоймаға тапсыру', low: 'аз', min: 'норма', none: 'жоқ',
     stats_today: 'Бүгінгі нарядтар', stats_work: 'Жұмыста', stats_na: 'Тағайындалмаған', stats_risk: 'Бұзылу қаупі', stats_done: 'Орындалды',
-    exceptions: 'Шешім керек', no_exc: 'Ерекшелік жоқ: бәрі тағайындалған, жоспар бойынша.', crew: 'Бүгінгі бригада', all: 'Барлық нарядтар',
+    exceptions: 'Ерекшеліктер', no_exc: 'Ерекшелік жоқ: бәрі тағайындалған, жоспар бойынша.', crew: 'Бүгінгі монтажшылар', all: 'Барлық нарядтар',
+    auto_hint: 'Тағайындау автоматты; мұнда — тек жүйе өзі шешпегені',
+    reassign: 'Қайта тағайындау', assign_manual: 'Қолмен тағайындау', tomorrow: 'Ертеңге ауыстыру', back_auto: 'Автотағайындауға қайтару',
+    instead: '{n} орнына', free_at: '{t} бос', km: '{k} км', skill_l: '«{s}» дағдысы, {l}', load_h: 'күндік жүктеме {h} сағ', ont_hand: 'ONT қолында',
+    sk: { ftth_install: 'FTTH қосу', ftth_repair: 'FTTH жөндеу', fiber_splice: 'Талшықты дәнекерлеу', survey: 'Мекенжайды зерттеу' } as Record<string, string>,
+    lvl: { trainee: 'тағылымдамашы', regular: 'маман', senior: 'аға маман' } as Record<string, string>,
+    nobody: '«{s}» дағдысы бар бос монтажшы жоқ', busy: 'бос емес', until: '{d} дейін', wait_crm: 'Келудің жаңа уақытын CRM абонентпен келіседі',
+    s_onsite: 'Орнында', s_enroute: 'Жолда', s_free: '{t} дейін бос', s_off: 'Ауысымда емес', s_free_all: 'Бос',
+    lg: { install: 'Монтаж', repair: 'Жөндеу', outage: 'Апат', replace: 'Ауыстыру', survey: 'Зерттеу' } as Record<string, string>,
     k_not_assigned: 'Тағайындалмаған', k_held: 'Кейінге қалдырылды', k_failed: 'Орындалмады', k_risk: 'Бұзылу қаупі', k_off_zone: 'Мекенжайдан тыс белгі', k_overuse: 'Материал артық жұмсалды',
     proposal: 'Жүйе ұсынады', assign: 'Тағайындау', manual: 'Қолмен', hold: 'Кейінге қалдыру', auto: 'Автотағайындау', no_free: 'Қажетті дағдысы бар бос маман жоқ',
     absent: { vacation: 'демалыс', sick: 'ауырып жатыр', training: 'оқу' } as Record<string, string>, load: 'жүктеме', at_now: 'қазір',
@@ -472,6 +488,7 @@ function Board({ lang, snap, go, head }: { lang: Lang; snap: Snap; go: (r: Route
     catch (e: any) { setMsg({ ok: false, text: e.message }); }
   };
   const s = data.stats;
+  const KIND_OF: Record<string, string> = { 'WS-INSTALL-ONT': 'install', 'WS-MOVE': 'install', 'WS-REPAIR': 'repair', 'WS-OUTAGE': 'outage', 'WS-PLANNED': 'outage', 'WS-REPLACE-ONT': 'replace', 'WS-SURVEY': 'survey' };
   const KIND_TONE: Record<string, string> = { not_assigned: 'warn', held: 'warn', failed: 'bad', risk: 'bad', off_zone: 'warn', overuse: 'warn' };
   // Шкала дня: с 8 до 20 или шире, если смены шире
   const day0 = new Date(); day0.setHours(0, 0, 0, 0);
@@ -492,56 +509,81 @@ function Board({ lang, snap, go, head }: { lang: Lang; snap: Snap; go: (r: Route
 
       <section className="a-card" data-testid="wfm-exceptions">
         <h3 className="a-h3">{d.exceptions} <span className="a-count">{data.exceptions.length}</span></h3>
+        <p className="wf-hint">{d.auto_hint}</p>
         {!data.exceptions.length && <p className="w-muted">{d.no_exc}</p>}
         <ul className="wf-exc">
-          {data.exceptions.map((e: any) => (
-            <li key={e.kind + e.wo.id} className={`is-${KIND_TONE[e.kind]}`} data-kind={e.kind}>
-              <div className="wf-exc__m">
-                <span className={`w-tag w-tag--${KIND_TONE[e.kind]}`}>{d[`k_${e.kind}` as keyof Dict] as string}</span>
-                <a href={toHash({ page: 'work', id: e.wo.id })} onClick={(ev) => { ev.preventDefault(); go({ page: 'work', id: e.wo.id }); }}><b>{e.wo.id}</b> · {e.wo.category}</a>
-                <small>{addrShort(e.wo.address?.name)}{e.wo.apartment ? `, ${d.apt} ${e.wo.apartment}` : ''}
-                  {e.wo.assignment ? ` · ${e.wo.assignment.installer_name}, ${hm(e.wo.assignment.start)}` : ''}</small>
-                <small className="wf-exc__why">{e.kind === 'risk' ? e.wo.jeopardy?.text : e.kind === 'overuse' ? e.wo.overuse.map((m: string) => (lang === 'kk' ? MAT_KK[m] : MAT_RU[m]) ?? m).join(', ') : e.wo.state_reason ?? ''}</small>
-              </div>
-              {lead && ['not_assigned', 'risk', 'held'].includes(e.kind) && (
-                <div className="wf-exc__a">
-                  {e.proposal
-                    ? <button type="button" className="a-btn a-btn--primary a-btn--sm" onClick={() => run(e.wo.id, { action: 'assign', installer_id: e.proposal.installer_id, start: e.proposal.start, reason: d[`k_${e.kind}` as keyof Dict] })}>
-                        {d.proposal}: {e.proposal.installer_name}, {hm(e.proposal.start)}</button>
-                    : (e.kind !== 'held' && <small className="w-muted">{d.no_free}</small>)}
-                  <button type="button" className="a-btn a-btn--ghost a-btn--sm" onClick={() => setManual(e.wo)}>{d.manual}</button>
-                  {e.kind === 'held' ? <button type="button" className="a-btn a-btn--ghost a-btn--sm" onClick={() => run(e.wo.id, { action: 'auto' })}>{d.auto}</button>
-                    : <button type="button" className="a-btn a-btn--ghost a-btn--sm" onClick={() => setHold(e.wo)}>{d.hold}</button>}
+          {data.exceptions.map((e: any) => {
+            const p = e.proposal;
+            const why = e.kind === 'risk' ? e.wo.jeopardy?.text : e.kind === 'overuse' ? e.wo.overuse.map((m: string) => (lang === 'kk' ? MAT_KK[m] : MAT_RU[m]) ?? m).join(', ')
+              : e.kind === 'not_assigned' && !p ? fmt(d.nobody, { s: d.sk[e.wo.spec.skill] ?? e.skill_name }) + (e.blocked?.length ? ': ' + e.blocked.map((x: any) => `${x.name} — ${x.why === 'busy' ? d.busy : `${d.absent[x.why] ?? x.why}${x.until ? ' ' + fmt(d.until, { d: dm(x.until) }) : ''}`}`).join('; ') : '')
+              : e.kind === 'held' ? `${e.wo.state_reason ?? ''}${e.wo.appointment?.status === 'failed' ? ` · ${d.wait_crm}` : ''}` : e.wo.state_reason ?? '';
+            const visit = e.kind !== 'risk' && e.wo.appointment && e.wo.appointment.status !== 'cancelled' ? `${d.visit} ${dm(e.wo.appointment.start)} ${hm(e.wo.appointment.start)}` : null;
+            return (
+              <li key={e.kind + e.wo.id} className={`is-${KIND_TONE[e.kind]}`} data-kind={e.kind}>
+                <div className="wf-exc__m">
+                  <div className="wf-exc__top"><span className={`w-tag w-tag--${KIND_TONE[e.kind]}`}>{d[`k_${e.kind}` as keyof Dict] as string}</span>
+                    <a className="wf-exc__id" href={toHash({ page: 'work', id: e.wo.id })} onClick={(ev) => { ev.preventDefault(); go({ page: 'work', id: e.wo.id }); }}>{e.wo.id}</a></div>
+                  <b className="wf-exc__t">{e.wo.category} · {addrShort(e.wo.address?.name)}{e.wo.apartment ? `, ${d.apt} ${e.wo.apartment}` : ''}</b>
+                  <small>{[visit, e.wo.assignment?.installer_name].filter(Boolean).join(' · ')}{why ? `${visit || e.wo.assignment ? ' — ' : ''}${why}` : ''}</small>
                 </div>
-              )}
-            </li>
-          ))}
+                {p && (
+                  <div className="wf-prop" data-testid="wfm-proposal">
+                    <Icon name="user" />
+                    <div>
+                      <b>{d.proposal}: {p.installer_name}</b>
+                      <small>{[p.replaces ? fmt(d.instead, { n: p.replaces }) : null, fmt(d.free_at, { t: `${p.same_time ? '' : dm(p.start) + ' '}${hm(p.start)}` }),
+                        p.km != null ? fmt(d.km, { k: String(p.km).replace('.', ',') }) : null, fmt(d.skill_l, { s: d.sk[e.wo.spec.skill] ?? p.skill, l: d.lvl[p.level] ?? p.level }),
+                        fmt(d.load_h, { h: String(Math.round(p.load_min / 6) / 10).replace('.', ',') }), p.ont_on_hands ? d.ont_hand : null].filter(Boolean).join(' · ')}</small>
+                    </div>
+                  </div>
+                )}
+                {lead && ['not_assigned', 'risk', 'held'].includes(e.kind) && (
+                  <div className="wf-exc__a">
+                    {p && <button type="button" className="a-btn a-btn--primary a-btn--sm" onClick={() => run(e.wo.id, { action: 'assign', installer_id: p.installer_id, start: p.start, reason: d[`k_${e.kind}` as keyof Dict] })}>
+                      {e.wo.assignment ? d.reassign : d.assign}: {p.installer_name}</button>}
+                    {e.kind === 'held' && <button type="button" className="a-btn a-btn--primary a-btn--sm" onClick={() => run(e.wo.id, { action: 'auto' })}>{d.back_auto}</button>}
+                    <button type="button" className="a-btn a-btn--ghost a-btn--sm" onClick={() => setManual(e.wo)}>{d.assign_manual}</button>
+                    {e.kind === 'not_assigned' && !e.wo.appointment && <button type="button" className="a-btn a-btn--ghost a-btn--sm" onClick={() => run(e.wo.id, { action: 'tomorrow' })}>{d.tomorrow}</button>}
+                    {e.kind === 'risk' && <button type="button" className="a-btn a-btn--ghost a-btn--sm" onClick={() => setHold(e.wo)}>{d.hold}</button>}
+                  </div>
+                )}
+              </li>
+            );
+          })}
         </ul>
         {!lead && <p className="a-note">{d.read_only}</p>}
       </section>
 
       <section className="a-card wf-crew" data-testid="wfm-crew">
-        <h3 className="a-h3">{d.crew}</h3>
+        <h3 className="a-h3">{d.crew} <span className="a-count">{data.crew.length}</span></h3>
         <div className="wf-scale" aria-hidden="true">{Array.from({ length: h1 - h0 + 1 }, (_, i) => h0 + i).filter((h) => h % 2 === 0).map((h) => <span key={h} style={{ left: `${((h - h0) / (h1 - h0)) * 100}%` }}>{String(h).padStart(2, '0')}</span>)}</div>
-        {data.crew.map((c: any) => (
-          <div key={c.id} className={`wf-lane ${c.absent ? 'is-absent' : ''}`}>
-            <div className="wf-lane__who">
-              <b>{c.name}</b>
-              <small>{c.absent ? d.absent[c.absent] ?? c.absent : `${d.load} ${c.load_pct}%`}{c.now ? ` · ${d.at_now}: ${c.now.id}` : ''}</small>
-              {c.materials.items.some((i: any) => i.low) && <span className="w-tag w-tag--warn">{d.materials}: {d.low}</span>}
+        {data.crew.map((c: any) => {
+          const st = c.status ?? { code: 'off_shift' };
+          const stText = st.code === 'onsite' ? `${d.s_onsite} · ${addrShort(st.address)}` : st.code === 'enroute' ? `${d.s_enroute} · ${st.wo}`
+            : st.code === 'free' ? (st.until ? fmt(d.s_free, { t: hm(st.until) }) : d.s_free_all) : st.code === 'off_shift' ? d.s_off
+            : `${d.absent[st.code] ?? st.code}${st.until ? ' ' + fmt(d.until, { d: dm(st.until) }) : ''}`;
+          const tone = st.code === 'onsite' || st.code === 'enroute' ? 'ok' : st.code === 'free' ? 'free' : 'mute';
+          return (
+            <div key={c.id} className={`wf-lane ${c.absent ? 'is-absent' : ''}`}>
+              <div className="wf-lane__who">
+                <b>{c.name}</b>
+                <small><i className={`wf-dot is-${tone}`} aria-hidden="true" />{stText}</small>
+                <small className="wf-lane__meta">{c.absent ? '' : `${d.load} ${c.load_pct}%`}{c.materials.items.some((i: any) => i.low) ? <span className="w-tag w-tag--warn">{d.materials}: {d.low}</span> : null}</small>
+              </div>
+              <div className="wf-lane__track">
+                {c.shifts.filter((x: any) => x.type === 'shift').map((x: any, i: number) => <i key={i} className="wf-shift" style={{ left: `${pct(x.start_at)}%`, width: `${pct(x.end_at) - pct(x.start_at)}%` }} />)}
+                <i className="wf-now" style={{ left: `${nowPct}%` }} />
+                {c.blocks.map((b: any) => (
+                  <a key={b.id} className={`wf-blk wf-blk--${KIND_OF[b.spec] ?? 'install'} is-${b.state}`} style={{ left: `${pct(b.start)}%`, width: `${Math.max(2.5, pct(b.end) - pct(b.start))}%` }}
+                    href={toHash({ page: 'work', id: b.id })} onClick={(ev) => { ev.preventDefault(); go({ page: 'work', id: b.id }); }} title={`${b.id} · ${b.name} · ${hm(b.start)}–${hm(b.end)}`}>
+                    <span>{b.id.slice(3)}</span>
+                  </a>
+                ))}
+              </div>
             </div>
-            <div className="wf-lane__track">
-              {c.shifts.filter((x: any) => x.type === 'shift').map((x: any, i: number) => <i key={i} className="wf-shift" style={{ left: `${pct(x.start_at)}%`, width: `${pct(x.end_at) - pct(x.start_at)}%` }} />)}
-              <i className="wf-now" style={{ left: `${nowPct}%` }} />
-              {c.blocks.map((b: any) => (
-                <a key={b.id} className={`wf-blk is-${b.state}`} style={{ left: `${pct(b.start)}%`, width: `${Math.max(2.5, pct(b.end) - pct(b.start))}%` }}
-                  href={toHash({ page: 'work', id: b.id })} onClick={(ev) => { ev.preventDefault(); go({ page: 'work', id: b.id }); }} title={`${b.id} · ${hm(b.start)}–${hm(b.end)}`}>
-                  <span>{b.id.slice(3)}</span>
-                </a>
-              ))}
-            </div>
-          </div>
-        ))}
+          );
+        })}
+        <div className="wf-legend">{['install', 'repair', 'outage', 'replace', 'survey'].map((k) => <span key={k}><i className={`wf-blk--${k}`} />{d.lg[k]}</span>)}</div>
       </section>
 
       <section className="a-card a-card--table">
@@ -560,7 +602,7 @@ function ManualDialog({ lang, wo, crew, onClose, onSubmit }: { lang: Lang; wo: a
   const able = crew.filter((c) => !c.absent && c.skills.some((s: any) => s.skill_code === wo.spec.skill));
   const [inst, setInst] = useState(able.find((c) => c.id !== wo.assignment?.installer_id)?.id ?? able[0]?.id ?? '');
   return (
-    <ReasonDialog lang={lang} title={`${d.manual}: ${wo.id}`} onClose={onClose} onSubmit={(reason) => onSubmit({ action: 'assign', installer_id: inst, reason })}>
+    <ReasonDialog lang={lang} title={`${d.assign_manual}: ${wo.id}`} onClose={onClose} onSubmit={(reason) => onSubmit({ action: 'assign', installer_id: inst, reason })}>
       <label className="u-field"><span>{d.pick_inst}</span>
         <select value={inst} onChange={(e) => setInst(e.target.value)} name="installer_id">
           {able.map((c) => <option key={c.id} value={c.id}>{c.name} · {d.load} {c.load_pct}%</option>)}
