@@ -457,3 +457,137 @@ CREATE TABLE IF NOT EXISTS tmf_deliveries (
   delivered_at TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_tmf_deliveries_pending ON tmf_deliveries(status, next_try_at);
+
+-- ═══════════════════ WFM: управление полевым персоналом (TMF697 v4.0.0, TMF713 v4.0.0, TMF646 v4.0.0) ═══════════════════
+-- Вид работы — WorkSpecification (TMF713). Норматив, навык, норма материалов, обязательные данные закрытия — характеристики.
+CREATE TABLE IF NOT EXISTS wfm_work_specs (
+  id                        TEXT PRIMARY KEY,          -- WS-INSTALL-ONT
+  name                      TEXT NOT NULL,
+  description               TEXT,
+  is_appointment_required   INTEGER NOT NULL,          -- isAppointmentRequired
+  standard_duration_min     INTEGER NOT NULL,          -- характеристика standardDuration
+  skill                     TEXT NOT NULL,             -- SkillSpecification: skillCode
+  priority                  INTEGER NOT NULL DEFAULT 4,
+  sla_hours                 REAL,
+  required_close            TEXT NOT NULL,             -- JSON: ['scan_port','scan_ont','photo_before','photo_after','signature','materials','geo']
+  material_norm             TEXT NOT NULL,             -- JSON: { 'MAT-DROP': 60, 'MAT-CONN': 2, 'MAT-ROSETTE': 1 }
+  lifecycle_status          TEXT NOT NULL DEFAULT 'active'
+);
+-- Навыки монтажника — Individual.skill (TMF632): skillCode, skillName, evaluatedLevel
+CREATE TABLE IF NOT EXISTS wfm_skills (
+  installer_id     TEXT NOT NULL REFERENCES installers(id),
+  skill_code       TEXT NOT NULL,
+  skill_name       TEXT NOT NULL,
+  evaluated_level  TEXT NOT NULL,
+  PRIMARY KEY (installer_id, skill_code)
+);
+-- Смены и отсутствия (расширение; в SID — WorkSchedule и Calendar)
+CREATE TABLE IF NOT EXISTS wfm_shifts (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  installer_id  TEXT NOT NULL REFERENCES installers(id),
+  start_at      TEXT NOT NULL,
+  end_at        TEXT NOT NULL,
+  type          TEXT NOT NULL CHECK (type IN ('shift','duty','vacation','sick','training'))
+);
+-- Наряд — WorkOrder (TMF697 v4.0.0)
+CREATE TABLE IF NOT EXISTS wfm_work_orders (
+  id                          TEXT PRIMARY KEY,        -- WO-0391
+  category                    TEXT NOT NULL,           -- вид наряда (по WorkSpecification)
+  description                 TEXT,
+  state                       TEXT NOT NULL CHECK (state IN ('acknowledged','rejected','pending','held','inProgress','cancelled','completed','failed','partial')),
+  priority                    INTEGER NOT NULL,
+  order_date                  TEXT NOT NULL,
+  requested_start_date        TEXT,
+  requested_completion_date   TEXT,
+  expected_completion_date    TEXT,
+  start_date                  TEXT,
+  completion_date             TEXT,
+  state_change_date           TEXT NOT NULL,
+  cancellation_date           TEXT,
+  cancellation_reason         TEXT,
+  address_id                  TEXT REFERENCES addresses(id),   -- place
+  unit_id                     TEXT REFERENCES locations(id),
+  order_id                    TEXT REFERENCES orders(id),      -- relatedEntity: ServiceOrder (TMF641)
+  related_entity              TEXT,                            -- JSON: прочие relatedEntity (проблема услуги, порт, ONT)
+  customer                    TEXT,                            -- relatedParty: абонент
+  contact                     TEXT,                            -- notificationContact
+  note                        TEXT,                            -- JSON-массив note
+  state_reason                TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_wfm_wo_order ON wfm_work_orders(order_id);
+-- Работа — Work (TMF713): позиция наряда (workOrderItem.work)
+CREATE TABLE IF NOT EXISTS wfm_works (
+  id                  TEXT PRIMARY KEY,                -- WRK-0391-1
+  work_order_id       TEXT NOT NULL REFERENCES wfm_work_orders(id),
+  spec_id             TEXT NOT NULL REFERENCES wfm_work_specs(id),
+  item_action         TEXT NOT NULL DEFAULT 'add' CHECK (item_action IN ('add','modify','delete','noChange')),
+  state               TEXT NOT NULL CHECK (state IN ('acknowledged','rejected','pending','held','inProgress','cancelled','completed','failed','partial')),
+  planned_duration    INTEGER NOT NULL,                -- минуты
+  actual_duration     INTEGER,
+  percentage_complete INTEGER NOT NULL DEFAULT 0,
+  characteristic      TEXT NOT NULL DEFAULT '{}'       -- workCharacteristic: этапы, сканы, фото, подпись, материалы, причины (JSON)
+);
+-- Назначение — WorkforceEmployeeAssignment (часть TMF713)
+CREATE TABLE IF NOT EXISTS wfm_assignments (
+  id             TEXT PRIMARY KEY,
+  work_id        TEXT NOT NULL REFERENCES wfm_works(id),
+  installer_id   TEXT NOT NULL REFERENCES installers(id),   -- workforceEmployee
+  skill_type     TEXT NOT NULL,
+  description    TEXT NOT NULL,
+  start_at       TEXT,                                      -- timeSlot
+  end_at         TEXT,
+  state          TEXT NOT NULL CHECK (state IN ('acknowledged','rejected','pending','held','inProgress','cancelled','completed','failed','partial')),
+  method         TEXT NOT NULL CHECK (method IN ('auto','manual')),   -- характеристика: способ назначения
+  reason         TEXT,                                      -- причина переназначения
+  score          TEXT,                                      -- баллы выбора (JSON)
+  created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_wfm_asg_work ON wfm_assignments(work_id);
+-- Визит — Appointment (TMF646 v4.0.0)
+CREATE TABLE IF NOT EXISTS wfm_appointments (
+  id               TEXT PRIMARY KEY,                -- APT-0391
+  work_order_id    TEXT NOT NULL REFERENCES wfm_work_orders(id),
+  category         TEXT,
+  start_at         TEXT NOT NULL,                   -- validFor.startDateTime
+  end_at           TEXT NOT NULL,                   -- validFor.endDateTime
+  status           TEXT NOT NULL CHECK (status IN ('initialized','confirmed','cancelled','completed','failed')),
+  contact          TEXT,                            -- contactMedium
+  note             TEXT,
+  creation_date    TEXT NOT NULL,
+  last_update      TEXT NOT NULL
+);
+-- Материалы-расходники на руках (расширение: в TMF639 v4 нет количества). ONT учитывается поштучно в terminals.
+CREATE TABLE IF NOT EXISTS wfm_materials (
+  id     TEXT PRIMARY KEY,                          -- MAT-DROP
+  name   TEXT NOT NULL,
+  unit   TEXT NOT NULL,                             -- м, шт
+  min_on_hand REAL NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS wfm_material_stock (
+  installer_id  TEXT NOT NULL REFERENCES installers(id),
+  material_id   TEXT NOT NULL REFERENCES wfm_materials(id),
+  quantity      REAL NOT NULL,
+  PRIMARY KEY (installer_id, material_id)
+);
+CREATE TABLE IF NOT EXISTS wfm_material_moves (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  at            TEXT NOT NULL,
+  installer_id  TEXT NOT NULL,
+  material_id   TEXT NOT NULL,
+  delta         REAL NOT NULL,                      -- + выдача со склада, − расход по работе
+  work_id       TEXT,
+  actor         TEXT
+);
+-- Отметки местоположения (расширение; ближайший стандарт TMF675 GeoJsonPoint)
+CREATE TABLE IF NOT EXISTS wfm_geo_marks (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  installer_id  TEXT NOT NULL,
+  at            TEXT NOT NULL,
+  lat           REAL,
+  lon           REAL,
+  accuracy_m    REAL,
+  event         TEXT NOT NULL,                      -- enroute | onsite | finished
+  work_id       TEXT,
+  distance_m    REAL,                               -- до адреса работ
+  in_zone       INTEGER                             -- 1 — в пределах 200 м
+);

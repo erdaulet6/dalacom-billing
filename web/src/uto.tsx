@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom';
 import { Icon } from './icons.tsx';
 import { canDo } from './handbook.tsx';
 import type { Snap } from './useLive.ts';
+import { assigneeOfOrder } from './wfm.tsx';
 import type { Lang } from './i18n.ts';
 
 type Account = { login: string; name: string; role: string };
@@ -185,7 +186,9 @@ function UtoDialog({ kind, lang, snap, serial, onClose }: { kind: Kind; lang: La
   const title = { receive: d.a_receive, issue: d.a_issue, install: d.a_install, return: d.a_return, transfer: d.a_transfer }[kind];
   const defaults: Record<string, string> = {
     warehouse_id: warehouses.find((w) => w.id === 'WH-TEST')?.id ?? warehouses[0]?.id ?? '', spec_id: specs.find((s) => s.category === 'ont')?.id ?? '',
-    mode: 'count', count: '5', ont_serial: serial ?? '', installer_id: snap.installers[0]?.id ?? '', condition: 'ok',
+    mode: 'count', count: '5', ont_serial: serial ?? '', condition: 'ok',
+    // Монтажник по умолчанию — тот, на кого WFM назначил наряд по этому заказу
+    installer_id: assigneeOfOrder(snap, f.order_id ?? openOrders[0]?.order_id ?? '') ?? snap.installers[0]?.id ?? '',
     to_warehouse_id: warehouses[0]?.id ?? '', order_id: openOrders[0]?.order_id ?? '',
   };
   const v = (k: string) => f[k] ?? defaults[k] ?? '';

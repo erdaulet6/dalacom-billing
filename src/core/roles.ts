@@ -3,15 +3,17 @@
  * (в проде — свой токен; в демо — переменная DALACOM_MCP_ROLE у процесса MCP-сервера).
  * Команды на изменение разрешены только «своей» роли; чтение — всем.
  */
-export type RoleId = 'orders' | 'storekeeper' | 'installer' | 'engineer' | 'network' | 'billing' | 'noc' | 'viewer' | 'resident' | 'admin';
+export type RoleId = 'orders' | 'storekeeper' | 'installer' | 'field_lead' | 'engineer' | 'network' | 'billing' | 'noc' | 'viewer' | 'resident' | 'admin';
 
 export const ROLES: Record<RoleId, { name: string; kind: string; does: string; tools: string[] }> = {
   orders: { name: 'Модуль заказов', kind: 'система (CRM)', does: 'принимает заявку, резервирует порт под заказ, отменяет резерв',
     tools: ['register_order', 'reserve_port', 'release_reservation'] },
   storekeeper: { name: 'Кладовщик', kind: 'сотрудник склада', does: 'принимает партии, выдаёт роутеры монтажникам, принимает возвраты, проводит инвентаризацию',
-    tools: ['issue_terminal', 'confirm_terminal_return', 'receive_terminals', 'transfer_terminals', 'inventory_count'] },
-  installer: { name: 'Монтажник', kind: 'приложение монтажника', does: 'подтверждает монтаж, меняет сломанный роутер, ставит точку GPS',
-    tools: ['confirm_installation', 'replace_terminal', 'set_geo_location'] },
+    tools: ['issue_terminal', 'confirm_terminal_return', 'receive_terminals', 'transfer_terminals', 'inventory_count', 'issue_materials'] },
+  installer: { name: 'Монтажник', kind: 'приложение монтажника', does: 'выполняет свои наряды: в пути, на месте, сканы порта и ONT, фото, подпись, материалы; подтверждает монтаж, меняет сломанный роутер, ставит точку GPS',
+    tools: ['wfm_execute', 'confirm_installation', 'replace_terminal', 'set_geo_location'] },
+  field_lead: { name: 'Руководитель полевой службы', kind: 'сотрудник, бригадир', does: 'видит доску нарядов, разбирает исключения: угроза срыва, не назначено, отложено; назначает и переназначает монтажников',
+    tools: ['wfm_dispatch'] },
   engineer: { name: 'Инженер техучёта', kind: 'сотрудник ТБ', does: 'заводит OLT, обследует новые адреса, ставит точки на карте, удалённо проверяет роутер (пинг, перезагрузка)',
     tools: ['confirm_survey', 'add_olt', 'set_geo_location', 'reserve_port', 'release_reservation', 'run_ping', 'reboot_device'] },
   network: { name: 'Сетевой блок', kind: 'система (OLT/BNG)', does: 'сообщает, включилась ли услуга и об авариях; ACS (TR-069): пинг и перезагрузка роутера',

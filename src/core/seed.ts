@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { type Db, ROOT, tx } from './db.ts';
+import { seedWfm } from './wfm-seed.ts';
 
 type SeedOrder = {
   id: string; address_id: string; apartment?: string; customer: string; tariff: string;
@@ -41,6 +42,7 @@ interface Seed {
 }
 
 export const TABLES_IN_DELETE_ORDER = [
+  'wfm_geo_marks', 'wfm_material_moves', 'wfm_material_stock', 'wfm_materials', 'wfm_appointments', 'wfm_assignments', 'wfm_works', 'wfm_work_orders', 'wfm_shifts', 'wfm_skills', 'wfm_work_specs',
   'tmf_deliveries', 'service_orders', 'cable_segments', 'structures', 'device_diag', 'device_mgmt', 'bus_consumers', 'bus_messages', 'outbox', 'events', 'incidents', 'service_events', 'activation_events', 'services', 'terminal_history',
   'box_ports', 'terminals', 'orders', 'addresses', 'boxes', 'splitters', 'odfs', 'olt_ports', 'olts', 'installers', 'warehouses',
   'geo_history', 'geo_points', 'switch_ports', 'switches', 'service_profiles', 'resource_specs', 'locations',
@@ -319,6 +321,9 @@ export function resetDemo(db: Db) {
 
     /* ── Подписчики шины (consumer groups соседних команд) ── */
     for (const c of seed.bus_consumers) for (const t of c.topics) ins('INSERT INTO bus_consumers VALUES(?,?,0,?)', c.group, t, NOW);
+
+    /* ── WFM: виды работ, бригада, смены, материалы и наряды на сегодня ── */
+    seedWfm(db, ins, SEED_ACTOR);
 
     ins(`INSERT INTO events(at, action, channel, actor, summary) VALUES(?, 'demo_reset', 'seed', ?, ?)`, NOW, SEED_ACTOR,
       'Демо-данные загружены: ЖК «Алтын Дала» (ONT по заявке), ЖК «Береке» (ONT в каждой квартире), ADDR-02 без РКА. ORD-1001 ждёт резерва, DAL-ONT-003 на складе.');

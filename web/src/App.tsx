@@ -9,6 +9,7 @@ import { LoginScreen, Profile, setPerms, canDo, type User } from './handbook.tsx
 import { DemoPult, openPultFor } from './pult.tsx';
 import { MapView } from './mapview.tsx';
 import { UtoFlow, UtoActions, PassportActions, ActorChip } from './uto.tsx';
+import { WorkPage } from './wfm.tsx';
 
 /* ═══════════════ Язык ═══════════════ */
 
@@ -337,6 +338,7 @@ export function App() {
       events: snap.events.length,
       bus: snap.bus.topics.reduce((n: number, x: any) => n + x.messages, 0),
       pending: snap.bus.outbox.pending,
+      wfm: (snap.work_orders ?? []).filter((w: any) => w.state === 'pending' || w.state === 'held' || w.jeopardy).length,
     };
   }, [snap]);
 
@@ -353,6 +355,8 @@ export function App() {
         <main className="w-page" aria-busy={!snap} data-page={route.page}>
           {!snap ? <div className="w-loading">{t('loading')}</div> : (
             <>
+              {route.page === 'work' && user && <WorkPage lang={lang} snap={snap} user={user} id={route.id} go={go}
+                header={(title, sub, right) => <Hero title={title} sub={sub} right={right} compact />} />}
               {route.page === 'main' && <Dispatch t={t} lang={lang} snap={snap} go={go} />}
               {route.page === 'network' && <Atlas t={t} lang={lang} snap={snap} portId={route.id} site={site} setSite={setSite} go={go} flash={flash} />}
               {route.page === 'equipment' && (route.id
@@ -447,6 +451,7 @@ function SideNav({ t, page, counts, user }: { t: T; page: Page; counts: any; use
   type It = { p: Page; icon: string; n?: number; hint?: string; alert?: boolean };
   const groups: Array<[string, It[]]> = [
     ['nav_g_work', [
+      { p: 'work', icon: 'user', ...(user?.role_id === 'installer' ? {} : { n: counts?.wfm, hint: t('nav_work'), alert: (counts?.wfm ?? 0) > 0 }) },
       { p: 'main', icon: 'order', n: counts?.attention, hint: t('nav_main_hint'), alert: (counts?.attention ?? 0) > 0 },
       { p: 'orders', icon: 'box', n: counts?.orders },
     ]],
@@ -1591,9 +1596,9 @@ function Journal({ t, lang, snap }: { t: T; lang: Lang; snap: Snap; go: (r: Rout
 function Toast({ t, lang, ev, onClose }: { t: T; lang: Lang; ev: any; onClose: () => void }) {
   return (
     <div className={`toast a-${ev.action}`} role="status" aria-live="polite" onClick={onClose}>
-      <span className="toast__ico"><Icon name={ev.channel === 'mcp' ? 'mcp' : 'plug'} /></span>
+      <span className="toast__ico"><Icon name={ev.channel === 'mcp' ? 'mcp' : ev.channel === 'staff' ? 'user' : 'plug'} /></span>
       <div>
-        <div className="toast__top"><b>{ev.channel === 'mcp' ? 'MCP' : t('ch_integration')}</b>{ev.tool && <code>{ev.tool}</code>}{ev.source && <span className={`src src--${ev.source}`}>{SOURCE[lang][ev.source] ?? ev.source}</span>}</div>
+        <div className="toast__top"><b>{ev.channel === 'mcp' ? 'MCP' : ev.channel === 'staff' && ev.actor ? String(ev.actor).replace(/\s*\([^)]*\)$/, '') : t('ch_integration')}</b>{ev.tool && <code>{ev.tool}</code>}{ev.source && <span className={`src src--${ev.source}`}>{SOURCE[lang][ev.source] ?? ev.source}</span>}</div>
         <p>{eventText(lang, ev)}</p>
       </div>
     </div>

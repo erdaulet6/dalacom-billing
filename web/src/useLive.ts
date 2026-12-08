@@ -47,7 +47,7 @@ export function useLiveSnapshot(enabled = true) {
   return { snap, live };
 }
 
-export type Page = 'main' | 'network' | 'map' | 'equipment' | 'orders' | 'log' | 'integration' | 'login' | 'profile';
+export type Page = 'main' | 'network' | 'map' | 'equipment' | 'orders' | 'log' | 'integration' | 'login' | 'profile' | 'work';
 export const PAGES: Page[] = ['main', 'network', 'equipment', 'orders', 'log', 'integration'];
 /** Маршрут = раздел + (необязательно) выбранный объект. Старые URL сохранены. */
 export type Route = { page: Page; id?: string };
@@ -56,6 +56,8 @@ export function parseHash(h: string): Route {
   const [a, b] = h.replace(/^#\/?/, '').split('/');
   const id = b ? decodeURIComponent(b) : undefined;
   switch (a) {
+    case 'work': return { page: 'work', id };
+    case 'wo': return { page: 'work', id };
     case 'network': return { page: 'network' };
     case 'port': return { page: 'network', id };
     case 'equipment': return { page: 'equipment' };
@@ -73,6 +75,7 @@ export function parseHash(h: string): Route {
 export function toHash(r: Route): string {
   const e = (x: string) => encodeURIComponent(x);
   switch (r.page) {
+    case 'work': return r.id ? `#/wo/${e(r.id)}` : '#/work';
     case 'network': return r.id ? `#/port/${e(r.id)}` : '#/network';
     case 'equipment': return r.id ? `#/ont/${e(r.id)}` : '#/equipment';
     case 'orders': return r.id ? `#/order/${e(r.id)}` : '#/orders';

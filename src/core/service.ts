@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { type Db, tx, nowIso, stateVersion } from './db.ts';
 import { DomainError, fail } from './errors.ts';
 import { profileForTariff } from './seed.ts';
+import { createWfm } from './wfm.ts';
 
 /* ═══════════════════════════ Типы ═══════════════════════════ */
 
@@ -96,6 +97,7 @@ export const TOPICS = {
   resource: 'dalacom.resource.inventory',
   service: 'dalacom.service.inventory',
   alarm: 'dalacom.resource.alarm',
+  workforce: 'dalacom.workforce.workorder',
 } as const;
 
 /** Действие журнала → тип события TMF и топик. Входящие события (order_registered) наружу не публикуются. */
@@ -124,6 +126,12 @@ const EVENT_MAP: Record<string, { type: string; topic: string; api: string; enti
   device_ping: { type: 'ResourceAttributeValueChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
   device_rebooted: { type: 'ResourceStateChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
   device_inform: { type: 'ResourceStateChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  wo_created: { type: 'WorkOrderCreateEvent', topic: TOPICS.workforce, api: 'TMF697', entity: 'workOrder' },
+  wo_state_changed: { type: 'WorkOrderStateChangeEvent', topic: TOPICS.workforce, api: 'TMF697', entity: 'workOrder' },
+  wo_assigned: { type: 'WorkOrderAttributeValueChangeEvent', topic: TOPICS.workforce, api: 'TMF697', entity: 'workOrder' },
+  wo_stage: { type: 'WorkOrderAttributeValueChangeEvent', topic: TOPICS.workforce, api: 'TMF697', entity: 'workOrder' },
+  wo_info_required: { type: 'WorkOrderInformationRequiredEvent', topic: TOPICS.workforce, api: 'TMF697', entity: 'workOrder' },
+  appointment_created: { type: 'AppointmentCreateEvent', topic: TOPICS.workforce, api: 'TMF646', entity: 'appointment' },
 };
 
 /* ═══════════════════════════ Нормализация входа ═══════════════════════════ */
@@ -224,6 +232,13 @@ export function createService(db: Db) {
       h.warehouse_id ?? null, h.address_id ?? null, h.box_id ?? null, h.port_id ?? null, ctx.actor ?? null, h.document_ref ?? null, h.note ?? null);
   }
 
+  /* ───────────── WFM: наряды, визиты, назначение (TMF697 / TMF713 / TMF646) ───────────── */
+  const wfm = createWfm(db, {
+    logEvent, tx: <T>(fn: () => T) => tx(db, fn), normalizePortId, serialFromQr,
+    confirmInstallation: (c, o, p, s, d) => confirmInstallation(c, o, p, s, d),
+    confirmSurvey: (c, i) => confirmSurvey(c, i),
+  });
+
   /* ───────────── Резерв со сроком: истечение (TTL) ───────────── */
 
   const TTL_CTX: Ctx = { channel: 'system', tool: 'reservation-ttl', actor: 'system:reservation-ttl' };
@@ -235,6 +250,7 @@ export function createService(db: Db) {
       const box = q.box(p.box_id)!;
       db.prepare(`UPDATE box_ports SET state = 'free', order_id = NULL, reserved_until = NULL, updated_at = ? WHERE id = ?`).run(now, p.id);
       if (p.order_id) db.prepare(`UPDATE orders SET status = 'new' WHERE id = ? AND status = 'port_reserved'`).run(p.order_id);
+      if (p.order_id) wfm.hooks.orderCancelled(TTL_CTX, p.order_id, 'Срок резерва порта истёк');
       logEvent(TTL_CTX, {
         action: 'reservation_expired', order_id: p.order_id, port_id: p.id, at: now,
         summary: `Срок резерва истёк: ${box.name}, порт ${p.number} освобождён. Заказ ${p.order_id} вернулся в очередь на резерв.`,
@@ -521,6 +537,7 @@ export function createService(db: Db) {
         data: { box: box.name, port: candidate!.number, available, reserved_until: until },
         entity: { reservationState: 'completed', validFor: { startDateTime: at, endDateTime: until }, resource: { id: candidate!.id, '@referredType': 'PhysicalPort' } },
       });
+      wfm.hooks.portReserved(ctx, o.id);   // WFM: наряд «Подключение с монтажом ONT» + визит + автоназначение
       return {
         idempotent: false, order_id: o.id, port_id: candidate!.id, port_number: candidate!.number, box_id: box.id, box_name: box.name,
         splitter_output: candidate!.splitter_output, port_state: 'reserved', port_state_label: LABEL_RU.port.reserved,
@@ -566,6 +583,7 @@ export function createService(db: Db) {
         data: { box: box.name, port: port!.number, available, ont: ont?.serial ?? null, reason: reason ?? null },
         entity: { reservationState: 'cancelled' },
       });
+      wfm.hooks.orderCancelled(ctx, o.id, reason ?? 'Заказ отменён до монтажа');   // WFM: cancelWorkOrder
       return {
         idempotent: false, order_id: o.id, released: true, port_id: port!.id, port_number: port!.number, available_ports: available,
         order_status: 'cancelled',
@@ -676,6 +694,7 @@ export function createService(db: Db) {
         data: { box: box.name, port: port.number, line_id: lineIdOf({ ...port, ont_serial: t.serial }) },
         entity: { resource: { id: t.serial, '@type': 'PhysicalResource', resourceStatus: 'installed', usageState: 'active',
           resourceRelationship: [{ relationshipType: 'connectsTo', resource: { id: port.id, '@referredType': 'PhysicalPort' } }] } } });
+      wfm.hooks.installed(ctx, o.id);   // WFM: наряд выполнен, материалы списаны
       return {
         idempotent: false, order_id: o.id, port_id: port.id, port_number: port.number, box_name: box.name, ont_serial: t.serial,
         confirmations: { network_inventory: true, terminal_registry: true }, service_id: svcId,
@@ -2206,6 +2225,7 @@ export function createService(db: Db) {
         summary: `Адрес обследован: ${bld.full_name}. Заведены ${ponId} → ${splId} (${ratio.replace('x', '×')}) → ${boxId}, в линии ${lit} из 18 портов; квартир ${apartments}. Техническая возможность подтверждена.`,
         data: { address: a.id, olt_port: ponId, splitter: splId, box: boxId, lit, apartments, orders: orders.map((o) => o.id) },
         entity: { resource: { id: boxId, '@type': 'Equipment', resourceSpecification: { id: 'ORK-FTTH-18' }, place: [{ id: entId }] } } });
+      wfm.hooks.surveyed(ctx, a.id);
       return { idempotent: false, address_id: a.id, olt_port: ponId, splitter_id: splId, box_id: boxId, box_name: `ОРК-${String(boxNo).padStart(2, '0')}`, lit_ports: lit,
         apartments, entrance_id: entId, orders_linked: orders.map((o) => o.id), feasibility: 'available',
         message: `Обследование подтверждено: ${bld.full_name} обслуживает ОРК-${String(boxNo).padStart(2, '0')} (${lit} портов в линии). Заказы адреса можно подключать.` };
@@ -2246,6 +2266,9 @@ export function createService(db: Db) {
       .map((u) => ({ id: u.id, parent_id: u.parent_id, number: u.number, floor: u.floor, rka_id: u.rka_id, full_name: u.full_name, line: unitLine(u.id) }));
     return {
       version: stateVersion(db), generated_at: nowIso(), mode: 'simulator' as const, addresses, boxes, orders, terminals, events, incidents, installers,
+      work_orders: wfm.listWorkOrders().map((v) => ({ id: v.id, order_id: v.order_id, category: v.category, state: v.state, state_label: v.state_label,
+        installer_id: v.assignment?.installer_id ?? null, installer_name: v.assignment?.installer_name ?? null, start: v.assignment?.start ?? null,
+        jeopardy: v.jeopardy?.text ?? null, needs_pickup: !!v.characteristic.needs_pickup })),
       locations, units, catalog: getCatalog(), bus: busStats(), map: mapObjects(), stock: { ...stockOverview(), ...installerStock() }, devices: Object.fromEntries((db.prepare("SELECT serial FROM terminals WHERE status = 'installed'").all() as Array<{ serial: string }>).map(({ serial }) => [serial, deviceStatus(serial)])), reservation_ttl_min: DEFAULT_RESERVATION_TTL_MIN,
     };
   }
@@ -2257,7 +2280,7 @@ export function createService(db: Db) {
     tmfGeographicAddress, tmfGeographicLocation, tmfResource, mapObjects,
     tmfService, listTmfServices, createServiceOrder, getServiceOrder, listServiceOrders, processServiceOrders, registerHub, deleteHub, deliverTmf, tmfDeliveryStats, setGeoLocation, confirmSurvey,
     receiveTerminals, transferTerminals, installerStock, inventoryCount, addOlt, stockOverview,
-    deviceStatus, runPing, rebootDevice, simulateDeviceInform, snapshot,
+    deviceStatus, runPing, rebootDevice, simulateDeviceInform, snapshot, wfm,
   };
 }
 

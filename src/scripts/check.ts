@@ -8,6 +8,7 @@ import { resolve } from 'node:path';
 import { openDb, ROOT } from '../core/db.ts';
 import { resetDemo } from '../core/seed.ts';
 import { connectMcp } from './mcp-client.ts';
+import { createService } from '../core/service.ts';
 
 const DB = resolve(ROOT, 'data/check.db');
 for (const f of [DB, `${DB}-wal`, `${DB}-shm`]) rmSync(f, { force: true });
@@ -497,6 +498,47 @@ await test('Сотрудники и права по TM Forum: TMF632 Individual,
 await test('УТО по рукам: кладовщик принимает и выдаёт, монтажник ставит только своё; в истории — кто именно', async () => { if (!utoNote) throw new Error('не выполнено'); return utoNote; });
 await test('HTTP-интеграция: без токена 401, чужая система 403, источник определяется токеном', async () => { if (!httpNote) throw new Error('не выполнено'); return httpNote; });
 await test('REST в формате TM Forum: адрес по РКА (TMF673), порт (TMF639), квалификация (TMF645)', async () => { if (!tmfNote) throw new Error('не выполнено'); return tmfNote; });
+
+/* ── WFM: наряд создаётся из заказа, монтажник закрывает его только с полным чек-листом (TMF697 / TMF646) ── */
+await test('WFM: резерв порта → наряд и визит с автоназначением; закрытие только с полным чек-листом подтверждает монтаж; отмена заказа отменяет наряд', async () => {
+  const mem = openDb(':memory:'); resetDemo(mem);
+  const s = createService(mem); const w = s.wfm;
+  const C = { channel: 'staff' as const, actor: 'check' };
+  const code = (f: () => unknown) => { try { f(); return 'OK'; } catch (e: any) { return e.code as string; } };
+  // 1. Резерв порта → наряд, визит TMF646, назначение с навыком
+  s.reservePort(C, 'ORD-1001', 'ADDR-01');
+  const wo = w.listWorkOrders().find((v) => v.order_id === 'ORD-1001')!;
+  expect(wo && wo.state === 'acknowledged' && wo.assignment && wo.appointment?.status === 'confirmed', `наряд по ORD-1001: ${JSON.stringify(wo?.state)}`);
+  // 2. Отмена заказа → cancelWorkOrder
+  s.releaseReservation(C, 'ORD-1001', 'проверка');
+  expect(w.view(wo.id).state === 'cancelled' && w.view(wo.id).appointment?.status === 'cancelled', 'наряд/визит не отменены');
+  // 3. WO-0405 (ORD-0805, Сапаров): чужой монтажник — 403; без ONT выезд запрещён
+  expect(code(() => w.act(C, 'WO-0405', 'INST-02', { action: 'accept' })) === 'FORBIDDEN', 'чужой наряд принят');
+  w.act(C, 'WO-0405', 'INST-01', { action: 'accept' });
+  expect(code(() => w.act(C, 'WO-0405', 'INST-01', { action: 'enroute' })) === 'VALIDATION_ERROR', 'выезд без ONT разрешён');
+  s.issueTerminal(C, 'DAL-ONT-003', 'ORD-0805', 'INST-01');
+  for (const a of [{ action: 'enroute' }, { action: 'onsite', lat: 51.1621, lon: 71.4451 }, { action: 'start' }]) w.act(C, 'WO-0405', 'INST-01', a);
+  expect(code(() => w.act(C, 'WO-0405', 'INST-01', { action: 'scan_port', value: 'ORK-02-P06' })) === 'VALIDATION_ERROR', 'чужой порт принят');
+  expect(code(() => w.complete(C, 'WO-0405', 'INST-01')) === 'VALIDATION_ERROR', 'закрыт без чек-листа');
+  for (const a of [{ action: 'scan_port', value: 'DALACOM:PORT:ORK-02-P05' }, { action: 'scan_ont', value: 'DALACOM:ONT:DAL-ONT-003' }, { action: 'photo_before', url: 'x' },
+    { action: 'photo_after', url: 'y' }, { action: 'materials', items: { 'MAT-DROP': 80, 'MAT-CONN': 2 } }, { action: 'signature', url: 's' }]) w.act(C, 'WO-0405', 'INST-01', a as any);
+  w.complete(C, 'WO-0405', 'INST-01');
+  const done = w.view('WO-0405');
+  const ord = s.getOrderStatus('ORD-0805') as any;
+  expect(done.state === 'completed' && done.appointment?.status === 'completed', `наряд ${done.state}`);
+  expect(ord.network?.port_state === 'occupied' || /installed/.test(JSON.stringify(ord)), 'монтаж в OSS не подтверждён');
+  expect(done.overuse.includes('MAT-DROP'), 'перерасход дропа (80 м при норме 60) не отмечен');
+  const drop = w.materialsOf('INST-01').items.find((i) => i.id === 'MAT-DROP')!;
+  expect(drop.qty === 70, `остаток дропа ${drop.qty}, ожидалось 150 − 80 = 70`);
+  // 4. Доска: угроза срыва с предложением; TMF697 / TMF646 представления
+  const b = w.board();
+  const risk = b.exceptions.find((e) => e.kind === 'risk');
+  expect(risk?.proposal, 'нет предложения замены при угрозе срыва');
+  const t = w.tmfWorkOrder('WO-0404') as any;
+  expect(t['@type'] === 'WorkOrder' && t.workOrderItem[0].work.workforceEmployeeAssignment[0].skillType, 'TMF697 без назначения');
+  mem.close();
+  return `ORD-1001 → ${wo.id} (${wo.assignment!.installer_name}) → отменён; WO-0405: 7/7 → монтаж подтверждён, перерасход дропа отмечен; угроза срыва → ${risk!.proposal!.installer_name}`;
+});
 
 /* ── Обследование нового адреса ── */
 await test('Новый адрес: «Требуется проверка» → confirm_survey создаёт ОРК и квартиры → заказ ORD-1004 резервирует порт', async () => {
