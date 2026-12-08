@@ -45,9 +45,9 @@ button{font:inherit;color:inherit}
 .brand{display:flex;align-items:center;gap:10px;padding:8px 14px 8px 8px}
 .logo{width:36px;height:36px;border-radius:11px;background:linear-gradient(140deg,#2563EB,#12B89A);display:grid;place-items:center;color:#fff;font-weight:800}
 .brand b{display:block;font-size:16px;line-height:1.15}.brand span{font-size:12px;color:var(--ink2)}
-.chips{display:flex;gap:6px;flex-wrap:wrap}
-.chip{padding:8px 12px;font-size:13px;color:var(--ink2);white-space:nowrap}.chip b{color:var(--ink)}
-#searchBox{flex:1;max-width:420px;margin-left:auto;position:relative}
+.chips{display:flex;gap:6px;flex-wrap:nowrap;overflow:hidden;min-width:0;flex:1 1 0;background:transparent}
+.chip{padding:8px 12px;font-size:13px;color:var(--ink2);white-space:nowrap;flex:none}.chip b{color:var(--ink)}
+#searchBox{flex:0 0 340px;margin-left:auto;position:relative}
 #q{width:100%;height:48px;border-radius:16px;border:1px solid var(--line);background:var(--glass);backdrop-filter:blur(14px);padding:0 16px 0 42px;font:16px Manrope,Arial,sans-serif;color:var(--ink);outline:none}
 #q:focus{border-color:var(--acc);box-shadow:0 0 0 3px rgba(18,184,154,.25)}
 #searchBox>svg{position:absolute;left:14px;top:15px;z-index:1;pointer-events:none}
@@ -56,7 +56,7 @@ button{font:inherit;color:inherit}
 #sug button:hover,#sug button.on{background:rgba(18,184,154,.14)}
 #sug small{color:var(--ink2)}
 @media(max-width:980px){.chips{display:none}}
-@media(max-width:600px){.brand span{display:none}#searchBox{max-width:none}}
+@media(max-width:600px){.brand span{display:none}#searchBox{flex:1 1 auto}}
 </style>
 <div id="app">
 <svg id="map" role="img" aria-label="Схема сети GPON посёлка"></svg>
@@ -141,6 +141,7 @@ svg text{font-family:Manrope,Arial,sans-serif}
 #lbl3{position:absolute;inset:0;pointer-events:none;overflow:hidden}
 .l3{position:absolute;left:0;top:0;padding:3px 8px;border-radius:8px;background:var(--glass);border:1px solid var(--line);font-size:12px;font-weight:800;white-space:nowrap;transition:opacity .2s;backdrop-filter:blur(6px)}
 .l3.olt{background:#0B132B;color:#fff;border-color:#12B89A}
+.l3.alarm{background:#DC2626;color:#fff;border-color:#DC2626;pointer-events:none}
 .l3.poi{display:flex;align-items:center;gap:6px;padding:3px 9px 3px 3px;border-radius:999px;font-weight:700}.l3.poi i{display:grid;place-items:center;min-width:20px;height:20px;padding:0 4px;border-radius:999px;color:#fff;font-style:normal;font-size:11px;font-weight:800}
 #ctl button[aria-pressed=true]{background:rgba(18,184,154,.2);color:#0F766E}
 </style>
@@ -187,13 +188,16 @@ const STREETS=[
  {n:'Восточная',p:[[842,306],[878,380],[910,436]]},{n:'Школьная',p:[[478,170],[520,396]]},{n:'Садовая',p:[[300,250],[460,240]]}];
 // дома вдоль второстепенных улиц
 let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+/* статус дома: подключён / можно подключить / не подключён / нет техвозможности */
+const ST={on:{c:'#16A34A',ru:'Подключён'},can:{c:'#EAB308',ru:'Можно подключить'},alarm:{c:'#DC2626',ru:'Авария — нет связи'},none:{c:'#9CA3AF',ru:'Нет техвозможности'}};
+const stOf=h=>h.alarm?'alarm':h.st;
 const HOUSES=[];const HUE=['#2563EB','#0E7490','#16A34A','#C2410C','#9333EA','#B45309','#0F766E','#DB2777'];
 STREETS.filter(s=>!s.main).forEach(s=>{let num=1;
  for(let i=0;i<s.p.length-1;i++){const [a,b]=[s.p[i],s.p[i+1]];const L=Math.hypot(b[0]-a[0],b[1]-a[1]);const ux=(b[0]-a[0])/L,uy=(b[1]-a[1])/L;
   for(let t=14;t<L-8;t+=27){[-1,1].forEach(side=>{const x=a[0]+ux*t-uy*22*side,y=a[1]+uy*t+ux*22*side;
    if(STREETS.filter(m=>m.main).some(m=>m.p.some((q,j)=>j&&distSeg([x,y],m.p[j-1],q)<20)))return;
    let best=null,bd=1e9;CABS.forEach(c=>{const d=Math.hypot(c.x-x,c.y-y);if(d<bd){bd=d;best=c}});
-   const r=rnd();const st=bd<75&&r<.58?'on':r>.965?'dis':'off';
+   const r=rnd();const st=bd>70?'none':r<.55?'on':'can';
    HOUSES.push({id:'h'+HOUSES.length,x,y,a:Math.atan2(uy,ux)*180/Math.PI,st,cab:best.id,addr:s.n+', '+(num++),street:s.n})})}}});
 /* ---------- объекты посёлка (по открытым источникам; положение на схеме ориентировочное) ---------- */
 const POI=[
@@ -215,8 +219,15 @@ function distSeg(p,a,b){const dx=b[0]-a[0],dy=b[1]-a[1],L=dx*dx+dy*dy;let t=((p[
 const cabHue=id=>HUE[CABS.findIndex(c=>c.id===id)%HUE.length];
 HOUSES.forEach(h=>{if(h.st!=='on')return;let best=null,bd=1e9;[...NODES,...CABS].forEach(n=>{const d=Math.hypot(n.x-h.x,n.y-h.y);if(d<bd){bd=d;best=n}});h.drop=best});
 const routeM=C.reduce((s,c)=>s+c.pts.reduce((a,p,i)=>i?a+Math.hypot(p[0]-c.pts[i-1][0],p[1]-c.pts[i-1][1]):0,0),0)*2.1;
+/* ---------- активная авария (демо): обрыв ОК8 на участке 1/5 → 1/6 ---------- */
+const ALARM={id:'INC-0412',cable:'1/5→1/6',x:726,y:372,cause:'Обрыв ОК8 на пролёте опор: повреждён при земляных работах',started:'сегодня, 11:40',eta:'сегодня, 17:00',crew:'Бригада №2, выехала'};
+const downstream=id=>{let c=PARENT[id];while(c){if(c.id===ALARM.cable)return true;c=PARENT[c.from]}return false};
+ALARM.cabs=CABS.filter(c=>downstream(c.id)).map(c=>c.id);
+ALARM.cables=C.filter(c=>c.id===ALARM.cable||ALARM.cabs.includes(c.to)).map(c=>c.id);
+HOUSES.forEach(h=>{if(h.st==='on'&&ALARM.cabs.includes(h.cab))h.alarm=true});
+ALARM.houses=HOUSES.filter(h=>h.alarm);
 const nOn=HOUSES.filter(h=>h.st==='on').length;
-document.getElementById('stats').innerHTML=[[POI.filter(p=>!p.villa).length+6,'объектов села'],[CABS.length,'шкафов'],[NODES.filter(n=>!n.well).length,'опор'],[NODES.filter(n=>n.well).length,'колодцев'],[(routeM/1000).toFixed(2)+' км','трасс'],[nOn+' из '+HOUSES.length,'домов подключено']].map(([a,b])=>`<div class="glass chip"><b>${a}</b> ${b}</div>`).join('');
+document.getElementById('stats').innerHTML=`<button type="button" class="glass chip" id="alarmChip" style="background:#DC2626;color:#fff;border-color:#DC2626;font-weight:700;cursor:pointer">Авария ${ALARM.id} · ${ALARM.houses.length} без связи</button>`+[[CABS.length,'шкафов'],[NODES.filter(n=>!n.well).length,'опор'],[nOn+' из '+HOUSES.length,'домов подключено'],[HOUSES.filter(h=>h.st==='can').length,'можно подключить']].map(([a,b])=>`<div class="glass chip"><b>${a}</b> ${b}</div>`).join('');
 
 /* ---------- карта ---------- */
 const svg=d3.select('#map'),vp=svg.append('g');
@@ -233,14 +244,14 @@ STREETS.forEach(s=>{const [a,b]=[s.p[0],s.p[s.p.length-1]];let ang=Math.atan2(b[
  sLbl.append('text').attr('class','slbl').attr('transform',`translate(${(m[0]+m2[0])/2},${(m[1]+m2[1])/2}) rotate(${ang})`).attr('text-anchor','middle').attr('dy',4).attr('fill','var(--ink2)').attr('font-weight',700).text(s.n)});
 const hSel=gHouse.selectAll('rect').data(HOUSES).join('rect').attr('class','obj house').attr('width',14).attr('height',12).attr('x',-7).attr('y',-6).attr('rx',2)
  .attr('transform',d=>`translate(${d.x},${d.y}) rotate(${d.a})`)
- .attr('fill',d=>d.st==='on'?cabHue(d.cab)+'33':d.st==='dis'?'url(#hatch)':'var(--house)')
- .attr('stroke',d=>d.st==='on'?cabHue(d.cab):'var(--line)').attr('stroke-width',1.4).attr('vector-effect','non-scaling-stroke');
+ .attr('fill',d=>ST[stOf(d)].c+(d.st==='none'?'40':'66'))
+ .attr('stroke',d=>ST[stOf(d)].c).attr('stroke-width',1.4).attr('vector-effect','non-scaling-stroke');
 const dSel=gDrop.selectAll('line').data(HOUSES.filter(h=>h.drop)).join('line').attr('x1',d=>d.x).attr('y1',d=>d.y).attr('x2',d=>d.drop.x).attr('y2',d=>d.drop.y)
- .attr('stroke',d=>cabHue(d.cab)).attr('stroke-dasharray','3 3').attr('stroke-width',1.2).attr('vector-effect','non-scaling-stroke').attr('opacity',.7);
+ .attr('stroke','#16A34A').attr('stroke-dasharray','3 3').attr('stroke-width',1.2).attr('vector-effect','non-scaling-stroke').attr('opacity',.7);
 const cSel=gCable.selectAll('path').data(C).join('path').attr('class','obj cable').attr('d',d=>line(d.pts)).attr('fill','none')
- .attr('stroke',d=>CAP[d.cap][0]).attr('stroke-width',d=>CAP[d.cap][1]).attr('stroke-linecap','round').attr('stroke-linejoin','round').attr('vector-effect','non-scaling-stroke');
+ .attr('stroke',d=>ALARM.cables.includes(d.id)?'#DC2626':CAP[d.cap][0]).attr('stroke-dasharray',d=>ALARM.cables.includes(d.id)?'6 5':null).attr('stroke-width',d=>CAP[d.cap][1]).attr('stroke-linecap','round').attr('stroke-linejoin','round').attr('vector-effect','non-scaling-stroke');
 const fSel=gFlow.selectAll('path').data(C).join('path').attr('d',d=>line(d.pts)).attr('fill','none').attr('stroke','#fff').attr('stroke-width',1.6)
- .attr('stroke-dasharray','2 26').attr('stroke-linecap','round').attr('class','flow').attr('vector-effect','non-scaling-stroke').attr('opacity',.85).style('pointer-events','none');
+ .attr('stroke-dasharray','2 26').attr('stroke-linecap','round').attr('class','flow').attr('display',d=>ALARM.cables.includes(d.id)?'none':null).attr('vector-effect','non-scaling-stroke').attr('opacity',.85).style('pointer-events','none');
 const nSel=gNode.selectAll('g').data(NODES).join('g').attr('class','obj node');
 nSel.append('circle').attr('r',d=>d.well?4.6:4.2).attr('fill',d=>d.well?'var(--ground)':'var(--ink)').attr('stroke',d=>d.well?'#DC2626':'var(--ground)').attr('stroke-width',d=>d.well?2:1.4);
 const kSel=gCab.selectAll('g').data(CABS).join('g').attr('class','obj cab');
@@ -261,11 +272,18 @@ pSel.filter(d=>!d.villa).append('text').attr('text-anchor','middle').attr('dy',4
 const poiLbl=gLbl.append('g');
 POI.filter(p=>!p.villa).forEach(p=>poiLbl.append('text').attr('x',p.x).attr('y',p.y+p.d/2+11).attr('text-anchor','middle').attr('font-size',10).attr('font-weight',700).attr('fill','var(--ink)').attr('stroke','var(--ground)').attr('stroke-width',3).attr('paint-order','stroke').text(p.kind));
 pSel.on('click',(e,d)=>{e.stopPropagation();selPoi(d)});
+/* место аварии на 2D */
+const aG=gOlt.append('g').attr('class','obj alarm').datum({alarmMark:1});
+aG.append('circle').attr('r',14).attr('fill','#DC2626').attr('class','pulse');
+aG.append('circle').attr('r',9).attr('fill','#DC2626').attr('stroke','#fff').attr('stroke-width',2);
+aG.append('path').attr('d','M-3.5,-3.5L3.5,3.5M3.5,-3.5L-3.5,3.5').attr('stroke','#fff').attr('stroke-width',2.2).attr('stroke-linecap','round');
+aG.append('text').attr('x',0).attr('y',-20).attr('text-anchor','middle').attr('font-size',12).attr('font-weight',800).attr('fill','#DC2626').attr('stroke','var(--ground)').attr('stroke-width',3).attr('paint-order','stroke').text('Авария '+ALARM.id);
+aG.on('click',e=>{e.stopPropagation();selAlarm()});
 /* масштаб маркеров: растут медленнее карты */
 let K=1;
 function rescale(){const s=1/Math.pow(K,.62);
  kSel.attr('transform',d=>`translate(${d.x},${d.y}) scale(${s})`);nSel.attr('transform',d=>`translate(${d.x},${d.y}) scale(${s})`);
- oG.attr('transform',`translate(${OLT[0]},${OLT[1]}) scale(${s})`);
+ oG.attr('transform',`translate(${OLT[0]},${OLT[1]}) scale(${s})`);aG.attr('transform',`translate(${ALARM.x},${ALARM.y}) scale(${s})`);
  sLbl.selectAll('text').attr('font-size',11/Math.pow(K,.75)).attr('opacity',K>1.4?1:0);
  nSel.attr('display',lay.nodes&&K>.7?null:'none');}
 
@@ -297,7 +315,7 @@ const portsUsed=id=>HOUSES.filter(h=>h.cab===id&&h.st==='on').length;
 function chainHtml(id){const ch=chainOf(id).reverse();return `<div class="chain">${['OLT',...ch.map(c=>c.to)].map(x=>`<button type="button" data-go="${x}">${x}</button>`).join('<span style="align-self:center;color:var(--ink2)">→</span>')}</div>`}
 function openPanel(html){document.getElementById('pbody').innerHTML=html;document.body.classList.add('panel');
  document.querySelectorAll('#pbody [data-go]').forEach(b=>b.onclick=()=>goTo(b.dataset.go));
- const c=document.getElementById('connect');if(c)c.onclick=()=>toast('Заявка создана: наряд инсталлятору');}
+ const c=document.getElementById('connect');if(c)c.onclick=()=>toast('Заявка создана: наряд инсталлятору');const ta=document.getElementById('toAlarm');if(ta)ta.onclick=()=>selAlarm();}
 function closePanel(){document.body.classList.remove('panel');focus(null)}
 document.getElementById('px').onclick=closePanel;
 function selCab(c){focus(c.id);const used=Math.min(8,portsUsed(c.id));const served=HOUSES.filter(h=>h.cab===c.id);
@@ -311,12 +329,12 @@ function selCab(c){focus(c.id);const used=Math.min(8,portsUsed(c.id));const serv
  <p class="note">Демо-данные по схеме. Нажмите на звено цепочки, чтобы перелететь к нему.</p>`);fly(c.x,c.y,fitK()*4)}
 function selHouse(h){focus(h.cab,h);
  openPanel(`<div class="kind">Дом</div><h2>${h.addr}</h2>
- <div class="kv"><span>Статус</span><b style="color:${h.st==='on'?'#16A34A':h.st==='dis'?'#B45309':'var(--ink2)'}">${h.st==='on'?'Подключён':h.st==='dis'?'Спорный дом':'Не подключён'}</b></div>
+ <div class="kv"><span>Статус</span><b style="color:${ST[stOf(h)].c}">${ST[stOf(h)].ru}</b></div>
  <div class="kv"><span>Шкаф зоны</span><b>${h.cab}</b></div>
  <div class="kv"><span>Абонентский ввод</span><b>${h.drop?'от '+(h.drop.id.includes('/')?'шкафа/опоры ':'')+h.drop.id:'нет'}</b></div>
  <div class="kv"><span>Свободных портов в ${h.cab}</span><b>${Math.max(0,8-Math.min(8,portsUsed(h.cab)))}</b></div>
  <div style="margin-top:14px;font-weight:800">Путь сигнала</div>${chainHtml(h.cab)}
- ${h.st!=='on'?'<button class="cta" id="connect" type="button">Подключить интернет</button>':''}`);fly(h.x,h.y,fitK()*6)}
+ ${h.alarm?'<button class="cta" id="toAlarm" type="button" style="background:#DC2626">Открыть аварию '+ALARM.id+'</button>':h.st==='can'?'<button class="cta" id="connect" type="button">Подключить интернет</button>':h.st==='none'?'<p class="note">Ближайший шкаф дальше нормы абонентского ввода — нужна достройка сети.</p>':''}`);fly(h.x,h.y,fitK()*6)}
 function selNode(n){focus(n.cable.to);
  openPanel(`<div class="kind">${n.well?'Колодец ККС':'Опора'}</div><h2>${n.well?'Колодец '+n.id:'Опора '+n.id}</h2>
  <div class="kv"><span>Кабель</span><b>${n.cable.cap.replace('OK','ОК')}, ${n.cable.from} → ${n.cable.to}</b></div>
@@ -327,6 +345,19 @@ function selCable(c){focus(c.to);const L=c.pts.reduce((a,p,i)=>i?a+Math.hypot(p[
  <div class="kv"><span>Участок</span><b>${c.from} → ${c.to}</b></div><div class="kv"><span>Длина, оценка</span><b>≈ ${Math.round(L)} м</b></div>
  <div class="kv"><span>Волокон</span><b>${c.cap.slice(2)}</b></div>${chainHtml(c.to)}`);
  const m=c.pts[Math.floor(c.pts.length/2)];fly(m[0],m[1],fitK()*3)}
+function selAlarm(){focus(null);cSel.classed('dim',d=>!ALARM.cables.includes(d.id));hSel.classed('dim',d=>!d.alarm);if(typeof focus3==='function')focus3('ALARM');
+ openPanel(`<div class="kind" style="color:#DC2626">Авария · активна</div><h2>${ALARM.id}</h2>
+ <div class="kv"><span>Причина</span><b>${ALARM.cause}</b></div>
+ <div class="kv"><span>Участок</span><b>${ALARM.cable.replace('→',' → ')}, ОК8</b></div>
+ <div class="kv"><span>Без связи</span><b style="color:#DC2626">${ALARM.houses.length} абонентов</b></div>
+ <div class="kv"><span>Шкафы за обрывом</span><b>${ALARM.cabs.join(', ')}</b></div>
+ <div class="kv"><span>Начало</span><b>${ALARM.started}</b></div>
+ <div class="kv"><span>Восстановление</span><b>${ALARM.eta}</b></div>
+ <div class="kv"><span>Бригада</span><b>${ALARM.crew}</b></div>
+ <button class="cta" id="notifyAll" type="button" style="background:#DC2626">Уведомить ${ALARM.houses.length} абонентов (SMS)</button>
+ <p class="note">Демо: место и время аварии выбраны для примера. Абоненты за обрывом окрашены красным.</p>`);
+ const b=document.getElementById('notifyAll');if(b)b.onclick=()=>toast('SMS отправлено '+ALARM.houses.length+' абонентам: «Авария на линии, восстановим до 17:00»');
+ fly(ALARM.x,ALARM.y+60,fitK()*2.6)}
 function selPoi(p){focus(null);let best=null,bd=1e9;CABS.forEach(c=>{const d=Math.hypot(c.x-p.x,c.y-p.y);if(d<bd){bd=d;best=c}});
  openPanel(`<div class="kind">${p.kind}</div><h2>${p.name}</h2>
  <div class="kv"><span>Адрес</span><b>${p.addr}</b></div>
@@ -338,13 +369,13 @@ function selOlt(){focus(null);openPanel(`<div class="kind">Узел связи</
  <div class="kv"><span>Магистраль</span><b>СЛ2/1/002 ОК8</b></div><div class="kv"><span>Направление</span><b>АТС Жалгызкудук</b></div>
  <div class="kv"><span>Ветки</span><b>2: шкафы 1/x и 2/x</b></div><div class="kv"><span>Абонентов подключено</span><b>${nOn}</b></div>
  <p class="note">Нажмите на любой шкаф, опору, кабель или дом — остальное затемнится, а путь до OLT подсветится.</p>`);fly(OLT[0],OLT[1],fitK()*4)}
-kSel.on('click',(e,d)=>{e.stopPropagation();selCab(d)});hSel.on('click',(e,d)=>{e.stopPropagation();selHouse(d)});
+kSel.on('click',(e,d)=>{e.stopPropagation();selCab(d)});document.getElementById('alarmChip').onclick=()=>selAlarm();hSel.on('click',(e,d)=>{e.stopPropagation();selHouse(d)});
 nSel.on('click',(e,d)=>{e.stopPropagation();selNode(d)});cSel.on('click',(e,d)=>{e.stopPropagation();selCable(d)});oG.on('click',e=>{e.stopPropagation();selOlt()});
 function goTo(id){if(id==='OLT')return selOlt();const c=CABS.find(x=>x.id===id);if(c)selCab(c)}
 
 /* ---------- всплывающая подсказка ---------- */
 const tip=d3.select('body').append('div').attr('class','glass').style('position','fixed').style('pointer-events','none').style('padding','6px 10px').style('font-size','13px').style('font-weight','700').style('opacity',0).style('z-index',10);
-const tipT=d=>d.poi?d.kind+' · '+d.name:d.olt?'Узел связи · OLT':d.addr?d.addr:d.pts?d.cap.replace('OK','ОК')+' · '+d.from+' → '+d.to:d.well!==undefined?(d.well?'Колодец ':'Опора ')+d.id:'Шкаф '+d.id;
+const tipT=d=>d.alarmMark?'Авария '+ALARM.id+' · '+ALARM.houses.length+' абонентов без связи':d.poi?d.kind+' · '+d.name:d.olt?'Узел связи · OLT':d.addr?d.addr:d.pts?d.cap.replace('OK','ОК')+' · '+d.from+' → '+d.to:d.well!==undefined?(d.well?'Колодец ':'Опора ')+d.id:'Шкаф '+d.id;
 svg.selectAll('.obj').on('mousemove.t',(e,d)=>tip.style('opacity',1).style('left',e.clientX+14+'px').style('top',e.clientY+14+'px').text(tipT(d))).on('mouseleave.t',()=>tip.style('opacity',0));
 
 /* ---------- слои ---------- */
@@ -359,7 +390,7 @@ drawLayers();
 /* ---------- легенда ---------- */
 document.getElementById('legBody').innerHTML='<div class="h">Объекты посёлка</div><div class="r"><svg width="30" height="16"><rect x="6" y="2" width="18" height="12" rx="3" fill="#E8A33D40" stroke="#E8A33D" stroke-width="1.6"/></svg>Школа, детсад, ДК, акимат, магазины, ферма</div><div class="h">Кабель: цвет и толщина = ёмкость</div>'+Object.entries(CAP).map(([k,[c,w]])=>`<div class="r"><svg width="30" height="8"><line x1="1" y1="4" x2="29" y2="4" stroke="${c}" stroke-width="${w}" stroke-linecap="round"/></svg>${k.replace('OK','ОК')}</div>`).join('')+
  '<div class="h">Объекты</div><div class="r"><svg width="30" height="16"><rect x="8" y="1" width="14" height="14" rx="3" fill="#2563EB"/></svg>Шкаф ОРКСПн 1×8</div><div class="r"><svg width="30" height="16"><rect x="9" y="2" width="12" height="12" rx="3" fill="none" stroke="#2563EB" stroke-width="2.4"/></svg>Шкаф ОРК без сплиттера</div><div class="r"><svg width="30" height="16"><circle cx="15" cy="8" r="4.5" fill="currentColor"/></svg>Опора</div><div class="r"><svg width="30" height="16"><circle cx="15" cy="8" r="4.5" fill="none" stroke="#DC2626" stroke-width="2"/></svg>Колодец</div>'+
- '<div class="h">Дома</div><div class="r"><svg width="30" height="16"><rect x="8" y="2" width="14" height="12" rx="2" fill="#16A34A33" stroke="#16A34A"/></svg>Подключён (цвет шкафа)</div><div class="r"><svg width="30" height="16"><rect x="8" y="2" width="14" height="12" rx="2" fill="var(--house)" stroke="var(--line)"/></svg>Не подключён</div><div class="r"><svg width="30" height="16"><rect x="8" y="2" width="14" height="12" rx="2" fill="url(#hatch)" stroke="#9A6B2F"/></svg>Спорный</div>';
+ '<div class="h">Дома</div><div class="r"><svg width="30" height="16"><rect x="8" y="2" width="14" height="12" rx="2" fill="#16A34A66" stroke="#16A34A" stroke-width="1.6"/></svg>Подключён, связь есть</div><div class="r"><svg width="30" height="16"><rect x="8" y="2" width="14" height="12" rx="2" fill="#EAB30866" stroke="#EAB308" stroke-width="1.6"/></svg>Можно подключить</div><div class="r"><svg width="30" height="16"><rect x="8" y="2" width="14" height="12" rx="2" fill="#DC262666" stroke="#DC2626" stroke-width="1.6"/></svg>Авария — нет связи</div><div class="r"><svg width="30" height="16"><rect x="8" y="2" width="14" height="12" rx="2" fill="#9CA3AF40" stroke="#9CA3AF" stroke-width="1.6"/></svg>Нет техвозможности</div><div class="r"><svg width="30" height="16"><circle cx="15" cy="8" r="6" fill="#DC2626" stroke="#fff" stroke-width="1.5"/><path d="M12.5,5.5L17.5,10.5M17.5,5.5L12.5,10.5" stroke="#fff" stroke-width="1.6"/></svg>Место аварии, кабель за ней — красный пунктир</div>';
 
 /* ---------- миникарта и линейка ---------- */
 const ms=d3.select('#miniSvg').attr('viewBox',`${BB[0]-10} ${BB[1]-10} ${BB[2]-BB[0]+20} ${BB[3]-BB[1]+20}`);
@@ -372,7 +403,7 @@ document.getElementById('mini').onclick=e=>{const r=e.currentTarget.getBoundingC
 function scaleBar(k){const mPerPx=2.1/k;const nice=[5,10,20,50,100,200,500].find(v=>v/mPerPx>60)||500;document.getElementById('scaleBar').style.width=nice/mPerPx+'px';document.getElementById('scaleTxt').textContent=nice+' м'}
 
 /* ---------- поиск ---------- */
-const IDX=[{t:'OLT · узел связи',s:'АТС',go:selOlt},...POI.filter(p=>!p.villa||p.id==='villa0').map(p=>({t:p.kind+' · '+p.name,s:p.addr,go:()=>selPoi(p)})),...CABS.map(c=>({t:'Шкаф '+c.id,s:'ОРК',go:()=>selCab(c)})),...NODES.map(n=>({t:(n.well?'Колодец ':'Опора ')+n.id,s:n.cable.cap.replace('OK','ОК'),go:()=>selNode(n)})),...HOUSES.map(h=>({t:h.addr,s:h.st==='on'?'подключён':'дом',go:()=>selHouse(h)}))];
+const IDX=[{t:'OLT · узел связи',s:'АТС',go:selOlt},...POI.filter(p=>!p.villa||p.id==='villa0').map(p=>({t:p.kind+' · '+p.name,s:p.addr,go:()=>selPoi(p)})),...CABS.map(c=>({t:'Шкаф '+c.id,s:'ОРК',go:()=>selCab(c)})),...NODES.map(n=>({t:(n.well?'Колодец ':'Опора ')+n.id,s:n.cable.cap.replace('OK','ОК'),go:()=>selNode(n)})),...HOUSES.map(h=>({t:h.addr,s:ST[stOf(h)].ru.toLowerCase(),go:()=>selHouse(h)}))];
 const q=document.getElementById('q'),sug=document.getElementById('sug');let hits=[],hi=0;
 function renderSug(){sug.style.display=hits.length?'block':'none';sug.innerHTML=hits.map((h,i)=>`<button type="button" class="${i===hi?'on':''}" data-i="${i}"><span>${h.t}</span><small>${h.s}</small></button>`).join('');
  sug.querySelectorAll('button').forEach(b=>b.onclick=()=>pick(+b.dataset.i))}
@@ -493,7 +524,7 @@ function build3d(){
  const winG=new THREE.BoxGeometry(2.6,2.4,.4);
  const pick=[],houseObj=new Map(),winMats=[];
  HOUSES.forEach(h=>{const g=new THREE.Group();g.position.set(X(h.x),0,Z(h.y));g.rotation.y=-h.a*Math.PI/180;
-  const wm=M([0xf7f2e8,0xeee3cf,0xe3ebf2,0xf1e4dc,0xe9e6dc][HOUSES.indexOf(h)%5],{transparent:true});const rc=h.st==='on'?new THREE.Color(cabHue(h.cab)):h.st==='dis'?new THREE.Color(0xb45309):new THREE.Color(0x8f98a3);
+  const wm=M([0xf7f2e8,0xeee3cf,0xe3ebf2,0xf1e4dc,0xe9e6dc][HOUSES.indexOf(h)%5],{transparent:true});const rc=new THREE.Color(ST[stOf(h)].c);
   const rm=M(rc,{transparent:true});const w=new THREE.Mesh(wallG,wm),r=new THREE.Mesh(roofG,rm);[w,r].forEach(m=>{m.castShadow=true;m.receiveShadow=true;m.userData={kind:'house',ref:h};pick.push(m);g.add(m)});
   const winM=new THREE.MeshLambertMaterial({color:0x5b6b80,emissive:0xffc86b,emissiveIntensity:0});winMats.push([winM,h.st==='on'?1.3:.55]);
   [-3.6,3.6].forEach(dx=>{const wi=new THREE.Mesh(winG,winM);wi.position.set(dx,3.8,5.3);g.add(wi)});
@@ -539,7 +570,7 @@ function build3d(){
    for(let s=0;s<8;s++){const t=s/8;pts.push(new THREE.Vector3(X(a[0]+(b[0]-a[0])*t),ya+(yb-ya)*t-(air?L*.07*4*t*(1-t):0),Z(a[1]+(b[1]-a[1])*t)))}}
   const e=c.pts[c.pts.length-1];pts.push(new THREE.Vector3(X(e[0]),9,Z(e[1])));
   const cv=new THREE.CatmullRomCurve3(pts,false,'centripetal');const col=new THREE.Color(CAP[c.cap][0]);
-  const m=new THREE.MeshLambertMaterial({color:col,emissive:col,emissiveIntensity:.25,transparent:true});
+  const broken=ALARM.cables.includes(c.id);if(broken)col.set(0xDC2626);const m=new THREE.MeshLambertMaterial({color:col,emissive:col,emissiveIntensity:broken?.6:.25,transparent:true});
   const tube=new THREE.Mesh(new THREE.TubeGeometry(cv,pts.length*4,CAP[c.cap][1]*.17,6,false),m);tube.castShadow=true;tube.userData={kind:'cable',ref:c};pick.push(tube);scene.add(tube);
   tube.geometry.setDrawRange(0,0);cabObjL.set(c.id,{tube,mats:[m],cv,len:cv.getLength()});
   for(let k=0;k<3;k++){const p=new THREE.Mesh(new THREE.SphereGeometry(1.05,10,8),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true}));p.userData={c:c.id,t:k/3,sp:42/cv.getLength()};scene.add(p);pulses.push(p)}});
@@ -548,10 +579,10 @@ function build3d(){
  HOUSES.filter(h=>h.drop).forEach(h=>{const n=h.drop;const top=n.well!==undefined?(n.well?1:21.5):10;
   const a=new THREE.Vector3(X(n.x),top,Z(n.y)),b=new THREE.Vector3(X(h.x),7.8,Z(h.y)),mid=a.clone().lerp(b,.5);mid.y-=2;
   const g=new THREE.BufferGeometry().setFromPoints(new THREE.QuadraticBezierCurve3(a,mid,b).getPoints(12));
-  const l=new THREE.Line(g,new THREE.LineBasicMaterial({color:cabHue(h.cab),transparent:true,opacity:.85}));scene.add(l);dropObj.push([h,l])});
+  const l=new THREE.Line(g,new THREE.LineBasicMaterial({color:0x16A34A,transparent:true,opacity:.85}));scene.add(l);dropObj.push([h,l])});
  // облака с бегущими тенями и машины
  const clouds=[];const cm=new THREE.MeshLambertMaterial({color:0xffffff,transparent:true,opacity:.92,flatShading:true});
- for(let i=0;i<7;i++){const g=new THREE.Group();for(let j=0;j<4;j++){const s=new THREE.Mesh(new THREE.IcosahedronGeometry(14+j*3,1),cm);s.position.set(j*15-22,(j%2)*5,(j%3)*7);s.castShadow=true;g.add(s)}
+ /* без облаков, как в карте Биллинга */if(false)for(let i=0;i<7;i++){const g=new THREE.Group();for(let j=0;j<4;j++){const s=new THREE.Mesh(new THREE.IcosahedronGeometry(14+j*3,1),cm);s.position.set(j*15-22,(j%2)*5,(j%3)*7);s.castShadow=true;g.add(s)}
   g.position.set(-700+i*230,210+(i%3)*25,-380+(i*170)%760);g.scale.y=.55;scene.add(g);clouds.push(g)}
  const cars=[0xe11d48,0x2563eb,0xf5f5f4,0x111827].map((col,i)=>{const g=new THREE.Group();const b=new THREE.Mesh(new THREE.BoxGeometry(7,2.4,3.6),M(col));b.position.y=1.8;const t=new THREE.Mesh(new THREE.BoxGeometry(3.8,1.8,3.2),M(0xdbe4f0));t.position.set(-.4,3.6,0);
   b.castShadow=true;g.add(b,t);scene.add(g);return{g,cv:roadCurves[i%2],t:i*.27,sp:(i%2?1:-1)*.028,lane:i<2?2.6:-2.6}});
@@ -591,8 +622,14 @@ function build3d(){
  const lampG=new THREE.CylinderGeometry(.25,.35,12,6);lampG.translate(0,6,0);const lampM=M(0x6b7280),bulbM=new THREE.MeshBasicMaterial({color:0xfff3c4});const glows=[];
  roadCurves.forEach(cv=>{for(let t=.03;t<1;t+=.075){const p=cv.getPointAt(t),tg=cv.getTangentAt(t);const x=p.x-tg.z*10.5,z=p.z+tg.x*10.5;const l=new THREE.Mesh(lampG,lampM);l.position.set(x,0,z);l.castShadow=true;
   const b=new THREE.Mesh(new THREE.SphereGeometry(.9,8,6),bulbM);b.position.set(x,12.3,z);const gl=new THREE.Mesh(new THREE.CircleGeometry(9,20),new THREE.MeshBasicMaterial({color:0xffd27a,transparent:true,opacity:0,depthWrite:false}));gl.rotation.x=-Math.PI/2;gl.position.set(x,.7,z);scene.add(l,b,gl);glows.push(gl)}});
+ // место аварии
+ const aMark=new THREE.Group();aMark.position.set(X(ALARM.x),0,Z(ALARM.y));
+ const aCore=new THREE.Mesh(new THREE.SphereGeometry(3.2,16,12),new THREE.MeshBasicMaterial({color:0xDC2626}));aCore.position.y=20;aCore.userData={kind:'alarm'};pick.push(aCore);
+ const aRing=new THREE.Mesh(new THREE.RingGeometry(6,8,40),new THREE.MeshBasicMaterial({color:0xDC2626,transparent:true,side:THREE.DoubleSide,depthWrite:false}));aRing.rotation.x=-Math.PI/2;aRing.position.y=.8;
+ const aBeam=new THREE.Mesh(new THREE.CylinderGeometry(.6,.6,20,8),new THREE.MeshBasicMaterial({color:0xDC2626,transparent:true,opacity:.5}));aBeam.position.y=10;
+ aMark.add(aCore,aRing,aBeam);scene.add(aMark);
  // подписи шкафов
- const lbl=[...CABS.map(c=>({x:c.x,y:c.y,h:14,t:c.id,cls:''})),...POI.filter(p=>!p.villa).map(p=>({x:p.x,y:p.y,h:p.h+(p.id==='school'?10:6),t:p.kind,cls:' poi',col:p.col,ic:p.ic})),{x:OLT[0],y:OLT[1],h:24,t:'OLT · узел связи',cls:' olt'}].map(o=>{const d=document.createElement('div');d.className='l3'+o.cls;if(o.ic){d.innerHTML='<i style="background:'+o.col+'">'+o.ic+'</i>';d.append(o.t)}else d.textContent=o.t;lblBox.appendChild(d);return{...o,d}});
+ const lbl=[{x:ALARM.x,y:ALARM.y,h:30,t:'Авария '+ALARM.id+' · '+ALARM.houses.length+' без связи',cls:' alarm'},...CABS.map(c=>({x:c.x,y:c.y,h:14,t:c.id,cls:''})),...POI.filter(p=>!p.villa).map(p=>({x:p.x,y:p.y,h:p.h+(p.id==='school'?10:6),t:p.kind,cls:' poi',col:p.col,ic:p.ic})),{x:OLT[0],y:OLT[1],h:24,t:'OLT · узел связи',cls:' olt'}].map(o=>{const d=document.createElement('div');d.className='l3'+o.cls;if(o.ic){d.innerHTML='<i style="background:'+o.col+'">'+o.ic+'</i>';d.append(o.t)}else d.textContent=o.t;lblBox.appendChild(d);return{...o,d}});
  // камера: вход сверху и наклон
  const vTmp=new THREE.Vector3();let flyS=null,revealT=null;const compass=document.getElementById('compassNeedle');
  cam.position.set(0,1700,40);ctr.target.set(0,0,0);ctr.update();
@@ -605,7 +642,8 @@ function build3d(){
   camRaw(new THREE.Vector3(-430,430,560),new THREE.Vector3(10,0,10),3200)}
  // затемнение по цепочке
  function setOp(mats,o){mats.forEach(m=>{m.opacity=o;m.depthWrite=o>.5})}
- function dim(cabId,house){const ch=cabId?chainOf(cabId):[];const ids=new Set(ch.map(c=>c.id));const cabs=new Set(ch.flatMap(c=>[c.from,c.to]));
+ function dim(cabId,house){if(cabId==='ALARM'){cabObjL.forEach((o,id)=>setOp(o.mats,ALARM.cables.includes(id)?1:.12));cabObj.forEach((o,id)=>setOp(o.mats,ALARM.cabs.includes(id)?1:.18));nodeObj.forEach((o,n)=>setOp(o.mats,ALARM.cables.includes(n.cable.id)?1:.15));houseObj.forEach((o,h)=>setOp(o.mats,h.alarm?1:.22));dropObj.forEach(([h,l])=>l.material.opacity=h.alarm?.85:.06);return}
+ const ch=cabId?chainOf(cabId):[];const ids=new Set(ch.map(c=>c.id));const cabs=new Set(ch.flatMap(c=>[c.from,c.to]));
   cabObjL.forEach((o,id)=>setOp(o.mats,!cabId||ids.has(id)?1:.12));cabObj.forEach((o,id)=>setOp(o.mats,!cabId||cabs.has(id)?1:.18));
   nodeObj.forEach((o,n)=>setOp(o.mats,!cabId||ids.has(n.cable.id)?1:.15));
   houseObj.forEach((o,h)=>setOp(o.mats,!cabId||(house?h===house:h.cab===cabId)?1:.22));
@@ -635,10 +673,10 @@ function build3d(){
  ren.domElement.addEventListener('contextmenu',e=>e.preventDefault());
  ren.domElement.addEventListener('pointerdown',e=>{down=[e.clientX,e.clientY];ctr.autoRotate=false;flyS=null;ren.domElement.style.cursor='grabbing'});
  ren.domElement.addEventListener('pointerup',e=>{ren.domElement.style.cursor='grab';if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>6)return;down=null;const h=hit(e);
-  if(h){const u=h.object.userData;({cab:()=>selCab(u.ref),house:()=>selHouse(u.ref),node:()=>selNode(u.ref),cable:()=>selCable(u.ref),olt:()=>selOlt(),poi:()=>selPoi(u.ref)})[u.kind]();return}
+  if(h){const u=h.object.userData;({cab:()=>selCab(u.ref),house:()=>selHouse(u.ref),node:()=>selNode(u.ref),cable:()=>selCable(u.ref),olt:()=>selOlt(),poi:()=>selPoi(u.ref),alarm:()=>selAlarm()})[u.kind]();return}
   });
  let lastMove=0;ren.domElement.addEventListener('pointermove',e=>{const now=performance.now();if(now-lastMove<50)return;lastMove=now;const h=hit(e);
-  if(e.buttons)return;ren.domElement.style.cursor=h?'pointer':'grab';if(h){const u=h.object.userData;tip.style('opacity',1).style('left',e.clientX+14+'px').style('top',e.clientY+14+'px').text(tipT(u.kind==='olt'?{olt:1}:u.ref))}else tip.style('opacity',0)});
+  if(e.buttons)return;ren.domElement.style.cursor=h?'pointer':'grab';if(h){const u=h.object.userData;tip.style('opacity',1).style('left',e.clientX+14+'px').style('top',e.clientY+14+'px').text(tipT(u.kind==='olt'?{olt:1}:u.kind==='alarm'?{alarmMark:1}:u.ref))}else tip.style('opacity',0)});
  ren.domElement.addEventListener('pointerleave',()=>tip.style('opacity',0));
  // цикл
  let last=performance.now();
@@ -651,11 +689,11 @@ function build3d(){
   ctr.update();
   {const t=ctr.target,R=700,d=Math.hypot(t.x,t.z);if(d>R){const k=R/d,dx=t.x*(1-k),dz=t.z*(1-k);t.x-=dx;t.z-=dz;cam.position.x-=dx;cam.position.z-=dz}t.y=0}
   if(compass){const az=Math.atan2(cam.position.x-ctr.target.x,cam.position.z-ctr.target.z);compass.style.transform=`rotate(${az}rad)`}
-  pulses.forEach(p=>{const o=cabObjL.get(p.userData.c);p.userData.t=(p.userData.t+dt*p.userData.sp)%1;o.cv.getPointAt(p.userData.t,p.position);p.visible=lay.flow&&lay.cables&&!revealT});
+  pulses.forEach(p=>{const o=cabObjL.get(p.userData.c);p.userData.t=(p.userData.t+dt*p.userData.sp)%1;o.cv.getPointAt(p.userData.t,p.position);p.visible=lay.flow&&lay.cables&&!revealT&&!ALARM.cables.includes(p.userData.c)});
   const s=1+((now/1000)%2)/2*1.6;ring.scale.set(s,s,1);ring.material.opacity=1-((now/1000)%2)/2;beacon.visible=Math.floor(now/600)%2===0;
   clouds.forEach(c=>{c.position.x+=dt*9;if(c.position.x>900)c.position.x=-900});
   trees.forEach(t=>t.rotation.z=Math.sin(now/1300+t.userData.ph)*.025);
-  flags.forEach(f=>f.rotation.y=Math.sin(now/500)*.25);cows.forEach(c=>{c.rotation.y+=Math.sin(now/2000+c.userData.ph)*.004});
+  flags.forEach(f=>f.rotation.y=Math.sin(now/500)*.25);{const k=(now/1000)%1.4/1.4;aRing.scale.set(1+k*3,1+k*3,1);aRing.material.opacity=1-k;aCore.scale.setScalar(1+Math.sin(now/180)*.15)}cows.forEach(c=>{c.rotation.y+=Math.sin(now/2000+c.userData.ph)*.004});
   cars.forEach(c=>{c.t=(c.t+dt*c.sp+1)%1;const p=c.cv.getPointAt(c.t),tg=c.cv.getTangentAt(c.t);const dir=c.sp>0?1:-1;
    c.g.position.set(p.x-tg.z*c.lane,0,p.z+tg.x*c.lane);c.g.rotation.y=Math.atan2(-tg.z*dir,tg.x*dir)});
   ren.render(scene,cam);
