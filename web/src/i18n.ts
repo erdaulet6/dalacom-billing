@@ -271,10 +271,10 @@ export const SOURCE: Record<Lang, Record<string, string>> = {
 export const HISTORY_ACTION: Record<Lang, Record<string, string>> = {
   kk: { received: 'Қоймаға кірістелді', issued: 'Монтажшыға берілді', installed: 'Орнатылды', return_pending: 'Тапсырыс жойылды, қайтару күтілуде',
     returned: 'Қоймаға қабылданды', removed: 'Ауыстыру кезінде шешілді', replaced_in: 'Ауыстыру арқылы орнатылды',
-    preinstalled: 'Үй тапсырылғанда орнатылды', assigned: 'Абонентке бекітілді' },
+    preinstalled: 'Үй тапсырылғанда орнатылды', assigned: 'Абонентке бекітілді', transferred: 'Басқа қоймаға ауыстырылды' },
   ru: { received: 'Оприходован на склад', issued: 'Выдан монтажнику', installed: 'Установлен', return_pending: 'Заказ отменён, ожидается возврат',
     returned: 'Принят на склад', removed: 'Снят при замене', replaced_in: 'Установлен при замене',
-    preinstalled: 'Установлен при сдаче дома', assigned: 'Закреплён за абонентом' },
+    preinstalled: 'Установлен при сдаче дома', assigned: 'Закреплён за абонентом', transferred: 'Перемещён на другой склад' },
 };
 
 type Ev = { action: string; order_id?: string | null; ont_serial?: string | null; data?: Record<string, any> | null; summary?: string };

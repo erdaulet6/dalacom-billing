@@ -8,6 +8,7 @@ import { createPortal } from 'react-dom';
 import { LoginScreen, Profile, setPerms, canDo, type User } from './handbook.tsx';
 import { DemoPult, openPultFor } from './pult.tsx';
 import { MapView } from './mapview.tsx';
+import { UtoFlow, UtoActions, PassportActions, ActorChip } from './uto.tsx';
 
 /* ═══════════════ Язык ═══════════════ */
 
@@ -1101,13 +1102,14 @@ function Registry({ t, lang, snap, go }: { t: T; lang: Lang; snap: Snap; go: (r:
   const cnt = (g: string) => base.filter((x: any) => !g || STATUS_GROUP[x.status] === g).length;
   return (
     <>
-      <Hero title={t('ph_equipment')}
+      <Hero title={t('ph_equipment')} right={<UtoActions lang={lang} snap={snap} />}
         stats={<HeroStats label={t('col_status')} value={grp} onChange={setGrp} items={[
           { v: 'field', n: cnt('field'), label: t('grp_field'), tone: cnt('field') ? 'warn' : undefined },
           { v: 'stock', n: cnt('stock'), label: t('grp_stock') },
           { v: 'installed', n: cnt('installed'), label: t('grp_installed') },
           { v: '', n: cnt(''), label: t('q_all') },
         ]} />} />
+      <UtoFlow lang={lang} snap={snap} onPick={setGrp} />
       <div className="a-card a-card--table a-rise">
         <div className="a-card__bar">
           <label className="a-search"><Icon name="search" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('search_serial')} aria-label={t('search_serial')} data-testid="serial-search" /></label>
@@ -1147,7 +1149,7 @@ function Passport({ t, lang, snap, serial }: { t: T; lang: Lang; snap: Snap; ser
   return (
     <>
       <Crumbs items={[{ label: t('nav_equipment'), to: { page: 'equipment' } }, { label: tt.serial }]} />
-      <Hero kicker={`${t(`kind_${tt.kind}`)} · ${tt.model}`} title={<span className="w-mono a-hero__serial">{tt.serial}</span>} right={<>{back}</>}
+      <Hero kicker={`${t(`kind_${tt.kind}`)} · ${tt.model}`} title={<span className="w-mono a-hero__serial">{tt.serial}</span>} right={<><PassportActions lang={lang} snap={snap} tt={tt} />{back}</>}
         stats={<div className="a-hero__status"><Tag tone={termTone(tt.status)} big>{TERMINAL_STATUS[lang][tt.status]}</Tag></div>} />
       <section className="a-card a-loc a-rise" data-testid="terminal-card" data-serial={tt.serial}>
         <span className={`a-loc__ico ${pending ? 'is-warn' : ''}`}><Icon name={tt.location?.kind === 'warehouse' ? 'box' : tt.location?.kind === 'installer' ? 'user' : 'home'} /></span>
@@ -1195,7 +1197,8 @@ function Passport({ t, lang, snap, serial }: { t: T; lang: Lang; snap: Snap; ser
                   {(h.action === 'received' || h.action === 'returned') && <span>{h.warehouse_name ?? t('warehouse')}</span>}
                   {h.installer_name && h.action !== 'returned' && h.action !== 'received' && <span>{h.installer_name}</span>}
                   {h.document_ref && <span title={t('doc_l')}>{h.document_ref}</span>}
-                  {h.actor && !String(h.actor).startsWith('system:seed') && <code title={t('actor_l')}>{h.actor}</code>}
+                  {h.note && h.action === 'transferred' && <span>{h.note}</span>}
+                  <ActorChip actor={h.actor} />
                 </div>
               </div>
             </li>

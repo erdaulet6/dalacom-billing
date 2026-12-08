@@ -13,9 +13,9 @@ export type Feasibility = 'available' | 'requires_check' | 'no_free_ports';
 export type ActivationSource = 'simulator' | 'stand';
 
 export interface Ctx {
-  channel: 'mcp' | 'integration' | 'seed' | 'system';
+  channel: 'mcp' | 'integration' | 'seed' | 'system' | 'staff';
   tool?: string;
-  /** Кто выполнил действие: mcp:<клиент>, integration:<система>, system:<процесс>. Пишется в журнал и историю ONT. */
+  /** Кто выполнил действие: mcp:<клиент>, integration:<система>, system:<процесс>, сотрудник «Роль Имя Фамилия (логин)». Пишется в журнал и историю ONT. */
   actor?: string;
 }
 
@@ -615,7 +615,7 @@ export function createService(db: Db) {
         summary: `ONT ${t.serial} выдан монтажнику ${inst.id} под заказ ${o.id}.`, data: { installer: inst.id, installer_name: inst.name },
         entity: { resource: { id: t.serial, '@type': 'PhysicalResource', resourceStatus: 'reserved', usageState: 'active' } } });
       return { idempotent: false, ont_serial: t.serial, order_id: o.id, installer_id: inst.id, installer_name: inst.name,
-        status: 'issued', status_label: LABEL_RU.terminal.issued, message: `ONT ${t.serial} выдан монтажнику ${inst.name} под ${o.id}.` };
+        status: 'issued', status_label: LABEL_RU.terminal.issued, message: `ONT ${t.serial} выдан монтажнику ${inst.name.replace(/^Монтажник\s+/, '')} под ${o.id}.` };
     });
   }
 

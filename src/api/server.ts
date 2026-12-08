@@ -18,6 +18,7 @@ import { SCENARIOS, unitOptions, buildCtx, type RunCtx } from '../core/demo-step
 import { connectMcp } from '../scripts/mcp-client.ts';
 import { ROLES, READ_TOOLS, stepRoles, roleForCall, type RoleId } from '../core/roles.ts';
 import * as acc from '../core/access.ts';
+import { registerUto } from './uto-routes.ts';
 
 const db = openDb();
 if (isEmpty(db)) resetDemo(db);
@@ -273,6 +274,9 @@ app.post('/api/geo', async (req, res, next) => {
     res.json(r.data);
   } catch (e) { next(e); }
 });
+
+/* ── УТО: приход, перемещение, выдача, установка, возврат — от имени вошедшего сотрудника (src/api/uto-routes.ts) ── */
+registerUto(app, svc, (req) => { const s = sessionOf(req); return (s && employeeOf(s)) || fail('UNAUTHORIZED', 'Нужно войти в систему.'); });
 
 /* ── «Проверить ещё раз» для красной квартиры: повторная активация через MCP (в демо — симулятор) ── */
 app.post('/api/recheck', async (req, res, next) => {

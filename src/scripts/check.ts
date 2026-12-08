@@ -356,7 +356,7 @@ await test('Карта: точка ставится через MCP set_geo_locat
 });
 
 /* ── Дашборд обновляется после вызова MCP (SSE); HTTP-интеграция и TMF REST — на том же поднятом API ── */
-let sseNote = '', httpNote = '', tmfNote = '', billNote = '', accNote = '';
+let sseNote = '', httpNote = '', tmfNote = '', billNote = '', accNote = '', utoNote = '';
 await test('Дашборд получает обновление по SSE после вызова MCP-инструмента', async () => {
   const PORT = Number(process.env.CHECK_API_PORT ?? 4099);
   const env = { ...process.env, DALACOM_DB: DB, PORT: String(PORT), NODE_NO_WARNINGS: '1' };
@@ -467,12 +467,34 @@ await test('Дашборд получает обновление по SSE пос
       || pr.partyRoleSpecification?.id !== 'PRS-installer' || ind['@type'] !== 'Individual' || !ind.givenName || !ind.familyName
       || c1.state !== 'done' || granted(c1) !== true || granted(c2) !== false || granted(c3) !== true)
       throw new Error(`PS ${ps['@type']}, PR ${pr.partyRoleSpecification?.id}, IND ${ind['@type']}, check ${granted(c1)}/${granted(c2)}/${granted(c3)}`);
+    // УТО: приход → выдача → установка; каждое действие подписано сотрудником, чужой роутер не установить
+    const sk = await loginAs('sklad');
+    const bossRecv = await asUser(boss.cookie, '/api/uto/receive', { warehouse_id: 'WH-TEST', spec_id: 'ONT-AX3000', count: 1, document_ref: 'ТН-CHK-0' });
+    const recv = await (await asUser(sk.cookie, '/api/uto/receive', { warehouse_id: 'WH-TEST', spec_id: 'ONT-AX3000', count: 2, document_ref: 'ТН-CHK-1' })).json();
+    const snapU = await (await fetch(`${base}/api/snapshot`, { headers: { cookie: sk.cookie } })).json();
+    const freeOrder = snapU.orders.find((o: any) => o.order_status === 'port_reserved' && o.network?.port_id && !o.terminal?.serial)
+      ?? (() => { throw new Error('нет заказа с резервом порта для проверки УТО'); })();
+    const sn = recv.serials?.[0];
+    const instIssue = await asUser(inst.cookie, '/api/uto/issue', { ont_serial: sn, order_id: freeOrder.order_id, installer_id: 'INST-01' });
+    const issue2 = await asUser(sk.cookie, '/api/uto/issue', { ont_serial: sn, order_id: freeOrder.order_id, installer_id: 'INST-02' });
+    const foreign = await asUser(inst.cookie, '/api/uto/install', { ont_serial: sn });                       // выдан Ахметову — Сапаров не ставит
+    const back = await asUser(sk.cookie, '/api/uto/return', { ont_serial: sn, condition: 'ok' });          // монтаж не состоялся: вернули на склад
+    const issue1 = await asUser(sk.cookie, '/api/uto/issue', { ont_serial: sn, order_id: freeOrder.order_id, installer_id: 'INST-01' });
+    const install = await (await asUser(inst.cookie, '/api/uto/install', { ont_serial: sn })).json();     // свой — ставит
+    const hist = (await (await fetch(`${base}/api/terminals/${sn}`, { headers: { cookie: sk.cookie } })).json()).history as any[];
+    const who = (a: string) => hist.filter((h) => h.action === a).at(-1)?.actor ?? '';
+    if (bossRecv.status !== 403 || recv.received !== 2 || instIssue.status !== 403 || issue2.status !== 200 || foreign.status !== 403
+      || back.status !== 200 || issue1.status !== 200 || install.ok !== true
+      || !who('received').endsWith('(sklad)') || !who('returned').endsWith('(sklad)') || !who('issued').endsWith('(sklad)') || !who('installed').endsWith('(montazh)'))
+      throw new Error(`boss ${bossRecv.status}, приход ${recv.received}, монтажник выдаёт ${instIssue.status}, выдача ${issue2.status}/${issue1.status}, чужой монтаж ${foreign.status}, возврат ${back.status}, монтаж ${install.ok}, кто: ${who('received')} / ${who('issued')} / ${who('installed')}`);
+    utoNote = `${sn}: приход (sklad) → выдан Ахметову → Сапаров не ставит чужой (403) → возврат → выдан Сапарову → монтаж (montazh); boss и монтажник не выдают (403)`;
     accNote = `boss: смотреть да, менять 403; монтажник: пинг 403; ЦУС: пинг 200; TMF672 монтаж ${granted(c1)}, выдача ONT ${granted(c2)}, биллинг ${granted(c3)}`;
     return sseNote;
   } finally { api.kill(); }
 });
 await test('Стык с Биллингом по TM Forum: TMF641 ServiceOrder (accessMode = limited) → TMF638 v5 active/limited, уведомления на hub', async () => { if (!billNote) throw new Error('не выполнено'); return billNote; });
 await test('Сотрудники и права по TM Forum: TMF632 Individual, TMF669 PartyRole, TMF672 PermissionSet и CheckPermission; дашборд режет запрещённое', async () => { if (!accNote) throw new Error('не выполнено'); return accNote; });
+await test('УТО по рукам: кладовщик принимает и выдаёт, монтажник ставит только своё; в истории — кто именно', async () => { if (!utoNote) throw new Error('не выполнено'); return utoNote; });
 await test('HTTP-интеграция: без токена 401, чужая система 403, источник определяется токеном', async () => { if (!httpNote) throw new Error('не выполнено'); return httpNote; });
 await test('REST в формате TM Forum: адрес по РКА (TMF673), порт (TMF639), квалификация (TMF645)', async () => { if (!tmfNote) throw new Error('не выполнено'); return tmfNote; });
 

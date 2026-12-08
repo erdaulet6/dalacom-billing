@@ -345,7 +345,7 @@ CREATE TABLE IF NOT EXISTS events (
   order_id    TEXT,
   ont_serial  TEXT,
   port_id     TEXT,
-  channel     TEXT NOT NULL,                         -- mcp | integration | seed | system
+  channel     TEXT NOT NULL,                         -- mcp | integration | seed | system | staff (сотрудник в дашборде)
   tool        TEXT,
   source      TEXT,
   actor       TEXT,
