@@ -657,7 +657,6 @@ body.has-pult .toast { bottom: auto; top: 84px; }
 .u-flow__head p { margin: 0; font-size: 14px; max-width: 70ch; text-wrap: pretty; }
 .u-flow__steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; counter-reset: s; }
 .u-step { position: relative; display: flex; flex-direction: column; gap: 10px; padding: 16px 16px 14px; border-radius: 16px; background: var(--a-soft); border: 1px solid var(--a-line); }
-.u-step:not(:last-child)::after { content: ''; position: absolute; right: -12px; top: 30px; width: 10px; height: 10px; border-top: 2px solid var(--a-muted-2); border-right: 2px solid var(--a-muted-2); transform: rotate(45deg); }
 .u-step.is-mine { background: #fff; border-color: rgba(10, 92, 61, .35); box-shadow: 0 0 0 3px rgba(64, 200, 75, .14); }
 .u-step__no { position: absolute; right: 14px; top: 12px; font: 700 12px var(--a-display); color: var(--a-muted-2); font-variant-numeric: tabular-nums; }
 .u-step__top { display: flex; align-items: center; gap: 10px; padding-right: 18px; }
@@ -676,8 +675,8 @@ body.has-pult .toast { bottom: auto; top: 84px; }
 .u-step__count:focus-visible { outline: 2px solid var(--a-light); outline-offset: 2px; }
 .u-step__you { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: var(--a-brand); }
 .u-step__you .ico { width: 14px; height: 14px; }
-@media (max-width: 1100px) { .u-flow__steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } .u-step:nth-child(2)::after { display: none; } }
-@media (max-width: 620px) { .u-flow { padding: 18px 16px; } .u-flow__steps { grid-template-columns: 1fr; } .u-step::after { display: none; } }
+@media (max-width: 1100px) { .u-flow__steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 620px) { .u-flow { padding: 18px 16px; } .u-flow__steps { grid-template-columns: 1fr; } }
 
 .u-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .u-badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; display: inline-grid; place-items: center; background: #E0A042; color: #fff; font-size: 12px; font-variant-numeric: tabular-nums; }
