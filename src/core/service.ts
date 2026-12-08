@@ -3,6 +3,7 @@ import { type Db, tx, nowIso, stateVersion } from './db.ts';
 import { DomainError, fail } from './errors.ts';
 import { profileForTariff } from './seed.ts';
 import { createWfm } from './wfm.ts';
+import { createAssurance, type Assurance } from './assurance.ts';
 
 /* ═══════════════════════════ Типы ═══════════════════════════ */
 
@@ -98,6 +99,7 @@ export const TOPICS = {
   service: 'dalacom.service.inventory',
   alarm: 'dalacom.resource.alarm',
   workforce: 'dalacom.workforce.workorder',
+  problem: 'dalacom.service.problem',
 } as const;
 
 /** Действие журнала → тип события TMF и топик. Входящие события (order_registered) наружу не публикуются. */
@@ -126,6 +128,10 @@ const EVENT_MAP: Record<string, { type: string; topic: string; api: string; enti
   device_ping: { type: 'ResourceAttributeValueChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
   device_rebooted: { type: 'ResourceStateChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
   device_inform: { type: 'ResourceStateChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  problem_created: { type: 'ServiceProblemCreateEvent', topic: TOPICS.problem, api: 'TMF656', entity: 'serviceProblem' },
+  problem_state_changed: { type: 'ServiceProblemStateChangeEvent', topic: TOPICS.problem, api: 'TMF656', entity: 'serviceProblem' },
+  alarm_cleared: { type: 'AlarmStateChangeEvent', topic: TOPICS.alarm, api: 'TMF642', entity: 'alarm' },
+  whitelist_changed: { type: 'ResourceAttributeValueChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
   wo_created: { type: 'WorkOrderCreateEvent', topic: TOPICS.workforce, api: 'TMF697', entity: 'workOrder' },
   wo_state_changed: { type: 'WorkOrderStateChangeEvent', topic: TOPICS.workforce, api: 'TMF697', entity: 'workOrder' },
   wo_assigned: { type: 'WorkOrderAttributeValueChangeEvent', topic: TOPICS.workforce, api: 'TMF697', entity: 'workOrder' },
@@ -237,6 +243,11 @@ export function createService(db: Db) {
     logEvent, tx: <T>(fn: () => T) => tx(db, fn), normalizePortId, serialFromQr,
     confirmInstallation: (c, o, p, s, d) => confirmInstallation(c, o, p, s, d),
     confirmSurvey: (c, i) => confirmSurvey(c, i),
+    onCompleted: (c, id) => assurance.workOrderCompleted(c, id),
+  });
+  /* ───────────── Аварии (TMF656/642), ограничения, загрузки и сверка, обзор ───────────── */
+  const assurance: Assurance = createAssurance(db, {
+    logEvent, tx: <T>(fn: () => T) => tx(db, fn), wfm: () => wfm, affectedByElement, receiveTerminals, normalizePortId,
   });
 
   /* ───────────── Резерв со сроком: истечение (TTL) ───────────── */
@@ -1177,11 +1188,13 @@ export function createService(db: Db) {
         logEvent(ctx, { action: 'incident_started', source: 'simulator', summary: `Имитация аварии на ${elementId}: затронуто подключений — ${affected.length}. Физическая привязка портов и ONT сохранена.`,
           data: { element: elementId, affected: affected.length, incident_id: id },
           entity: { alarm: { id, alarmedObject: { id: elementId }, perceivedSeverity: 'major', state: 'raised', affectedService: affected.map((x) => ({ id: x.order_id ?? x.unit_id })) } } });
-        return { idempotent: false, incident_id: id, element_id: elementId, status: 'active', affected,
+        const problemId = assurance.incidentStarted(ctx, id, elementId);
+        return { idempotent: false, incident_id: id, problem_id: problemId, element_id: elementId, status: 'active', affected,
           message: `Авария на ${elementId}. Затронуто ${affected.length} подключений; порты остаются «Занят», ONT — «Установлен».` };
       }
       if (!active) return { idempotent: true, element_id: elementId, affected, message: 'Активной аварии на элементе нет.' };
       db.prepare(`UPDATE incidents SET status = 'cleared', cleared_at = ? WHERE id = ?`).run(at, active.id);
+      assurance.incidentCleared(ctx, active.id);
       logEvent(ctx, { action: 'incident_cleared', source: 'simulator', summary: `Авария на ${elementId} устранена (имитация). Подключений восстановлено: ${affected.length}.`,
         data: { element: elementId, affected: affected.length, incident_id: active.id },
         entity: { alarm: { id: active.id, alarmedObject: { id: elementId }, state: 'cleared' } } });
@@ -2266,6 +2279,11 @@ export function createService(db: Db) {
       .map((u) => ({ id: u.id, parent_id: u.parent_id, number: u.number, floor: u.floor, rka_id: u.rka_id, full_name: u.full_name, line: unitLine(u.id) }));
     return {
       version: stateVersion(db), generated_at: nowIso(), mode: 'simulator' as const, addresses, boxes, orders, terminals, events, incidents, installers,
+      oss_counts: {
+        faults_open: (db.prepare(`SELECT count(*) n FROM service_problems WHERE status IN ('acknowledged','inProgress','held','pending')`).get() as { n: number }).n,
+        dsc_open: (db.prepare(`SELECT count(*) n FROM discrepancies WHERE state = 'open'`).get() as { n: number }).n,
+        limited: (db.prepare(`SELECT count(*) n FROM services WHERE commercial_block = 1 AND status = 'active'`).get() as { n: number }).n,
+      },
       work_orders: wfm.listWorkOrders().map((v) => ({ id: v.id, order_id: v.order_id, category: v.category, state: v.state, state_label: v.state_label,
         installer_id: v.assignment?.installer_id ?? null, installer_name: v.assignment?.installer_name ?? null, start: v.assignment?.start ?? null,
         jeopardy: v.jeopardy?.text ?? null, needs_pickup: !!v.characteristic.needs_pickup })),
@@ -2280,7 +2298,7 @@ export function createService(db: Db) {
     tmfGeographicAddress, tmfGeographicLocation, tmfResource, mapObjects,
     tmfService, listTmfServices, createServiceOrder, getServiceOrder, listServiceOrders, processServiceOrders, registerHub, deleteHub, deliverTmf, tmfDeliveryStats, setGeoLocation, confirmSurvey,
     receiveTerminals, transferTerminals, installerStock, inventoryCount, addOlt, stockOverview,
-    deviceStatus, runPing, rebootDevice, simulateDeviceInform, snapshot, wfm,
+    deviceStatus, runPing, rebootDevice, simulateDeviceInform, snapshot, wfm, assurance,
   };
 }
 

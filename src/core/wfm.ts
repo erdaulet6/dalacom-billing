@@ -71,6 +71,8 @@ export interface WfmDeps {
   serialFromQr: (raw: string) => string;
   confirmInstallation: (ctx: Ctx, orderId: string, portId: string, serial: string, documentRef?: string) => unknown;
   confirmSurvey: (ctx: Ctx, input: { address_id: string; note?: string | null; lat?: number; lon?: number; accuracy_m?: number }) => unknown;
+  /** Наряд выполнен: связанная проблема услуги (TMF656) получает результат теста. */
+  onCompleted?: (ctx: Ctx, woId: string) => void;
 }
 
 const J = <T>(s: string | null | undefined, d: T): T => { try { return s ? JSON.parse(s) as T : d; } catch { return d; } };
@@ -336,6 +338,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
     }
     db.prepare(`UPDATE wfm_appointments SET status = 'completed', last_update = ? WHERE work_order_id = ? AND status IN ('initialized','confirmed')`).run(at, wo.id);
     setState(ctx, wo, 'completed', note);
+    deps.onCompleted?.(ctx, wo.id);
   }
 
   /* ───────────── Мобильное рабочее место монтажника ───────────── */

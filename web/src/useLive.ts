@@ -47,7 +47,8 @@ export function useLiveSnapshot(enabled = true) {
   return { snap, live };
 }
 
-export type Page = 'main' | 'network' | 'map' | 'equipment' | 'orders' | 'log' | 'integration' | 'login' | 'profile' | 'work';
+export type Page = 'main' | 'network' | 'map' | 'equipment' | 'orders' | 'log' | 'integration' | 'login' | 'profile' | 'work'
+  | 'myday' | 'materials' | 'board' | 'faults' | 'limits' | 'uploads' | 'overview';
 export const PAGES: Page[] = ['main', 'network', 'equipment', 'orders', 'log', 'integration'];
 /** Маршрут = раздел + (необязательно) выбранный объект. Старые URL сохранены. */
 export type Route = { page: Page; id?: string };
@@ -56,8 +57,17 @@ export function parseHash(h: string): Route {
   const [a, b] = h.replace(/^#\/?/, '').split('/');
   const id = b ? decodeURIComponent(b) : undefined;
   switch (a) {
-    case 'work': return { page: 'work', id };
+    case 'work': return id ? { page: 'work', id } : { page: 'board' };
     case 'wo': return { page: 'work', id };
+    case 'myday': return { page: 'myday' };
+    case 'materials': return { page: 'materials' };
+    case 'board': return { page: 'board' };
+    case 'faults': return { page: 'faults' };
+    case 'problem': return { page: 'faults', id };
+    case 'limits': return { page: 'limits' };
+    case 'uploads': return { page: 'uploads', id };
+    case 'overview': return { page: 'overview' };
+    case 'scheme': return { page: 'map' };
     case 'network': return { page: 'network' };
     case 'port': return { page: 'network', id };
     case 'equipment': return { page: 'equipment' };
@@ -75,14 +85,21 @@ export function parseHash(h: string): Route {
 export function toHash(r: Route): string {
   const e = (x: string) => encodeURIComponent(x);
   switch (r.page) {
-    case 'work': return r.id ? `#/wo/${e(r.id)}` : '#/work';
+    case 'work': return r.id ? `#/wo/${e(r.id)}` : '#/board';
+    case 'myday': return '#/myday';
+    case 'materials': return '#/materials';
+    case 'board': return '#/board';
+    case 'faults': return r.id ? `#/problem/${e(r.id)}` : '#/faults';
+    case 'limits': return '#/limits';
+    case 'uploads': return r.id ? `#/uploads/${e(r.id)}` : '#/uploads';
+    case 'overview': return '#/overview';
     case 'network': return r.id ? `#/port/${e(r.id)}` : '#/network';
     case 'equipment': return r.id ? `#/ont/${e(r.id)}` : '#/equipment';
     case 'orders': return r.id ? `#/order/${e(r.id)}` : '#/orders';
     case 'log': return '#/log';
     case 'integration': return r.id ? `#/integration/${e(r.id)}` : '#/integration';
     case 'login': return '#/login';
-    case 'map': return '#/map';
+    case 'map': return '#/scheme';
     case 'profile': return r.id ? `#/profile/${e(r.id)}` : '#/profile';
     default: return '#/';
   }

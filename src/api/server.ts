@@ -20,13 +20,14 @@ import { ROLES, READ_TOOLS, stepRoles, roleForCall, type RoleId } from '../core/
 import * as acc from '../core/access.ts';
 import { registerUto } from './uto-routes.ts';
 import { registerWfm } from './wfm-routes.ts';
+import { registerOss } from './oss-routes.ts';
 
 const db = openDb();
 if (isEmpty(db)) resetDemo(db);
 const svc = createService(db);
 const app = express();
 const jsonSmall = express.json({ limit: '100kb' }), jsonPhoto = express.json({ limit: '9mb' });   // фото наряда — data URL до 6 МБ
-app.use((req, res, next) => (req.path === '/api/wfm/upload' ? jsonPhoto : jsonSmall)(req, res, next));
+app.use((req, res, next) => (req.path === '/api/wfm/upload' || req.path === '/api/oss/uploads' ? jsonPhoto : jsonSmall)(req, res, next));
 
 /* ── Аутентификация интеграций: токен определяет систему, а не тело запроса ── */
 type System = 'network' | 'orders' | 'billing';
@@ -280,6 +281,7 @@ app.post('/api/geo', async (req, res, next) => {
 /* ── УТО: приход, перемещение, выдача, установка, возврат — от имени вошедшего сотрудника (src/api/uto-routes.ts) ── */
 registerUto(app, svc, (req) => { const s = sessionOf(req); return (s && employeeOf(s)) || fail('UNAUTHORIZED', 'Нужно войти в систему.'); });
 registerWfm(app, svc, (req) => { const s = sessionOf(req); return (s && employeeOf(s)) || fail('UNAUTHORIZED', 'Нужно войти в систему.'); });
+registerOss(app, svc, (req) => { const s = sessionOf(req); return (s && employeeOf(s)) || fail('UNAUTHORIZED', 'Нужно войти в систему.'); });
 
 /* ── «Проверить ещё раз» для красной квартиры: повторная активация через MCP (в демо — симулятор) ── */
 app.post('/api/recheck', async (req, res, next) => {

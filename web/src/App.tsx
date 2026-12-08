@@ -10,6 +10,8 @@ import { DemoPult, openPultFor } from './pult.tsx';
 import { MapView } from './mapview.tsx';
 import { UtoFlow, UtoActions, PassportActions, ActorChip } from './uto.tsx';
 import { WorkPage } from './wfm.tsx';
+import { FaultsPage, LimitsPage, UploadsPage, OverviewPage, NoAccess } from './oss.tsx';
+import { canSee, homeOf, navOf, navLabel, MORE_LABEL, NO_ACCESS } from './screens.ts';
 
 /* ═══════════════ Язык ═══════════════ */
 
@@ -304,7 +306,9 @@ export function App() {
   useEffect(() => {
     fetch('/api/auth/me').then((r) => r.json()).then((j) => { if (j.ok) setUser(j.user); }).catch(() => {}).finally(() => setAuthReady(true));
   }, []);
-  useEffect(() => { if (user && route.page === 'login') go({ page: 'main' }); }, [user, route.page]); // eslint-disable-line
+  useEffect(() => { if (user && route.page === 'login') go({ page: homeOf(user.role_id) }); }, [user, route.page]); // eslint-disable-line
+  // Стартовый экран — первая вкладка роли (пакет: TABS[роль][0]); «#/» у роли без пульта ведёт туда же
+  useEffect(() => { if (user && route.page === 'main' && !canSee(user.role_id, 'main')) go({ page: homeOf(user.role_id) }); }, [user, route.page]); // eslint-disable-line
   const logout = () => { void fetch('/api/auth/logout', { method: 'POST' }).finally(() => { setUser(null); go({ page: 'main' }); }); };
 
   useEffect(() => {
@@ -338,25 +342,33 @@ export function App() {
       events: snap.events.length,
       bus: snap.bus.topics.reduce((n: number, x: any) => n + x.messages, 0),
       pending: snap.bus.outbox.pending,
+      faults: snap.oss_counts?.faults_open ?? 0,
+      dsc: snap.oss_counts?.dsc_open ?? 0,
       wfm: (snap.work_orders ?? []).filter((w: any) => w.state === 'pending' || w.state === 'held' || w.jeopardy).length,
     };
   }, [snap]);
 
+  const hdr = (title: string, sub: ReactNode, right?: ReactNode) => <Hero title={title} sub={sub} right={right} compact />;
   if (!authReady) return <div className="lg-boot" aria-busy="true"><Emblem className="lg-boot__globe" /></div>;
   setPerms(user);
-  if (!user) return <LoginScreen kk={lang === 'kk'} setLang={setLang} onLogin={(u) => { setUser(u); if (route.page === 'login') go({ page: 'main' }); }} />;
+  if (!user) return <LoginScreen kk={lang === 'kk'} setLang={setLang} onLogin={(u) => { setUser(u); if (route.page === 'login' || !canSee(u.role_id, route.page)) go({ page: homeOf(u.role_id) }); }} />;
 
   return (
     <div className="app">
       <Header t={t} lang={lang} setLang={setLang} live={live} snap={snap}
         onPick={(r) => { if (r.kind === 'address') { setSite(r.id); go({ page: 'network' }); } else go(r.route!); }} />
       <div className="w-shell">
-        <SideNav t={t} page={route.page} counts={counts} user={user} />
+        <SideNav t={t} lang={lang} page={route.page} counts={counts} user={user} />
         <main className="w-page" aria-busy={!snap} data-page={route.page}>
           {!snap ? <div className="w-loading">{t('loading')}</div> : (
             <>
-              {route.page === 'work' && user && <WorkPage lang={lang} snap={snap} user={user} id={route.id} go={go}
-                header={(title, sub, right) => <Hero title={title} sub={sub} right={right} compact />} />}
+              {!canSee(user.role_id, route.page) ? <NoAccess title={NO_ACCESS.t[lang === 'kk' ? 1 : 0]} text={NO_ACCESS.s[lang === 'kk' ? 1 : 0]} /> : <>
+              {(['work', 'myday', 'materials', 'board'] as Page[]).includes(route.page) && <WorkPage lang={lang} snap={snap} user={user} id={route.id} go={go}
+                mode={route.page as 'work'} header={(title, sub, right) => <Hero title={title} sub={sub} right={right} compact />} />}
+              {route.page === 'faults' && <FaultsPage lang={lang} snap={snap} id={route.id} go={go} header={hdr} />}
+              {route.page === 'limits' && <LimitsPage lang={lang} snap={snap} go={go} header={hdr} />}
+              {route.page === 'uploads' && <UploadsPage lang={lang} snap={snap} user={user} tab={route.id} go={go} header={hdr} />}
+              {route.page === 'overview' && <OverviewPage lang={lang} snap={snap} header={hdr} />}
               {route.page === 'main' && <Dispatch t={t} lang={lang} snap={snap} go={go} />}
               {route.page === 'network' && <Atlas t={t} lang={lang} snap={snap} portId={route.id} site={site} setSite={setSite} go={go} flash={flash} />}
               {route.page === 'equipment' && (route.id
@@ -364,10 +376,11 @@ export function App() {
                 : <Registry t={t} lang={lang} snap={snap} go={go} />)}
               {route.page === 'orders' && <Orders t={t} lang={lang} snap={snap} orderId={route.id} go={go} />}
               {route.page === 'log' && <Journal t={t} lang={lang} snap={snap} go={go} />}
-              {route.page === 'map' && <><Hero title={t('ph_map')} sub={<span>{t('map_sub')}</span>} /><MapView snap={snap} /></>}
+              {route.page === 'map' && <><Hero title={navLabel({ label: ['Схема села', 'Ауыл сызбасы'] } as any, lang)} sub={<span>{t('map_sub')}</span>} /><MapView snap={snap} /></>}
               {route.page === 'integration' && <Integration t={t} lang={lang} snap={snap} tab={route.id} go={go} />}
               {route.page === 'profile' && user && <Profile snap={snap} user={user} onLogout={logout} section={route.id}
                 header={<Hero title={lang === 'kk' ? 'Профиль және анықтамалық' : 'Профиль и справочник'} sub={<span>GPON · MVP · TM Forum · {lang === 'kk' ? 'жоба терминдері' : 'термины проекта'}</span>} />} />}
+              </>}
             </>
           )}
         </main>
@@ -447,38 +460,34 @@ function Header({ t, lang, setLang, live, snap, onPick }: { t: T; lang: Lang; se
 
 /* ═══════════════ Навигация (белое меню разделов, как на auyltelecom.kz) ═══════════════ */
 
-function SideNav({ t, page, counts, user }: { t: T; page: Page; counts: any; user: User | null }) {
-  type It = { p: Page; icon: string; n?: number; hint?: string; alert?: boolean };
-  const groups: Array<[string, It[]]> = [
-    ['nav_g_work', [
-      { p: 'work', icon: 'user', ...(user?.role_id === 'installer' ? {} : { n: counts?.wfm, hint: t('nav_work'), alert: (counts?.wfm ?? 0) > 0 }) },
-      { p: 'main', icon: 'order', n: counts?.attention, hint: t('nav_main_hint'), alert: (counts?.attention ?? 0) > 0 },
-      { p: 'orders', icon: 'box', n: counts?.orders },
-    ]],
-    ['nav_g_inventory', [
-      { p: 'network', icon: 'route', n: counts?.free, hint: t('nav_network_hint') },
-      { p: 'map', icon: 'home' },
-      { p: 'equipment', icon: 'ont', n: counts?.terminals },
-    ]],
-    ['nav_g_control', [
-      { p: 'log', icon: 'log', n: counts?.events },
-      { p: 'integration', icon: 'plug', n: counts?.bus, hint: t('bus_messages') },
-    ]],
-  ];
+function SideNav({ t, lang, page, counts, user }: { t: T; lang: Lang; page: Page; counts: any; user: User | null }) {
+  // Вкладки и «Ещё» — строго по пакету (screens.ts); счётчики — как BADGE макета: пульт, аварии, расхождения
+  const nav = navOf(user?.role_id);
+  const badge = (p: Page): { n?: number; alert?: boolean } => {
+    if (p === 'main') return { n: counts?.attention, alert: (counts?.attention ?? 0) > 0 };
+    if (p === 'faults') return { n: counts?.faults, alert: (counts?.faults ?? 0) > 0 };
+    if (p === 'uploads' && user?.role_id !== 'engineer') return counts?.dsc ? { n: counts.dsc, alert: true } : {};
+    if (p === 'board') return { n: counts?.wfm, alert: (counts?.wfm ?? 0) > 0 };
+    return {};
+  };
+  const groups: Array<[string | null, typeof nav.tabs]> = [[null, nav.tabs], ...(nav.more.length ? [[navLabel({ label: MORE_LABEL } as any, lang), nav.more] as [string, typeof nav.tabs]] : [])];
   return (
     <nav className="w-nav" aria-label="DALACOM">
       {groups.map(([g, items]) => (
-        <div key={g} className="w-nav__g">
-          <span className="w-nav__gl">{t(g)}</span>
+        <div key={g ?? 'tabs'} className="w-nav__g">
+          {g && <span className="w-nav__gl">{g}</span>}
           <ul>
-            {items.map((it) => (
-              <li key={it.p}>
-                <a href={toHash({ page: it.p })} className={page === it.p ? 'is-on' : ''} aria-current={page === it.p ? 'page' : undefined} data-nav={it.p}>
-                  <Icon name={it.icon} /><span className="w-nav__l">{t(`nav_${it.p}`)}</span>
-                  {it.n !== undefined && <span className={`w-nav__n ${it.alert ? 'is-alert' : ''}`} title={it.hint}>{it.n}</span>}
-                </a>
-              </li>
-            ))}
+            {items.map((it) => {
+              const b = badge(it.p);
+              return (
+                <li key={it.p + it.label[0]}>
+                  <a href={toHash({ page: it.p })} className={page === it.p ? 'is-on' : ''} aria-current={page === it.p ? 'page' : undefined} data-nav={it.p}>
+                    <Icon name={it.icon} /><span className="w-nav__l">{navLabel(it, lang)}</span>
+                    {b.n !== undefined && <span className={`w-nav__n ${b.alert ? 'is-alert' : ''}`}>{b.n}</span>}
+                  </a>
+                </li>
+              );
+            })}
           </ul>
         </div>
       ))}

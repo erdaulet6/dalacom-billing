@@ -30,7 +30,7 @@ const L = {
     s2: 'Выдача монтажнику', s2d: 'Выдаёт роутер под конкретный заказ и монтажника', s2doc: 'Наряд на подключение',
     s3: 'Установка у абонента', s3d: 'Ставит роутер в квартиру, подключает к порту ОРК', s3doc: 'Акт монтажа',
     s4: 'Возврат на склад', s4d: 'Монтажник сдаёт снятый или неустановленный роутер, кладовщик проверяет', s4doc: 'Акт возврата',
-    r_store: 'Кладовщик', r_inst: 'Монтажник', r_inst_store: 'Монтажник → кладовщик',
+    r_store: 'Склад УТО', r_inst: 'Монтажник', r_inst_store: 'Монтажник → склад УТО',
     n_stock: 'на складе', n_field: 'у монтажников', n_inst: 'установлено', n_ret: 'ждут приёмки',
     you: 'Это делаете вы', only_view: 'Вы смотрите — менять может только роль, указанная на шаге.',
     a_receive: 'Принять партию', a_issue: 'Выдать монтажнику', a_install: 'Подтвердить установку', a_return: 'Принять возврат', a_transfer: 'Переместить',
@@ -66,7 +66,7 @@ const instName = (n?: string) => (n ?? '').replace(/^Монтажник\s+/, '')
 /** Кто сделал: «Кладовщик Гүлнара Қасымова (sklad)» → имя крупно, роль и логин мельче. Системные записи — как есть. */
 export function ActorChip({ actor }: { actor?: string | null }) {
   if (!actor || actor.startsWith('system:seed')) return null;
-  const m = /^(Кладовщик|Монтажник|Инженер техучёта|Дежурный инженер ЦУС|Руководитель|Администратор)\s+(.+)\s+\(([\w-]+)\)$/.exec(actor);
+  const m = /^(Оператор центра управления|Руководитель полевой службы|Склад УТО|Инженер сети|Руководство|Кладовщик|Монтажник|Инженер техучёта|Дежурный инженер ЦУС|Руководитель|Администратор)\s+(.+)\s+\(([\w-]+)\)$/.exec(actor);
   if (m) return <span className="u-actor" title={actor}><Icon name="user" /><b>{m[2]}</b><small>{m[1]} · {m[3]}</small></span>;
   return <code className="u-actor u-actor--sys" title={actor}>{actor}</code>;
 }
@@ -81,10 +81,10 @@ export function UtoFlow({ lang, snap, onPick }: { lang: Lang; snap: Snap; onPick
   const people = (role: string) => acc.filter((a) => a.role === role).map((a) => a.name);
   const n = (s: string[]) => snap.terminals.filter((x: any) => s.includes(x.status)).length;
   const steps: Array<{ k: Kind; title: string; desc: string; doc: string; who: string; names: string[]; count: number; unit: string; grp: string; icon: string }> = [
-    { k: 'receive', title: d.s1, desc: d.s1d, doc: d.s1doc, who: d.r_store, names: people('Кладовщик'), count: n(['in_stock']), unit: d.n_stock, grp: 'stock', icon: 'box' },
-    { k: 'issue', title: d.s2, desc: d.s2d, doc: d.s2doc, who: d.r_store, names: people('Кладовщик'), count: n(['issued']), unit: d.n_field, grp: 'field', icon: 'user' },
+    { k: 'receive', title: d.s1, desc: d.s1d, doc: d.s1doc, who: d.r_store, names: people('Склад УТО'), count: n(['in_stock']), unit: d.n_stock, grp: 'stock', icon: 'box' },
+    { k: 'issue', title: d.s2, desc: d.s2d, doc: d.s2doc, who: d.r_store, names: people('Склад УТО'), count: n(['issued']), unit: d.n_field, grp: 'field', icon: 'user' },
     { k: 'install', title: d.s3, desc: d.s3d, doc: d.s3doc, who: d.r_inst, names: snap.installers.map((i: any) => instName(i.name)), count: n(['installed']), unit: d.n_inst, grp: 'installed', icon: 'home' },
-    { k: 'return', title: d.s4, desc: d.s4d, doc: d.s4doc, who: d.r_inst_store, names: people('Кладовщик'), count: n(['return_pending', 'removed']), unit: d.n_ret, grp: 'field', icon: 'back' },
+    { k: 'return', title: d.s4, desc: d.s4d, doc: d.s4doc, who: d.r_inst_store, names: people('Склад УТО'), count: n(['return_pending', 'removed']), unit: d.n_ret, grp: 'field', icon: 'back' },
   ];
   const any = steps.some((s) => canDo(FN[s.k]));
   return (

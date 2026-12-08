@@ -540,6 +540,50 @@ await test('WFM: резерв порта → наряд и визит с авт�
   return `ORD-1001 → ${wo.id} (${wo.assignment!.installer_name}) → отменён; WO-0405: 7/7 → монтаж подтверждён, перерасход дропа отмечен; угроза срыва → ${risk!.proposal!.installer_name}`;
 });
 
+/* ── Экраны 5, 6, 7 пакета: аварии (TMF656/642), ограничения и белый список, загрузки и расхождения ── */
+await test('Аварии, ограничения, загрузки: авария сети → массовая проблема P1; «Решена» только после снятия алармов; выезд — наряд WFM; белый список версионируется; CSV → расхождение → три решения', async () => {
+  const mem = openDb(':memory:'); resetDemo(mem);
+  const s = createService(mem); const a = s.assurance;
+  const C = { channel: 'staff' as const, actor: 'check' };
+  const code = (f: () => unknown) => { try { f(); return 'OK'; } catch (e: any) { return e.code as string; } };
+  // 7. Авария на ОРК → массовая проблема с корневым алармом
+  const inc = s.simulateNetworkIncident(C, 'ORK-01', 'start') as any;
+  const p = a.problemView(inc.problem_id);
+  expect(p.mass && p.priority === 1 && p.total_min === 60 && p.alarms.some((x) => x.root && x.severity === 'critical'), `массовая: ${JSON.stringify({ mass: p.mass, pr: p.priority })}`);
+  expect(code(() => a.problemAct(C, p.id, { action: 'resolve' })) === 'VALIDATION_ERROR', '«Решена» при поднятых алармах');
+  expect(code(() => a.problemAct(C, p.id, { action: 'hold' })) === 'VALIDATION_ERROR', '«Отложена» без причины');
+  a.problemAct(C, p.id, { action: 'accept' });
+  const co = a.problemAct(C, p.id, { action: 'call_out' }) as any;
+  const wo = a.problemView(p.id).work_order!;
+  expect(wo && s.wfm.view(wo.id).spec.id === 'WS-OUTAGE', `выезд: ${co.message}`);
+  s.simulateNetworkIncident(C, 'ORK-01', 'clear');
+  a.problemAct(C, p.id, { action: 'resolve' }); a.problemAct(C, p.id, { action: 'close' });
+  const tmf = a.tmfProblem(p.id) as any;
+  expect(tmf.status === 'closed' && tmf.affectedNumberOfServices === p.affected_number && tmf.underlyingAlarm.length >= 1, `TMF656: ${tmf.status}`);
+  // Единичная: срок 72 ч
+  expect(a.problemView('SP-0001').total_min === 72 * 60 && !a.problemView('SP-0001').mass, 'единичная SP-0001');
+  // 5. Ограничения: две услуги limited, белый список — новая версия, пустой — нельзя
+  const l = a.limits();
+  expect(l.limited.length === 2 && l.whitelist.version === 3, `ограничено ${l.limited.length}, версия ${l.whitelist.version}`);
+  expect(code(() => a.setWhitelist(C, [])) === 'VALIDATION_ERROR', 'пустой белый список принят');
+  expect(code(() => a.setWhitelist(C, [{ address: 'не домен' }])) === 'VALIDATION_ERROR', 'мусор в белом списке принят');
+  const v = a.setWhitelist(C, [...l.whitelist.entries, { address: 'egov.kz', purpose: 'госуслуги' }]) as any;
+  expect(v.version === 4 && (a.tmfPolicy() as any).resourceVersion === '4', 'resourceVersion не 4');
+  // 6. Загрузка исполнительной: порт не в линии → расхождение → «Исправить учёт»
+  expect(code(() => a.upload(C, { doc_type: 'asbuilt', file_name: 'a.csv', content: 'box;port\nORK-01;1' })) === 'VALIDATION_ERROR', 'чужой шаблон принят');
+  const u = a.upload(C, { doc_type: 'asbuilt', file_name: 'a.csv', content: 'box_id;port;in_line\nORK-01;1;1\nORK-01;6;1' }) as any;
+  expect(u.state === 'done_with_discrepancies' && u.discrepancies.length === 1, `загрузка: ${u.message}`);
+  a.resolveDiscrepancy(C, u.discrepancies[0], 'fix_account');
+  const port = mem.prepare(`SELECT splitter_output FROM box_ports WHERE id = 'ORK-01-P06'`).get() as { splitter_output: number | null };
+  expect(port.splitter_output === 6, 'учёт не исправлен');
+  const ont = a.uploads().discrepancies.find((d: any) => d.kind === 'ont_port' && d.state === 'open') as any;
+  expect(code(() => a.resolveDiscrepancy(C, ont.id, 'fix_account')) === 'VALIDATION_ERROR', 'перенос ONT между портами «исправлением учёта»');
+  const net = a.resolveDiscrepancy(C, ont.id, 'fix_network') as any;
+  expect(/WO-\d+/.test(net.message), 'наряд на сеть не создан');
+  mem.close();
+  return `${p.id} P1 (${p.affected_number} усл.) → ${wo.id} → закрыта; белый список v4; ${u.upload_id} → ${u.discrepancies[0]} исправлен, ${ont.id} → ${net.message}`;
+});
+
 /* ── Обследование нового адреса ── */
 await test('Новый адрес: «Требуется проверка» → confirm_survey создаёт ОРК и квартиры → заказ ORD-1004 резервирует порт', async () => {
   const before = await okCall('check_address', { address_id: 'ADDR-02' });
@@ -564,7 +608,7 @@ await test('Права ролей: монтажник не выдаёт со с�
   try {
     const a = await inst.call('issue_terminal', { ont_serial: 'DAL-ONT-014', order_id: 'ORD-1001', installer_id: 'INST-01' });
     expect(!a.ok && a.data.error?.code === 'FORBIDDEN', `installer → issue_terminal: ожидался FORBIDDEN, получено ${JSON.stringify(a.data.error ?? a.data)}`);
-    expect(/Кладовщик/.test(a.data.error.message), `в отказе нет подсказки, кто может: ${a.data.error.message}`);
+    expect(/Склад УТО/.test(a.data.error.message), `в отказе нет подсказки, кто может: ${a.data.error.message}`);
     const b = await net.call('register_order', { order_id: 'ORD-9999', address_id: 'ADDR-01', apartment: '1', customer: 'x', tariff: 'GPON 300' });
     expect(!b.ok && b.data.error?.code === 'FORBIDDEN', `network → register_order: ожидался FORBIDDEN`);
     const c = await inst.call('check_address', { address_id: 'ADDR-01' });
@@ -572,7 +616,7 @@ await test('Права ролей: монтажник не выдаёт со с�
     const t = await inst.call('get_terminal', { ont_serial: 'DAL-ONT-014' });
     expect(t.ok && t.data.status === 'in_stock', 'отказ не должен был изменить роутер');
   } finally { await Promise.all([inst.close(), net.close()]); }
-  return 'FORBIDDEN + подсказка «это делает: Кладовщик»';
+  return 'FORBIDDEN + подсказка «это делает: Склад УТО»';
 });
 
 /* ── TR-069: симулятор ACS — состояние, пинг с роутера, перезагрузка, права ── */

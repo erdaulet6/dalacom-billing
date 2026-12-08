@@ -591,3 +591,91 @@ CREATE TABLE IF NOT EXISTS wfm_geo_marks (
   distance_m    REAL,                               -- до адреса работ
   in_zone       INTEGER                             -- 1 — в пределах 200 м
 );
+
+-- ═══════════════════ Аварии: ServiceProblem (TMF656 v5.0.0) и Alarm (TMF642 v5) ═══════════════════
+CREATE TABLE IF NOT EXISTS service_problems (
+  id                        TEXT PRIMARY KEY,        -- SP-0001
+  name                      TEXT NOT NULL,
+  description               TEXT NOT NULL,           -- обяз.
+  category                  TEXT NOT NULL CHECK (category IN ('optics','equipment')),  -- обяз. (v5.0.0)
+  priority                  INTEGER NOT NULL,        -- обяз.: 1 массовая, 5 единичная
+  reason                    TEXT NOT NULL,           -- обяз.
+  status                    TEXT NOT NULL CHECK (status IN ('acknowledged','inProgress','resolved','closed','rejected','held','pending','cancelled')),
+  status_change_date        TEXT NOT NULL,
+  status_change_reason      TEXT,
+  creation_date             TEXT NOT NULL,
+  last_update               TEXT NOT NULL,
+  resolution_date           TEXT,
+  mass                      INTEGER NOT NULL,        -- характеристика: массовая (OLT, PON, сплиттер) / единичная (один ONT)
+  affected_service          TEXT NOT NULL DEFAULT '[]',   -- JSON [{id, order_id}]
+  affected_resource         TEXT NOT NULL DEFAULT '[]',   -- JSON [id]
+  affected_location         TEXT,
+  root_cause_resource       TEXT,
+  root_cause_text           TEXT,                    -- характеристика: результат изоляции (локализация)
+  originator_party          TEXT NOT NULL,           -- обяз.: мониторинг сети / оператор / CRM
+  responsible_party         TEXT,
+  trouble_tickets           INTEGER NOT NULL DEFAULT 0,   -- troubleTicket (TMF621 в CRM): число обращений
+  incident_id               TEXT,
+  work_order_id             TEXT,
+  accepted_at               TEXT,
+  note                      TEXT NOT NULL DEFAULT '[]'
+);
+CREATE TABLE IF NOT EXISTS alarms (
+  id                   TEXT PRIMARY KEY,
+  external_alarm_id    TEXT,
+  state                TEXT NOT NULL CHECK (state IN ('raised','updated','cleared')),
+  alarm_type           TEXT NOT NULL,                -- communicationsAlarm, qualityOfServiceAlarm, equipmentAlarm …
+  perceived_severity   TEXT NOT NULL CHECK (perceived_severity IN ('critical','major','minor','warning','indeterminate','cleared')),
+  probable_cause       TEXT NOT NULL,
+  specific_problem     TEXT,
+  alarmed_object       TEXT NOT NULL,
+  alarmed_object_type  TEXT NOT NULL,
+  source_system_id     TEXT NOT NULL,
+  raised_time          TEXT NOT NULL,
+  reporting_time       TEXT NOT NULL,
+  changed_time         TEXT,
+  cleared_time         TEXT,
+  ack_state            TEXT NOT NULL CHECK (ack_state IN ('unacknowledged','acknowledged')),
+  ack_user_id          TEXT,
+  service_affecting    INTEGER NOT NULL,
+  is_root_cause        INTEGER NOT NULL DEFAULT 0,
+  problem_id           TEXT REFERENCES service_problems(id),
+  crossed_threshold    TEXT                           -- crossedThresholdInformation (JSON)
+);
+
+-- ═══════════════════ Ограничение за неуплату: белый список (LogicalResource TMF639, версии — resourceVersion) ═══════════════════
+CREATE TABLE IF NOT EXISTS whitelist_versions (
+  version     INTEGER PRIMARY KEY,
+  entries     TEXT NOT NULL,                  -- JSON [{address, purpose}]
+  created_at  TEXT NOT NULL,
+  author      TEXT NOT NULL,
+  note        TEXT
+);
+
+-- ═══════════════════ Загрузка документов (расширение, аналог importJob TMF634) и расхождения учёта (TAM 7.2) ═══════════════════
+CREATE TABLE IF NOT EXISTS doc_uploads (
+  id          TEXT PRIMARY KEY,               -- UPL-021
+  title       TEXT NOT NULL,
+  doc_type    TEXT NOT NULL CHECK (doc_type IN ('project','asbuilt','invoice','olt_export','house_handover','rka')),
+  file_name   TEXT NOT NULL,
+  state       TEXT NOT NULL CHECK (state IN ('uploaded','parsing','done','done_with_discrepancies','error')),
+  result      TEXT NOT NULL DEFAULT '{}',     -- JSON {created, updated, discrepancies, errors[], summary}
+  author      TEXT NOT NULL,
+  created_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS discrepancies (
+  id           TEXT PRIMARY KEY,              -- DSC-017
+  kind         TEXT NOT NULL,                 -- port_line | ont_port | unknown_ont
+  resource_id  TEXT NOT NULL,
+  source       TEXT NOT NULL,                 -- документ / опрос OLT / наряд
+  upload_id    TEXT REFERENCES doc_uploads(id),
+  in_account   TEXT NOT NULL,
+  in_source    TEXT NOT NULL,
+  payload      TEXT NOT NULL DEFAULT '{}',    -- что именно пришло из источника (для «Исправить учёт»)
+  state        TEXT NOT NULL CHECK (state IN ('open','resolved','rejected')),
+  decision     TEXT CHECK (decision IN ('fix_account','fix_network','accept')),
+  decided_by   TEXT,
+  decided_at   TEXT,
+  work_order_id TEXT,
+  created_at   TEXT NOT NULL
+);

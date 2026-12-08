@@ -34,6 +34,9 @@ const D = {
     tmf: 'TMF697 WorkOrder', back: 'Ко всем нарядам', apt: 'кв.', planned: 'норматив', min_u: 'мин', geo_far: 'вне адреса: {m} м', geo_ok: '{m} м до адреса',
     state_reason: 'Причина', jeo: 'Угроза срыва', pick_inst: 'Монтажник', time: 'Время', who: 'Записывается от вашего имени', read_only: 'Просмотр: менять может руководитель полевой службы.',
     issue_mat: 'Выдать материалы', issued: 'Выдано', qty: 'Количество',
+    mat_title: 'Материалы', on_hands: 'На руках', low_stock: 'Ниже минимума — заявка на склад создана', get_stock: 'Получить на складе (скан)',
+    get_stock_how: 'Подойдите к складу: кладовщик сканирует QR на ONT и выдаёт его на вас под заказ, расходники — по количеству. Выдача сразу появится здесь.',
+    nothing_to_pick: 'Под ваши наряды получать ничего не нужно.',
   },
   kk: {
     title_my: 'Менің күнім', title_board: 'Нарядтар', sub_my: 'Бүгінгі нарядтарыңыз. Барлық дерек жиналғанда ғана жабуға болады.',
@@ -56,6 +59,9 @@ const D = {
     tmf: 'TMF697 WorkOrder', back: 'Барлық нарядтарға', apt: 'пәт.', planned: 'норматив', min_u: 'мин', geo_far: 'мекенжайдан тыс: {m} м', geo_ok: 'мекенжайға дейін {m} м',
     state_reason: 'Себеп', jeo: 'Бұзылу қаупі', pick_inst: 'Монтажшы', time: 'Уақыт', who: 'Сіздің атыңыздан жазылады', read_only: 'Қарау: өзгертуді далалық қызмет басшысы жасайды.',
     issue_mat: 'Материал беру', issued: 'Берілді', qty: 'Саны',
+    mat_title: 'Материалдар', on_hands: 'Қолда', low_stock: 'Минимумнан төмен — қоймаға өтінім жасалды', get_stock: 'Қоймадан алу (сканерлеу)',
+    get_stock_how: 'Қоймаға барыңыз: қоймашы ONT-тағы QR-ды сканерлеп, тапсырысқа сізге береді, шығын материалдары — саны бойынша. Беру осында бірден шығады.',
+    nothing_to_pick: 'Нарядтарыңызға ештеңе алу керек емес.',
   },
 };
 type Dict = typeof D.ru;
@@ -72,7 +78,7 @@ const CLOSE_KK: Record<string, string> = { scan_port: 'ОРК портының Q
 const MAT_KK: Record<string, string> = { 'MAT-DROP': 'Дроп-кабель', 'MAT-CONN': 'SC/APC коннекторы', 'MAT-ROSETTE': 'Оптикалық розетка', 'MAT-PATCH': 'SC/APC патч-корд 1 м', 'MAT-CLAMP': 'Анкерлік қысқыш' };
 
 /* ── Данные ── */
-function useJson<T>(url: string | null, dep: unknown): [T | null, string, () => void] {
+export function useJson<T>(url: string | null, dep: unknown): [T | null, string, () => void] {
   const [data, setData] = useState<T | null>(null);
   const [err, setErr] = useState('');
   const [n, setN] = useState(0);
@@ -84,7 +90,7 @@ function useJson<T>(url: string | null, dep: unknown): [T | null, string, () => 
   }, [url, dep, n]);
   return [data, err, useCallback(() => setN((x) => x + 1), [])];
 }
-async function post(url: string, body: unknown): Promise<any> {
+export async function post(url: string, body: unknown): Promise<any> {
   const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({ ok: false, error: { message: `Ошибка ${r.status}` } }));
   if (!r.ok || j.ok === false) throw new Error(j.error?.message ?? `Ошибка ${r.status}`);
@@ -92,27 +98,53 @@ async function post(url: string, body: unknown): Promise<any> {
 }
 
 /* ═══════════════ Раздел ═══════════════ */
-export function WorkPage({ lang, snap, user, id, go, header }: { lang: Lang; snap: Snap; user: User; id?: string; go: (r: Route) => void;
-  header: (title: string, sub: ReactNode, right?: ReactNode) => ReactNode }) {
+/** Экраны WFM пакета: 8 «Мой день» и «Материалы» (монтажник), 9 «Наряды» (руководитель полевой службы), карточка наряда. */
+export function WorkPage({ lang, snap, user, id, go, header, mode }: { lang: Lang; snap: Snap; user: User; id?: string; go: (r: Route) => void;
+  header: (title: string, sub: ReactNode, right?: ReactNode) => ReactNode; mode: 'work' | 'myday' | 'materials' | 'board' }) {
   const d = D[lang];
-  const isInstaller = user.role_id === 'installer';
-  const [tab, setTab] = useState<'board' | 'my'>(isInstaller ? 'my' : 'board');
-  if (id) return <WoPage lang={lang} snap={snap} id={id} go={go} header={header} />;
-  const tabs = !isInstaller && user.role_id === 'admin' ? (
-    <div className="w-seg" role="group" aria-label={d.title_board}>
-      <button type="button" className={tab === 'board' ? 'is-on' : ''} aria-pressed={tab === 'board'} onClick={() => setTab('board')}>{d.title_board}</button>
-      <button type="button" className={tab === 'my' ? 'is-on' : ''} aria-pressed={tab === 'my'} onClick={() => setTab('my')}>{d.title_my} · Т. Сапаров</button>
-    </div>
-  ) : undefined;
-  return tab === 'my'
-    ? <MyDay lang={lang} snap={snap} go={go} head={header(d.title_my, <span>{d.sub_my}</span>, tabs)} />
-    : <Board lang={lang} snap={snap} go={go} head={header(d.title_board, <span>{d.sub_board}</span>, tabs)} />;
+  if (mode === 'work' && id) return <WoPage lang={lang} snap={snap} id={id} go={go} header={header} backTo={user.role_id === 'installer' ? 'myday' : 'board'} />;
+  // Администратор смотрит «Мой день» и «Материалы» за монтажника INST-01
+  const inst = user.role_id === 'installer' ? '' : '?installer=INST-01';
+  if (mode === 'myday') return <MyDay lang={lang} snap={snap} go={go} q={inst} head={header(d.title_my, <span>{d.sub_my}</span>)} />;
+  if (mode === 'materials') return <MaterialsPage lang={lang} snap={snap} q={inst} header={header} />;
+  return <Board lang={lang} snap={snap} go={go} head={header(d.title_board, <span>{d.sub_board}</span>)} />;
+}
+
+/* ═══════════════ Материалы (экран 8 пакета) ═══════════════ */
+function MaterialsPage({ lang, snap, q, header }: { lang: Lang; snap: Snap; q: string; header: (t: string, s: ReactNode, r?: ReactNode) => ReactNode }) {
+  const d = D[lang];
+  const [data, err] = useJson<any>(`/api/wfm/my${q}`, snap.version);
+  const [pick, setPick] = useState(false);
+  const head = header(d.mat_title, <span>{d.on_hands}{data ? ` · ${data.installer.name}` : ''}</span>);
+  if (err) return <>{head}<p className="u-err" role="alert">{err}</p></>;
+  if (!data) return <>{head}<div className="w-loading">…</div></>;
+  const low = data.materials.items.some((i: any) => i.low);
+  const waiting = data.today.concat(data.upcoming).filter((v: any) => v.characteristic?.needs_pickup && ['acknowledged', 'inProgress', 'pending', 'held'].includes(v.state));
+  return (
+    <>
+      {head}
+      <div className="wf-matpage">
+        <Materials lang={lang} m={data.materials} />
+        {low && <p className="a-note wf-low" role="status"><Icon name="info" />{d.low_stock}</p>}
+        <button type="button" className="a-btn a-btn--ghost" aria-expanded={pick} onClick={() => setPick((x) => !x)}><Icon name="ont" />{d.get_stock}</button>
+        {pick && (
+          <section className="a-card">
+            <p className="w-muted">{d.get_stock_how}</p>
+            {waiting.length ? <ul className="wf-list">{waiting.map((v: any) => <li key={v.id} className="wf-row wf-row--flat"><span className="wf-row__t">{hm(v.assignment?.start)}</span>
+              <span className="wf-row__m"><b>{v.order_id} · {v.id}</b><small>{addrShort(v.address?.name)}{v.apartment ? `, ${d.apt} ${v.apartment}` : ''}</small></span><span className="w-tag w-tag--warn">ONT</span></li>)}</ul>
+              : <p className="w-muted">{d.nothing_to_pick}</p>}
+          </section>
+        )}
+        <p className="wf-tmf">ONT — Resource (TMF639) с relatedParty «держатель»; расходники — запас с количеством (расширение)</p>
+      </div>
+    </>
+  );
 }
 
 /* ═══════════════ Мой день ═══════════════ */
-function MyDay({ lang, snap, go, head }: { lang: Lang; snap: Snap; go: (r: Route) => void; head: ReactNode }) {
+function MyDay({ lang, snap, go, head, q }: { lang: Lang; snap: Snap; go: (r: Route) => void; head: ReactNode; q: string }) {
   const d = D[lang];
-  const [data, err, reload] = useJson<any>('/api/wfm/my', snap.version);
+  const [data, err, reload] = useJson<any>(`/api/wfm/my${q}`, snap.version);
   if (err) return <>{head}<p className="u-err" role="alert">{err}</p></>;
   if (!data) return <>{head}<div className="w-loading">…</div></>;
   const active = data.today.filter((v: any) => ['acknowledged', 'inProgress', 'held', 'pending'].includes(v.state));
@@ -121,7 +153,7 @@ function MyDay({ lang, snap, go, head }: { lang: Lang; snap: Snap; go: (r: Route
   return (
     <>
       {head}
-      <div className="wf-my">
+      <div className="wf-my wf-my--one">
         <div className="wf-my__main">
           {cur ? <WoWork lang={lang} v={cur} onChange={reload} label={cur.state === 'inProgress' ? d.now : d.next} />
             : <section className="a-card"><p className="w-muted">{data.today.some((v: any) => v.state === 'completed') ? d.all_done : d.none_today}</p></section>}
@@ -138,7 +170,6 @@ function MyDay({ lang, snap, go, head }: { lang: Lang; snap: Snap; go: (r: Route
             </section>
           )}
         </div>
-        <aside className="wf-my__side"><Materials lang={lang} m={data.materials} /></aside>
       </div>
     </>
   );
@@ -397,7 +428,7 @@ function SignPad({ v, lang, busy, act }: { v: any; lang: Lang; busy: boolean; ac
   );
 }
 
-function ReasonDialog({ lang, title, onClose, onSubmit, children }: { lang: Lang; title: string; onClose: () => void; onSubmit: (reason: string) => Promise<void> | void; children?: ReactNode }) {
+export function ReasonDialog({ lang, title, onClose, onSubmit, children }: { lang: Lang; title: string; onClose: () => void; onSubmit: (reason: string) => Promise<void> | void; children?: ReactNode }) {
   const d = D[lang];
   const [val, setVal] = useState('');
   const [busy, setBusy] = useState(false);
@@ -541,10 +572,10 @@ function ManualDialog({ lang, wo, crew, onClose, onSubmit }: { lang: Lang; wo: a
 }
 
 /* ═══════════════ Карточка наряда ═══════════════ */
-function WoPage({ lang, snap, id, go, header }: { lang: Lang; snap: Snap; id: string; go: (r: Route) => void; header: (t: string, s: ReactNode, r?: ReactNode) => ReactNode }) {
+function WoPage({ lang, snap, id, go, header, backTo }: { lang: Lang; snap: Snap; id: string; go: (r: Route) => void; header: (t: string, s: ReactNode, r?: ReactNode) => ReactNode; backTo: 'myday' | 'board' }) {
   const d = D[lang];
   const [data, err, reload] = useJson<any>(`/api/wfm/wo/${encodeURIComponent(id)}`, snap.version);
-  const back = <button type="button" className="a-btn a-btn--onblue a-btn--sm" onClick={() => go({ page: 'work' })}><Icon name="back" />{d.back}</button>;
+  const back = <button type="button" className="a-btn a-btn--onblue a-btn--sm" onClick={() => go({ page: backTo })}><Icon name="back" />{backTo === 'myday' ? d.title_my : d.back}</button>;
   if (err) return <>{header(id, null, back)}<p className="u-err" role="alert">{err}</p></>;
   if (!data) return <>{header(id, null, back)}<div className="w-loading">…</div></>;
   const v = data.work_order;

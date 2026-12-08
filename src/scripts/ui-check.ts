@@ -123,7 +123,7 @@ await test('Казахский по умолчанию; ҚАЗ/РУС перек
   const p = await newPage({ noIntro: true });
   await p.goto(URL); await p.waitForSelector('[data-testid=orders-table]');
   expect(await p.evaluate(() => document.documentElement.lang) === 'kk', 'lang != kk');
-  expect((await p.locator('[data-nav=main]').textContent())!.includes('Диспетчерлік'), 'меню не на казахском');
+  expect((await p.locator('[data-nav=main]').textContent())!.includes('Пульт') && (await p.locator('[data-nav=faults]').textContent())!.includes('Апаттар'), 'меню не на казахском');
   expect((await p.locator('[data-q=attention]').textContent())!.includes('Назар аудару керек'), 'очередь не на казахском');
   await p.screenshot({ path: resolve(SHOTS, '01-dispatch-kk.png') });
   await p.getByRole('button', { name: 'РУС' }).click();
@@ -473,7 +473,7 @@ await test('Пульт демо: без входа его нет; admin прох
   // Обычное подключение: 6 шагов; после каждого пульт открывает нужный экран
   const views = ['#/port/ORK-01-P01', '#/port/ORK-01-P03', '#/ont/DAL-ONT-003', '#/port/ORK-01-P03', '#/order/ORD-1001', '#/ont/DAL-ONT-003'];
   // Каждый шаг выполняет своя роль со своими правами
-  const who = ['Модуль заказов', 'Модуль заказов', 'Кладовщик', 'Монтажник', 'Сетевой блок', 'Модуль заказов'];
+  const who = ['Модуль заказов', 'Модуль заказов', 'Склад УТО', 'Монтажник', 'Сетевой блок', 'Модуль заказов'];
   const chips = await p.locator('[data-testid=pult-who]').allInnerTexts();
   expect(chips.length === 6 && chips.every((c, i) => c.includes(who[i])), `роли шагов: ${chips.join(' | ')}`);
   await p.locator('[data-testid=pult-roles-btn]').click();
