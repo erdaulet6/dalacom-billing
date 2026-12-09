@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Маншук · сеть GPON</title>
-<meta name="claude:search" content="Интерактивная карта оптической сети GPON посёлка: шкафы, опоры, колодцы, кабели и дома абонентов. Открывается вращающимся глобусом, который приближается к посёлку и превращается в объёмный 3D-макет посёлка: дома с крышами, опоры, шкафы, провисающие кабели с бегущим сигналом, облака и машины; есть плоская 2D-схема, день и ночь, облёт. Клик по карте плавно приближает, клик по объекту показывает его карточку и подсвечивает цепочку до OLT. Похоже на картографический сервис вроде 2ГИС, но для схемы ВОЛС.">
+<meta name="claude:search" content="Интерактивная карта оптической сети GPON села: шкафы, опоры, колодцы, кабели и дома абонентов. Открывается вращающимся глобусом, который приближается к селу и превращается в объёмный 3D-макет села: дома с крышами, опоры, шкафы, провисающие кабели с бегущим сигналом, облака и машины; есть плоская 2D-схема, день и ночь, облёт. Клик по карте плавно приближает, клик по объекту показывает его карточку и подсвечивает цепочку до OLT. Похоже на картографический сервис вроде 2ГИС, но для схемы ВОЛС.">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
 <style>
 /* VOICE: точный инженерный инструмент, спокойный и быстрый
    IDEA: исполнительная схема ВОЛС, которая ожила — от орбиты до колодца
-   PICTURE: глобус → посёлок; по кабелям бежит свет, объекты всплывают
+   PICTURE: глобус → село; по кабелям бежит свет, объекты всплывают
    COLOUR and TYPE: тёмно-синий ночной фон, бирюза Dalacom, Manrope
    LAYOUT: карта на весь экран, стеклянные панели: поиск сверху, карточка справа, легенда и миникарта по краям */
 :root{color-scheme:light dark;--bg:light-dark(#EEF2F6,#0A1222);--ground:light-dark(#F7F5EF,#0F1A2E);--ink:light-dark(#0B132B,#E8EEF8);--ink2:light-dark(#4A5870,#9FB0C9);--glass:light-dark(rgba(255,255,255,.86),rgba(16,26,46,.82));--line:light-dark(#DCE3EE,#24324D);--road:light-dark(#F3E3B5,#2A3550);--street:light-dark(#FFFFFF,#1E2A44);--house:light-dark(#E6E2D6,#22304B);--acc:#12B89A;--blue:#2563EB}
@@ -59,10 +59,10 @@ button{font:inherit;color:inherit}
 @media(max-width:600px){.brand span{display:none}#searchBox{flex:1 1 auto}}
 </style>
 <div id="app">
-<svg id="map" role="img" aria-label="Схема сети GPON посёлка"></svg>
+<svg id="map" role="img" aria-label="Схема сети GPON села"></svg>
 <div id="ripple" style="position:absolute;pointer-events:none"></div>
 <div id="top">
-<div class="glass brand"><div class="logo">D</div><div><b>Маншук · сеть GPON</b><span>ВОЛС посёлка · демо-данные по схеме</span></div></div>
+<div class="glass brand"><div class="logo">D</div><div><b>Маншук · сеть GPON</b><span>ВОЛС села · демо-данные по схеме</span></div></div>
 <div class="chips" id="stats"></div>
 <div id="searchBox"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" opacity=".55"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
 <input id="q" placeholder="Шкаф 1/5, опора 50/012, колодец 304, Победы 12" autocomplete="off" aria-label="Поиск по сети">
@@ -94,8 +94,8 @@ body.panel #mini{right:394px}
 </style>
 <div id="layers"></div>
 <div id="ctl"><div class="glass grp"><button id="zin" type="button" aria-label="Приблизить" title="Приблизить (+)">+</button><button id="zout" type="button" aria-label="Отдалить" title="Отдалить (−)">−</button></div>
-<div class="glass grp"><button id="compassBtn" type="button" aria-label="Север вверх" title="Север вверх (N)"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><g id="compassNeedle" style="transform-origin:12px 12px;transition:transform .08s linear"><path d="M12 2.5 15 12h-6z" fill="#E5484D"/><path d="M12 21.5 9 12h6z" fill="currentColor" opacity=".45"/></g></svg></button><button id="fit" type="button" aria-label="Весь посёлок" title="Весь посёлок (0)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
-<button id="modeBtn" type="button" style="font-size:14px;font-weight:800">2D</button><button id="nightBtn" type="button" aria-label="День / ночь" title="День / ночь" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></button><button id="orbitBtn" type="button" aria-label="Облёт" title="Облёт посёлка" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="12" rx="10" ry="4"/><path d="M18 9.5 20.5 8"/><circle cx="12" cy="12" r="2"/></svg></button><button id="toGlobe" type="button" aria-label="Снова глобус" title="Снова глобус"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></svg></button></div></div>
+<div class="glass grp"><button id="compassBtn" type="button" aria-label="Север вверх" title="Север вверх (N)"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><g id="compassNeedle" style="transform-origin:12px 12px;transition:transform .08s linear"><path d="M12 2.5 15 12h-6z" fill="#E5484D"/><path d="M12 21.5 9 12h6z" fill="currentColor" opacity=".45"/></g></svg></button><button id="fit" type="button" aria-label="Всё село" title="Всё село (0)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+<button id="modeBtn" type="button" style="font-size:14px;font-weight:800">2D</button><button id="nightBtn" type="button" aria-label="День / ночь" title="День / ночь" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></button><button id="orbitBtn" type="button" aria-label="Облёт" title="Облёт села" aria-pressed="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="12" rx="10" ry="4"/><path d="M18 9.5 20.5 8"/><circle cx="12" cy="12" r="2"/></svg></button><button id="toGlobe" type="button" aria-label="Снова глобус" title="Снова глобус"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></svg></button></div></div>
 <details id="legend" class="glass"><summary>Легенда <span>▾</span></summary><div id="legBody"></div></details>
 <div id="scale"><i id="scaleBar"></i><span id="scaleTxt"></span></div>
 <div id="mini" class="glass" title="Миникарта: нажмите, чтобы перейти"><svg id="miniSvg"></svg></div>
@@ -199,7 +199,7 @@ STREETS.filter(s=>!s.main).forEach(s=>{let num=1;
    let best=null,bd=1e9;CABS.forEach(c=>{const d=Math.hypot(c.x-x,c.y-y);if(d<bd){bd=d;best=c}});
    const r=rnd();const st=bd>70?'none':r<.55?'on':'can';
    HOUSES.push({id:'h'+HOUSES.length,x,y,a:Math.atan2(uy,ux)*180/Math.PI,st,cab:best.id,addr:s.n+', '+(num++),street:s.n})})}}});
-/* ---------- объекты посёлка (по открытым источникам; положение на схеме ориентировочное) ---------- */
+/* ---------- объекты села (по открытым источникам; положение на схеме ориентировочное) ---------- */
 const POI=[
  {id:'school',kind:'Школа',name:'Общеобразовательная школа села Маншук',addr:'ул. Атамекен, 2А',x:622,y:446,w:44,d:28,h:15,rot:-15,col:'#E8A33D',ic:'Ш',facts:['Здание школы — избирательный участок № 670','Бесплатное питание школьникам обеспечивает местный бизнес'],src:'adilet.zan.kz, nur.kz'},
  {id:'kg',kind:'Детский сад',name:'Детский сад «Әдемау»',addr:'с. Мәншүк Мәметова',x:728,y:470,w:30,d:20,h:7,rot:-12,col:'#F472B6',ic:'Д',facts:['Построен ТОО «Маншук-АЭ» и безвозмездно передан государству'],src:'gov.kz, kazpravda.kz'},
@@ -263,7 +263,7 @@ oG.append('rect').attr('x',-15).attr('y',-10).attr('width',30).attr('height',20)
 oG.append('text').attr('text-anchor','middle').attr('y',4).attr('font-size',9).attr('font-weight',800).attr('fill','#fff').text('OLT');
 oG.append('text').attr('x',20).attr('y',-12).attr('font-size',12).attr('font-weight',800).attr('fill','var(--ink)').attr('stroke','var(--ground)').attr('stroke-width',3).attr('paint-order','stroke').text('Узел связи · OLT');
 
-/* объекты посёлка на 2D-схеме */
+/* объекты села на 2D-схеме */
 const gPoi=vp.insert('g','g:nth-child(4)');
 const pSel=gPoi.selectAll('g').data(POI).join('g').attr('class','obj poi').attr('transform',d=>`translate(${d.x},${d.y}) rotate(${d.rot})`);
 pSel.append('rect').attr('x',d=>-d.w/2).attr('y',d=>-d.d/2).attr('width',d=>d.w).attr('height',d=>d.d).attr('rx',3).attr('fill',d=>d.col+'40').attr('stroke',d=>d.col).attr('stroke-width',1.6).attr('vector-effect','non-scaling-stroke');
@@ -388,7 +388,7 @@ function applyLayers(){gCable.attr('display',lay.cables?null:'none');gFlow.attr(
 drawLayers();
 
 /* ---------- легенда ---------- */
-document.getElementById('legBody').innerHTML='<div class="h">Объекты посёлка</div><div class="r"><svg width="30" height="16"><rect x="6" y="2" width="18" height="12" rx="3" fill="#E8A33D40" stroke="#E8A33D" stroke-width="1.6"/></svg>Школа, детсад, ДК, акимат, магазины, ферма</div><div class="h">Кабель: цвет и толщина = ёмкость</div>'+Object.entries(CAP).map(([k,[c,w]])=>`<div class="r"><svg width="30" height="8"><line x1="1" y1="4" x2="29" y2="4" stroke="${c}" stroke-width="${w}" stroke-linecap="round"/></svg>${k.replace('OK','ОК')}</div>`).join('')+
+document.getElementById('legBody').innerHTML='<div class="h">Объекты села</div><div class="r"><svg width="30" height="16"><rect x="6" y="2" width="18" height="12" rx="3" fill="#E8A33D40" stroke="#E8A33D" stroke-width="1.6"/></svg>Школа, детсад, ДК, акимат, магазины, ферма</div><div class="h">Кабель: цвет и толщина = ёмкость</div>'+Object.entries(CAP).map(([k,[c,w]])=>`<div class="r"><svg width="30" height="8"><line x1="1" y1="4" x2="29" y2="4" stroke="${c}" stroke-width="${w}" stroke-linecap="round"/></svg>${k.replace('OK','ОК')}</div>`).join('')+
  '<div class="h">Объекты</div><div class="r"><svg width="30" height="16"><rect x="8" y="1" width="14" height="14" rx="3" fill="#2563EB"/></svg>Шкаф ОРКСПн 1×8</div><div class="r"><svg width="30" height="16"><rect x="9" y="2" width="12" height="12" rx="3" fill="none" stroke="#2563EB" stroke-width="2.4"/></svg>Шкаф ОРК без сплиттера</div><div class="r"><svg width="30" height="16"><circle cx="15" cy="8" r="4.5" fill="currentColor"/></svg>Опора</div><div class="r"><svg width="30" height="16"><circle cx="15" cy="8" r="4.5" fill="none" stroke="#DC2626" stroke-width="2"/></svg>Колодец</div>'+
  '<div class="h">Дома</div><div class="r"><svg width="30" height="16"><rect x="8" y="2" width="14" height="12" rx="2" fill="#16A34A66" stroke="#16A34A" stroke-width="1.6"/></svg>Подключён, связь есть</div><div class="r"><svg width="30" height="16"><rect x="8" y="2" width="14" height="12" rx="2" fill="#EAB30866" stroke="#EAB308" stroke-width="1.6"/></svg>Можно подключить</div><div class="r"><svg width="30" height="16"><rect x="8" y="2" width="14" height="12" rx="2" fill="#DC262666" stroke="#DC2626" stroke-width="1.6"/></svg>Авария — нет связи</div><div class="r"><svg width="30" height="16"><rect x="8" y="2" width="14" height="12" rx="2" fill="#9CA3AF40" stroke="#9CA3AF" stroke-width="1.6"/></svg>Нет техвозможности</div><div class="r"><svg width="30" height="16"><circle cx="15" cy="8" r="6" fill="#DC2626" stroke="#fff" stroke-width="1.5"/><path d="M12.5,5.5L17.5,10.5M17.5,5.5L12.5,10.5" stroke="#fff" stroke-width="1.6"/></svg>Место аварии, кабель за ней — красный пунктир</div>';
 
@@ -471,7 +471,7 @@ document.getElementById('toGlobe').onclick=()=>{closePanel();document.getElement
 addEventListener('resize',()=>{mini()});
 try{const w=WORLD;land=topojson.feature(w,w.objects.land);borders=topojson.mesh(w,w.objects.countries,(a,b)=>a!==b);
  kz=topojson.feature(w,w.objects.countries).features.find(f=>f.id==='398');document.getElementById('load').remove()}catch(e){document.getElementById('load').textContent='Карта мира не загрузилась — показываю сетку'}
-/* ---------- 3D-вид: посёлок как архитектурный макет ---------- */
+/* ---------- 3D-вид: село как архитектурный макет ---------- */
 let mode3d=typeof THREE!=='undefined'&&typeof THREE.OrbitControls!=='undefined', night=false, r3=null;
 const fly2d=fly;
 fly=(x,y,k,ms=900)=>mode3d&&r3?r3.camTo(x,y,Math.max(45,760/(k/fitK())),ms):fly2d(x,y,k,ms);
@@ -499,7 +499,7 @@ function build3d(){
  const sun=new THREE.DirectionalLight(0xfff4e0,1.05);sun.position.set(-320,520,260);sun.castShadow=true;
  sun.shadow.mapSize.set(2048,2048);Object.assign(sun.shadow.camera,{left:-460,right:460,top:460,bottom:-460,near:50,far:1500});sun.shadow.bias=-.0006;scene.add(sun);
  const M=(c,o={})=>new THREE.MeshLambertMaterial(Object.assign({color:c},o));
- // земля, поля, участок посёлка
+ // земля, поля, участок села
  const ground=new THREE.Mesh(new THREE.PlaneGeometry(4000,4000),M(0xdcd6c2));ground.rotation.x=-Math.PI/2;ground.receiveShadow=true;scene.add(ground);
  const fieldCols=[0xcfd8a8,0xd9cf9a,0xbfcf9c,0xe1d7ab];
  for(let i=0;i<26;i++){const a=i/26*Math.PI*2,r=560+((i*37)%5)*70;const f=new THREE.Mesh(new THREE.PlaneGeometry(220,120),M(fieldCols[i%4]));
@@ -586,7 +586,7 @@ function build3d(){
   g.position.set(-700+i*230,210+(i%3)*25,-380+(i*170)%760);g.scale.y=.55;scene.add(g);clouds.push(g)}
  const cars=[0xe11d48,0x2563eb,0xf5f5f4,0x111827].map((col,i)=>{const g=new THREE.Group();const b=new THREE.Mesh(new THREE.BoxGeometry(7,2.4,3.6),M(col));b.position.y=1.8;const t=new THREE.Mesh(new THREE.BoxGeometry(3.8,1.8,3.2),M(0xdbe4f0));t.position.set(-.4,3.6,0);
   b.castShadow=true;g.add(b,t);scene.add(g);return{g,cv:roadCurves[i%2],t:i*.27,sp:(i%2?1:-1)*.028,lane:i<2?2.6:-2.6}});
- // объекты посёлка в 3D
+ // объекты села в 3D
  const poiObj=new Map();const glassM=new THREE.MeshLambertMaterial({color:0x8fb3d9,emissive:0xffd27a,emissiveIntensity:0});winMats.push([glassM,1.1]);
  const box=(w,h,d,m,x=0,y=0,z=0)=>{const b=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);b.position.set(x,y+h/2,z);b.castShadow=b.receiveShadow=true;return b};
  const gable=(w,d,h,m,y)=>{const s=new THREE.Shape();s.moveTo(-w/2-.8,0);s.lineTo(w/2+.8,0);s.lineTo(0,h);s.lineTo(-w/2-.8,0);const g=new THREE.ExtrudeGeometry(s,{depth:d+1,bevelEnabled:false});g.translate(0,y,-(d+1)/2);const r=new THREE.Mesh(g,m);r.castShadow=true;return r};
@@ -720,7 +720,7 @@ if(!r3){b3.style.display='none'}
 setMode(mode3d);
 
 applyLayers();playIntro();
-// Внутри техучёта (Схема села): без заставки с глобусом — сразу посёлок
+// Внутри техучёта (Схема села): без заставки с глобусом — сразу село
 if(/[?&]nointro=1/.test(location.search)){seqId++;enterMap();document.getElementById('intro').hidden=true}
 document.getElementById('compassBtn').onclick=()=>{if(mode3d&&r3)r3.north();else fit()};
 (()=>{const touch=matchMedia('(pointer: coarse)').matches;const h=document.createElement('div');h.id='hint';h.className='glass';h.setAttribute('role','note');
