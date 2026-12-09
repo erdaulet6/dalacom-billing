@@ -985,7 +985,7 @@ a.os-row > .ico:last-child { width: 16px; height: 16px; color: var(--a-muted-2);
 .is-embed .os-scheme { height: max(520px, calc(100dvh - 170px)); }
 @media (max-width: 760px) { .os-scheme { height: calc(100dvh - 210px); border-radius: 14px; } }
 
-/* ═══ WFM 08.12: смена монтажника, проверка услуги, невыход и переназначения ═══ */
+/* ═══ WFM 08.12: смена инсталлятора, проверка услуги, невыход и переназначения ═══ */
 .a-btn--danger { background: #C02626; color: #fff; border-color: #C02626; }
 .a-btn--danger:hover { background: #A51F1F; }
 .wf-dot.is-bad { background: #C02626; }

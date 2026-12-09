@@ -45,7 +45,7 @@ const T = {
     connMonth: 'Подключено в {m}', noVisitShare: 'без выезда', withVisit: 'с монтажом', ontIdle: 'ONT без услуги', ontIdleSub: 'готовы к подключению без выезда', limitedN: 'Под ограничением',
     openFaults: 'Открытые аварии', openFaultsSub: '{n} массовая · {s} услуг', inTime: 'Аварии решены в срок', connWeeks: 'Подключения по неделям', avgConn: 'Среднее время подключения',
     coverage: 'Покрытие адресов', portsLoad: 'Занятость выходов ОРК', of: 'из', outs: 'выходов', boxes: 'ОРК', olts: 'OLT', poles: 'опор', ontWhere: 'ONT по местам',
-    flatBusy: 'В квартирах с услугой', flatIdle: 'В квартирах без услуги', stock: 'На складе', holders: 'У монтажников', broken: 'Неисправны', probTypes: 'Аварии за месяц по типу', wk: 'н', noData: 'нет данных',
+    flatBusy: 'В квартирах с услугой', flatIdle: 'В квартирах без услуги', stock: 'На складе', holders: 'У инсталляторов', broken: 'Неисправны', probTypes: 'Аварии за месяц по типу', wk: 'н', noData: 'нет данных',
   },
   kk: {
     faults: 'Апаттар', faults_sub: 'Қабылдау 15 мин · шешу 1 сағ (жаппай) / 72 сағ (жеке)', prTab: 'Қызмет мәселелері', alTab: 'Алармдар', mass: 'Жаппай', single: 'Жеке',

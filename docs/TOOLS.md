@@ -43,11 +43,11 @@
 Отказы: `TERMINAL_NOT_FOUND`.
 
 ### `issue_terminal(ont_serial, order_id, installer_id)`
-Переводит ONT из статуса «На складе» в «Выдан монтажнику» и закрепляет его за заказом и монтажником.
+Переводит ONT из статуса «На складе» в «Выдан инсталлятору» и закрепляет его за заказом и инсталлятором.
 
 Отказы:
 - `TERMINAL_NOT_FOUND` — устройства нет в реестре;
-- `TERMINAL_UNAVAILABLE` — устройство не на складе, закреплено за другим заказом или повтор пришёл с другим монтажником;
+- `TERMINAL_UNAVAILABLE` — устройство не на складе, закреплено за другим заказом или повтор пришёл с другим инсталлятором;
 - `ORDER_HAS_OTHER_TERMINAL` — под заказ уже выдан другой ONT;
 - `ORDER_CANCELLED`, `INSTALLATION_CONFIRMED`;
 - `TERMINAL_KIND_NOT_SUPPORTED` — в первом релизе под подключение выдаётся только ONT;
@@ -223,7 +223,7 @@ HTTP-коды отказов: `401` — нет токена или он не р�
 |---|---|---|
 | `orders` | Модуль заказов (CRM) | register_order, reserve_port, release_reservation |
 | `storekeeper` | Кладовщик | issue_terminal, confirm_terminal_return, receive_terminals, transfer_terminals, inventory_count |
-| `installer` | Монтажник (приложение) | confirm_installation, replace_terminal, set_geo_location |
+| `installer` | Инсталлятор (приложение) | confirm_installation, replace_terminal, set_geo_location |
 | `engineer` | Инженер техучёта (ТБ) | confirm_survey, add_olt, set_geo_location, reserve_port, release_reservation, run_ping, reboot_device |
 | `network` | Сетевой блок (OLT/BNG, ACS) | submit_activation_result, simulate_activation, simulate_network_incident, run_ping, reboot_device, simulate_device_inform |
 | `billing` | Биллинг | submit_service_event |

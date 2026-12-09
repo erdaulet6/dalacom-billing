@@ -473,7 +473,7 @@ await test('Пульт демо: без входа его нет; admin прох
   // Обычное подключение: 6 шагов; после каждого пульт открывает нужный экран
   const views = ['#/port/ORK-01-P01', '#/port/ORK-01-P03', '#/ont/DAL-ONT-003', '#/port/ORK-01-P03', '#/order/ORD-1001', '#/ont/DAL-ONT-003'];
   // Каждый шаг выполняет своя роль со своими правами
-  const who = ['Модуль заказов', 'Модуль заказов', 'Склад УТО', 'Монтажник', 'Сетевой блок', 'Модуль заказов'];
+  const who = ['Модуль заказов', 'Модуль заказов', 'Склад УТО', 'Инсталлятор', 'Сетевой блок', 'Модуль заказов'];
   const chips = await p.locator('[data-testid=pult-who]').allInnerTexts();
   expect(chips.length === 6 && chips.every((c, i) => c.includes(who[i])), `роли шагов: ${chips.join(' | ')}`);
   await p.locator('[data-testid=pult-roles-btn]').click();

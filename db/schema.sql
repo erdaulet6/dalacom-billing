@@ -195,7 +195,7 @@ CREATE TABLE IF NOT EXISTS box_ports (
   order_id         TEXT REFERENCES orders(id),
   ont_serial       TEXT REFERENCES terminals(serial),
   unit_id          TEXT REFERENCES locations(id),    -- квартира, к которой проложена линия
-  reserved_until   TEXT,                             -- TTL резерва; NULL — без срока (ONT уже у монтажника)
+  reserved_until   TEXT,                             -- TTL резерва; NULL — без срока (ONT уже у инсталлятора)
   updated_at       TEXT NOT NULL,
   UNIQUE (box_id, number)
 );
@@ -241,7 +241,7 @@ CREATE TABLE IF NOT EXISTS orders (
   created_at          TEXT NOT NULL,
   installed_at        TEXT,
   cancelled_at        TEXT,
-  no_truck_roll       INTEGER NOT NULL DEFAULT 0     -- подключение на готовую линию застройщика, без выезда монтажника
+  no_truck_roll       INTEGER NOT NULL DEFAULT 0     -- подключение на готовую линию застройщика, без выезда инсталлятора
 );
 
 -- ───────────── УТО ─────────────
@@ -474,7 +474,7 @@ CREATE TABLE IF NOT EXISTS wfm_work_specs (
   lifecycle_status          TEXT NOT NULL DEFAULT 'active',
   complex                   INTEGER NOT NULL DEFAULT 0   -- признак «сложная работа»: при выборе учитывается уровень навыка (бриф 14, разд. 1 и 8)
 );
--- Навыки монтажника — Individual.skill (TMF632): skillCode, skillName, evaluatedLevel
+-- Навыки инсталлятора — Individual.skill (TMF632): skillCode, skillName, evaluatedLevel
 CREATE TABLE IF NOT EXISTS wfm_skills (
   installer_id     TEXT NOT NULL REFERENCES installers(id),
   skill_code       TEXT NOT NULL,
@@ -489,10 +489,10 @@ CREATE TABLE IF NOT EXISTS wfm_shifts (
   start_at      TEXT NOT NULL,
   end_at        TEXT NOT NULL,
   type          TEXT NOT NULL CHECK (type IN ('shift','duty','vacation','sick','training','no_show','off_line')),
-  source        TEXT,                        -- кто внёс: руководитель, монтажник («Не выйду», «Не могу продолжить»), система
+  source        TEXT,                        -- кто внёс: руководитель, инсталлятор («Не выйду», «Не могу продолжить»), система
   reason        TEXT
 );
--- Профиль монтажника (PartyRole.characteristic): точка выезда в начале смены — для расчёта близости
+-- Профиль инсталлятора (PartyRole.characteristic): точка выезда в начале смены — для расчёта близости
 CREATE TABLE IF NOT EXISTS wfm_profiles (
   installer_id  TEXT PRIMARY KEY REFERENCES installers(id),
   base_name     TEXT NOT NULL,               -- «Склад DALACOM» / «Дом»
@@ -510,7 +510,7 @@ CREATE TABLE IF NOT EXISTS wfm_shift_marks (
   lon           REAL,
   actor         TEXT
 );
--- «Не выйду» — заявка монтажника, подтверждает руководитель полевой службы
+-- «Не выйду» — заявка инсталлятора, подтверждает руководитель полевой службы
 CREATE TABLE IF NOT EXISTS wfm_absence_requests (
   id            TEXT PRIMARY KEY,            -- ABR-0001
   installer_id  TEXT NOT NULL REFERENCES installers(id),

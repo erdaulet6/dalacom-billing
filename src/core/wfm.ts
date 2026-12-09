@@ -26,7 +26,7 @@ export const WO_STATE_RU: Record<WoState, string> = {
 };
 export const APT_STATUS_RU: Record<AptStatus, string> = { initialized: 'Создан', confirmed: 'Подтверждён', cancelled: 'Отменён', completed: 'Состоялся', failed: 'Не состоялся' };
 
-/** Требования к закрытию: что монтажник обязан собрать. */
+/** Требования к закрытию: что инсталлятор обязан собрать. */
 export const CLOSE_ITEMS = ['scan_port', 'scan_ont', 'photo_before', 'photo_after', 'signature', 'materials', 'geo', 'note', 'service_ok'] as const;
 export type CloseItem = typeof CLOSE_ITEMS[number];
 export const CLOSE_RU: Record<CloseItem, string> = {
@@ -38,7 +38,7 @@ export const CLOSE_RU: Record<CloseItem, string> = {
 /** Пороги — бизнес-правила брифа (предложенные значения). */
 export const RULES = { travelMin: 30, enrouteBeforeMin: 30, geoZoneM: 200, overusePct: 20, slotStepMin: 30, leadMin: 60,
   noShowMin: 15, maxKm: 30, testAttempts: 3, testPauseMin: 2, testAnswerMin: 10 } as const;
-/** Веса баллов выбора монтажника (бриф 14, п. 8.2; предложение — согласовать с полевой службой). */
+/** Веса баллов выбора инсталлятора (бриф 14, п. 8.2; предложение — согласовать с полевой службой). */
 export const SCORE_WEIGHTS = { complex: { proximity: 0.5, load: 0.3, skill: 0.2 }, normal: { proximity: 0.6, load: 0.4, skill: 0 } } as const;
 const LEVEL_SCORE: Record<string, number> = { trainee: 0, regular: 50, senior: 100 };
 
@@ -122,7 +122,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
     address: (id: string) => db.prepare('SELECT * FROM addresses WHERE id = ?').get(id) as { id: string; name: string; lat: number | null; lon: number | null; serving_box_id: string | null; feasibility: string } | undefined,
     portOfOrder: (orderId: string) => db.prepare('SELECT * FROM box_ports WHERE order_id = ?').get(orderId) as { id: string; box_id: string; number: number; state: string } | undefined,
   };
-  const short = (name?: string | null) => String(name ?? '').replace(/^Монтажник\s+/, '').replace(/\s*\(тест\)$/, '');
+  const short = (name?: string | null) => String(name ?? '').replace(/^Инсталлятор\s+/, '').replace(/\s*\(тест\)$/, '');
   const LOCAL_DAY = (iso: string) => { const d = new Date(iso); d.setHours(0, 0, 0, 0); return d; };
 
   /* ───────────── Номера ───────────── */
@@ -132,7 +132,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
   }
 
   /* ───────────── Поиск времени: TMF646 SearchTimeSlot ─────────────
-   * Время свободно, если есть монтажник с навыком, в смене на всё время работы, без пересечения с другими работами
+   * Время свободно, если есть инсталлятор с навыком, в смене на всё время работы, без пересечения с другими работами
    * с запасом на дорогу 30 мин (RULES.travelMin). Выбор лучшего: раньше по времени → меньше загрузка за день → есть ONT на руках → выше уровень. */
   function busyOf(inst: string, excludeWorkId?: string) {
     return (db.prepare(`SELECT a.start_at, a.end_at, a.work_id FROM wfm_assignments a JOIN wfm_works w ON w.id = a.work_id
@@ -166,7 +166,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
     const pad = RULES.travelMin * 60_000;
     return !busyOf(inst, excludeWorkId).some(([s, e]) => overlap(s - pad, e + pad, start, end));
   }
-  /** Где монтажник перед работой в момент t: адрес предыдущей работы, иначе последняя геоотметка (бриф 14, «Выбор лучшего»). */
+  /** Где инсталлятор перед работой в момент t: адрес предыдущей работы, иначе последняя геоотметка (бриф 14, «Выбор лучшего»). */
   function placeOf(inst: string, t: number, excludeWorkId?: string): { lat: number; lon: number } | null {
     const prev = db.prepare(`SELECT ad.lat, ad.lon FROM wfm_assignments a JOIN wfm_works w ON w.id = a.work_id JOIN wfm_work_orders o ON o.id = w.work_order_id
       JOIN addresses ad ON ad.id = o.address_id WHERE a.installer_id = ? AND a.state NOT IN ('cancelled','rejected') AND a.end_at <= ? AND w.id <> ?
@@ -174,7 +174,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
     if (prev) return prev;
     const g = db.prepare(`SELECT lat, lon, at FROM wfm_geo_marks WHERE installer_id = ? AND lat IS NOT NULL AND at <= ? ORDER BY at DESC LIMIT 1`).get(inst, new Date(t).toISOString()) as { lat: number; lon: number; at: string } | undefined;
     if (g && LOCAL_DAY(g.at).getTime() === LOCAL_DAY(new Date(t).toISOString()).getTime()) return g;
-    // В начале смены — от точки выезда (склад или дом, профиль монтажника)
+    // В начале смены — от точки выезда (склад или дом, профиль инсталлятора)
     const b = db.prepare(`SELECT base_lat lat, base_lon lon FROM wfm_profiles WHERE installer_id = ? AND base_lat IS NOT NULL`).get(inst) as { lat: number; lon: number } | undefined;
     return b ?? g ?? null;
   }
@@ -202,7 +202,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
         const km = at && target?.lat != null ? Math.round(distanceM(at.lat, at.lon, target.lat, target.lon!) / 100) / 10 : null;
         const loadMin = dayLoadMin(p.id, startIso);
         const shiftMin = dayShiftMin(p.id, startIso);
-        // Баллы 0–100: близость (0 км = 100, от 30 км = 0), загрузка (100 − доля занятой смены с этой работой), уровень навыка (стажёр 0 / монтажник 50 / старший 100)
+        // Баллы 0–100: близость (0 км = 100, от 30 км = 0), загрузка (100 − доля занятой смены с этой работой), уровень навыка (стажёр 0 / инсталлятор 50 / старший 100)
         const proximity = km == null ? 50 : Math.max(0, Math.round(100 - (km / RULES.maxKm) * 100));
         const load = shiftMin ? Math.max(0, Math.round(100 - ((loadMin + dur) / shiftMin) * 100)) : 0;
         const skill = LEVEL_SCORE[lvlCode] ?? 50;
@@ -262,7 +262,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
     return q.wo(id)!;
   }
 
-  /** Автоназначение (eTOM 1.5.5.5.3 Assign Task): для визита — точное время у конкретного монтажника; некого — «Ожидает» и исключение у руководителя. */
+  /** Автоназначение (eTOM 1.5.5.5.3 Assign Task): для визита — точное время у конкретного инсталлятора; некого — «Ожидает» и исключение у руководителя. */
   /** Характеристика назначения «баллы выбора»: у выбранного и у всех кандидатов на то же время. */
   function scoreOf(best: Slot, slots: Slot[]) {
     return { total: best.score, ...best.parts, km: best.km, load_pct: best.load_pct, level: best.level_code, ont_on_hands: best.ont_on_hands,
@@ -282,7 +282,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
       db.prepare(`UPDATE wfm_assignments SET state = 'cancelled', reason = ? WHERE id = ?`).run(opt.reason ?? 'переназначение', a.id);
     }
     if (!best) {
-      setState(ctx, wo, 'pending', `Назначить некого: нет свободного монтажника с навыком «${spec.skill}»${exact ? ' на время визита' : ''}.`);
+      setState(ctx, wo, 'pending', `Назначить некого: нет свободного инсталлятора с навыком «${spec.skill}»${exact ? ' на время визита' : ''}.`);
       db.prepare(`UPDATE wfm_works SET state = 'pending' WHERE id = ?`).run(work.id);
       return null;
     }
@@ -360,7 +360,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
     installed(ctx: Ctx, orderId: string) {
       const wo = q.woOfOrder(orderId);
       if (!wo || !ACTIVE.includes(wo.state)) return;
-      if (ctx.tool === 'wfm_install_ready') return;   // сканы ушли в OSS до закрытия; наряд закроет монтажник после подтверждения услуги
+      if (ctx.tool === 'wfm_install_ready') return;   // сканы ушли в OSS до закрытия; наряд закроет инсталлятор после подтверждения услуги
       completeInternal(ctx, wo, ctx.tool === 'wfm_complete' ? undefined : 'Монтаж подтверждён в OSS напрямую');
     },
     /** Ход проверки услуги от OSS (TMF697 PATCH: note, relatedEntity → ServiceTest): попытка N из 3, «услуга работает» или диагностика. */
@@ -376,8 +376,8 @@ export function createWfm(db: Db, deps: WfmDeps) {
       if (ev.state === 'ok') ch.service_ok = { at, test_id: ev.test_id, measures: ev.measures };
       saveChar(work.id, ch, pctOf(spec, ch));
       if (ev.state !== 'checking') deps.logEvent(ctx, { action: 'wo_service_check', order_id: orderId, summary: ev.state === 'ok'
-        ? `${wo.id}: система подтвердила — услуга работает${ev.measures ? ` (${ev.measures})` : ''}. Монтажник может закрыть наряд.`
-        : `${wo.id}: ${RULES.testAttempts} попытки не прошли — диагностика передана монтажнику: ${ev.diagnosis?.metric ?? ''}.`, data: { work_order: wo.id, ...ev } });
+        ? `${wo.id}: система подтвердила — услуга работает${ev.measures ? ` (${ev.measures})` : ''}. Инсталлятор может закрыть наряд.`
+        : `${wo.id}: ${RULES.testAttempts} попытки не прошли — диагностика передана инсталлятору: ${ev.diagnosis?.metric ?? ''}.`, data: { work_order: wo.id, ...ev } });
       return true;
     },
     /** Подключение без выезда не прошло автотест 3 раза → наряд «Устранение неисправности при подключении» с диагностикой; визит согласует CRM. */
@@ -412,7 +412,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
       const actual = started ? Math.max(1, Math.round((Date.parse(at) - Date.parse(started)) / 60_000)) : null;
       ch.stages = { ...(ch.stages ?? {}), finished: { at } };
       const asg = q.asg(w.id);
-      // Расход материалов: остаток у монтажника уменьшается, перерасход > 20% к норме отмечается.
+      // Расход материалов: остаток у инсталлятора уменьшается, перерасход > 20% к норме отмечается.
       if (asg && ch.materials) {
         const norm = J<Record<string, number>>(q.spec(w.spec_id)!.material_norm, {});
         const over: string[] = [];
@@ -433,12 +433,12 @@ export function createWfm(db: Db, deps: WfmDeps) {
     deps.onCompleted?.(ctx, wo.id);
   }
 
-  /* ───────────── Мобильное рабочее место монтажника ───────────── */
+  /* ───────────── Мобильное рабочее место инсталлятора ───────────── */
   function ownWork(woId: string, installerId: string | null) {
     const wo = q.wo(woId) ?? fail('ELEMENT_NOT_FOUND', `Наряд ${woId} не найден.`, { work_order: woId });
     const work = q.works(wo.id)[0];
     const asg = q.asg(work.id);
-    if (installerId && asg?.installer_id !== installerId) fail('FORBIDDEN', `Наряд ${wo.id} назначен не вам. Монтажник видит и выполняет только свои наряды.`, { work_order: wo.id });
+    if (installerId && asg?.installer_id !== installerId) fail('FORBIDDEN', `Наряд ${wo.id} назначен не вам. Инсталлятор видит и выполняет только свои наряды.`, { work_order: wo.id });
     return { wo, work, asg, spec: q.spec(work.spec_id)!, ch: J<WorkChar>(work.characteristic, {}) };
   }
   const saveChar = (workId: string, ch: WorkChar, pct?: number) =>
@@ -475,13 +475,13 @@ export function createWfm(db: Db, deps: WfmDeps) {
           st.accepted = { at };
           db.prepare(`UPDATE wfm_assignments SET state = 'inProgress' WHERE id = ?`).run(asg!.id);
           db.prepare(`UPDATE wfm_works SET state = 'inProgress' WHERE id = ?`).run(work.id);
-          setState(ctx, wo, 'inProgress', `Монтажник принял наряд`);
+          setState(ctx, wo, 'inProgress', `Инсталлятор принял наряд`);
           msg = 'Наряд принят.'; break;
         case 'enroute': {
           if (!st.accepted) fail('VALIDATION_ERROR', 'Сначала примите наряд.');
           if (ch.needs_pickup && !hasOntForOrder(asg!.installer_id, wo.order_id)) fail('VALIDATION_ERROR', 'Сначала получите ONT на складе под этот заказ: без него выезд бесполезен.', { work_order: wo.id });
           st.enroute = mark(); geoLog('enroute', st.enroute); msg = 'Отмечено: в пути.';
-          deps.logEvent(ctx, { action: 'wo_stage', order_id: wo.order_id, summary: `${wo.id}: монтажник в пути.`, data: { work_order: wo.id, stage: 'enroute' } });
+          deps.logEvent(ctx, { action: 'wo_stage', order_id: wo.order_id, summary: `${wo.id}: инсталлятор в пути.`, data: { work_order: wo.id, stage: 'enroute' } });
           break;
         }
         case 'onsite': {
@@ -489,7 +489,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
           st.onsite = mark(); geoLog('onsite', st.onsite);
           msg = st.onsite.in_zone === false ? `Отмечено «на месте», но вы в ${st.onsite.distance_m} м от адреса (больше ${RULES.geoZoneM} м): руководитель увидит пометку «вне адреса».`
             : st.onsite.in_zone ? `На месте: ${st.onsite.distance_m} м до адреса.` : 'На месте (без геолокации — пометка для руководителя).';
-          deps.logEvent(ctx, { action: 'wo_stage', order_id: wo.order_id, summary: `${wo.id}: монтажник на месте${st.onsite.distance_m != null ? ` (${st.onsite.distance_m} м до адреса)` : ''}.`, data: { work_order: wo.id, stage: 'onsite', distance_m: st.onsite.distance_m ?? null } });
+          deps.logEvent(ctx, { action: 'wo_stage', order_id: wo.order_id, summary: `${wo.id}: инсталлятор на месте${st.onsite.distance_m != null ? ` (${st.onsite.distance_m} м до адреса)` : ''}.`, data: { work_order: wo.id, stage: 'onsite', distance_m: st.onsite.distance_m ?? null } });
           break;
         }
         case 'start':
@@ -546,7 +546,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
           ch.note = { text: String(a.value).trim(), at }; msg = 'Записано.'; break;
         case 'need_info':
           ch.info_request = String(a.reason ?? '').trim() || 'Не хватает данных';
-          deps.logEvent(ctx, { action: 'wo_info_required', order_id: wo.order_id, summary: `${wo.id}: монтажник запросил информацию — ${ch.info_request}.`, data: { work_order: wo.id, request: ch.info_request } });
+          deps.logEvent(ctx, { action: 'wo_info_required', order_id: wo.order_id, summary: `${wo.id}: инсталлятор запросил информацию — ${ch.info_request}.`, data: { work_order: wo.id, request: ch.info_request } });
           msg = 'Запрос отправлен оператору.'; break;
         case 'no_client': {
           const ap = q.apt(wo.id);
@@ -601,7 +601,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
     if (miss.length) fail('VALIDATION_ERROR', `Нельзя закрыть: не хватает — ${miss.map((m) => CLOSE_RU[m].toLowerCase()).join(', ')}.`, { missing: miss });
     const c: Ctx = { ...ctx, tool: 'wfm_complete' };
     if (spec.id === 'WS-INSTALL-ONT' && wo.order_id && !ch.scans_sent) {
-      // Тот же код OSS, что у confirm_installation: порт и ONT берутся из сканов монтажника.
+      // Тот же код OSS, что у confirm_installation: порт и ONT берутся из сканов инсталлятора.
       deps.confirmInstallation(c, wo.order_id!, ch.scan_port!.value, ch.scan_ont!.value, `Акт монтажа ${wo.id}`);
     } else if (spec.id === 'WS-SURVEY' && wo.address_id) {
       const on = ch.stages?.onsite;
@@ -631,14 +631,14 @@ export function createWfm(db: Db, deps: WfmDeps) {
         if (apt && apt.status === 'confirmed') fail('VALIDATION_ERROR', `У ${wo.id} визит на точное время — новое время согласует CRM с абонентом.`);
         const t = new Date(); t.setDate(t.getDate() + 1); t.setHours(9, 0, 0, 0);
         const r = autoAssign(ctx, wo.id, { from: t.toISOString(), reason: 'перенесено на завтра' });
-        return { ok: true, message: r ? `${wo.id}: назначен ${r.installer_name}, ${fmtLocal(r.start)}.` : `${wo.id}: свободного монтажника нет и в ближайшие дни — наряд ждёт.` };
+        return { ok: true, message: r ? `${wo.id}: назначен ${r.installer_name}, ${fmtLocal(r.start)}.` : `${wo.id}: свободного инсталлятора нет и в ближайшие дни — наряд ждёт.` };
       }
       if (a.action === 'auto' || a.action === 'resume') {
         const r = autoAssign(ctx, wo.id, { reason: 'возврат в автоназначение', start: a.start ?? null });
-        return { ok: true, message: r ? `Назначен автоматически: ${r.installer_name}, ${fmtLocal(r.start)}.` : 'Свободного монтажника нет — наряд ждёт.' };
+        return { ok: true, message: r ? `Назначен автоматически: ${r.installer_name}, ${fmtLocal(r.start)}.` : 'Свободного инсталлятора нет — наряд ждёт.' };
       }
-      // Вручную: конкретный монтажник; время — то же время визита (визиты абонентов не сдвигаются) или указанное.
-      const inst = q.installer(String(a.installer_id ?? '')) ?? fail('INSTALLER_NOT_FOUND', 'Выберите монтажника.');
+      // Вручную: конкретный инсталлятор; время — то же время визита (визиты абонентов не сдвигаются) или указанное.
+      const inst = q.installer(String(a.installer_id ?? '')) ?? fail('INSTALLER_NOT_FOUND', 'Выберите инсталлятора.');
       if (!q.skills(inst.id).some((s) => s.skill_code === spec.skill)) fail('VALIDATION_ERROR', `У ${short(inst.name)} нет навыка «${spec.skill}».`);
       const apt = q.apt(wo.id);
       const start = a.start ?? (apt && apt.status !== 'cancelled' ? apt.start_at : null)
@@ -665,7 +665,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
   }
 
 
-  /* ───────────── Смена и отсутствия (бриф 14, разд. 3 и 8 «Переназначение при отсутствии монтажника») ───────────── */
+  /* ───────────── Смена и отсутствия (бриф 14, разд. 3 и 8 «Переназначение при отсутствии инсталлятора») ───────────── */
   const dayKey = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   const ABS_RU: Record<string, string> = { vacation: 'отпуск', sick: 'больничный', training: 'обучение', no_show: 'невыход', off_line: 'выбыл с линии' };
   function shiftNow(inst: string, t = Date.now()) {
@@ -700,7 +700,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
       const work = q.works(wo.id)[0];
       if (wo.state === 'inProgress') {
         db.prepare(`UPDATE wfm_works SET state = 'held' WHERE id = ?`).run(work.id);
-        setState(ctx, wo, 'held', 'Монтажник выбыл');
+        setState(ctx, wo, 'held', 'Инсталлятор выбыл');
       }
       const apt = q.apt(wo.id);
       const visit = apt && apt.status === 'confirmed' ? apt.start_at : null;
@@ -729,10 +729,10 @@ export function createWfm(db: Db, deps: WfmDeps) {
     db.prepare(`INSERT INTO wfm_shifts(installer_id, start_at, end_at, type, source, reason) VALUES(?,?,?,?,?,?)`).run(inst, from, to, type, source, reason);
   }
   const endOfShift = (inst: string) => shiftNow(inst).shift?.end_at ?? new Date(LOCAL_DAY(nowIso()).getTime() + 86_400_000).toISOString();
-  /** Действия монтажника со сменой: «Начать смену», «Не выйду», «Не могу продолжить». */
+  /** Действия инсталлятора со сменой: «Начать смену», «Не выйду», «Не могу продолжить». */
   function shiftAct(ctx: Ctx, inst: string, a: { action: 'start' | 'wont_come' | 'cant_continue'; reason?: string; lat?: number | null; lon?: number | null }) {
     return deps.tx(() => {
-      const i = q.installer(inst) ?? fail('INSTALLER_NOT_FOUND', `Монтажник ${inst} не найден.`);
+      const i = q.installer(inst) ?? fail('INSTALLER_NOT_FOUND', `Инсталлятор ${inst} не найден.`);
       const s = shiftNow(inst);
       const reason = String(a.reason ?? '').trim();
       if (a.action === 'start') {
@@ -754,14 +754,14 @@ export function createWfm(db: Db, deps: WfmDeps) {
       }
       // «Не могу продолжить»: снят с линии до конца смены, текущая работа — held, всё переназначается
       addAbsenceRow(inst, 'off_line', nowIso(), endOfShift(inst), 'installer', reason);
-      const r = reassignFor(ctx, inst, Date.now(), Date.parse(endOfShift(inst)), 'off_line', `Выбыл с линии: ${reason} · сообщил монтажник`);
+      const r = reassignFor(ctx, inst, Date.now(), Date.parse(endOfShift(inst)), 'off_line', `Выбыл с линии: ${reason} · сообщил инсталлятор`);
       return { ok: true, message: `Вы сняты с линии до конца смены. Работы переданы: ${r.items.length}.` };
     });
   }
-  /** Действия руководителя полевой службы с монтажником. */
+  /** Действия руководителя полевой службы с инсталлятором. */
   function crewAct(ctx: Ctx, inst: string, a: { action: 'absence' | 'confirm_no_show' | 'late' | 'off_line' | 'request_confirm' | 'request_reject'; type?: string; from?: string; to?: string; reason?: string; request_id?: string }) {
     return deps.tx(() => {
-      const i = q.installer(inst) ?? fail('INSTALLER_NOT_FOUND', `Монтажник ${inst} не найден.`);
+      const i = q.installer(inst) ?? fail('INSTALLER_NOT_FOUND', `Инсталлятор ${inst} не найден.`);
       const name = short(i.name);
       const who = ctx.actor?.replace(/\s*\(.*\)$/, '').replace(/^Руководитель полевой службы\s+/, '') ?? 'руководитель';
       switch (a.action) {
@@ -812,8 +812,8 @@ export function createWfm(db: Db, deps: WfmDeps) {
     if (!['acknowledged', 'inProgress'].includes(wo.state)) return null;
     if (apt && apt.status === 'confirmed') {
       const s = Date.parse(apt.start_at);
-      if (now >= s && !ch.stages?.onsite) return { code: 'late', text: `Визит ${fmtLocal(apt.start_at)}, монтажник не на месте` };
-      if (now >= s - RULES.enrouteBeforeMin * 60_000 && !ch.stages?.enroute) return { code: 'not_enroute', text: `Визит ${fmtLocal(apt.start_at)}, монтажник не выехал за ${RULES.enrouteBeforeMin} мин` };
+      if (now >= s && !ch.stages?.onsite) return { code: 'late', text: `Визит ${fmtLocal(apt.start_at)}, инсталлятор не на месте` };
+      if (now >= s - RULES.enrouteBeforeMin * 60_000 && !ch.stages?.enroute) return { code: 'not_enroute', text: `Визит ${fmtLocal(apt.start_at)}, инсталлятор не выехал за ${RULES.enrouteBeforeMin} мин` };
     }
     if (wo.requested_completion_date && now > Date.parse(wo.requested_completion_date)) return { code: 'overdue', text: 'Просрочен срок по SLA' };
     return null;
@@ -917,7 +917,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
       const now = own.find((v) => v.state === 'inProgress');
       const shiftMin = sh.filter((s) => s.type === 'shift' || s.type === 'duty').reduce((a, s) => a + (Math.min(Date.parse(s.end_at), d1) - Math.max(Date.parse(s.start_at), d0)) / 60_000, 0);
       const busy = day.reduce((a, v) => a + (Date.parse(v.assignment!.end!) - Date.parse(v.assignment!.start!)) / 60_000, 0);
-      // Где сейчас (макет «Монтажники сегодня»): на месте · адрес / в пути · наряд / работа / свободен до … / отсутствует до …
+      // Где сейчас (макет «Инсталляторы сегодня»): на месте · адрес / в пути · наряд / работа / свободен до … / отсутствует до …
       const tNow = Date.now();
       const off = sh.find((s) => !['shift', 'duty'].includes(s.type) && Date.parse(s.start_at) <= tNow && Date.parse(s.end_at) > tNow);
       const inShift = sh.find((s) => (s.type === 'shift' || s.type === 'duty') && Date.parse(s.start_at) <= tNow && Date.parse(s.end_at) > tNow);
@@ -1015,10 +1015,10 @@ export function createWfm(db: Db, deps: WfmDeps) {
     };
   }
 
-  /* ───────────── Склад: выдача расходников монтажнику ───────────── */
+  /* ───────────── Склад: выдача расходников инсталлятору ───────────── */
   function issueMaterials(ctx: Ctx, installerId: string, items: Record<string, number>) {
     return deps.tx(() => {
-      const inst = q.installer(installerId) ?? fail('INSTALLER_NOT_FOUND', `Монтажник ${installerId} не найден.`);
+      const inst = q.installer(installerId) ?? fail('INSTALLER_NOT_FOUND', `Инсталлятор ${installerId} не найден.`);
       const at = nowIso();
       const done: string[] = [];
       for (const [mat, qty0] of Object.entries(items)) {
@@ -1032,7 +1032,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
         done.push(`${m!.name} ${qty} ${m!.unit}`);
       }
       if (!done.length) fail('VALIDATION_ERROR', 'Укажите количество.');
-      deps.logEvent(ctx, { action: 'materials_issued', summary: `Выдано монтажнику ${short(inst.name)}: ${done.join(', ')}.`, data: { installer: inst.id, items } });
+      deps.logEvent(ctx, { action: 'materials_issued', summary: `Выдано инсталлятору ${short(inst.name)}: ${done.join(', ')}.`, data: { installer: inst.id, items } });
       return { ok: true, message: `Выдано: ${done.join(', ')}.` };
     });
   }

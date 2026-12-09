@@ -206,17 +206,17 @@ export function resetDemo(db: Db) {
         o.id, o.address_id, unit, o.customer, o.apartment ?? null, o.tariff, created);
 
       if (o.line) {
-        // Абонент оформил договор на готовую линию застройщика — без выезда монтажника.
+        // Абонент оформил договор на готовую линию застройщика — без выезда инсталлятора.
         const line = lineOfApt.get(o.apartment!)!;
         ins(`UPDATE orders SET status = 'installed', installed_at = ?, no_truck_roll = 1 WHERE id = ?`, at, o.id);
         ins(`UPDATE box_ports SET order_id = ?, updated_at = ? WHERE id = ?`, o.id, at, line.port);
         ins(`UPDATE terminals SET order_id = ?, ownership = ?, updated_at = ? WHERE serial = ?`, o.id, o.ownership ?? 'operator', at, line.serial);
         hist({ serial: line.serial, at, action: 'assigned', from: 'installed', to: 'installed', order: o.id, address: line.address, box: line.box, port: line.port,
-          note: `Закреплён за абонентом по заказу ${o.id} (без выезда монтажника)${o.ownership === 'installment' ? '; рассрочка 12 мес.' : ''}` });
+          note: `Закреплён за абонентом по заказу ${o.id} (без выезда инсталлятора)${o.ownership === 'installment' ? '; рассрочка 12 мес.' : ''}` });
         const paidAt = shift(at, 30);
         const profile = o.downgraded ? 'BB-100' : (o.profile ?? 'WELCOME-1M');
         ins(`UPDATE services SET order_id = ?, profile_id = ?, updated_at = ? WHERE id = ?`, o.id, profile, paidAt, line.service);
-        ev(at, 'line_assigned', o.id, `${o.id}: абонент оформлен на готовую линию кв. ${o.apartment}. Выезд монтажника не нужен.`,
+        ev(at, 'line_assigned', o.id, `${o.id}: абонент оформлен на готовую линию кв. ${o.apartment}. Выезд инсталлятора не нужен.`,
           { apartment: o.apartment, port: line.port }, { ont: line.serial, port: line.port });
         ev(paidAt, 'service_profile_changed', o.id, `Профиль ${o.id}: Free 1 Мбит/с → ${profile} (оплата из биллинга).`, { from: 'WELCOME-1M', to: profile }, { source: 'billing' });
         ins(`INSERT INTO service_events VALUES(?,?, 'profile_change', ?, 'billing', ?, ?, 'seed')`, `SEED-BILL-${o.id}-1`, o.id, profile, paidAt, paidAt);
@@ -240,7 +240,7 @@ export function resetDemo(db: Db) {
       if (o.ont && o.installer_id) {
         hist({ serial: o.ont, at: issuedAt, action: 'issued', from: 'in_stock', to: 'issued', order: o.id, installer: o.installer_id, warehouse: 'WH-TEST',
           doc: `Наряд НР-${o.id} (демо)`, note: 'Выдан со склада' });
-        ev(issuedAt, 'terminal_issued', o.id, `ONT ${o.ont} выдан монтажнику ${o.installer_id} под ${o.id}.`, { installer: o.installer_id }, { ont: o.ont });
+        ev(issuedAt, 'terminal_issued', o.id, `ONT ${o.ont} выдан инсталлятору ${o.installer_id} под ${o.id}.`, { installer: o.installer_id }, { ont: o.ont });
       }
 
       if (o.status === 'port_reserved' || o.status === 'issued') {

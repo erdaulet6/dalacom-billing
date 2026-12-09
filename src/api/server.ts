@@ -130,7 +130,7 @@ app.use('/api', (req, res, next) => {
 
 /* ── Пульт демо (только admin): шаги сценария выполняются настоящим MCP-клиентом, как ИИ-агент ── */
 type Mcp = Awaited<ReturnType<typeof connectMcp>>;
-/** Один MCP-клиент на роль: как в жизни, у кладовщика, монтажника, биллинга — свои подключения и свои права. */
+/** Один MCP-клиент на роль: как в жизни, у кладовщика, инсталлятора, биллинга — свои подключения и свои права. */
 const demoMcp = new Map<RoleId, Promise<Mcp>>();
 const getMcp = (role: RoleId = 'admin') => {
   let p = demoMcp.get(role);
@@ -161,13 +161,13 @@ const summarize = (tool: string, r: { ok: boolean; data: Record<string, any> }) 
     case 'reserve_port': return d.idempotent
       ? `Порт ${d.port_number} в ${d.box_name} уже закреплён за ${d.order_id} — повтор ничего не изменил.`
       : `Порт ${d.port_number} в ${d.box_name} закреплён за ${d.order_id} до ${new Date(d.reserved_until).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}. Свободных портов осталось: ${d.available_ports}.`;
-    case 'issue_terminal': return `Роутер ${d.ont_serial} выдан: ${String(d.installer_name ?? d.installer_id).replace(/^Монтажник\s+/, '')}.`;
+    case 'issue_terminal': return `Роутер ${d.ont_serial} выдан: ${String(d.installer_name ?? d.installer_id).replace(/^Инсталлятор\s+/, '')}.`;
     case 'confirm_installation': return `Монтаж подтверждён: ${d.box_name}, порт ${d.port_number} — занят, роутер ${d.ont_serial} — установлен. Ждём включения интернета.`;
     case 'simulate_activation': case 'submit_activation_result': return d.service_status === 'active' ? `Интернет включён (${d.source_label ?? 'симулятор'}).` : `Ошибка включения: ${d.reason ?? d.message}`;
     case 'get_order_status': return `${d.order_id}: порт — ${String(d.network?.port_state_label ?? '—').toLowerCase()}, роутер — ${String(d.terminal?.status_label ?? '—').toLowerCase()}, услуга — ${String(d.service?.status_label ?? '—').toLowerCase()}${d.service?.profile ? ` (${d.service.profile.name})` : ''}.`;
     case 'get_terminal': return `История роутера ${d.serial}: ${(d.history ?? []).map((h: any) => String(h.to_status_label ?? '').toLowerCase()).join(' → ')}.`;
     case 'resolve_qr': return `QR → ${d.unit?.full_name ?? '—'}. Роутер ${d.ont_serial}, сейчас ${d.line?.profile?.name ?? '—'}.`;
-    case 'register_order': return d.no_truck_roll ? `Заказ ${d.order_id} закреплён за готовой линией (${d.line?.box_name}, порт ${d.line?.port_number}). Монтажник не нужен.` : d.message;
+    case 'register_order': return d.no_truck_roll ? `Заказ ${d.order_id} закреплён за готовой линией (${d.line?.box_name}, порт ${d.line?.port_number}). Инсталлятор не нужен.` : d.message;
     case 'submit_service_event':
       if (d.profile) return `Скорость: ${d.profile_from?.name ?? '—'} → ${d.profile.name}.`;
       return d.commercial_block ? `${d.order_id}: заблокирован за долг. Порт и роутер остаются за абонентом.` : `${d.order_id}: блокировка снята.`;

@@ -3,8 +3,8 @@
  *
  *   Кладовщик   receive_terminals       приход партии на склад по накладной          → «На складе»
  *   Кладовщик   transfer_terminals      перемещение между складами                   → «На складе» (другой склад)
- *   Кладовщик   issue_terminal          выдача монтажнику под наряд заказа           → «У монтажника»
- *   Монтажник   confirm_installation    установка у абонента, акт монтажа            → «Установлен»
+ *   Кладовщик   issue_terminal          выдача инсталлятору под наряд заказа           → «У инсталлятора»
+ *   Инсталлятор   confirm_installation    установка у абонента, акт монтажа            → «Установлен»
  *   Кладовщик   confirm_terminal_return приёмка возврата: исправен / неисправен      → «На складе» / «Неисправен»
  *
  * Каждое действие — в одной транзакции сервиса (тот же код, что у MCP-инструментов), права — TMF672 сотрудника,
@@ -50,7 +50,7 @@ export function registerUto(app: Express, svc: Svc, whoOf: (req: Request) => acc
     },
     issue: {
       fn: 'issue_terminal',
-      run: (ctx, b) => svc.issueTerminal(ctx, str(b.ont_serial, 'Серийный номер'), str(b.order_id, 'Заказ'), str(b.installer_id, 'Монтажник'),
+      run: (ctx, b) => svc.issueTerminal(ctx, str(b.ont_serial, 'Серийный номер'), str(b.order_id, 'Заказ'), str(b.installer_id, 'Инсталлятор'),
         b.document_ref ? String(b.document_ref) : undefined),
     },
     install: {
@@ -58,7 +58,7 @@ export function registerUto(app: Express, svc: Svc, whoOf: (req: Request) => acc
       run: (ctx, b, e) => {
         const serial = str(b.ont_serial, 'Серийный номер');
         const t = svc.getTerminal(serial);
-        // Монтажник ставит только то, что выдано ему лично: чужой роутер — не его ответственность.
+        // Инсталлятор ставит только то, что выдано ему лично: чужой роутер — не его ответственность.
         if (e.installerId && t.installer?.id !== e.installerId) {
           fail('FORBIDDEN', `${t.serial} выдан не вам${t.installer?.name ? ` (${t.installer.name})` : ''}. Установить может тот, кому его выдали.`,
             { ont_serial: t.serial, installer_id: t.installer?.id ?? null });

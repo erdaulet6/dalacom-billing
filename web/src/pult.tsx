@@ -71,7 +71,7 @@ export function DemoPult() {
         <section className="p-panel" role="dialog" aria-label="Пульт демо" data-testid="pult">
           <header className="p-head">
             <b>Пульт демо</b>
-            <span>Пульт по очереди играет за всех участников: модуль заказов, кладовщика, монтажника, сеть, биллинг. У каждого — своё MCP-подключение и свои права. Пульт сам открывает экран, где видно изменение.</span>
+            <span>Пульт по очереди играет за всех участников: модуль заказов, кладовщика, инсталлятора, сеть, биллинг. У каждого — своё MCP-подключение и свои права. Пульт сам открывает экран, где видно изменение.</span>
             <button type="button" className={`p-rolesbtn ${showRoles ? 'is-on' : ''}`} onClick={() => setShowRoles((x) => !x)} aria-expanded={showRoles} data-testid="pult-roles-btn">
               {showRoles ? 'Скрыть права' : 'Кто что может?'}
             </button>

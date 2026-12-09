@@ -45,9 +45,9 @@ export function seedWfm(db: Db, ins: Ins, actor: string) {
   }
   for (const [id, name, unit, min] of MATERIALS) ins('INSERT INTO wfm_materials VALUES(?,?,?,?)', id, name, unit, min);
 
-  // Бригада: 6 монтажников (INST-01/02 — из справочника, остальные — здесь). У каждого свой вход (access.ts, montazh…montazh6).
+  // Бригада: 6 инсталляторов (INST-01/02 — из справочника, остальные — здесь). У каждого свой вход (access.ts, montazh…montazh6).
   for (const [id, name] of [['INST-03', 'Арман Нурланов'], ['INST-04', 'Ержан Жумабеков'], ['INST-05', 'Мади Оспанов'], ['INST-06', 'Санжар Касенов']]) {
-    ins('INSERT INTO installers VALUES(?,?,?)', id, `Монтажник ${name}`, `+7 700 000 00 0${id.slice(-1)}`);
+    ins('INSERT INTO installers VALUES(?,?,?)', id, `Инсталлятор ${name}`, `+7 700 000 00 0${id.slice(-1)}`);
   }
   const SK: Record<string, string> = { ftth_install: 'Подключение FTTH', ftth_repair: 'Ремонт FTTH', fiber_splice: 'Сварка волокна', survey: 'Обследование' };
   const skills: Array<[string, string, string]> = [
@@ -70,7 +70,7 @@ export function seedWfm(db: Db, ins: Ins, actor: string) {
   }
   ins('INSERT INTO wfm_shifts(installer_id, start_at, end_at, type, source, reason) VALUES(?,?,?,?,?,?)', 'INST-04', iso(at(-2, 0)), iso(at(8, 0)), 'vacation', 'lead', 'Ежегодный отпуск');
 
-  // Точка выезда в начале смены (профиль монтажника): склад или дом — от неё считается близость к первой работе дня.
+  // Точка выезда в начале смены (профиль инсталлятора): склад или дом — от неё считается близость к первой работе дня.
   const pts = db.prepare('SELECT lat, lon FROM addresses WHERE lat IS NOT NULL').all() as Array<{ lat: number; lon: number }>;
   const c0 = pts.length ? { lat: pts.reduce((a, p) => a + p.lat, 0) / pts.length, lon: pts.reduce((a, p) => a + p.lon, 0) / pts.length } : { lat: 51.16, lon: 71.44 };
   const bases: Array<[string, string, number, number]> = [
@@ -119,7 +119,7 @@ export function seedWfm(db: Db, ins: Ins, actor: string) {
     { id: 'WO-0406', spec: 'WS-REPAIR', state: 'acknowledged', addr: 'ADDR-06', customer: 'Абонент М. (тест)', apt: '7', inst: 'INST-03', start: T0 + 20 * M, created: T0 - 5 * H,
       ch: { stages: { accepted: { at: iso(T0 - 2 * H) } } }, aptStatus: 'confirmed', asgState: 'acknowledged' },
     { id: 'WO-0407', spec: 'WS-SURVEY', state: 'pending', order: 'ORD-1004', addr: 'ADDR-02', customer: 'Абонент Л. (тест)', apt: '5', created: T0 - 28 * H,
-      reason: 'Назначить некого: монтажник с навыком «survey» в отпуске' },
+      reason: 'Назначить некого: инсталлятор с навыком «survey» в отпуске' },
     { id: 'WO-0409', spec: 'WS-REPLACE-ONT', state: 'acknowledged', addr: 'ADDR-04', customer: 'Абонент П. (тест)', apt: '30', inst: 'INST-06', start: T0 + 3 * H, created: T0 - 20 * H,
       aptStatus: 'confirmed', asgState: 'acknowledged' },
     { id: 'WO-0410', spec: 'WS-INSTALL-ONT', state: 'acknowledged', addr: 'ADDR-06', customer: 'Абонент Р. (тест)', apt: '11', inst: 'INST-06', start: T0 + 5 * H, created: T0 - 18 * H,

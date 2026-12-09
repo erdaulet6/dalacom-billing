@@ -558,7 +558,7 @@ function AttentionList({ t, lang, orders, go }: { t: T; lang: Lang; orders: any[
   const detail = (o: any) => {
     switch (o.work.reason) {
       case 'activation_failed': case 'line_offline': return o.service.reason ?? '';
-      case 'return_pending': return kk ? `${o.terminal.serial} монтажшыда, қоймаға қайтарылмаған` : `Роутер ${o.terminal.serial} у монтажника, на склад не вернули`;
+      case 'return_pending': return kk ? `${o.terminal.serial} монтажшыда, қоймаға қайтарылмаған` : `Роутер ${o.terminal.serial} у инсталлятора, на склад не вернули`;
       case 'address_unverified': return kk ? 'Мекенжай РКА-да жоқ, зерттелмеген — порт брондауға болмайды' : 'Адреса нет в РКА, не обследован — порт зарезервировать нельзя';
       case 'network_incident': return o.service.overlays?.find((x: any) => x.type === 'network_incident')?.note ?? '';
       case 'no_free_ports': return kk ? 'ОРК-да бос порт жоқ' : 'В ОРК подъезда нет свободных портов';
@@ -710,7 +710,7 @@ const CHAIN_INFO: Record<ChainKey, { title: string; what: string; why: string }>
   splitter: { title: 'Сплиттер — оптический разветвитель', what: 'Пассивное устройство без электропитания: один вход от PON-порта, несколько выходов (1×4, 1×8, 1×16). Каждый выход заведён в отдельный порт ОРК.',
     why: 'Благодаря ему один порт OLT обслуживает несколько абонентов. Сколько выходов — столько портов ОРК можно «завести в линию».' },
   box: { title: 'ОРК — оптическая распределительная коробка', what: 'Коробка в подъезде (обычно на щите этажа) с точками подключения квартир. В нашей ОРК 18 физических портов.',
-    why: 'От порта ОРК монтажник ведёт кабель в квартиру. Подключить можно только порт, заведённый в линию (соединён с выходом сплиттера) и исправный.' },
+    why: 'От порта ОРК инсталлятор ведёт кабель в квартиру. Подключить можно только порт, заведённый в линию (соединён с выходом сплиттера) и исправный.' },
   ont: { title: 'ONT — Optical Network Terminal (роутер)', what: 'Оптический терминал в квартире абонента. В него приходит кабель от порта ОРК; от него — Wi-Fi и LAN.',
     why: 'Это то, что учитывает УТО: каждый ONT по серийному номеру — где он, у кого, на каком порту и в какой квартире.' },
 };
@@ -1099,7 +1099,7 @@ function locationOf(t: T, lang: Lang, tt: any, snap: Snap): { main: string; note
     return { main: t('at_wh', { wh: t('warehouse') }), note: ret ? t('accepted_on', { d: full(ret.at) }) : undefined };
   }
   if (loc.kind === 'installer') {
-    const who = (snap.installers.find((i: any) => i.id === loc.id)?.name ?? loc.id).replace(/^Монтажник\s+/, '');
+    const who = (snap.installers.find((i: any) => i.id === loc.id)?.name ?? loc.id).replace(/^Инсталлятор\s+/, '');
     return { main: t('at_inst', { who }), note: tt.status === 'issued' ? undefined : t('not_accepted') };
   }
   return { main: `${addrShort(tt.address?.name)}${tt.apartment ? `, ${aptLabel(lang, tt.apartment)}` : ''}`, note: `${tt.box?.name ?? ''} · ${t('port')} ${pad2(tt.port?.number ?? '')}` };
@@ -1173,7 +1173,7 @@ function Passport({ t, lang, snap, serial }: { t: T; lang: Lang; snap: Snap; ser
           {loc.note && <span className={pending ? 'a-warn' : 'w-muted'}>{loc.note}</span>}
         </div>
         <div className="a-facts a-facts--4">
-          {tt.location?.kind !== 'installer' && <div><span>{t('installer')}</span><b>{tt.installer?.name ? tt.installer.name.replace(/^Монтажник\s+/, '') : '—'}</b></div>}
+          {tt.location?.kind !== 'installer' && <div><span>{t('installer')}</span><b>{tt.installer?.name ? tt.installer.name.replace(/^Инсталлятор\s+/, '') : '—'}</b></div>}
           <div><span>{t('order')}</span><b>{tt.order_id ? <Id v={tt.order_id} t={t} href={toHash({ page: 'orders', id: tt.order_id })} /> : '—'}</b></div>
           <div><span>{t('box')} / {t('port')}</span><b>{tt.port ? <a className="w-mono" href={toHash({ page: 'network', id: tt.port.id })}>{tt.box?.name} · {pad2(tt.port.number)}</a> : '—'}</b></div>
           <div><span>{t('service_l')}</span><b>{order?.service.status ? <Tag tone={svcTone(order.service.status)}>{SERVICE_STATUS[lang][order.service.status]}</Tag> : '—'}</b></div>
@@ -1293,7 +1293,7 @@ function OrderDetail({ t, lang, o, snap }: { t: T; lang: Lang; o: any; snap: Sna
   const st = orderStage(lang, o);
   const sev = w.queue === 'attention' ? (w.reason === 'activation_failed' || w.reason === 'network_incident' ? 'bad' : 'warn') : w.queue === 'done' ? 'ok' : 'info';
   const term = te.serial ? snap.terminals.find((x: any) => x.serial === te.serial) : null;
-  const installer = te.installer_id ? (snap.installers.find((i: any) => i.id === te.installer_id)?.name ?? '').replace(/^Монтажник\s+/, '') : null;
+  const installer = te.installer_id ? (snap.installers.find((i: any) => i.id === te.installer_id)?.name ?? '').replace(/^Инсталлятор\s+/, '') : null;
   const events = snap.events.filter((e: any) => e.order_id === o.order_id).sort((a: any, b: any) => b.at.localeCompare(a.at) || b.id - a.id);
   // Готовая линия застройщика: вместо «резерв / выдача / монтаж» — «линия готова / ONT в квартире / договор».
   const ntr = o.no_truck_roll;

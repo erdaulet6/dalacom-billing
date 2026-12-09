@@ -94,13 +94,13 @@ await test('Только один из двух заказов получает 
 const winner = (await okCall('get_order_status', { order_id: 'ORD-2001' })).network.port_id ? 'ORD-2001' : 'ORD-2002';
 const loser = winner === 'ORD-2001' ? 'ORD-2002' : 'ORD-2001';
 
-await test('issue_terminal: DAL-ONT-003 выдан монтажнику под ORD-1001, запись в истории', async () => {
+await test('issue_terminal: DAL-ONT-003 выдан инсталлятору под ORD-1001, запись в истории', async () => {
   const r = await okCall('issue_terminal', { ont_serial: 'DAL-ONT-003', order_id: 'ORD-1001', installer_id: 'INST-01' });
   expect(r.status === 'issued', r.status);
   const h = await historyOf('DAL-ONT-003');
   expect(h.at(-1).action === 'issued' && h.at(-1).order_id === 'ORD-1001', JSON.stringify(h.at(-1)));
 });
-await test('Повтор issue_terminal не создаёт вторую выдачу; другой монтажник → конфликт', async () => {
+await test('Повтор issue_terminal не создаёт вторую выдачу; другой инсталлятор → конфликт', async () => {
   const r = await okCall('issue_terminal', { ont_serial: 'DAL-ONT-003', order_id: 'ORD-1001', installer_id: 'INST-01' });
   expect(r.idempotent === true, 'нет idempotent');
   expect((await historyOf('DAL-ONT-003')).filter((h) => h.action === 'issued').length === 1, 'две записи выдачи');
@@ -271,7 +271,7 @@ await test('Резерв со сроком: истёкший резерв осв
   expect(events().some((e) => e.action === 'reservation_expired' && e.order_id === 'ORD-TTL-1'), 'нет события reservation_expired');
   const r2 = await okCall('reserve_port', { order_id: 'ORD-TTL-1', address_id: 'ADDR-03' });
   expect(r2.ttl_minutes === 4320, `срок по умолчанию: ${r2.ttl_minutes}`);
-  // У заказа, по которому ONT уже выдан монтажнику, резерв без срока.
+  // У заказа, по которому ONT уже выдан инсталлятору, резерв без срока.
   const issued = await okCall('get_order_status', { order_id: 'ORD-0804' });
   expect(issued.terminal.status === 'issued' && issued.network.reserved_until === null, JSON.stringify(issued.network));
   return `порт ${r.port_id} освобождён по сроку; повторный резерв ${r2.port_id} на 72 ч; доступно было ${a.available_ports}`;
@@ -454,7 +454,7 @@ await test('Дашборд получает обновление по SSE пос
     const instPing = await asUser(inst.cookie, '/api/device/ping', { ont_serial: 'DAL-ONT-013' });
     const nocPing = await asUser(noc.cookie, '/api/device/ping', { ont_serial: 'DAL-ONT-013' });
     if (bossGeo.status !== 403 || bossPult.status !== 403 || bossSnap.status !== 200 || instPing.status !== 403 || nocPing.status !== 200)
-      throw new Error(`boss geo ${bossGeo.status}, boss пульт ${bossPult.status}, boss снимок ${bossSnap.status}, монтажник пинг ${instPing.status}, ЦУС пинг ${nocPing.status}`);
+      throw new Error(`boss geo ${bossGeo.status}, boss пульт ${bossPult.status}, boss снимок ${bossSnap.status}, инсталлятор пинг ${instPing.status}, ЦУС пинг ${nocPing.status}`);
     const PERM = `${base}/tmf-api/rolesAndPermissionsManagement/v5`;
     if ((await fetch(`${PERM}/permissionSet`)).status !== 401) throw new Error('справочник прав открыт без входа');
     const ps = await (await fetch(`${PERM}/permissionSet/PS-montazh`, { headers: { cookie: boss.cookie } })).json();
@@ -487,19 +487,19 @@ await test('Дашборд получает обновление по SSE пос
     if (bossRecv.status !== 403 || recv.received !== 2 || instIssue.status !== 403 || issue2.status !== 200 || foreign.status !== 403
       || back.status !== 200 || issue1.status !== 200 || install.ok !== true
       || !who('received').endsWith('(sklad)') || !who('returned').endsWith('(sklad)') || !who('issued').endsWith('(sklad)') || !who('installed').endsWith('(montazh)'))
-      throw new Error(`boss ${bossRecv.status}, приход ${recv.received}, монтажник выдаёт ${instIssue.status}, выдача ${issue2.status}/${issue1.status}, чужой монтаж ${foreign.status}, возврат ${back.status}, монтаж ${install.ok}, кто: ${who('received')} / ${who('issued')} / ${who('installed')}`);
-    utoNote = `${sn}: приход (sklad) → выдан Ахметову → Сапаров не ставит чужой (403) → возврат → выдан Сапарову → монтаж (montazh); boss и монтажник не выдают (403)`;
-    accNote = `boss: смотреть да, менять 403; монтажник: пинг 403; ЦУС: пинг 200; TMF672 монтаж ${granted(c1)}, выдача ONT ${granted(c2)}, биллинг ${granted(c3)}`;
+      throw new Error(`boss ${bossRecv.status}, приход ${recv.received}, инсталлятор выдаёт ${instIssue.status}, выдача ${issue2.status}/${issue1.status}, чужой монтаж ${foreign.status}, возврат ${back.status}, монтаж ${install.ok}, кто: ${who('received')} / ${who('issued')} / ${who('installed')}`);
+    utoNote = `${sn}: приход (sklad) → выдан Ахметову → Сапаров не ставит чужой (403) → возврат → выдан Сапарову → монтаж (montazh); boss и инсталлятор не выдают (403)`;
+    accNote = `boss: смотреть да, менять 403; инсталлятор: пинг 403; ЦУС: пинг 200; TMF672 монтаж ${granted(c1)}, выдача ONT ${granted(c2)}, биллинг ${granted(c3)}`;
     return sseNote;
   } finally { api.kill(); }
 });
 await test('Стык с Биллингом по TM Forum: TMF641 ServiceOrder (accessMode = limited) → TMF638 v5 active/limited, уведомления на hub', async () => { if (!billNote) throw new Error('не выполнено'); return billNote; });
 await test('Сотрудники и права по TM Forum: TMF632 Individual, TMF669 PartyRole, TMF672 PermissionSet и CheckPermission; дашборд режет запрещённое', async () => { if (!accNote) throw new Error('не выполнено'); return accNote; });
-await test('УТО по рукам: кладовщик принимает и выдаёт, монтажник ставит только своё; в истории — кто именно', async () => { if (!utoNote) throw new Error('не выполнено'); return utoNote; });
+await test('УТО по рукам: кладовщик принимает и выдаёт, инсталлятор ставит только своё; в истории — кто именно', async () => { if (!utoNote) throw new Error('не выполнено'); return utoNote; });
 await test('HTTP-интеграция: без токена 401, чужая система 403, источник определяется токеном', async () => { if (!httpNote) throw new Error('не выполнено'); return httpNote; });
 await test('REST в формате TM Forum: адрес по РКА (TMF673), порт (TMF639), квалификация (TMF645)', async () => { if (!tmfNote) throw new Error('не выполнено'); return tmfNote; });
 
-/* ── WFM: наряд создаётся из заказа, монтажник закрывает его только с полным чек-листом (TMF697 / TMF646) ── */
+/* ── WFM: наряд создаётся из заказа, инсталлятор закрывает его только с полным чек-листом (TMF697 / TMF646) ── */
 await test('WFM: резерв порта → наряд и визит с автоназначением; закрытие только с полным чек-листом подтверждает монтаж; отмена заказа отменяет наряд', async () => {
   process.env.DALACOM_TEST_STEP_MS = '5';
   const mem = openDb(':memory:'); resetDemo(mem);
@@ -514,7 +514,7 @@ await test('WFM: резерв порта → наряд и визит с авт�
   // 2. Отмена заказа → cancelWorkOrder
   s.releaseReservation(C, 'ORD-1001', 'проверка');
   expect(w.view(wo.id).state === 'cancelled' && w.view(wo.id).appointment?.status === 'cancelled', 'наряд/визит не отменены');
-  // 3. WO-0405 (ORD-0805, Сапаров): чужой монтажник — 403; без ONT выезд запрещён
+  // 3. WO-0405 (ORD-0805, Сапаров): чужой инсталлятор — 403; без ONT выезд запрещён
   expect(code(() => w.act(C, 'WO-0405', 'INST-02', { action: 'accept' })) === 'FORBIDDEN', 'чужой наряд принят');
   w.act(C, 'WO-0405', 'INST-01', { action: 'accept' });
   expect(code(() => w.act(C, 'WO-0405', 'INST-01', { action: 'enroute' })) === 'VALIDATION_ERROR', 'выезд без ONT разрешён');
@@ -653,7 +653,7 @@ await test('Новый адрес: «Требуется проверка» → c
 });
 
 /* ── Роли и права: чужую команду MCP-сервер отклоняет ── */
-await test('Права ролей: монтажник не выдаёт со склада, сеть не создаёт заказ; чтение доступно всем', async () => {
+await test('Права ролей: инсталлятор не выдаёт со склада, сеть не создаёт заказ; чтение доступно всем', async () => {
   const [inst, net] = await Promise.all([connectMcp({ dbFile: DB, name: 'role-installer', role: 'installer' }), connectMcp({ dbFile: DB, name: 'role-network', role: 'network' })]);
   try {
     const a = await inst.call('issue_terminal', { ont_serial: 'DAL-ONT-014', order_id: 'ORD-1001', installer_id: 'INST-01' });
@@ -662,7 +662,7 @@ await test('Права ролей: монтажник не выдаёт со с�
     const b = await net.call('register_order', { order_id: 'ORD-9999', address_id: 'ADDR-01', apartment: '1', customer: 'x', tariff: 'GPON 300' });
     expect(!b.ok && b.data.error?.code === 'FORBIDDEN', `network → register_order: ожидался FORBIDDEN`);
     const c = await inst.call('check_address', { address_id: 'ADDR-01' });
-    expect(c.ok, 'чтение check_address должно быть доступно монтажнику');
+    expect(c.ok, 'чтение check_address должно быть доступно инсталлятору');
     const t = await inst.call('get_terminal', { ont_serial: 'DAL-ONT-014' });
     expect(t.ok && t.data.status === 'in_stock', 'отказ не должен был изменить роутер');
   } finally { await Promise.all([inst.close(), net.close()]); }
@@ -685,11 +685,11 @@ await test('TR-069: «пропал 5 дней назад» ≠ «ни разу �
   const p1 = await okCall('run_ping', { ont_serial: 'DAL-ONT-B020' });
   expect(p1.delivered === false && p1.passed === false && p1.received === 0, `пинг офлайн: ${JSON.stringify(p1)}`);
   await errCall('reboot_device', { ont_serial: 'DAL-ONT-B020' }, 'DEVICE_OFFLINE');
-  // Права: монтажник не пингует и не перезагружает чужой роутер; сеть — может
+  // Права: инсталлятор не пингует и не перезагружает чужой роутер; сеть — может
   const [inst, net] = await Promise.all([connectMcp({ dbFile: DB, name: 'tr-installer', role: 'installer' }), connectMcp({ dbFile: DB, name: 'tr-network', role: 'network' })]);
   try {
     const f = await inst.call('reboot_device', { ont_serial: 'DAL-ONT-B001' });
-    expect(!f.ok && f.data.error?.code === 'FORBIDDEN', 'монтажник смог перезагрузить роутер');
+    expect(!f.ok && f.data.error?.code === 'FORBIDDEN', 'инсталлятор смог перезагрузить роутер');
     const st = await inst.call('get_device_status', { ont_serial: 'DAL-ONT-B001' });
     expect(st.ok, 'смотреть состояние должен любой');
     // Жилец включил питание → Inform «1 BOOT» (симулятор сети)

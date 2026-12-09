@@ -1,6 +1,6 @@
 /**
  * Наряды (WFM, TMF697 / TMF713 / TMF646).
- *   Монтажник — «Мой день»: текущий наряд, этапы (принял → в пути → на месте → работа), чек-лист закрытия
+ *   Инсталлятор — «Мой день»: текущий наряд, этапы (принял → в пути → на месте → работа), чек-лист закрытия
  *   (скан порта и ONT, фото до/после, материалы, подпись абонента). «Выполнено» доступно, только когда собрано всё.
  *   Руководитель полевой службы — доска: цифры дня, исключения с предложением системы, полосы бригады по часам.
  *   Остальные видят доску и карточки без кнопок.
@@ -19,7 +19,7 @@ const D = {
     now: 'Сейчас', next: 'Следующий', later: 'Ещё сегодня', upcoming: 'Ближайшие дни', none_today: 'На сегодня нарядов нет.', all_done: 'Все наряды на сегодня закрыты. Новые появятся здесь сами, как только система их назначит.',
     materials: 'Материалы на руках', onts: 'ONT на руках', to_return: 'Сдать на склад', low: 'мало', min: 'норма', none: 'нет',
     stats_today: 'Нарядов сегодня', stats_work: 'В работе', stats_na: 'Не назначено', stats_risk: 'Угроза срыва', stats_done: 'Выполнено',
-    exceptions: 'Исключения', no_exc: 'Исключений нет: всё назначено и идёт по плану.', crew: 'Монтажники сегодня', all: 'Все наряды',
+    exceptions: 'Исключения', no_exc: 'Исключений нет: всё назначено и идёт по плану.', crew: 'Инсталляторы сегодня', all: 'Все наряды',
     auto_hint: 'Назначение автоматическое; здесь — только то, что система не решила сама',
     reassign: 'Переназначить', assign_manual: 'Назначить вручную', tomorrow: 'Перенести на завтра', back_auto: 'Вернуть в автоназначение',
     instead: 'вместо {n}', free_at: 'свободен в {t}', km: '{k} км', skill_l: 'навык «{s}», {l}', load_h: 'загрузка за день {h} ч', ont_hand: 'ONT на руках',
@@ -39,7 +39,7 @@ const D = {
     s_no_start: 'Нет «Начать смену» · смена с {t}', s_moved: 'работы переданы', abs_t: { vacation: 'Отпуск', sick: 'Больничный', training: 'Обучение' } as Record<string, string>,
     sk: { ftth_install: 'Подключение FTTH', ftth_repair: 'Ремонт FTTH', fiber_splice: 'Сварка волокна', survey: 'Обследование' } as Record<string, string>,
     lvl: { trainee: 'стажёр', regular: 'специалист', senior: 'старший' } as Record<string, string>,
-    nobody: 'Нет свободного монтажника с навыком «{s}»', busy: 'занят', until: 'до {d}', wait_crm: 'Новое время визита согласует CRM с абонентом',
+    nobody: 'Нет свободного инсталлятора с навыком «{s}»', busy: 'занят', until: 'до {d}', wait_crm: 'Новое время визита согласует CRM с абонентом',
     s_onsite: 'На месте', s_enroute: 'В пути', s_free: 'Свободен до {t}', s_off: 'Не в смене', s_free_all: 'Свободен',
     lg: { install: 'Монтаж', repair: 'Ремонт', outage: 'Авария', replace: 'Замена', survey: 'Обследование' } as Record<string, string>,
     k_not_assigned: 'Не назначено', k_held: 'Отложен', k_failed: 'Не выполнен', k_risk: 'Угроза срыва', k_off_zone: 'Отметка вне адреса', k_overuse: 'Перерасход материалов',
@@ -54,7 +54,7 @@ const D = {
     reason_ph: 'Например: нет доступа в подъезд', send: 'Отправить', cancel: 'Отмена', close: 'Закрыть', open: 'Открыть',
     visit: 'Визит', order: 'Заказ', address: 'Адрес', customer: 'Абонент', port: 'Порт', ont: 'ONT', assignee: 'Исполнитель', method_auto: 'авто', method_manual: 'вручную',
     tmf: 'TMF697 WorkOrder', back: 'Ко всем нарядам', apt: 'кв.', planned: 'норматив', min_u: 'мин', geo_far: 'вне адреса: {m} м', geo_ok: '{m} м до адреса',
-    state_reason: 'Причина', jeo: 'Угроза срыва', pick_inst: 'Монтажник', time: 'Время', who: 'Записывается от вашего имени', read_only: 'Просмотр: менять может руководитель полевой службы.',
+    state_reason: 'Причина', jeo: 'Угроза срыва', pick_inst: 'Инсталлятор', time: 'Время', who: 'Записывается от вашего имени', read_only: 'Просмотр: менять может руководитель полевой службы.',
     issue_mat: 'Выдать материалы', issued: 'Выдано', qty: 'Количество',
     mat_title: 'Материалы', on_hands: 'На руках', low_stock: 'Ниже минимума — заявка на склад создана', get_stock: 'Получить на складе (скан)',
     get_stock_how: 'Подойдите к складу: кладовщик сканирует QR на ONT и выдаёт его на вас под заказ, расходники — по количеству. Выдача сразу появится здесь.',
@@ -142,12 +142,12 @@ export async function post(url: string, body: unknown): Promise<any> {
 }
 
 /* ═══════════════ Раздел ═══════════════ */
-/** Экраны WFM пакета: 8 «Мой день» и «Материалы» (монтажник), 9 «Наряды» (руководитель полевой службы), карточка наряда. */
+/** Экраны WFM пакета: 8 «Мой день» и «Материалы» (инсталлятор), 9 «Наряды» (руководитель полевой службы), карточка наряда. */
 export function WorkPage({ lang, snap, user, id, go, header, mode }: { lang: Lang; snap: Snap; user: User; id?: string; go: (r: Route) => void;
   header: (title: string, sub: ReactNode, right?: ReactNode) => ReactNode; mode: 'work' | 'myday' | 'materials' | 'board' }) {
   const d = D[lang];
   if (mode === 'work' && id) return <WoPage lang={lang} snap={snap} id={id} go={go} header={header} backTo={user.role_id === 'installer' ? 'myday' : 'board'} />;
-  // Администратор смотрит «Мой день» и «Материалы» за монтажника INST-01
+  // Администратор смотрит «Мой день» и «Материалы» за инсталлятора INST-01
   const inst = user.role_id === 'installer' ? '' : '?installer=INST-01';
   if (mode === 'myday') return <MyDay lang={lang} snap={snap} go={go} q={inst} head={header(d.title_my, <span>{d.sub_my}</span>)} />;
   if (mode === 'materials') return <MaterialsPage lang={lang} snap={snap} q={inst} header={header} />;
@@ -220,7 +220,7 @@ function MyDay({ lang, snap, go, head, q }: { lang: Lang; snap: Snap; go: (r: Ro
   );
 }
 
-/** Смена монтажника: «Начать смену» (с геоотметкой), «Не выйду», «Не могу продолжить» (бриф 14, кнопки монтажника). */
+/** Смена инсталлятора: «Начать смену» (с геоотметкой), «Не выйду», «Не могу продолжить» (бриф 14, кнопки инсталлятора). */
 function ShiftBar({ lang, sh, onChange }: { lang: Lang; sh: any; onChange: () => void }) {
   const d = D[lang];
   const [busy, setBusy] = useState(false);
@@ -828,6 +828,6 @@ function WoPage({ lang, snap, id, go, header, backTo }: { lang: Lang; snap: Snap
   );
 }
 
-/** Для диалога выдачи ONT: монтажник, на которого назначен наряд по заказу. */
+/** Для диалога выдачи ONT: инсталлятор, на которого назначен наряд по заказу. */
 export const assigneeOfOrder = (snap: Snap, orderId: string): string | null =>
   (snap.work_orders ?? []).find((w: any) => w.order_id === orderId && ['acknowledged', 'inProgress', 'pending', 'held'].includes(w.state))?.installer_id ?? null;

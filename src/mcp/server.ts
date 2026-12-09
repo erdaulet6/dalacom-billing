@@ -44,7 +44,7 @@ type Json = Record<string, unknown>;
 
 /** Единая обёртка: успешный ответ — {ok:true,...}; отказ — isError + {ok:false,error:{code,message,details}}. */
 function run(tool: string, fn: (ctx: Ctx) => Json) {
-  // Исполнитель — имя MCP-клиента из рукопожатия initialize (агент, приложение монтажника и т.п.).
+  // Исполнитель — имя MCP-клиента из рукопожатия initialize (агент, приложение инсталлятора и т.п.).
   const client = server.server.getClientVersion()?.name ?? 'unknown';
   const ctx: Ctx = { channel: 'mcp', tool, actor: ROLE === 'admin' ? `mcp:${client}` : `${ROLES[ROLE].name} (mcp:${client})` };
   try {
@@ -63,7 +63,7 @@ function run(tool: string, fn: (ctx: Ctx) => Json) {
 const orderId = z.string().min(1).describe('ID заказа из модуля заказов, например ORD-1001');
 const addressId = z.string().min(1).describe('ID точки обслуживания (ADDR-01), ID из адресного справочника (LOC-…) или код РКА');
 const ontSerial = z.string().min(1).describe('Серийный номер ONT, например DAL-ONT-003');
-const installerId = z.string().min(1).describe('ID монтажника, например INST-01');
+const installerId = z.string().min(1).describe('ID инсталлятора, например INST-01');
 
 const RO = { readOnlyHint: true, openWorldHint: false } as const;
 const RW = { readOnlyHint: false, idempotentHint: true, destructiveHint: false, openWorldHint: false } as const;
@@ -93,15 +93,15 @@ server.registerTool('reserve_port', {
 
 server.registerTool('get_terminal', {
   title: 'Карточка ONT по серийному номеру',
-  description: 'Возвращает карточку терминала из реестра УТО: модель, статус, местонахождение, заказ, монтажник, адрес, ОРК и порт, '
+  description: 'Возвращает карточку терминала из реестра УТО: модель, статус, местонахождение, заказ, инсталлятор, адрес, ОРК и порт, '
     + 'а также историю перемещений (дата, действие, заказ). Отказы: TERMINAL_NOT_FOUND.',
   inputSchema: { ont_serial: ontSerial },
   annotations: RO,
 }, ({ ont_serial }) => run('get_terminal', () => svc.getTerminal(ont_serial)));
 
 server.registerTool('issue_terminal', {
-  title: 'Выдать ONT монтажнику',
-  description: 'Выдаёт ONT со склада монтажнику под заказ (статус «Выдан монтажнику»). ONT должен быть в реестре и на складе; '
+  title: 'Выдать ONT инсталлятору',
+  description: 'Выдаёт ONT со склада инсталлятору под заказ (статус «Выдан инсталлятору»). ONT должен быть в реестре и на складе; '
     + 'один ONT — только один действующий заказ. Повтор с теми же данными не создаёт вторую выдачу. '
     + 'Отказы: TERMINAL_NOT_FOUND, ORDER_NOT_FOUND, INSTALLER_NOT_FOUND, TERMINAL_UNAVAILABLE, ORDER_HAS_OTHER_TERMINAL, ORDER_CANCELLED, INSTALLATION_CONFIRMED, TERMINAL_KIND_NOT_SUPPORTED.',
   inputSchema: { ont_serial: ontSerial, order_id: orderId, installer_id: installerId, document_ref: z.string().optional().describe('Основание: номер наряда/накладной') },
@@ -234,7 +234,7 @@ server.registerTool('find_location', {
 
 server.registerTool('resolve_qr', {
   title: 'Распознать QR на ONT',
-  description: 'Житель или монтажник сканирует QR-наклейку на ONT («DALACOM:ONT:<серийный номер>» или просто серийный номер). '
+  description: 'Житель или инсталлятор сканирует QR-наклейку на ONT («DALACOM:ONT:<серийный номер>» или просто серийный номер). '
     + 'Возвращает устройство, квартиру с кодом РКА, линию (ОРК, порт, line-id для BNG), текущий профиль скорости и можно ли оформить абонента (can_register). Отказы: TERMINAL_NOT_FOUND.',
   inputSchema: { qr: z.string().min(1).describe('Содержимое QR или серийный номер ONT') },
   annotations: RO,
@@ -329,7 +329,7 @@ server.registerPrompt('connect_subscriber', {
     content: {
       type: 'text',
       text: `Подключи заказ ${order_id} по адресу ${address_id}: 1) check_address; 2) если есть доступные порты — reserve_port; `
-        + `3) issue_terminal ${ont_serial} монтажнику ${installer_id}; 4) confirm_installation с полученным port_id; `
+        + `3) issue_terminal ${ont_serial} инсталлятору ${installer_id}; 4) confirm_installation с полученным port_id; `
         + `5) дождись результата активации (в демо — simulate_activation outcome=success); 6) покажи get_order_status и историю get_terminal. `
         + 'На каждом шаге сообщай результат кратко, при отказе объясни код ошибки.',
     },

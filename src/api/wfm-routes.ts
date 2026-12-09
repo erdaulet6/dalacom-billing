@@ -1,8 +1,8 @@
 /**
- * WFM: наряды монтажников. Права — TMF672 сотрудника:
- *   Монтажник (wfm_execute)                    видит и выполняет только свои наряды: этапы, сканы, фото, подпись, материалы, закрытие.
+ * WFM: наряды инсталляторов. Права — TMF672 сотрудника:
+ *   Инсталлятор (wfm_execute)                    видит и выполняет только свои наряды: этапы, сканы, фото, подпись, материалы, закрытие.
  *   Руководитель полевой службы (wfm_dispatch)  доска: назначить, переназначить, отложить, вернуть в автоназначение.
- *   Кладовщик (issue_materials)                выдаёт расходники монтажнику.
+ *   Кладовщик (issue_materials)                выдаёт расходники инсталлятору.
  *   Руководитель, ЦУС, инженер — доску видят, ничего не меняют.
  * Для соседних систем — TMF697 v4 WorkOrder и TMF646 v4 Appointment / SearchTimeSlot (только чтение и поиск времени).
  */
@@ -25,12 +25,12 @@ export function registerWfm(app: Express, svc: Svc, whoOf: (req: Request) => acc
   const ok = (fn: (req: Request) => unknown) => (req: Request, res: Response, next: NextFunction) => {
     try { res.json({ ok: true, ...(fn(req) as object) }); } catch (err) { next(err); }
   };
-  /** Монтажник ограничен своими нарядами; администратор может действовать за любого (installer_id не проверяется). */
-  const installerScope = (e: acc.Employee) => (e.role === 'installer' ? (e.installerId ?? fail('FORBIDDEN', 'У учётной записи нет карточки монтажника.')) : null);
+  /** Инсталлятор ограничен своими нарядами; администратор может действовать за любого (installer_id не проверяется). */
+  const installerScope = (e: acc.Employee) => (e.role === 'installer' ? (e.installerId ?? fail('FORBIDDEN', 'У учётной записи нет карточки инсталлятора.')) : null);
 
   app.get('/api/wfm/my', ok((req) => {
     const e = whoOf(req);
-    const inst = e.installerId ?? (e.role === 'admin' ? String(req.query.installer ?? 'INST-01') : fail('FORBIDDEN', 'Экран «Мой день» — для монтажника.'));
+    const inst = e.installerId ?? (e.role === 'admin' ? String(req.query.installer ?? 'INST-01') : fail('FORBIDDEN', 'Экран «Мой день» — для инсталлятора.'));
     return w.myDay(inst);
   }));
   app.get('/api/wfm/board', ok((req) => { whoOf(req); return w.board(); }));
@@ -53,11 +53,11 @@ export function registerWfm(app: Express, svc: Svc, whoOf: (req: Request) => acc
     acc.requireFunction(e.role, 'wfm_dispatch');
     return w.lead(ctxOf(e, 'wfm_dispatch'), String(req.params.id), req.body ?? {});
   }));
-  /** Смена монтажника: «Начать смену», «Не выйду», «Не могу продолжить». */
+  /** Смена инсталлятора: «Начать смену», «Не выйду», «Не могу продолжить». */
   app.post('/api/wfm/my/shift', ok((req) => {
     const e = whoOf(req);
     acc.requireFunction(e.role, 'wfm_execute');
-    const inst = e.installerId ?? (e.role === 'admin' ? String(req.body?.installer_id ?? 'INST-01') : fail('FORBIDDEN', 'Смена — у монтажника.'));
+    const inst = e.installerId ?? (e.role === 'admin' ? String(req.body?.installer_id ?? 'INST-01') : fail('FORBIDDEN', 'Смена — у инсталлятора.'));
     return w.shiftAct(ctxOf(e, `wfm_shift_${String(req.body?.action)}`), inst, req.body ?? {});
   }));
   /** Руководитель полевой службы: «Внести отсутствие», «Подтвердить невыход» / «Опаздывает», «Снять с линии», решение по «Не выйду». */

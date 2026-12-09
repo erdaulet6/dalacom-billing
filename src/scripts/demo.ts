@@ -71,7 +71,7 @@ async function mainScenario() {
   const rr = await call('reserve_port', { order_id: 'ORD-1001', address_id: 'ADDR-01' });
   ok(`Повтор запроса: idempotent=${rr.idempotent}, тот же порт ${rr.port_number} — второй резерв не создан`);
 
-  await step('Выдаём ONT DAL-ONT-003 монтажнику под ORD-1001');
+  await step('Выдаём ONT DAL-ONT-003 инсталлятору под ORD-1001');
   const i = await call('issue_terminal', { ont_serial: 'DAL-ONT-003', order_id: 'ORD-1001', installer_id: 'INST-01' });
   ok(`${i.ont_serial} → «${i.status_label}»: ${i.installer_name}`);
 
@@ -105,7 +105,7 @@ async function failureScenario() {
   const r = await call('reserve_port', { order_id: 'ORD-1002', address_id: 'ADDR-01' });
   ok(`Порт ${r.port_number} зарезервирован. Доступно: ${r.available_ports}`);
   await call('issue_terminal', { ont_serial: 'DAL-ONT-004', order_id: 'ORD-1002', installer_id: 'INST-02' });
-  ok('DAL-ONT-004 выдан монтажнику INST-02');
+  ok('DAL-ONT-004 выдан инсталлятору INST-02');
   const m = await call('confirm_installation', { order_id: 'ORD-1002', port_id: r.port_id, ont_serial: 'DAL-ONT-004' });
   ok(m.message);
   await step('Симулятор возвращает ошибку активации');
@@ -152,7 +152,7 @@ async function developerScenario() {
   info(`Код РКА: ${c.b(qr.unit.rka_id)} · ${qr.line.box_name}, порт ${qr.line.port_number} · line-id для BNG: ${c.teal(qr.line.line_id)}`);
   info(`Сейчас: ${c.amber(qr.line.profile.name)} — интернет работает до оплаты`);
 
-  await step('Модуль заказов оформляет договор на квартиру — без выезда монтажника');
+  await step('Модуль заказов оформляет договор на квартиру — без выезда инсталлятора');
   const reg = await call('register_order', { order_id: 'ORD-1101', unit_id: qr.unit.id, customer: 'Абонент Ш. (тест)', tariff: 'Prepaid 300' });
   ok(reg.message);
   const o = await call('get_order_status', { order_id: 'ORD-1101' });

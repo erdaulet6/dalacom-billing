@@ -137,7 +137,7 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
           const asg = deps.wfm().view(wo.id).assignment;
           db.prepare(`UPDATE service_problems SET work_order_id = ?, responsible_party = ?, last_update = ? WHERE id = ?`).run(wo.id, asg?.installer_name ?? null, nowIso(), p.id);
           if (p.status !== 'inProgress') setStatus(ctx, p, 'inProgress', 'Заказан выезд');
-          return { ok: true, message: `Заказан выезд: наряд ${wo.id}${asg ? `, ${asg.installer_name}` : ' — свободного монтажника нет, наряд ждёт назначения'}.` };
+          return { ok: true, message: `Заказан выезд: наряд ${wo.id}${asg ? `, ${asg.installer_name}` : ' — свободного инсталлятора нет, наряд ждёт назначения'}.` };
         }
         case 'hold':
           if (!reason) fail('VALIDATION_ERROR', 'Укажите причину: «Отложена» требует причины.');

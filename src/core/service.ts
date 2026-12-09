@@ -59,7 +59,7 @@ interface ProfileRow { id: string; name: string; kind: 'welcome' | 'tariff'; dow
 export const LABEL_RU = {
   port: { free: 'Свободен', reserved: 'Зарезервирован', occupied: 'Занят', not_lit: 'Не заведён в линию', faulty: 'Неисправен' },
   terminal: {
-    in_stock: 'На складе', issued: 'Выдан монтажнику', installed: 'Установлен',
+    in_stock: 'На складе', issued: 'Выдан инсталлятору', installed: 'Установлен',
     return_pending: 'Ожидает возврата на склад', removed: 'Снят, ожидает приёмки', faulty: 'Неисправен (на складе)',
   },
   service: { pending_activation: 'Ожидает активации', active: 'Активна', activation_failed: 'Не прошла проверку (3 попытки)', terminated: 'Отключена' },
@@ -76,10 +76,10 @@ export type NextStep = 'survey_address' | 'add_capacity' | 'reserve_port' | 'iss
 export type AttentionReason = 'address_unverified' | 'no_free_ports' | 'activation_failed' | 'network_incident' | 'return_pending';
 
 export const WORK_RU = {
-  owner: { tech_accounting: 'Техучёт сети', warehouse: 'Склад (УТО)', installer: 'Монтажник', network: 'Сетевой блок', billing: 'Биллинг' },
+  owner: { tech_accounting: 'Техучёт сети', warehouse: 'Склад (УТО)', installer: 'Инсталлятор', network: 'Сетевой блок', billing: 'Биллинг' },
   next: {
     survey_address: 'Обследовать адрес и подтвердить обслуживающую ОРК', add_capacity: 'Завести в линию дополнительный порт ОРК',
-    reserve_port: 'Зарезервировать порт ОРК', issue_ont: 'Выдать ONT монтажнику', install_ont: 'Смонтировать ONT и подтвердить монтаж',
+    reserve_port: 'Зарезервировать порт ОРК', issue_ont: 'Выдать ONT инсталлятору', install_ont: 'Смонтировать ONT и подтвердить монтаж',
     await_activation: 'Дождаться результата активации', check_registration: 'Проверить регистрацию ONT на OLT и повторить активацию',
     resolve_incident: 'Устранить аварию на участке', confirm_return: 'Принять ONT на склад',
     await_payment: 'Дождаться оплаты: биллинг переключит профиль скорости',
@@ -148,7 +148,7 @@ const EVENT_MAP: Record<string, { type: string; topic: string; api: string; enti
   visit_required: { type: 'ServiceOrderJeopardyAlertEvent', topic: TOPICS.service, api: 'TMF641', entity: 'serviceOrder' },
   connect_fix_created: { type: 'WorkOrderCreateEvent', topic: TOPICS.workforce, api: 'TMF697', entity: 'workOrder' },
   wo_service_check: { type: 'WorkOrderAttributeValueChangeEvent', topic: TOPICS.workforce, api: 'TMF697', entity: 'workOrder' },
-  // Смена и отсутствия монтажника (расширение: SID WorkSchedule / Calendar), переназначения (TMF713 WorkforceEmployeeAssignment)
+  // Смена и отсутствия инсталлятора (расширение: SID WorkSchedule / Calendar), переназначения (TMF713 WorkforceEmployeeAssignment)
   wfm_shift_started: { type: 'WorkforceScheduleChangeEvent', topic: TOPICS.workforce, api: 'TMF713', entity: 'workSchedule' },
   wfm_absence_requested: { type: 'WorkforceScheduleChangeEvent', topic: TOPICS.workforce, api: 'TMF713', entity: 'workSchedule' },
   wfm_absence_rejected: { type: 'WorkforceScheduleChangeEvent', topic: TOPICS.workforce, api: 'TMF713', entity: 'workSchedule' },
@@ -262,7 +262,7 @@ export function createService(db: Db) {
     onCompleted: (c, id) => assurance.workOrderCompleted(c, id),
     startServiceTest: (c, orderId) => startServiceTest(c, orderId),
     cantFix: (c, orderId, reason) => logEvent(c, { action: 'service_test_cant_fix', order_id: orderId,
-      summary: `${orderId}: монтажник не может исправить — «${reason}». Заказ в работе, услуга не включена; разбирает оператор центра управления.`, data: { reason } }),
+      summary: `${orderId}: инсталлятор не может исправить — «${reason}». Заказ в работе, услуга не включена; разбирает оператор центра управления.`, data: { reason } }),
   });
   /* ───────────── Аварии (TMF656/642), ограничения, загрузки и сверка, обзор ───────────── */
   const assurance: Assurance = createAssurance(db, {
@@ -492,7 +492,7 @@ export function createService(db: Db) {
       const reason = unit
         ? (unitLineInfo
           ? (unitFree
-            ? `${unit.full_name}: ONT ${unitLineInfo.ont_serial} уже установлен (${unitLineInfo.box_name}, порт ${unitLineInfo.port_number}), работает Free 1 Мбит/с. Подключение — регистрацией договора, без выезда монтажника.`
+            ? `${unit.full_name}: ONT ${unitLineInfo.ont_serial} уже установлен (${unitLineInfo.box_name}, порт ${unitLineInfo.port_number}), работает Free 1 Мбит/с. Подключение — регистрацией договора, без выезда инсталлятора.`
             : `${unit.full_name}: линия уже закреплена за заказом ${unitLineInfo.order_id}.`)
           : `${unit.full_name}: линия в квартиру не найдена — требуется обследование.`)
         : `Дом сдан застройщиком с ONT в каждой квартире. В подъезде ${lines.length} линий (${path.box.name}), без абонента — ${freeLines}: работают на Free 1 Мбит/с.`;
@@ -631,12 +631,12 @@ export function createService(db: Db) {
       expireDueIn();
       const t = q.terminal(serial) ?? fail('TERMINAL_NOT_FOUND', `Устройство ${serial} отсутствует в реестре УТО.`, { ont_serial: serial });
       const o = q.order(orderId) ?? fail('ORDER_NOT_FOUND', `Заказ ${orderId} не найден.`, { order_id: orderId });
-      const inst = q.installer(installerId) ?? fail('INSTALLER_NOT_FOUND', `Монтажник ${installerId} не найден.`, { installer_id: installerId });
+      const inst = q.installer(installerId) ?? fail('INSTALLER_NOT_FOUND', `Инсталлятор ${installerId} не найден.`, { installer_id: installerId });
       if (t.kind !== 'ONT') fail('TERMINAL_KIND_NOT_SUPPORTED', `${t.serial} — ${t.kind}. В первом релизе выдача под подключение поддерживается только для ONT.`, { kind: t.kind });
 
       if (t.order_id === o.id && (t.status === 'issued' || t.status === 'installed')) {
         if (t.installer_id !== inst.id) {
-          fail('TERMINAL_UNAVAILABLE', `ONT ${t.serial} уже выдан под ${o.id} другому монтажнику (${t.installer_id}). Несовпадающие данные — повтор отклонён.`,
+          fail('TERMINAL_UNAVAILABLE', `ONT ${t.serial} уже выдан под ${o.id} другому инсталлятору (${t.installer_id}). Несовпадающие данные — повтор отклонён.`,
             { ont_serial: t.serial, order_id: o.id, installer_id: t.installer_id, requested_installer_id: inst.id });
         }
         return { idempotent: true, ont_serial: t.serial, order_id: o.id, installer_id: inst.id, status: t.status,
@@ -655,15 +655,15 @@ export function createService(db: Db) {
       const at = nowIso();
       db.prepare(`UPDATE terminals SET status = 'issued', installer_id = ?, order_id = ?, warehouse_id = NULL, updated_at = ? WHERE serial = ?`)
         .run(inst.id, o.id, at, t.serial);
-      // Монтажник выехал с устройством — резерв больше не истекает по сроку.
+      // Инсталлятор выехал с устройством — резерв больше не истекает по сроку.
       db.prepare(`UPDATE box_ports SET reserved_until = NULL WHERE order_id = ? AND state = 'reserved'`).run(o.id);
       addHistory(ctx, { serial: t.serial, action: 'issued', from_status: 'in_stock', to_status: 'issued', order_id: o.id,
         installer_id: inst.id, warehouse_id: t.warehouse_id, note: `Выдан со склада: ${inst.name}`, at, document_ref: documentRef ?? `Наряд НР-${o.id}` });
       logEvent(ctx, { action: 'terminal_issued', order_id: o.id, ont_serial: t.serial,
-        summary: `ONT ${t.serial} выдан монтажнику ${inst.id} под заказ ${o.id}.`, data: { installer: inst.id, installer_name: inst.name },
+        summary: `ONT ${t.serial} выдан инсталлятору ${inst.id} под заказ ${o.id}.`, data: { installer: inst.id, installer_name: inst.name },
         entity: { resource: { id: t.serial, '@type': 'PhysicalResource', resourceStatus: 'reserved', usageState: 'active' } } });
       return { idempotent: false, ont_serial: t.serial, order_id: o.id, installer_id: inst.id, installer_name: inst.name,
-        status: 'issued', status_label: LABEL_RU.terminal.issued, message: `ONT ${t.serial} выдан монтажнику ${inst.name.replace(/^Монтажник\s+/, '')} под ${o.id}.` };
+        status: 'issued', status_label: LABEL_RU.terminal.issued, message: `ONT ${t.serial} выдан инсталлятору ${inst.name.replace(/^Инсталлятор\s+/, '')} под ${o.id}.` };
     });
   }
 
@@ -782,19 +782,19 @@ export function createService(db: Db) {
     occurred_at: string; reason?: string | null;
   }
 
-  /* ───────────── Проверка услуги при подключении (TMF653 ServiceTest): до 3 попыток, диагностика, ветки «с монтажником» / «без выезда» ───────────── */
+  /* ───────────── Проверка услуги при подключении (TMF653 ServiceTest): до 3 попыток, диагностика, ветки «с инсталлятором» / «без выезда» ───────────── */
   const TEST_ATTEMPTS = 3, TEST_PAUSE_MIN = 2;
   const DEMO_TEST_STEP_MS = Number(process.env.DALACOM_TEST_STEP_MS ?? 2500);   // в демо пауза 2 мин сжата до секунд
   type TestRow = { id: string; order_id: string | null; service_id: string; cycle: number; attempt: number; state: string; result: string | null; violation: string | null };
   const lastTest = (serviceId: string) => db.prepare(`SELECT * FROM service_tests WHERE service_id = ? ORDER BY started_at DESC, cycle DESC, attempt DESC LIMIT 1`).get(serviceId) as TestRow | undefined;
-  /** Диагностика для монтажника (бриф OSS, разд. 10): что нарушено, вероятная причина, что проверить. Сеть — монтажник не исправит. */
+  /** Диагностика для инсталлятора (бриф OSS, разд. 10): что нарушено, вероятная причина, что проверить. Сеть — инсталлятор не исправит. */
   function diagnose(reason: string | null, portId: string | null): Diagnosis {
     const r = String(reason ?? '');
     const port = portId ? q.port(portId) : undefined;
     const box = port ? q.box(port.box_id) : undefined;
     const where = box ? `${box.name} · порт ${String(port!.number).padStart(2, '0')}` : 'ОРК';
     const inc = port ? (affectedByPort(port.id).length > 0) : false;
-    if (inc || /BNG|профил|авари/i.test(r)) return { metric: inc ? 'На ветке PON авария' : 'BNG не применил профиль', value: r || 'сеть', norm: '—', cause: 'Причина на стороне сети', check: 'Монтажник не исправит: «Не могу исправить», разбирает оператор центра управления', network: true };
+    if (inc || /BNG|профил|авари/i.test(r)) return { metric: inc ? 'На ветке PON авария' : 'BNG не применил профиль', value: r || 'сеть', norm: '—', cause: 'Причина на стороне сети', check: 'Инсталлятор не исправит: «Не могу исправить», разбирает оператор центра управления', network: true };
     const db_ = /([−-]\s?\d+[.,]?\d*)\s*дБм/.exec(r)?.[1]?.replace('−', '-').replace(',', '.').replace(/\s/g, '');
     const v = db_ != null ? Number(db_) : null;
     if ((v != null && v < -27) || /ниже|низк|затух/i.test(r)) return { metric: 'Оптический уровень ниже −27 дБм', value: v != null ? `${String(v).replace('.', ',').replace('-', '−')} дБм` : 'низкий', norm: '−27…−8 дБм',
@@ -831,16 +831,16 @@ export function createService(db: Db) {
     }
     return { ...t, diag };
   }
-  /** Итог цикла: «услуга работает» в наряд; 3 неудачи — диагностика монтажнику на месте или выезд (наряд «Устранение неисправности при подключении»). */
+  /** Итог цикла: «услуга работает» в наряд; 3 неудачи — диагностика инсталлятору на месте или выезд (наряд «Устранение неисправности при подключении»). */
   function afterTest(ctx: Ctx, s: ServiceRow, t: TestRow & { diag: Diagnosis | null }, ok: boolean, norm: { reason: string | null }) {
     if (!s.order_id) return;
     if (ok) { wfm.hooks.serviceTest(ctx, s.order_id, { state: 'ok', cycle: t.cycle, attempt: t.attempt, test_id: t.id, measures: 'оптика −21,6 дБм, скорость 98 Мбит/с' }); return; }
     const d = t.diag ?? diagnose(norm.reason, s.port_id);
-    if (wfm.hooks.serviceTest(ctx, s.order_id, { state: 'fail', cycle: t.cycle, attempt: t.attempt, test_id: t.id, diagnosis: d })) return;   // монтажник на месте
+    if (wfm.hooks.serviceTest(ctx, s.order_id, { state: 'fail', cycle: t.cycle, attempt: t.attempt, test_id: t.id, diagnosis: d })) return;   // инсталлятор на месте
     const o = q.order(s.order_id);
     if (!o) return;
     if (d.network) {
-      logEvent(ctx, { action: 'service_test_network', order_id: o.id, summary: `${o.id}: автотест не пройден ${TEST_ATTEMPTS} раза, причина на стороне сети (${d.metric}) — монтажника не отправляем, разбирает оператор центра управления.`, data: { diagnosis: d } });
+      logEvent(ctx, { action: 'service_test_network', order_id: o.id, summary: `${o.id}: автотест не пройден ${TEST_ATTEMPTS} раза, причина на стороне сети (${d.metric}) — инсталлятора не отправляем, разбирает оператор центра управления.`, data: { diagnosis: d } });
       return;
     }
     // Без выезда: CRM согласует визит (TMF646) и сообщает абоненту о задержке (TMF681), OSS создаёт наряд с диагностикой (TMF697)
@@ -1034,7 +1034,7 @@ export function createService(db: Db) {
         .run(id, a!.id, unit?.id ?? null, input.customer ?? null, apartment, input.tariff ?? null, at);
       logEvent(ctx, { action: 'order_registered', order_id: id, summary: `Заказ ${id} получен от модуля заказов: ${a!.id}${apartment ? `, кв. ${apartment}` : ''}.`, data: { address: a!.id, unit: unit?.id ?? null } });
 
-      // Готовая линия застройщика: ONT уже стоит в квартире — подключение без выезда монтажника.
+      // Готовая линия застройщика: ONT уже стоит в квартире — подключение без выезда инсталлятора.
       if (line && line.ont_serial && lineSvc) {
         const t = q.terminal(line.ont_serial)!;
         const box = q.box(line.box_id)!;
@@ -1043,9 +1043,9 @@ export function createService(db: Db) {
         db.prepare(`UPDATE terminals SET order_id = ?, updated_at = ? WHERE serial = ?`).run(id, at, t.serial);
         db.prepare(`UPDATE services SET order_id = ?, updated_at = ? WHERE id = ?`).run(id, at, lineSvc.id);
         addHistory(ctx, { serial: t.serial, action: 'assigned', from_status: 'installed', to_status: 'installed', order_id: id, address_id: a!.id,
-          box_id: box.id, port_id: line.id, note: `Закреплён за абонентом по заказу ${id} (без выезда монтажника)`, at, document_ref: `Договор по заказу ${id}` });
+          box_id: box.id, port_id: line.id, note: `Закреплён за абонентом по заказу ${id} (без выезда инсталлятора)`, at, document_ref: `Договор по заказу ${id}` });
         logEvent(ctx, { action: 'line_assigned', order_id: id, ont_serial: t.serial, port_id: line.id,
-          summary: `${id}: абонент оформлен на готовую линию ${unit!.name} (${box.name}, порт ${line.number}). Выезд монтажника не нужен. Сейчас Free 1 Мбит/с, скорость тарифа — после оплаты.`,
+          summary: `${id}: абонент оформлен на готовую линию ${unit!.name} (${box.name}, порт ${line.number}). Выезд инсталлятора не нужен. Сейчас Free 1 Мбит/с, скорость тарифа — после оплаты.`,
           data: { unit: unit!.id, apartment, port: line.number, profile: lineSvc.profile_id, line_id: lineIdOf(line) },
           entity: { resource: { id: t.serial, '@type': 'PhysicalResource' } } });
         return {
@@ -1101,7 +1101,7 @@ export function createService(db: Db) {
         const w = t.warehouse_id ? q.warehouse(t.warehouse_id) : undefined;
         return { kind: 'warehouse', id: t.warehouse_id, text: w?.name ?? `Склад ${t.warehouse_id ?? ''}`.trim() };
       }
-      case 'issued': case 'return_pending': case 'removed': return { kind: 'installer', id: t.installer_id, text: `У монтажника ${t.installer_id}` };
+      case 'issued': case 'return_pending': case 'removed': return { kind: 'installer', id: t.installer_id, text: `У инсталлятора ${t.installer_id}` };
       case 'installed': {
         const p = t.port_id ? q.port(t.port_id) : undefined; const b = p ? q.box(p.box_id) : undefined;
         const u = q.loc(t.unit_id);
@@ -1256,7 +1256,7 @@ export function createService(db: Db) {
       const port = q.portOfOrder(o.id)!;
       const oldT = q.terminal(oldSerial) ?? fail('TERMINAL_NOT_FOUND', `Устройство ${oldSerial} не найдено.`, { ont_serial: oldSerial });
       const newT = q.terminal(newSerial) ?? fail('TERMINAL_NOT_FOUND', `Устройство ${newSerial} не найдено.`, { ont_serial: newSerial });
-      const inst = q.installer(installerId) ?? fail('INSTALLER_NOT_FOUND', `Монтажник ${installerId} не найден.`, { installer_id: installerId });
+      const inst = q.installer(installerId) ?? fail('INSTALLER_NOT_FOUND', `Инсталлятор ${installerId} не найден.`, { installer_id: installerId });
       if (port.ont_serial === newT.serial && oldT.status === 'removed' && oldT.order_id === o.id) {
         return { idempotent: true, order_id: o.id, port_id: port.id, new_serial: newT.serial, old_serial: oldT.serial,
           message: 'Повторный запрос: замена уже выполнена.' };
@@ -2074,9 +2074,9 @@ export function createService(db: Db) {
     });
   }
 
-  /** Что на руках у монтажников: выданные под заказ, ожидающие возврата, снятые при замене. */
+  /** Что на руках у инсталляторов: выданные под заказ, ожидающие возврата, снятые при замене. */
   function installerStock(installerId?: string) {
-    const list = (installerId ? [q.installer(installerId) ?? fail('INSTALLER_NOT_FOUND', `Монтажник ${installerId} не найден.`, { installer_id: installerId })]
+    const list = (installerId ? [q.installer(installerId) ?? fail('INSTALLER_NOT_FOUND', `Инсталлятор ${installerId} не найден.`, { installer_id: installerId })]
       : db.prepare('SELECT id, name FROM installers ORDER BY id').all() as Array<{ id: string; name: string }>);
     const now = Date.now();
     return {
