@@ -188,7 +188,7 @@ QR-наклейка ONT: `DALACOM:ONT:<серийный номер>` или пр
 |---|---|
 | `replace_terminal(order_id, old_serial, new_serial, installer_id)` | Замена ONT на том же порту. Старый ONT получает статус «Снят, ожидает приёмки», дальше `confirm_terminal_return`. Услуга переходит в «Ожидает активации»; события, отправленные до замены, к новому ONT не применяются |
 | `simulate_network_incident(element_id, start\|clear)` | Имитация аварии на `OLT-01`, `OLT-01/PON-01` (или `PON-01`), `ORSH-01`, `SPL-01`, `ORK-01`. Возвращает затронутые подключения; физическая привязка не меняется |
-| `submit_service_event(event_id, order_id, type, profile_id?)` | Событие от биллинга. `commercial_block` / `commercial_unblock` — наложение на статус услуги. `profile_change` + `profile_id` — смена скорости после оплаты или возврат на Free 1 Мбит/с при окончании предоплаты. Профиль выше возможностей ONT отклоняется: `PROFILE_EXCEEDS_ONT` |
+| `submit_service_event(event_id, order_id, type, profile_id?, reason?)` | Событие от биллинга. `commercial_block` / `commercial_unblock` — наложение на статус услуги. `profile_change` + `profile_id` — смена скорости после оплаты, возврат на Free 1 Мбит/с при окончании предоплаты или Hold. Профиль выше возможностей ONT отклоняется: `PROFILE_EXCEEDS_ONT`. `service_terminate` + `reason` — отключение: линия в Welcome 1 Мбит/с для следующего жильца, Wi-Fi на наклейку; ONT не на связи → `WIFI_RESET_PENDING` для нового онбординга до Inform |
 
 ## HTTP (дашборд, соседние системы, команды)
 
@@ -209,7 +209,7 @@ QR-наклейка ONT: `DALACOM:ONT:<серийный номер>` или пр
 | GET | `/tmf-api/serviceQualificationManagement/v5/checkServiceQualification/:id` | TMF645: повторное чтение проверки (пересчёт по текущему состоянию) |
 | POST | `/api/integration/activation-events` | Событие сетевой активации (формат выше). Токен системы `network` |
 | POST | `/api/integration/orders` | `{ order_id, address_id? \| unit_id? \| rka_id?, apartment?, customer?, tariff? }`. Токен `orders` |
-| POST | `/api/integration/service-events` | `{ event_id, order_id, type, profile_id? }`. Токен `billing` |
+| POST | `/api/integration/service-events` | `{ event_id, order_id, type, profile_id?, reason? }`. Токен `billing` |
 
 HTTP-коды отказов: `401` — нет токена или он не распознан, `403` — система не может отправлять это событие, `404` — объект не найден, `422` — ошибка валидации, `409` — конфликт бизнес-правил.
 

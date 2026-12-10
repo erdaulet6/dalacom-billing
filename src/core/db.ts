@@ -11,7 +11,7 @@ export function dbPath(): string {
 
 export type Db = DatabaseSync;
 
-export const SCHEMA_VERSION = '10';
+export const SCHEMA_VERSION = '11';
 
 /** Открывает базу. Все процессы (MCP, API, демо) работают с одним файлом в режиме WAL. */
 export function openDb(path = dbPath()): Db {

@@ -31,7 +31,7 @@ const server = new McpServer(
       'Сценарий подключения: check_address → reserve_port → issue_terminal → confirm_installation → (результат активации от сетевого блока / simulate_activation) → get_order_status / get_terminal.',
       'Отмена до монтажа: release_reservation, затем confirm_terminal_return после фактического возврата ONT.',
       'Все операции идемпотентны: повтор не создаёт дублей; несовпадающие данные по тому же заказу возвращают конфликт с кодом и объяснением.',
-      'Модель застройщика (ONT в каждой квартире): resolve_qr → register_order(unit_id) — линия закрепляется без выезда, Free 1 Мбит/с до оплаты; скорость меняет биллинг через submit_service_event(type=profile_change).',
+      'Модель застройщика (ONT в каждой квартире): resolve_qr → register_order(unit_id) — линия закрепляется без выезда, Free 1 Мбит/с до оплаты; скорость меняет биллинг через submit_service_event(type=profile_change); отключение — submit_service_event(type=service_terminate): линия возвращается в Welcome 1 Мбит/с для следующего жильца.',
       'Адреса: find_location ищет по тексту, ID справочника или коду РКА; check_address принимает ADDR-…, LOC-… или РКА.',
       'Резерв порта действует ttl_minutes (по умолчанию 72 ч) и освобождается автоматически, если ONT не выдан.',
       'Каждое изменение публикуется событием TMF в шину (transactional outbox): get_event_feed читает топики по offset, как Kafka consumer.',
@@ -211,13 +211,18 @@ server.registerTool('simulate_network_incident', {
 }, ({ element_id, action, note }) => run('simulate_network_incident', (ctx) => svc.simulateNetworkIncident(ctx, element_id, action, note)));
 
 server.registerTool('submit_service_event', {
-  title: 'Событие биллинга (блокировка/разблокировка)',
+  title: 'Событие биллинга (блокировка, скорость, отключение)',
   description: 'P1 / Simulate a year. Приём события соседнего модуля биллинга: commercial_block | commercial_unblock. '
-    + 'profile_change + profile_id (WELCOME-1M | BB-100 | BB-300 | BB-500) — смена скорости после оплаты или возврат на Free 1 Мбит/с при окончании предоплаты; '
-    + 'профиль не может превышать возможности ONT по каталогу (PROFILE_EXCEEDS_ONT). '
-    + 'Правила задолженности принадлежат биллингу; техучёт применяет профиль и показывает наложение. Порт и ONT остаются закреплены. Идемпотентно по event_id.',
-  inputSchema: { event_id: z.string().min(1), order_id: orderId, type: z.enum(['commercial_block', 'commercial_unblock', 'profile_change']),
-    profile_id: z.string().optional().describe('Для profile_change: ID профиля из каталога'), source: z.string().nullish(), occurred_at: z.string().nullish() },
+    + 'profile_change + profile_id (WELCOME-1M | BB-100 | BB-300 | BB-500) — смена скорости после оплаты, возврат на Free 1 Мбит/с при окончании предоплаты или Hold '
+    + '(на Hold линия остаётся на 1 Мбит/с, ONT за абонентом); профиль не может превышать возможности ONT по каталогу (PROFILE_EXCEEDS_ONT). '
+    + 'service_terminate + reason (CUSTOMER_REQUEST | NON_PAYMENT | TENANT_CHANGE | HOLD_EXPIRED | RELOCATION) — отключение без выезда: услуга абонента terminated, '
+    + 'линия возвращается в Welcome 1 Мбит/с для следующего жильца (порт не освобождается, ONT остаётся в помещении), Wi-Fi сбрасывается на наклейку через ACS; '
+    + 'ONT не на связи → сброс при следующем Inform, до этого новый онбординг на нём отклоняется (WIFI_RESET_PENDING). '
+    + 'Правила задолженности принадлежат биллингу; техучёт применяет профиль и показывает наложение. Идемпотентно по event_id.',
+  inputSchema: { event_id: z.string().min(1), order_id: orderId, type: z.enum(['commercial_block', 'commercial_unblock', 'profile_change', 'service_terminate']),
+    profile_id: z.string().optional().describe('Для profile_change: ID профиля из каталога'),
+    reason: z.enum(['CUSTOMER_REQUEST', 'NON_PAYMENT', 'TENANT_CHANGE', 'HOLD_EXPIRED', 'RELOCATION']).optional().describe('Для service_terminate: причина отключения (по умолчанию CUSTOMER_REQUEST)'),
+    source: z.string().nullish(), occurred_at: z.string().nullish() },
   annotations: RW,
 }, (ev) => run('submit_service_event', (ctx) => svc.submitServiceEvent(ctx, ev)));
 

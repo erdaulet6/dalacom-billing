@@ -219,11 +219,11 @@ export function resetDemo(db: Db) {
         ev(at, 'line_assigned', o.id, `${o.id}: абонент оформлен на готовую линию кв. ${o.apartment}. Выезд инсталлятора не нужен.`,
           { apartment: o.apartment, port: line.port }, { ont: line.serial, port: line.port });
         ev(paidAt, 'service_profile_changed', o.id, `Профиль ${o.id}: Free 1 Мбит/с → ${profile} (оплата из биллинга).`, { from: 'WELCOME-1M', to: profile }, { source: 'billing' });
-        ins(`INSERT INTO service_events VALUES(?,?, 'profile_change', ?, 'billing', ?, ?, 'seed')`, `SEED-BILL-${o.id}-1`, o.id, profile, paidAt, paidAt);
+        ins(`INSERT INTO service_events(event_id, order_id, type, profile_id, source, occurred_at, received_at, fingerprint) VALUES(?,?, 'profile_change', ?, 'billing', ?, ?, 'seed')`, `SEED-BILL-${o.id}-1`, o.id, profile, paidAt, paidAt);
         if (o.downgraded) {
           const downAt = shift(at, 60 * 24 * 14);
           ins(`UPDATE services SET profile_id = 'WELCOME-1M', updated_at = ? WHERE id = ?`, downAt, line.service);
-          ins(`INSERT INTO service_events VALUES(?,?, 'profile_change', 'WELCOME-1M', 'billing', ?, ?, 'seed')`, `SEED-BILL-${o.id}-2`, o.id, downAt, downAt);
+          ins(`INSERT INTO service_events(event_id, order_id, type, profile_id, source, occurred_at, received_at, fingerprint) VALUES(?,?, 'profile_change', 'WELCOME-1M', 'billing', ?, ?, 'seed')`, `SEED-BILL-${o.id}-2`, o.id, downAt, downAt);
           ev(downAt, 'service_profile_changed', o.id, `Предоплата ${o.id} закончилась: профиль ${profile} → Free 1 Мбит/с. Связь у абонента сохраняется.`,
             { from: profile, to: 'WELCOME-1M' }, { source: 'billing' });
         }

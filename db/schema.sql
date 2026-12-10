@@ -237,11 +237,13 @@ CREATE TABLE IF NOT EXISTS orders (
   customer            TEXT,
   apartment           TEXT,
   tariff              TEXT,
-  status              TEXT NOT NULL CHECK (status IN ('new','port_reserved','installed','cancelled')),
+  status              TEXT NOT NULL CHECK (status IN ('new','port_reserved','installed','cancelled','terminated')),
   created_at          TEXT NOT NULL,
   installed_at        TEXT,
   cancelled_at        TEXT,
-  no_truck_roll       INTEGER NOT NULL DEFAULT 0     -- подключение на готовую линию застройщика, без выезда инсталлятора
+  no_truck_roll       INTEGER NOT NULL DEFAULT 0,    -- подключение на готовую линию застройщика, без выезда инсталлятора
+  terminated_at       TEXT,                          -- договор закрыт (TMF622 delete из биллинга): ONT вернулся в Welcome для следующего жильца
+  termination_reason  TEXT CHECK (termination_reason IN ('CUSTOMER_REQUEST','NON_PAYMENT','TENANT_CHANGE','HOLD_EXPIRED','RELOCATION'))
 );
 
 -- ───────────── УТО ─────────────
@@ -299,7 +301,9 @@ CREATE TABLE IF NOT EXISTS services (
   activated_at        TEXT,
   baseline_at         TEXT NOT NULL,                 -- нижняя граница времени: монтаж или замена ONT; более ранние события отклоняются
   commercial_block    INTEGER NOT NULL DEFAULT 0,
-  commercial_block_at TEXT
+  commercial_block_at TEXT,
+  -- Wi-Fi абонента на ONT (TR-069/ACS): после отключения — сброс на наклейку; пока ONT не на связи — RESET_PENDING, новый онбординг ждёт
+  wifi_config_state   TEXT NOT NULL DEFAULT 'DEFAULT' CHECK (wifi_config_state IN ('DEFAULT','CUSTOMER','RESET_PENDING'))
 );
 
 CREATE TABLE IF NOT EXISTS activation_events (
@@ -316,15 +320,16 @@ CREATE TABLE IF NOT EXISTS activation_events (
   fingerprint  TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS service_events (          -- события биллинга: блокировка, разблокировка, смена профиля скорости
+CREATE TABLE IF NOT EXISTS service_events (          -- события биллинга: блокировка, разблокировка, смена профиля скорости, отключение
   event_id     TEXT PRIMARY KEY,
   order_id     TEXT NOT NULL,
-  type         TEXT NOT NULL CHECK (type IN ('commercial_block','commercial_unblock','profile_change')),
+  type         TEXT NOT NULL CHECK (type IN ('commercial_block','commercial_unblock','profile_change','service_terminate')),
   profile_id   TEXT,
   source       TEXT NOT NULL,
   occurred_at  TEXT NOT NULL,
   received_at  TEXT NOT NULL,
-  fingerprint  TEXT NOT NULL
+  fingerprint  TEXT NOT NULL,
+  reason       TEXT                                   -- service_terminate: CUSTOMER_REQUEST | NON_PAYMENT | TENANT_CHANGE | HOLD_EXPIRED | RELOCATION
 );
 
 CREATE TABLE IF NOT EXISTS incidents (

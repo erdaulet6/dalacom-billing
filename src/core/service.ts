@@ -29,14 +29,19 @@ interface PortRow {
 }
 interface OrderRow {
   id: string; address_id: string; unit_id: string | null; customer: string | null; apartment: string | null; tariff: string | null;
-  status: 'new' | 'port_reserved' | 'installed' | 'cancelled'; created_at: string; installed_at: string | null; cancelled_at: string | null;
-  no_truck_roll: number;
+  status: 'new' | 'port_reserved' | 'installed' | 'cancelled' | 'terminated'; created_at: string; installed_at: string | null; cancelled_at: string | null;
+  no_truck_roll: number; terminated_at: string | null; termination_reason: TerminationReason | null;
 }
 interface ServiceRow {
   id: string; order_id: string | null; unit_id: string | null; port_id: string | null; ont_serial: string | null; profile_id: string | null;
   status: ServiceStatus; source: ActivationSource | null; reason: string | null; event_id: string | null; updated_at: string;
   activated_at: string | null; baseline_at: string; commercial_block: number; commercial_block_at: string | null;
+  wifi_config_state: WifiConfigState;
 }
+/** Причина отключения (документ «Hold и Отключение», атрибут Product.terminationReason). */
+export const TERMINATION_REASONS = ['CUSTOMER_REQUEST', 'NON_PAYMENT', 'TENANT_CHANGE', 'HOLD_EXPIRED', 'RELOCATION'] as const;
+export type TerminationReason = typeof TERMINATION_REASONS[number];
+type WifiConfigState = 'DEFAULT' | 'CUSTOMER' | 'RESET_PENDING';
 interface TerminalRow {
   serial: string; kind: 'ONT' | 'WIFI_ROUTER' | 'MESH'; model: string; spec_id: string | null; status: TerminalStatus;
   warehouse_id: string | null; installer_id: string | null; order_id: string | null; port_id: string | null; address_id: string | null;
@@ -63,6 +68,8 @@ export const LABEL_RU = {
     return_pending: 'Ожидает возврата на склад', removed: 'Снят, ожидает приёмки', faulty: 'Неисправен (на складе)',
   },
   service: { pending_activation: 'Ожидает активации', active: 'Активна', activation_failed: 'Не прошла проверку (3 попытки)', terminated: 'Отключена' },
+  termination: { CUSTOMER_REQUEST: 'по заявке абонента', NON_PAYMENT: 'за неуплату', TENANT_CHANGE: 'смена жильца', HOLD_EXPIRED: 'истёк Hold', RELOCATION: 'переезд' },
+  wifi: { DEFAULT: 'Wi-Fi с наклейки ONT', CUSTOMER: 'Wi-Fi абонента', RESET_PENDING: 'Ждёт сброса Wi-Fi (ONT не на связи)' },
   feasibility: { available: 'Техническая возможность есть', requires_check: 'Требуется проверка', no_free_ports: 'Нет свободных портов' },
   source: { simulator: 'Симулятор', stand: 'Стенд' },
   ownership: { operator: 'Собственность оператора', installment: 'Рассрочка 12 мес.', subscriber: 'Выкуплен абонентом' },
@@ -119,6 +126,8 @@ const EVENT_MAP: Record<string, { type: string; topic: string; api: string; enti
   service_profile_changed: { type: 'ServiceAttributeValueChangeEvent', topic: TOPICS.service, api: 'TMF638', entity: 'service' },
   commercial_block: { type: 'ServiceOperatingStatusChangeEvent', topic: TOPICS.service, api: 'TMF638', entity: 'service' },
   commercial_unblock: { type: 'ServiceOperatingStatusChangeEvent', topic: TOPICS.service, api: 'TMF638', entity: 'service' },
+  service_terminated: { type: 'ServiceStateChangeEvent', topic: TOPICS.service, api: 'TMF638', entity: 'service' },
+  wifi_reset: { type: 'ResourceAttributeValueChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
   incident_started: { type: 'AlarmCreateEvent', topic: TOPICS.alarm, api: 'TMF642', entity: 'alarm' },
   incident_cleared: { type: 'AlarmStateChangeEvent', topic: TOPICS.alarm, api: 'TMF642', entity: 'alarm' },
   geo_updated: { type: 'GeographicLocationAttributeValueChangeEvent', topic: TOPICS.resource, api: 'TMF675', entity: 'geographicLocation' },
@@ -329,6 +338,7 @@ export function createService(db: Db) {
       service_id: svc?.id ?? null, service_status: svc?.status ?? null, service_status_label: svc ? LABEL_RU.service[svc.status] : null, service_reason: svc?.reason ?? null, service_source: svc?.source ?? null,
       profile: prof ? { id: prof.id, name: prof.name, kind: prof.kind, down_mbps: prof.down_mbps, up_mbps: prof.up_mbps } : null,
       line_id: port ? lineIdOf(port) : null,
+      wifi_config_state: svc?.wifi_config_state ?? null, wifi_config_state_label: svc ? LABEL_RU.wifi[svc.wifi_config_state] : null,
     };
   }
 
@@ -1030,6 +1040,10 @@ export function createService(db: Db) {
       if (line && (line.order_id || lineSvc?.order_id)) {
         fail('UNIT_OCCUPIED', `${unit!.full_name}: линия уже закреплена за заказом ${line.order_id ?? lineSvc?.order_id}.`, { unit_id: unit!.id, order_id: line.order_id ?? lineSvc?.order_id });
       }
+      if (lineSvc?.wifi_config_state === 'RESET_PENDING') {
+        fail('WIFI_RESET_PENDING', `${unit!.full_name}: после отключения прежнего жильца Wi-Fi ONT ${lineSvc.ont_serial} ещё не сброшен — ONT не на связи. Подключение станет доступно, когда ONT выйдет на связь (Inform).`,
+          { unit_id: unit!.id, ont_serial: lineSvc.ont_serial });
+      }
       db.prepare(`INSERT INTO orders(id, address_id, unit_id, customer, apartment, tariff, status, created_at) VALUES(?,?,?,?,?,?, 'new', ?)`)
         .run(id, a!.id, unit?.id ?? null, input.customer ?? null, apartment, input.tariff ?? null, at);
       logEvent(ctx, { action: 'order_registered', order_id: id, summary: `Заказ ${id} получен от модуля заказов: ${a!.id}${apartment ? `, кв. ${apartment}` : ''}.`, data: { address: a!.id, unit: unit?.id ?? null } });
@@ -1069,7 +1083,7 @@ export function createService(db: Db) {
     const line = unit ? unitLine(unit.id) : null;
     const address = t.address_id ? q.address(t.address_id) : undefined;
     const spec = q.spec(t.spec_id);
-    const lineFree = !!line && !line.order_id;
+    const lineFree = !!line && !line.order_id && line.wifi_config_state !== 'RESET_PENDING';
     return {
       ont_serial: t.serial, qr_payload: t.qr_payload, model: t.model, spec: spec ? { id: spec.id, name: spec.name, attrs: JSON.parse(spec.attrs) } : null,
       status: t.status, status_label: LABEL_RU.terminal[t.status], ownership: t.ownership, ownership_label: LABEL_RU.ownership[t.ownership],
@@ -1079,7 +1093,9 @@ export function createService(db: Db) {
       can_register: lineFree,
       next_step: lineFree
         ? `Оформить абонента: register_order(order_id, unit_id="${unit!.id}") — линия закрепится за заказом, профиль останется Free 1 Мбит/с до оплаты.`
-        : line?.order_id ? `Линия закреплена за ${line.order_id}: см. get_order_status.` : 'Устройство не установлено в квартире.',
+        : line?.order_id ? `Линия закреплена за ${line.order_id}: см. get_order_status.`
+        : line?.wifi_config_state === 'RESET_PENDING' ? 'Прежний жилец отключён, но ONT не на связи: Wi-Fi ещё не сброшен. Подключение — после выхода ONT на связь.'
+        : 'Устройство не установлено в квартире.',
     };
   }
 
@@ -1161,6 +1177,7 @@ export function createService(db: Db) {
       owner_label: owner ? WORK_RU.owner[owner] : null, next_step_label: next ? WORK_RU.next[next] : null,
       reason_label: reason ? WORK_RU.reason[reason] : null,
     });
+    if (o.status === 'terminated') return W('done', null, null, null);
     if (o.status === 'cancelled') {
       return ont && ont.status === 'return_pending' && ont.order_id === o.id
         ? W('attention', 'warehouse', 'confirm_return', 'return_pending')
@@ -1216,13 +1233,14 @@ export function createService(db: Db) {
     return {
       order_id: o.id, order_status: o.status, customer: o.customer, apartment: o.apartment, tariff: o.tariff, created_at: o.created_at,
       installed_at: o.installed_at, cancelled_at: o.cancelled_at, no_truck_roll: !!o.no_truck_roll,
+      terminated_at: o.terminated_at, termination_reason: o.termination_reason, termination_reason_label: o.termination_reason ? LABEL_RU.termination[o.termination_reason] : null,
       address: { id: a.id, name: a.name, entrance: a.entrance, location_id: a.location_id, rka_id: bld?.rka_id ?? null, build_model: bld?.build_model ?? 'classic' },
       unit: unit ? { id: unit.id, name: unit.name, rka_id: unit.rka_id, floor: unit.floor } : null,
       network: port
         ? { box_id: box!.id, box_name: box!.name, port_id: port.id, port_number: port.number, splitter_output: port.splitter_output,
             port_state: displayState(port), port_state_label: LABEL_RU.port[displayState(port)], path: networkPath(box!.id)?.text,
             reserved_until: port.state === 'reserved' ? port.reserved_until : null, line_id: lineIdOf(port) }
-        : { port_state: null, port_state_label: o.status === 'cancelled' ? 'Резерв снят (заказ отменён)' : 'Порт не зарезервирован', reserved_until: null, line_id: null },
+        : { port_state: null, port_state_label: o.status === 'cancelled' ? 'Резерв снят (заказ отменён)' : o.status === 'terminated' ? 'Договор закрыт: линия на Welcome 1 Мбит/с для следующего жильца' : 'Порт не зарезервирован', reserved_until: null, line_id: null },
       terminal: ont
         ? { serial: ont.serial, model: ont.model, status: ont.status, status_label: LABEL_RU.terminal[ont.status], installer_id: ont.installer_id, location: locationOf(ont),
             ownership: ont.ownership, ownership_label: LABEL_RU.ownership[ont.ownership], qr_payload: ont.qr_payload }
@@ -1336,12 +1354,77 @@ export function createService(db: Db) {
     });
   }
 
-  /** Биллинг: блокировка/разблокировка и смена профиля скорости (prepaid/postpaid, Free 1 Мбит при окончании предоплаты). */
-  function submitServiceEvent(ctx: Ctx, ev: { event_id: string; order_id: string; type: 'commercial_block' | 'commercial_unblock' | 'profile_change'; profile_id?: string | null; source?: string | null; occurred_at?: string | null }) {
+  /**
+   * Отключение (документ «Hold и Отключение», S4 / FR-T-01…FR-T-10): логическое, без выезда и без возврата ONT.
+   *  - услуга абонента (CFS) → terminated, история сохраняется; заказ → terminated с причиной;
+   *  - линия (RFS) остаётся рабочей на Welcome 1 Мбит/с: новая строка услуги без абонента на том же порту и ONT;
+   *    порт НЕ освобождается в пул — ONT стоит в помещении, связь ONT ↔ адрес не меняется;
+   *  - Wi-Fi сбрасывается на наклейку ONT через ACS (SetParameterValues, не FactoryReset). ONT не на связи → RESET_PENDING:
+   *    сброс при следующем Inform, новый онбординг на этом ONT до сброса запрещён (FR-T-07).
+   * Вызывать внутри tx.
+   */
+  function terminateLine(ctx: Ctx, s: ServiceRow, opts: { reason: TerminationReason; source: string; ref: string; event_id?: string | null }) {
+    const at = nowIso();
+    const o = s.order_id ? q.order(s.order_id) : undefined;
+    const port = s.port_id ? q.port(s.port_id) : undefined;
+    const online = s.ont_serial ? deviceStatus(s.ont_serial).online : false;
+    const wifi: WifiConfigState = online ? 'DEFAULT' : 'RESET_PENDING';
+    db.prepare(`UPDATE services SET status = 'terminated', reason = ?, commercial_block = 0, commercial_block_at = NULL, updated_at = ? WHERE id = ?`)
+      .run(`Отключение: ${LABEL_RU.termination[opts.reason]} (${opts.ref})`, at, s.id);
+    let vacantId: string | null = null;
+    if (port || s.ont_serial) {
+      const n = (db.prepare('SELECT count(*) n FROM services WHERE port_id IS ? AND ont_serial IS ?').get(s.port_id, s.ont_serial) as { n: number }).n;
+      vacantId = `SVC-VAC-${(s.port_id ?? s.ont_serial)!}-${n}`;
+      db.prepare(`INSERT INTO services(id, order_id, unit_id, port_id, ont_serial, profile_id, status, source, reason, event_id, updated_at, activated_at, baseline_at, wifi_config_state)
+                  VALUES(?, NULL, ?, ?, ?, 'WELCOME-1M', 'active', ?, NULL, ?, ?, ?, ?, ?)`)
+        .run(vacantId, s.unit_id, s.port_id, s.ont_serial, s.source ?? 'simulator', opts.event_id ?? null, at, at, at, wifi);
+    }
+    if (port) db.prepare('UPDATE box_ports SET order_id = NULL, updated_at = ? WHERE id = ?').run(at, port.id);
+    if (o) db.prepare(`UPDATE orders SET status = 'terminated', terminated_at = ?, termination_reason = ? WHERE id = ?`).run(at, opts.reason, o.id);
+    const t = s.ont_serial ? q.terminal(s.ont_serial) : undefined;
+    if (t && t.order_id) {
+      db.prepare('UPDATE terminals SET order_id = NULL, updated_at = ? WHERE serial = ?').run(at, t.serial);
+      addHistory(ctx, { serial: t.serial, action: 'unassigned', from_status: t.status, to_status: t.status, order_id: o?.id ?? null, address_id: t.address_id,
+        box_id: port?.box_id ?? null, port_id: port?.id ?? null, at, document_ref: opts.ref,
+        note: `Отвязан от абонента (${LABEL_RU.termination[opts.reason]}): ONT остаётся в помещении на Welcome 1 Мбит/с, свободен для нового QR-онбординга` });
+    }
+    const line = port ? lineIdOf(port) : null;
+    logEvent(ctx, { action: 'service_terminated', order_id: o?.id ?? null, ont_serial: s.ont_serial, port_id: s.port_id, source: opts.source,
+      summary: `${o?.id ?? s.id}: договор закрыт (${LABEL_RU.termination[opts.reason]}). Линия ${line ?? '—'} возвращена в Welcome 1 Мбит/с для следующего жильца; `
+        + `порт ${port?.number ?? '—'} и ONT ${s.ont_serial ?? '—'} остаются на месте. ${online ? 'Wi-Fi сброшен на наклейку ONT.' : 'ONT не на связи — Wi-Fi сбросится при следующем Inform.'}`,
+      data: { reason: opts.reason, ref: opts.ref, event_id: opts.event_id ?? null, vacant_service: vacantId, wifi_config_state: wifi, line_id: line },
+      entity: { service: { id: s.id, state: 'terminated', operatingStatus: 'stopped' } } });
+    if (online && s.ont_serial) logWifiReset(ctx, s.ont_serial, opts.ref, at);
+    queueTmf('serviceInventory', 'ServiceStateChangeEvent', 'service', tmfService(s.id), at);
+    return { order_id: o?.id ?? null, service_id: s.id, service_state: 'terminated', termination_reason: opts.reason, termination_reason_label: LABEL_RU.termination[opts.reason],
+      vacant_service_id: vacantId, profile: profileView('WELCOME-1M'), line_id: line, port_id: port?.id ?? null, port_released: false, ont_serial: s.ont_serial,
+      wifi_config_state: wifi, wifi_config_state_label: LABEL_RU.wifi[wifi], ready_for_new_onboarding: wifi === 'DEFAULT',
+      message: `Договор закрыт. ONT ${s.ont_serial ?? '—'} на Welcome 1 Мбит/с, ${wifi === 'DEFAULT' ? 'Wi-Fi сброшен — можно подключать нового жильца по QR' : 'Wi-Fi сбросится, когда ONT выйдет на связь; до этого новый онбординг на нём недоступен'}.` };
+  }
+  /** Отложенный сброс Wi-Fi после отключения (FR-T-07): задание ACS выполняется, когда ONT выходит на связь (Inform). */
+  function applyPendingWifi(ctx: Ctx, serial: string, at: string) {
+    const pending = db.prepare(`SELECT id FROM services WHERE ont_serial = ? AND status <> 'terminated' AND wifi_config_state = 'RESET_PENDING'`).all(serial) as Array<{ id: string }>;
+    for (const p of pending) db.prepare(`UPDATE services SET wifi_config_state = 'DEFAULT', updated_at = ? WHERE id = ?`).run(at, p.id);
+    if (pending.length) logWifiReset(ctx, serial, 'отложенное задание ACS при Inform', at);
+    return pending.length > 0;
+  }
+  /** ACS: SetParameterValues SSID/пароль → значения с наклейки ONT; проброс портов, DMZ, родительский контроль удалены (FR-T-05/06). */
+  function logWifiReset(ctx: Ctx, serial: string, ref: string, at: string) {
+    logEvent(ctx, { action: 'wifi_reset', ont_serial: serial, source: 'acs-simulator',
+      summary: `ACS: Wi-Fi ${serial} сброшен на наклейку (SSID и пароль с наклейки ONT), проброс портов, DMZ и родительский контроль удалены — SetParameterValues, без FactoryReset (${ref}).`,
+      data: { rpc: 'SetParameterValues', ref, at }, entity: { resource: { id: serial, '@type': 'PhysicalResource', resourceCharacteristic: [{ name: 'wifiConfigState', value: 'DEFAULT' }] } } });
+  }
+
+  /** Биллинг: блокировка/разблокировка, смена профиля скорости (Free 1 Мбит при окончании предоплаты, Hold) и отключение (service_terminate). */
+  function submitServiceEvent(ctx: Ctx, ev: { event_id: string; order_id: string; type: 'commercial_block' | 'commercial_unblock' | 'profile_change' | 'service_terminate'; profile_id?: string | null;
+    reason?: string | null; source?: string | null; occurred_at?: string | null }) {
     return tx(db, () => {
-      if (!['commercial_block', 'commercial_unblock', 'profile_change'].includes(ev.type)) fail('VALIDATION_ERROR', 'type: commercial_block | commercial_unblock | profile_change.', { type: ev.type });
-      const norm = { event_id: ev.event_id, order_id: up(ev.order_id), type: ev.type, profile_id: ev.profile_id ? up(ev.profile_id) : null, source: ev.source ?? 'billing-simulator',
-        occurred_at: ev.occurred_at ? new Date(ev.occurred_at).toISOString() : null };
+      if (!['commercial_block', 'commercial_unblock', 'profile_change', 'service_terminate'].includes(ev.type)) fail('VALIDATION_ERROR', 'type: commercial_block | commercial_unblock | profile_change | service_terminate.', { type: ev.type });
+      const terminate = ev.type === 'service_terminate';
+      const reason = terminate ? (ev.reason ? String(ev.reason).toUpperCase() : 'CUSTOMER_REQUEST') : null;
+      if (reason && !(TERMINATION_REASONS as readonly string[]).includes(reason)) fail('VALIDATION_ERROR', `reason: ${TERMINATION_REASONS.join(' | ')}.`, { reason: ev.reason });
+      const norm = { event_id: ev.event_id, order_id: up(ev.order_id), type: ev.type, profile_id: ev.profile_id ? up(ev.profile_id) : null, ...(terminate ? { reason } : {}),
+        source: ev.source ?? 'billing-simulator', occurred_at: ev.occurred_at ? new Date(ev.occurred_at).toISOString() : null };
       const fp = fingerprint({ ...norm, occurred_at: undefined });
       const dup = db.prepare('SELECT fingerprint FROM service_events WHERE event_id = ?').get(norm.event_id) as { fingerprint: string } | undefined;
       if (dup) {
@@ -1350,6 +1433,19 @@ export function createService(db: Db) {
       }
       const o = q.order(norm.order_id) ?? fail('ORDER_NOT_FOUND', `Заказ ${norm.order_id} не найден.`, { order_id: norm.order_id });
       const svc = q.serviceOfOrder(o.id);
+      if (terminate) {
+        const at0 = nowIso();
+        if (o.status === 'terminated') {
+          db.prepare(`INSERT INTO service_events(event_id, order_id, type, profile_id, source, occurred_at, received_at, fingerprint, reason) VALUES(?,?,?,?,?,?,?,?,?)`)
+            .run(norm.event_id, o.id, norm.type, null, norm.source, norm.occurred_at ?? at0, at0, fp, reason);
+          return { duplicate: false, applied: false, order_id: o.id, order_status: o.status, termination_reason: o.termination_reason,
+            message: `Договор по ${o.id} уже закрыт${o.terminated_at ? ` ${o.terminated_at}` : ''}: линия на Welcome 1 Мбит/с.` };
+        }
+        if (o.status !== 'installed' || !svc || svc.status === 'terminated') fail('NOT_INSTALLED', `По ${o.id} нет подключения — отключать нечего. До монтажа заказ отменяется через release_reservation.`, { order_id: o.id });
+        db.prepare(`INSERT INTO service_events(event_id, order_id, type, profile_id, source, occurred_at, received_at, fingerprint, reason) VALUES(?,?,?,?,?,?,?,?,?)`)
+          .run(norm.event_id, o.id, norm.type, null, norm.source, norm.occurred_at ?? at0, at0, fp, reason);
+        return { duplicate: false, applied: true, ...terminateLine(ctx, svc!, { reason: reason as TerminationReason, source: norm.source, ref: norm.event_id, event_id: norm.event_id }) };
+      }
       if (o.status !== 'installed' || !svc) fail('NOT_INSTALLED', `По ${o.id} нет подтверждённого подключения.`, { order_id: o.id });
       const port = q.portOfOrder(o.id)!;
       const at = nowIso();
@@ -1426,7 +1522,7 @@ export function createService(db: Db) {
       id: s.id, href: `${TMF_SI}/service/${encodeURIComponent(s.id)}`, '@type': 'Service', name: 'Доступ в интернет GPON',
       state, operatingStatus, isServiceEnabled: state === 'active',
       ...(s.activated_at ? { startDate: s.activated_at } : {}),
-      serviceCharacteristic: [...ch('accessMode', s.commercial_block ? 'limited' : 'full'), ...ch('speedProfile', s.profile_id),
+      serviceCharacteristic: [...ch('accessMode', s.commercial_block ? 'limited' : 'full'), ...ch('speedProfile', s.profile_id), ...ch('wifiConfigState', s.wifi_config_state),
         ...ch('lineId', port ? lineIdOf(port) : null), ...ch('orderId', s.order_id)],
       supportingResource: [...rref(s.port_id), ...rref(s.ont_serial)],
       ...(placeId ? { place: [{ '@type': 'RelatedPlaceRefOrValue', role: 'installationAddress',
@@ -1526,8 +1622,17 @@ export function createService(db: Db) {
 
   /** Применение одного пункта к учёту услуги: accessMode (limited | full) и speedProfile. Ошибка — исключение DomainError. */
   function applyItem(ctx: Ctx, so: SoRow, it: SoItem) {
-    if (it.action !== 'modify') fail('VALIDATION_ERROR', `Действие ${it.action} для услуги из биллинга не поддерживается: только modify (ограничение, снятие, смена профиля).`);
+    if (it.action !== 'modify' && it.action !== 'delete') fail('VALIDATION_ERROR', `Действие ${it.action} для услуги из биллинга не поддерживается: modify (ограничение, снятие, смена профиля) или delete (отключение).`);
     const s = db.prepare('SELECT * FROM services WHERE id = ?').get(it.service.id) as unknown as ServiceRow | undefined ?? fail('ELEMENT_NOT_FOUND', `Услуга ${it.service.id} не найдена в учёте OSS.`);
+    if (it.action === 'delete') {
+      // Отключение (S4): услуга абонента → terminated, линия — Welcome 1 Мбит/с; повтор по уже отключённой услуге ничего не меняет
+      if (s.status === 'terminated') return;
+      if (!s.order_id) fail('VALIDATION_ERROR', `Услуга ${s.id} — линия без абонента (Welcome 1 Мбит/с): отключать нечего.`);
+      const r = String((it.service.serviceCharacteristic ?? []).find((c) => c.name === 'terminationReason')?.value ?? 'CUSTOMER_REQUEST').toUpperCase();
+      if (!(TERMINATION_REASONS as readonly string[]).includes(r)) fail('VALIDATION_ERROR', `terminationReason: ${TERMINATION_REASONS.join(' | ')}.`);
+      terminateLine(ctx, s, { reason: r as TerminationReason, source: 'billing', ref: so.external_id ?? so.id });
+      return;
+    }
     if (s.status !== 'active') fail('NOT_INSTALLED', `Услуга ${s.id} не активна (state ${serviceStateOf(s).state}): ограничение и смену профиля применить нельзя.`);
     const chars = it.service.serviceCharacteristic ?? [];
     const known = ['accessMode', 'speedProfile'];
@@ -2275,14 +2380,18 @@ export function createService(db: Db) {
   function simulateDeviceInform(ctx: Ctx, input: { ont_serial: string; note?: string }) {
     return tx(db, () => {
       const st = managedDevice(input.ont_serial);
-      if (st.online) return { idempotent: true, ont_serial: st.serial, online: true, message: `${st.serial} уже на связи.` };
+      if (st.online) {
+        const reset = applyPendingWifi(ctx, st.serial, nowIso());
+        return { idempotent: !reset, ont_serial: st.serial, online: true, wifi_reset: reset, message: `${st.serial} уже на связи.${reset ? ' Wi-Fi сброшен на наклейку — ONT свободен для нового жильца.' : ''}` };
+      }
       if (st.explain.startsWith('Авария')) fail('DEVICE_OFFLINE', `${st.serial}: ${st.explain} Сначала устраните аварию.`, { ont_serial: st.serial });
       const at = nowIso();
       markOnline(st.serial, at, input.note ?? 'Вышел на связь');
       const result = `Inform «1 BOOT» от ${st.serial}: роутер снова на связи${input.note ? ` (${input.note})` : ''}.`;
       diag(ctx, { serial: st.serial, kind: 'inform', ok: true, result, at });
       logEvent(ctx, { action: 'device_inform', ont_serial: st.serial, source: 'simulator', summary: result, data: { event: '1 BOOT' } });
-      return { idempotent: false, ont_serial: st.serial, online: true, message: result };
+      const reset = applyPendingWifi(ctx, st.serial, at);
+      return { idempotent: false, ont_serial: st.serial, online: true, wifi_reset: reset, message: result + (reset ? ' Wi-Fi сброшен на наклейку — ONT свободен для нового жильца.' : '') };
     });
   }
 

@@ -321,6 +321,52 @@ await test('Квартира с действующей линией: второ�
   return e.message;
 });
 
+/* ── Hold и Отключение (документ «Hold и Отключение», S1/S4, FR-T-01…FR-T-10) ── */
+await test('Hold — Welcome 1 Мбит/с без разрыва; отключение: линия в Welcome для следующего жильца, порт не освобождается, Wi-Fi на наклейку', async () => {
+  const h = await okCall('submit_service_event', { event_id: 'BILL-HOLD-1101', order_id: 'ORD-1101', type: 'profile_change', profile_id: 'WELCOME-1M' });
+  expect(h.applied && h.profile.id === 'WELCOME-1M', `Hold: ${JSON.stringify(h)}`);
+  const oh = await okCall('get_order_status', { order_id: 'ORD-1101' });
+  expect(oh.service.status === 'active' && oh.service.profile.down_mbps === 1, `на Hold линия должна работать на 1 Мбит/с: ${JSON.stringify(oh.service)}`);
+  await okCall('submit_service_event', { event_id: 'BILL-UNHOLD-1101', order_id: 'ORD-1101', type: 'profile_change', profile_id: 'BB-300' });
+  const before = await okCall('get_order_status', { order_id: 'ORD-1101' });
+  const portId = before.network.port_id;
+  const t = await okCall('submit_service_event', { event_id: 'BILL-TERM-1101', order_id: 'ORD-1101', type: 'service_terminate', reason: 'CUSTOMER_REQUEST' });
+  expect(t.applied && t.service_state === 'terminated' && t.port_released === false && t.port_id === portId && t.profile.id === 'WELCOME-1M'
+    && t.wifi_config_state === 'DEFAULT' && t.ready_for_new_onboarding === true, `отключение: ${JSON.stringify(t)}`);
+  expect((await okCall('submit_service_event', { event_id: 'BILL-TERM-1101', order_id: 'ORD-1101', type: 'service_terminate', reason: 'CUSTOMER_REQUEST' })).duplicate === true, 'повтор события');
+  await errCall('submit_service_event', { event_id: 'BILL-TERM-1101', order_id: 'ORD-1101', type: 'service_terminate', reason: 'NON_PAYMENT' }, 'EVENT_CONFLICT');
+  const again = await okCall('submit_service_event', { event_id: 'BILL-TERM-1101-B', order_id: 'ORD-1101', type: 'service_terminate' });
+  expect(again.applied === false, 'повторное отключение закрытого договора не должно ничего менять');
+  await errCall('submit_service_event', { event_id: 'BILL-AFTER-1101', order_id: 'ORD-1101', type: 'profile_change', profile_id: 'BB-300' }, 'NOT_INSTALLED');
+  const o = await okCall('get_order_status', { order_id: 'ORD-1101' });
+  expect(o.order_status === 'terminated' && o.termination_reason === 'CUSTOMER_REQUEST' && o.work.queue === 'done' && o.service.status === 'terminated', `заказ: ${o.order_status}/${o.service.status}/${o.work.queue}`);
+  const qr = await okCall('resolve_qr', { qr: 'DALACOM:ONT:DAL-ONT-B012' });
+  expect(qr.can_register && !qr.line.order_id && qr.line.profile.id === 'WELCOME-1M' && qr.line.port_id === portId && qr.line.wifi_config_state === 'DEFAULT', `QR после отключения: ${JSON.stringify(qr.line)}`);
+  const r = await okCall('register_order', { order_id: 'ORD-1105', unit_id: qr.unit.id, customer: 'Новый жилец (тест)', tariff: 'Prepaid 100' });
+  expect(r.status === 'installed' && r.no_truck_roll && r.line.ont_serial === 'DAL-ONT-B012' && r.line.port_id === portId, `новый жилец: ${JSON.stringify(r).slice(0, 300)}`);
+  const hist = await historyOf('DAL-ONT-B012');
+  expect(hist.some((x: any) => x.action === 'unassigned' && x.order_id === 'ORD-1101') && hist.filter((x: any) => x.action === 'assigned').length >= 2, 'история ONT: отвязка и новая привязка');
+  const ev = events().filter((e) => ['service_terminated', 'wifi_reset'].includes(e.action));
+  expect(ev.some((e) => e.action === 'service_terminated' && e.order_id === 'ORD-1101') && ev.some((e) => e.action === 'wifi_reset'), 'события отключения и сброса Wi-Fi в журнале');
+
+  // ONT не на связи: сброс Wi-Fi откладывается, новый онбординг ждёт Inform (FR-T-07)
+  const free = (() => { const db = openDb(DB); const row = db.prepare(`SELECT s.ont_serial, s.unit_id FROM services s WHERE s.order_id IS NULL AND s.status = 'active' AND s.unit_id IS NOT NULL
+    AND s.ont_serial NOT IN ('DAL-ONT-B012','DAL-ONT-B020','DAL-ONT-007') AND NOT EXISTS (SELECT 1 FROM device_mgmt d WHERE d.serial = s.ont_serial) ORDER BY s.ont_serial LIMIT 1`).get() as any; db.close(); return row; })();
+  expect(free, 'нет свободной линии застройщика для проверки');
+  await okCall('register_order', { order_id: 'ORD-1106', unit_id: free.unit_id, customer: 'Жилец (тест)' });
+  { const db = openDb(DB); const later = new Date(Date.now() + 2000).toISOString();
+    db.prepare('INSERT INTO device_mgmt VALUES(?,0,?,?,?,?)').run(free.ont_serial, later, later, 'Жилец выключил питание (проверка)', later); db.close(); }
+  const t2 = await okCall('submit_service_event', { event_id: 'BILL-TERM-1106', order_id: 'ORD-1106', type: 'service_terminate', reason: 'TENANT_CHANGE' });
+  expect(t2.applied && t2.wifi_config_state === 'RESET_PENDING' && t2.ready_for_new_onboarding === false, `ONT не на связи: ${JSON.stringify(t2)}`);
+  expect((await okCall('resolve_qr', { qr: `DALACOM:ONT:${free.ont_serial}` })).can_register === false, 'QR: до сброса Wi-Fi подключать нельзя');
+  await errCall('register_order', { order_id: 'ORD-1107', unit_id: free.unit_id }, 'WIFI_RESET_PENDING');
+  const inf = await okCall('simulate_device_inform', { ont_serial: free.ont_serial, note: 'питание включили' });
+  expect(inf.wifi_reset === true, `Inform должен выполнить отложенный сброс: ${JSON.stringify(inf)}`);
+  const r2 = await okCall('register_order', { order_id: 'ORD-1107', unit_id: free.unit_id });
+  expect(r2.status === 'installed', `после сброса: ${r2.status}`);
+  return `B012: 300 → Hold 1 Мбит/с → 300 → отключено (порт ${portId} остался) → ORD-1105 без выезда; ${free.ont_serial}: офлайн → RESET_PENDING → Inform → ORD-1107`;
+});
+
 /* ── v2: шина событий (transactional outbox) ── */
 await test('Каждое изменение публикуется событием TMF в шину; подписчик читает по offset и фиксирует его', async () => {
   const feed = await okCall('get_event_feed', { topic: 'dalacom.resource.reservation', limit: 50 });
@@ -434,8 +480,18 @@ await test('Дашборд получает обновление по SSE пос
     for (let i = 0; i < 40 && !heard.some((x) => x.path.endsWith('serviceOperatingStatusChangeEvent')); i++) await new Promise((r) => setTimeout(r, 150));
     const svc638 = await (await fetch(`${base}/tmf-api/serviceInventory/v5/service/SVC-ORD-0901`)).json();
     const so2 = await (await fetch(`${base}/tmf-api/serviceOrdering/v4/serviceOrder/${so.id}`)).json();
+    // TMF641 delete — отключение: услуга абонента terminated, линия остаётся на Welcome
+    const sid1105 = (await okCall('get_order_status', { order_id: 'ORD-1105' })).service.id;
+    const del = await (await fetch(`${base}/tmf-api/serviceOrdering/v4/serviceOrder`, { method: 'POST', headers: bh, body: JSON.stringify({ externalId: 'CHK-TERM-1105', category: 'termination',
+      serviceOrderItem: [{ id: '1', action: 'delete', service: { id: sid1105, serviceCharacteristic: [{ name: 'terminationReason', value: 'CUSTOMER_REQUEST' }] } }] }) })).json();
+    for (let i = 0; i < 40 && !heard.some((x) => x.path.endsWith('serviceStateChangeEvent') && x.body.event?.service?.id === sid1105); i++) await new Promise((r) => setTimeout(r, 150));
+    const del2 = await (await fetch(`${base}/tmf-api/serviceOrdering/v4/serviceOrder/${del.id}`)).json();
+    const svcDel = await (await fetch(`${base}/tmf-api/serviceInventory/v5/service/${sid1105}`)).json();
+    if (del2.state !== 'completed' || svcDel.state !== 'terminated') throw new Error(`TMF641 delete: ${del2.state}, ${sid1105} ${svcDel.state} ${JSON.stringify(del2.errorMessage ?? '')}`);
+    if (!heard.some((x) => x.path.endsWith('serviceStateChangeEvent') && x.body.event?.service?.state === 'terminated')) throw new Error('нет ServiceStateChangeEvent terminated');
+    if ((await okCall('get_order_status', { order_id: 'ORD-1105' })).order_status !== 'terminated') throw new Error('ORD-1105 не закрыт');
     lis.close();
-    billNote = `${so.id}: ${so.state} → ${so2.state}; TMF638 ${svc638.state}/${svc638.operatingStatus}; слушатель: ${[...new Set(heard.map((x) => x.path.split('/').pop()))].join(', ')}`;
+    billNote = `${so.id}: ${so.state} → ${so2.state}; TMF638 ${svc638.state}/${svc638.operatingStatus}; delete ${del.id} → ${del2.state}; слушатель: ${[...new Set(heard.map((x) => x.path.split('/').pop()))].join(', ')}`;
     if (so.state !== 'acknowledged' || so2.state !== 'completed' || svc638.state !== 'active' || svc638.operatingStatus !== 'limited'
       || !heard.some((x) => x.path.endsWith('serviceOperatingStatusChangeEvent') && x.body.event?.service?.operatingStatus === 'limited')) throw new Error(billNote);
 

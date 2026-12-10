@@ -90,10 +90,14 @@
 ```json
 { "event_id": "BILL-…", "order_id": "ORD-1001", "type": "commercial_block" }
 { "event_id": "BILL-…", "order_id": "ORD-1101", "type": "profile_change", "profile_id": "BB-300" }
+{ "event_id": "BILL-…", "order_id": "ORD-1101", "type": "service_terminate", "reason": "CUSTOMER_REQUEST" }
 ```
 
 - `commercial_block` / `commercial_unblock`: техучёт только показывает наложение. Порт остаётся «Занят», ONT остаётся «Установлен».
 - `profile_change`: смена скорости на линии. Prepaid оплачен — тарифный профиль; предоплата закончилась — `WELCOME-1M` (Free 1 Мбит/с, связь не обрывается). Профиль сверяется с каталогом: выше возможностей ONT нельзя (`409 PROFILE_EXCEEDS_ONT`).
+- Hold (пауза абонента до 90 дней): биллинг шлёт `profile_change` → `WELCOME-1M`, по окончании — обратно тарифный профиль. Линия остаётся на 1 Мбит/с, ONT за абонентом.
+- `service_terminate` (+ `reason`: `CUSTOMER_REQUEST` | `NON_PAYMENT` | `TENANT_CHANGE` | `HOLD_EXPIRED` | `RELOCATION`, по умолчанию `CUSTOMER_REQUEST`): отключение без выезда (документ «Hold и Отключение», S4). Услуга абонента → `terminated`, заказ → `terminated` с причиной, история сохраняется. Линия остаётся рабочей на `WELCOME-1M`: новая услуга без абонента на том же порту и ONT. Порт **не** освобождается в пул, ONT остаётся в помещении, связь ONT ↔ адрес не меняется. Wi-Fi сбрасывается на наклейку ONT через ACS (`SetParameterValues`, без `FactoryReset`). ONT не на связи — `wifiConfigState = RESET_PENDING`: сброс при следующем Inform, до этого `register_order` на эту квартиру отклоняется (`409 WIFI_RESET_PENDING`). Повтор по закрытому договору ничего не меняет.
+- TMF641: то же отключение — `serviceOrderItem.action = delete` (характеристика `terminationReason` необязательна). Публикуется `ServiceStateChangeEvent` (state `terminated`).
 - Когда и почему блокировать или менять скорость, решает биллинг. Автоплатёж и рассрочка за ONT тоже его зона; модуль хранит только итог — собственность ONT (`operator` / `installment` / `subscriber`).
 
 ## 5. Аварии
