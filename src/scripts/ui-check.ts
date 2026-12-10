@@ -123,7 +123,7 @@ await test('Казахский по умолчанию; ҚАЗ/РУС перек
   const p = await newPage({ noIntro: true });
   await p.goto(URL); await p.waitForSelector('[data-testid=orders-table]');
   expect(await p.evaluate(() => document.documentElement.lang) === 'kk', 'lang != kk');
-  expect((await p.locator('[data-nav=main]').textContent())!.includes('Пульт') && (await p.locator('[data-nav=faults]').textContent())!.includes('Апаттар'), 'меню не на казахском');
+  expect((await p.locator('[data-nav=main]').textContent())!.includes('Диспетчерлік') && (await p.locator('[data-nav=faults]').textContent())!.includes('Апаттар'), 'меню не на казахском');
   expect((await p.locator('[data-q=attention]').textContent())!.includes('Назар аудару керек'), 'очередь не на казахском');
   await p.screenshot({ path: resolve(SHOTS, '01-dispatch-kk.png') });
   await p.getByRole('button', { name: 'РУС' }).click();

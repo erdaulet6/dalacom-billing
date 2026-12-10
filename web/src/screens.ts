@@ -34,7 +34,7 @@ export const canSee = (role: string | undefined, page: Page) => role === 'admin'
 
 type Item = { p: Page; label: [string, string]; icon: string };
 const I = {
-  disp: { p: 'main', label: ['Пульт', 'Пульт'], icon: 'order' },
+  disp: { p: 'main', label: ['Диспетчерская', 'Диспетчерлік'], icon: 'order' },
   orders: { p: 'orders', label: ['Заказы', 'Тапсырыстар'], icon: 'box' },
   net: { p: 'network', label: ['Сеть', 'Желі'], icon: 'route' },
   atlas: { p: 'network', label: ['Атлас сети', 'Желі атласы'], icon: 'route' },

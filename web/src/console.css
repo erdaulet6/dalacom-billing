@@ -21,7 +21,7 @@
   background: var(--c-paper); color: var(--c-text);
 }
 html:has(.is-embed), body:has(.is-embed) { background: #FAF8F3; }
-.is-embed .w-page { padding: 28px 32px 112px !important; color: var(--c-text); font-size: 14.5px; }
+.is-embed .w-page { padding: 28px 32px 56px !important; color: var(--c-text); font-size: 14.5px; }
 
 /* ── заголовок раздела: как «Дашборд руководителя» ── */
 .is-embed .a-hero { padding: 0 !important; }
@@ -175,14 +175,13 @@ html:has(.is-embed), body:has(.is-embed) { background: #FAF8F3; }
 .is-embed .a-res__ico, .is-embed .os-ico { background: var(--c-emerald-soft); color: var(--c-emerald); }
 .is-embed .a-tl__i.is-last .a-tl__dot::before { animation: none; }
 
-/* ── «Пульт демо»: не закрывает конец страницы ── */
-.is-embed .p-fab { background: var(--c-emerald); box-shadow: 0 6px 18px -8px rgba(11, 58, 42, .55); }
-.is-embed .p-fab:hover { background: var(--c-emerald-hi); }
+/* ── «Пульт демо» в консоли не показывается (pult.tsx), поэтому и кнопки «через пульт» в атласе здесь не нужны ── */
+.is-embed .a-pultbtn { display: none !important; }
 
 html:has(.is-embed), .is-embed .w-page * { scrollbar-color: #D6D1C5 transparent; }
 
 @media (max-width: 760px) {
-  .is-embed .w-page { padding: 18px 16px 96px !important; }
+  .is-embed .w-page { padding: 18px 16px 40px !important; }
   .is-embed .a-hero__title, .is-embed .a-hero--compact .a-hero__title { font-size: 26px; }
   .is-embed .a-stats b, .is-embed .wf-stat b { font-size: 24px; }
   .is-embed .a-card { padding: 16px; }

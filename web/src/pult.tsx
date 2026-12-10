@@ -16,7 +16,11 @@ export const openPultFor = (scenario: 'classic' | 'developer' | 'survey' | 'tr06
  * Пульт демо (после входа). Кнопка не меняет данные сама: сервер вызывает настоящие MCP-инструменты.
  * Квартиру можно выбрать: шаги пересчитываются под неё (заказ, порт, роутер со склада).
  */
-export function DemoPult() {
+/** inside the DALACOM console (?embed=1 or an iframe) the demo console is not shown: it is for demonstrations in the module's own app,
+ *  not for the dispatcher's daily work (the user's decision, 10.12) */
+const IN_CONSOLE = typeof window !== 'undefined' && (/[?&]embed=1/.test(location.search) || window.top !== window);
+export function DemoPult() { return IN_CONSOLE ? null : <DemoPultPanel />; }
+function DemoPultPanel() {
   const [open, setOpen] = useState(false);
   const [st, setSt] = useState<State | null>(null);
   const [cur, setCur] = useState('classic');
