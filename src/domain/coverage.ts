@@ -28,10 +28,10 @@ export interface Address {
 
 /**
  * Blocks of flats on the Маншук map (the user, 10.12: «ЖК и выбор квартиры — там уже должны быть ОНТ, квартирант просто покупает услугу»).
- * The map has one: «16-квартирный дом для сотрудников» (object flat16, ТОО «Ен-дала») at the end of ул. Восточная, whose houses go 1–10 —
+ * The map has one: «16-квартирный дом для сотрудников» (object flat16, ТОО «Ен-дала») at the end of ул. Восточная, whose houses go 1–10 — It has 21 flats (the user, 10.12.2026; the map label says 16).
  * so its address is Восточная, 11. An ONT stands in every flat; its serial is DLCM + the house number (2 digits) + the flat (2 digits).
  */
-export const MDU = [{ buildingId: "flat16", name: "16-квартирный дом", street: "Восточная", number: "11", flats: 16, code: "11", cabinet: "1/7" }] as const;
+export const MDU = [{ buildingId: "flat16", name: "21-квартирный дом", street: "Восточная", number: "11", flats: 21, code: "11", cabinet: "1/7" }] as const;
 
 /** demo: private houses of Маншук where an ONT is already installed (fitted when the network was built) — connected by QR, no visit */
 export const MANSHUK_ONT = ["MNS-h10", "MNS-h12", "MNS-h44", "MNS-h88", "MNS-h90", "MNS-h97", "MNS-h98", "MNS-h99"];   // Целинная 11, 13; Победы 7; Дала 5, 7, 14, 15, 16

@@ -1,5 +1,5 @@
 /**
- * ЖК (многоквартирный дом с карты Маншука: «16-квартирный дом для сотрудников», ул. Восточная, 11):
+ * ЖК (многоквартирный дом с карты Маншука: «16-квартирный дом для сотрудников» на карте, по факту 21 квартира, ул. Восточная, 11):
  * ONT уже стоит в каждой квартире — жилец выбирает квартиру (или сканирует QR на ONT) и только покупает услугу.
  * Одна подписка — на квартиру, а не на дом; TMF645 говорит, что дом многоквартирный (flatCount).
  */
@@ -26,22 +26,22 @@ async function buy(name: string, phone: string, serial: string) {
       productCharacteristic: [{ name: "paymentType", value: "postpaid" }, { name: "installationType", value: "selfInstall" }, { name: "ontSerial", value: serial }] } }] });
 }
 
-test("ЖК: адрес с карты — Восточная, 11, 16 квартир; TMF645 — ONT установлен, flatCount = 16; у каждой квартиры свой ONT", async () => {
+test("ЖК: адрес с карты — Восточная, 11, 21 квартира; TMF645 — ONT установлен, flatCount = 21; у каждой квартиры свой ONT", async () => {
   const sq = ok(await s.post(`${T.sq}/checkServiceQualification`, { instantSyncQualification: true, serviceQualificationItem: [{ id: "1", service: { place: [{ id: ADDR, role: "installationAddress", "@referredType": "GeographicAddress" }] } }] }));
   const it = sq.serviceQualificationItem[0];
   assert.equal(it.qualificationResult, "qualified");
   const ch = Object.fromEntries(it.service.serviceCharacteristic.map((c: any) => [c.name, c.value]));
   assert.equal(ch.ontInstalled, true);
   assert.equal(ch.installationType, "selfInstall");
-  assert.equal(ch.flatCount, 16);
+  assert.equal(ch.flatCount, 21);
   const f = ok(await s.get(`${D}/app/addresses/${ADDR}/flats`), 200);
   assert.match(f.address.name, /Восточная, д\. 11/);
-  assert.equal(f.flats.length, 16);
+  assert.equal(f.flats.length, 21);
   assert.ok(f.flats.every((x: any) => !x.taken));
   assert.equal(f.flats[2].serial, "DLCM1103");
   const o = ok(await s.get(`${D}/app/ont/DLCM1103`), 200);
   assert.deepEqual([o.address.id, o.flat, o.taken], [ADDR, "3", false], "QR на ONT квартиры 3 → дом и квартира");
-  assert.equal((await s.get(`${D}/app/ont/DLCM1117`)).status, 404, "17-й квартиры в доме нет");
+  assert.equal((await s.get(`${D}/app/ont/DLCM1122`)).status, 404, "22-й квартиры в доме нет");
   assert.equal((await s.get(`${D}/app/addresses/MNS-h97/flats`)).status, 404, "частный дом — не ЖК");
 });
 

@@ -160,7 +160,7 @@ function MapScreen({ onConnect }: { onConnect: (addrId: string) => void }) {
     if (!doc) return;
     let list: House[] = [];
     try { list = JSON.parse(doc.getElementById("data")?.textContent ?? "{}").buildings.map((b: any) => ({ id: b.id, street: b.street, number: String(b.number) })); } catch { /* no data: search stays empty */ }
-    list.push({ id: "flat16", street: "Восточная", number: "11, 16-квартирный дом" });   // ЖК: one more address of the network (coverage.ts MDU)
+    list.push({ id: "flat16", street: "Восточная", number: "11, 21-квартирный дом" });   // ЖК: one more address of the network (coverage.ts MDU)
     setHouses(list);
     doc.addEventListener("map:building", (e: any) => { if (e.detail?.id) pick(e.detail.id, list); });
   };
@@ -259,7 +259,7 @@ function Home({ account, tariffs, all, onConnect, onTab, onQr }: { account: stri
       <div className="bar bar--home"><Brand /><span className="grow" /><LangSwitch /></div>
       <div className="body body--home">
         <Hero speed={topSpeed(all)} fee={connectionFee(all)} onCheck={() => onConnect()} />
-        <button type="button" className="qrin" onClick={onQr}><span className="qrin__ic"><Icon name="qr" /></span><span><b>Модем DALACOM уже дома?</b><small>Подключитесь по QR-коду на наклейке — без выезда инсталлятора</small></span><Icon name="chev" /></button>
+        <button type="button" className="qrin" onClick={onQr}><span className="qrin__ic"><Icon name="qr" /></span><span><b>Модем DALACOM уже дома?</b><small>Подключитесь по QR-коду на наклейке — без выезда инсталлятора</small></span><Icon name="chev" /></button>
         {all.length ? <Builder all={all} onConnect={onConnect} /> : <div className="muted">Загрузка…</div>}
         <h2 className="why-t">Почему DALACOM</h2>
         <ul className="why">
