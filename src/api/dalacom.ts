@@ -45,7 +45,7 @@ import { createAccount } from "../domain/service.ts";
 import { seedDemo, seedEmpty } from "../domain/seed.ts";
 import { linkedProducts, orderTracker, ordersOf, WO_STAGES } from "../domain/orders.ts";
 import { algorithmsView, installersSummary, MODEL_ID, RS, sharesView } from "../domain/revshare.ts";
-import { attachOnt, CHECKLIST, checklistOf, declineWO, installerOfWO, markChecklist, productOfWO, rejectedOf, setFieldStage, setTestFailsFirst, stageOf, startServiceTest, SYSTEM_CHECK, testFailsFirst, testView, workOrderOfProduct, workOrders } from "../domain/workorders.ts";
+import { attachOnt, cantFixWO, CHECKLIST, checklistOf, declineWO, installerOfWO, markChecklist, productOfWO, rejectedOf, setFieldStage, setTestFailsFirst, stageOf, startServiceTest, SYSTEM_CHECK, testFailsFirst, testView, workOrderOfProduct, workOrders } from "../domain/workorders.ts";
 import { notify } from "../domain/notify.ts";
 import { AVAILABILITY, customerView, installers, installerView, setAvailability, worksOn } from "../domain/parties.ts";
 import { flatsOf, ontBySerial } from "../domain/coverage.ts";
@@ -685,6 +685,7 @@ export function dalacomRouter() {
 
   /* the visit on site: the checklist marks and the service test (TMF653-like, up to 3 attempts with a diagnosis) */
   r.post("/app/installers/:id/jobs/:wo/checklist", h((req) => tx(() => markChecklist(String(req.params.wo), String(req.params.id), String(req.body?.item ?? ""), req.body?.done !== false))));
+  r.post("/app/installers/:id/jobs/:wo/cantfix", h((req) => tx(() => cantFixWO(String(req.params.wo), String(req.params.id), String(req.body?.reason ?? "")))));
   r.post("/app/installers/:id/jobs/:wo/test", h((req) => tx(() => startServiceTest(String(req.params.wo), String(req.params.id)))));
   /* the presenter's switch «проверка не пройдёт» (simulator only; default on) */
   r.get("/oss/demo-test", h(() => ({ failsFirst: testFailsFirst() })));

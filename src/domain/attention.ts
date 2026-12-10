@@ -11,7 +11,7 @@ import { clock } from "../clock.ts";
 import { all, one, run, seqId } from "../db.ts";
 import { journal } from "./common.ts";
 
-export type AttentionType = "MODE_ORDER_FAILED" | "UNIDENTIFIED_PAYMENT" | "DUPLICATE_PAYMENT" | "TENANT_DISPUTE" | "RELOCATION";
+export type AttentionType = "MODE_ORDER_FAILED" | "UNIDENTIFIED_PAYMENT" | "DUPLICATE_PAYMENT" | "TENANT_DISPUTE" | "RELOCATION" | "INSTALL_CANNOT_FIX";
 
 export const ATTENTION_RU: Record<AttentionType, string> = {
   MODE_ORDER_FAILED: "Сеть не выполнила заказ на смену режима",
@@ -19,6 +19,7 @@ export const ATTENTION_RU: Record<AttentionType, string> = {
   DUPLICATE_PAYMENT: "Повтор платежа из канала",
   TENANT_DISPUTE: "Спор при смене жильца: прежний жилец отклонил запрос",
   RELOCATION: "Перенос договора на новый адрес",
+  INSTALL_CANNOT_FIX: "Инсталлятор: «Не могу исправить» — разобрать причину на сети (оператор центра управления)",
 };
 
 /** open an item; MODE_ORDER_FAILED keeps one open item per account */

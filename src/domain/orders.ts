@@ -277,6 +277,7 @@ const STAGE_NOTE: Record<string, string | undefined> = { assigned: "заявка
 function visitNote(w: any, stage: string) {
   const t = w && stage === "onSite" ? testView(w) : null;
   if (!t) return STAGE_NOTE[stage];
+  if (w.state === "held") return "на линии причина на стороне сети — разбирает оператор центра управления";
   return t.state === "running" ? `идёт подключение: система проверяет связь (попытка ${t.attempts} из ${t.maxAttempts})`
     : t.state === "failed" ? "инсталлятор устраняет неисправность на линии" : "связь проверена — инсталлятор закрывает наряд";
 }

@@ -524,9 +524,19 @@ function FlatPick({ addr, onScan, err }: { addr: any; onScan: (serial: string) =
       <div className="flats__a"><Icon name="pin" /><span translate="no">{String(addr.name ?? "").replace(/^Маншук,\s*/, "")}</span></div>
       <p className="lead">В доме ONT уже стоит в каждой квартире. Выберите свою — или отсканируйте QR-код на ONT.</p>
       {!list ? <div className="muted">Загрузка квартир…</div> : <>
-        <div className="flats" role="radiogroup" aria-label="Квартира">{list.map((f) => <button key={f.flat} type="button" role="radio" aria-checked={sel?.flat === f.flat} disabled={f.taken}
-          className={`flats__i ${sel?.flat === f.flat ? "on" : ""} ${f.taken ? `is-${f.state}` : ""}`} title={f.taken ? (f.state === "pending" ? "Заявка уже оформлена" : "Уже подключена") : `Квартира ${f.flat}`}
-          onClick={() => setSel(f)}><b translate="no">{f.flat}</b><small>{f.taken ? (f.state === "pending" ? "заявка" : "подключена") : "свободна"}</small></button>)}</div>
+        {(() => {
+          const btn = (f: any) => <button key={f.flat} type="button" role="radio" aria-checked={sel?.flat === f.flat} disabled={f.taken}
+            className={`flats__i ${sel?.flat === f.flat ? "on" : ""} ${f.taken ? `is-${f.state}` : ""}`} title={f.taken ? (f.state === "pending" ? "Заявка уже оформлена" : "Уже подключена") : `Квартира ${f.flat}`}
+            onClick={() => setSel(f)}><b translate="no">{f.flat}</b><small>{f.taken ? (f.state === "pending" ? "заявка" : "подключена") : "свободна"}</small></button>;
+          // the house as it stands: entrance by entrance, the top floor first
+          const ents = [...new Set(list.map((f) => f.entrance).filter(Boolean))] as number[];
+          if (!ents.length) return <div className="flats" role="radiogroup" aria-label="Квартира">{list.map(btn)}</div>;
+          return <div className="ents" role="radiogroup" aria-label="Квартира">{ents.map((e) => {
+            const fl = list.filter((f) => f.entrance === e), floors = [...new Set(fl.map((f) => f.floor))].sort((x, y) => y - x);
+            return <div key={e} className="ents__e"><div className="ents__h">Подъезд {e}</div>
+              {floors.map((n) => <div key={n} className="ents__f"><span className="ents__n" aria-hidden="true">{n}</span><div className="ents__r">{fl.filter((f) => f.floor === n).map(btn)}</div></div>)}</div>;
+          })}</div>;
+        })()}
         <div className="flats__k"><span><i className="k-free" />свободна · {free}</span><span><i className="k-on" />подключена</span></div></>}
       {sel && !cam && <div className="sticker" aria-label={`Наклейка на ONT квартиры ${sel.flat}`}>
         <div className="sticker__top"><b>DALACOM</b><span>GPON ONT · HG8145X6</span></div>

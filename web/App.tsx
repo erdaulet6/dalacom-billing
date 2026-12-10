@@ -1507,14 +1507,14 @@ function VillageMap() {
 let ossCheck: Promise<"ok" | "down" | "denied"> | null = null, ossFor: string | undefined;
 const forgetOss = () => { ossFor = undefined; ossCheck = null; };
 const ossSignIn = () => { if (ossFor !== auth.user?.login) { ossFor = auth.user?.login; ossCheck = null; } return ossCheck ??= post<any>(`${D}/auth/oss`)
-  .then((r) => (r.signedIn ? "ok" : auth.user?.oss ? "down" : "denied") as "ok" | "down" | "denied")
+  .then((r) => { const s = (r.signedIn ? "ok" : auth.user?.oss ? "down" : "denied") as "ok" | "down" | "denied"; if (s === "down") ossCheck = null; return s; })
   .catch(() => { ossCheck = null; return "down" as const; }); };
 const techHash = (page: string, id?: string) => `#/${page}${id ? `/${encodeURIComponent(id)}` : ""}`;
 
 function TechGate({ state }: { state: "wait" | "ok" | "down" | "denied" }) {
   return <>
     {state === "wait" && <Empty>Подключаемся к техучёту…</Empty>}
-    {state === "down" && <Empty>Модуль техучёта (OSS/УТО) сейчас не отвечает. Запустите его: npm start в папке dalacom-tech-accounting (порт 4000).</Empty>}
+    {state === "down" && <Empty>Модуль техучёта (OSS/УТО) сейчас не отвечает — проверяем каждые 4 секунды, страница откроется сама. Запуск: npm run start:all в папке проекта (техучёт на порту 4000).</Empty>}
     {state === "denied" && <Empty>У вашей учётной записи нет доступа к техучёту.</Empty>}
   </>;
 }
@@ -1524,7 +1524,7 @@ function TechGate({ state }: { state: "wait" | "ok" | "down" | "denied" }) {
 function TechFrame({ page, id, title }: { page: string; id?: string; title: string }) {
   const [state, setState] = useState<"wait" | "ok" | "down" | "denied">("wait");
   const [src] = useState(() => `/oss/?embed=1&lang=ru${techHash(page, id)}`);
-  useEffect(() => { let off = false; ossSignIn().then((s) => { if (!off) setState(s); }); return () => { off = true; }; }, []);
+  useEffect(() => { let off = false, k: any; const look = () => ossSignIn().then((s) => { if (off) return; setState(s); if (s === "down") k = setTimeout(look, 4000); }); look(); return () => { off = true; clearTimeout(k); }; }, []);
   return <div className="tech"><TechGate state={state} />{state === "ok" && <iframe className="tech__f" src={src} title={title} />}</div>;
 }
 
@@ -1539,7 +1539,7 @@ function TechHost({ page, id, title }: { page: string | null; id?: string; title
   const sync = useCallback(() => {
     try { const w = ref.current?.contentWindow; if (w && w.location.pathname.startsWith("/oss") && w.location.hash !== want.current) w.location.replace(w.location.pathname + w.location.search + want.current); } catch { /* not loaded yet */ }   // replace, not push: the browser «Back» walks the console pages, not the frame
   }, []);
-  useEffect(() => { let off = false; ossSignIn().then((s) => { if (!off) setState(s); }); return () => { off = true; }; }, []);
+  useEffect(() => { let off = false, k: any; const look = () => ossSignIn().then((s) => { if (off) return; setState(s); if (s === "down") k = setTimeout(look, 4000); }); look(); return () => { off = true; clearTimeout(k); }; }, []);
   useEffect(() => { if (page !== null) sync(); }, [page, id, state, sync]);
   // a click on the menu item of the page already open brings the module back to that page (after a click inside it went elsewhere)
   useEffect(() => {

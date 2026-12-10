@@ -68,6 +68,7 @@ export function insideView(accountId: string) {
     ...(swapped ? [{ key: "swap", title: "Переназначение", state: "done" as St }] : []),
     { key: "go", title: "В пути", state: stage === "enRoute" ? "run" : stage === "onSite" || stage === "done" ? "done" : "wait" },
     { key: "site", title: "На месте", state: stage === "onSite" ? "run" : stage === "done" ? "done" : "wait" },
+    ...(w?.state === "held" ? [{ key: "held", title: "Ждёт сети: оператор центра управления", state: "bad" as St }] : []),
     { key: "closed", title: "Наряд закрыт", state: s(w?.state === "completed") },
   ];
   const billing: Step[] = [

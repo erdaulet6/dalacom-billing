@@ -988,3 +988,24 @@ input, textarea { caret-color: var(--emerald); }
 .st b, .st span, .st dd { white-space: normal; overflow-wrap: anywhere; }
 /* narrow phones (360): the language switch of the installer bar must stay whole */
 @media (max-width: 380px) { .ins__bar { gap: 10px; padding: 0 12px; } .ins__bar .brand b { font-size: 17px; } .ins__app { font-size: 15px; } .ins__bar > :last-child { margin-left: auto; flex: none; } }
+/* the flats of a block, as the house stands: entrances side by side, the top floor first */
+.ents { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.ents__e { display: grid; gap: 6px; padding: 8px 6px 6px; border: 1px solid #E4E0D7; border-radius: 16px; background: #fff; }
+.ents__h { font-size: 12px; font-weight: 700; color: #5F6B66; text-align: center; }
+.ents__f { display: grid; grid-template-columns: 12px 1fr; gap: 4px; align-items: center; }
+.ents__n { font-size: 11px; color: #9AA19D; text-align: center; font-variant-numeric: tabular-nums; }
+.ents__r { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.ents .flats__i { min-height: 50px; border-radius: 11px; padding: 0 2px; }
+.ents .flats__i b { font-size: 16px; }
+.ents .flats__i small { font-size: 10px; }
+.ents__e, .ents__r, .ents__f, .ents .flats__i { min-width: 0; }
+.ents .flats__i { min-height: 44px; padding: 0; }
+.ents .flats__i small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* «Не могу исправить»: the reason before handing the job to the control-centre operator */
+.cfx { display: grid; gap: 8px; padding: 12px; border: 1px solid #F0C9C1; border-radius: 16px; background: #FFF7F5; }
+.cfx__h { font-size: 15px; }
+.cfx__o { display: flex; flex-wrap: wrap; gap: 6px; }
+.cfx__o button { border: 1.5px solid #E4E0D7; background: #fff; border-radius: 999px; padding: 8px 12px; font: 600 14px var(--font); color: #121A17; cursor: pointer; min-height: 40px; }
+.cfx__o button.on { border-color: #C2412D; background: #FCE4DF; color: #7A1E12; }
+.b.b--warn { background: #B8402B; color: #fff; }
+.b.b--warn:disabled { background: #D9C9C4; }

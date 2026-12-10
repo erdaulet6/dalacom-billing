@@ -93,11 +93,8 @@ export function InstallerApp({ id: id0, fixed, onLogout }: { id: string; fixed?:
     try { await api("POST", `${D}/app/installers/${id}/jobs/${j.id}/${path}`, body); await load(); }
     catch (e: any) { setErr(e.message); } finally { setBusy(undefined); }
   };
-  const cantFix = async (j: any) => {
-    setBusy(j.id); setErr(undefined);
-    try { const r = await api("POST", `${D}/app/installers/${id}/jobs/${j.id}/decline`, { reason: "cantFix" }); setPassed(r); setOpenJob(null); await load(); }
-    catch (e: any) { setErr(e.message); } finally { setBusy(undefined); }
-  };
+  // «Не могу исправить» with the reason: the job goes held «ждёт сети», the control-centre operator takes it (handoff2, WFM brief §1 p.5)
+  const cantFix = (j: any, reason: string) => call(j, "cantfix", { reason });
   const decline = async (reason: string, comment: string) => {
     const j = decl; setDecl(undefined); setBusy(j.id); setErr(undefined);
     try { const r = await api("POST", `${D}/app/installers/${id}/jobs/${j.id}/decline`, { reason, comment }); setPassed(r); setOpenJob(null); await load(); }
@@ -137,7 +134,7 @@ export function InstallerApp({ id: id0, fixed, onLogout }: { id: string; fixed?:
     <div className="screen ins ins--job">
       <Bar right={<LangSwitch light />} />
       <JobCard j={job} busy={busy === job.id} err={err} onBack={() => setOpenJob(null)} onStep={() => step(job)} onDecline={() => setDecl(job)}
-        onMark={(item, done) => call(job, "checklist", { item, done })} onTest={() => call(job, "test")} onCantFix={() => cantFix(job)} onRefresh={load} />
+        onMark={(item, done) => call(job, "checklist", { item, done })} onTest={() => call(job, "test")} onCantFix={(reason) => cantFix(job, reason)} onRefresh={load} />
       {sheets}
     </div>
   );
@@ -201,7 +198,8 @@ export function InstallerApp({ id: id0, fixed, onLogout }: { id: string; fixed?:
 const pointOf = (geo?: string | null) => { const m = /^\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)/.exec(geo ?? ""); return m ? geoToMap(Number(m[1]), Number(m[2])) : null; };
 /** a job (the mockup's right screen): title, status, the place on the plan, route, visit, subscriber, tariff, details, the next step */
 function JobCard({ j, busy, err, onBack, onStep, onDecline, onMark, onTest, onCantFix, onRefresh }: { j: any; busy: boolean; err?: string; onBack: () => void; onStep: () => void; onDecline: () => void;
-  onMark: (item: string, done: boolean) => void; onTest: () => void; onCantFix: () => void; onRefresh: () => void }) {
+  onMark: (item: string, done: boolean) => void; onTest: () => void; onCantFix: (reason: string) => void; onRefresh: () => void }) {
+  const [why, setWhy] = useState<string | null>(null);
   const n = NEXT[j.stage];
   const test = j.test;
   const kz = useLang() === "kk";
@@ -264,9 +262,15 @@ function JobCard({ j, busy, err, onBack, onStep, onDecline, onMark, onTest, onCa
           {test.generated && <small className="muted">Значения — симулятор OSS (демо)</small>}</div></div>}
         {j.stage !== "onSite" && <button className="b" disabled={busy} onClick={onStep}><Icon name={n.icon} />{busy ? "Отправляем…" : n.label}</button>}
         {j.stage === "onSite" && !test && <button className="b" disabled={busy || listDone < listAll} onClick={onTest}><Icon name="router" />{busy ? "Отправляем…" : "Монтаж готов — проверить услугу"}</button>}
-        {j.stage === "onSite" && test?.state === "failed" && <>
+        {j.stage === "onSite" && test?.state === "failed" && j.state === "held" && <div className="st st--run" role="status"><Icon name="clock" /><div><b>Работа на паузе: ждёт сети</b><span>Разбирает оператор центра управления. Заказ в работе, услуга не включена, ONT за абонентом.</span>{j.note ? <small className="muted">{j.note}</small> : null}</div></div>}
+        {j.stage === "onSite" && test?.state === "failed" && j.state !== "held" && <>
           <button className="b" disabled={busy} onClick={onTest}><Icon name="check" />{busy ? "Отправляем…" : "Исправил — повторить тест"}</button>
-          <button className="b b--ghost2" disabled={busy} onClick={onCantFix}><Icon name="swap" />Не могу исправить</button></>}
+          {why === null ? <button className="b b--ghost2" disabled={busy} onClick={() => setWhy("")}><Icon name="alert" />Не могу исправить</button> : <div className="cfx">
+            <b className="cfx__h">Почему не можете исправить?</b>
+            <div className="cfx__o">{["Авария на ветке", "BNG не применил профиль"].map((r) => <button key={r} type="button" className={why === r ? "on" : ""} aria-pressed={why === r} onClick={() => setWhy(r)}>{r}</button>)}</div>
+            <input className="in" placeholder="Или опишите причину" value={["Авария на ветке", "BNG не применил профиль"].includes(why) ? "" : why} onChange={(e) => setWhy(e.target.value)} />
+            <button className="b b--warn" disabled={busy || !why.trim()} onClick={() => onCantFix(why.trim())}>Передать оператору центра управления</button>
+            <button className="b b--ghost2" disabled={busy} onClick={() => setWhy(null)}>Отмена</button></div>}</>}
         {j.stage === "onSite" && test && <button className="b" disabled={busy || test.state !== "passed"} onClick={onStep}><Icon name="check" />{busy && test.state === "passed" ? "Закрываем наряд…" : "Выполнено"}</button>}
         {j.stage !== "onSite" && <button className="b b--ghost2 job__pass" disabled={busy} onClick={onDecline}><Icon name="swap" />Передать заявку</button>}
       </div>}

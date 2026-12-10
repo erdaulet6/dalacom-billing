@@ -105,7 +105,7 @@ app.use(tmfErrorHandler);
 await tx(() => { seedStaff(); ensureCrew(); });     // TMF632/TMF669 staff, TMF672 rights, system users (once)
 // TMF671 promotions + their TMF620 discount prices (idempotent): a running billing gets a new promotion without a demo reset
 await tx(() => { if (repo.get("TMF620", "/productOffering", "PO-DAL100-NONE")) seedPromotions(); });
-// TMF673: an address added to the network data after the demo was created (the ЖК «Восточная, 11», 10.12) appears without a reset; a renamed one (the ЖК has 21 flats, 10.12) is updated
+// TMF673: an address added to the network data after the demo was created (the ЖК «Восточная, 11», 10.12) appears without a reset; a renamed one (the ЖК has 18 flats, 10.12) is updated
 await tx(() => { if (repo.get("TMF673", "/geographicAddress", "MNS-h0")) for (const x of allAddresses()) if (repo.get("TMF673", "/geographicAddress", x.id)?.name !== x.name) repo.upsert("TMF673", "/geographicAddress", addressDoc(x), { silent: true }); });
 await tx(() => tick());
 await runDailyJobs().catch((e) => console.error("daily jobs:", e));   // spec v1.2.1 §5: catch up missed 00:00 / 23:59 jobs

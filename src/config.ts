@@ -103,7 +103,7 @@ export const OSS = {
   /** OSS_MODE=tmf: the token OSS must send on its TMF641/TMF638 event callbacks to billing */
   eventToken: env.OSS_EVENT_TOKEN ?? "demo-oss-token",
   /** which OSS service (TMF638 Service.id) realizes the product of a tech order: "ORD-0901=SVC-ORD-0901,…" */
-  serviceMap: Object.fromEntries((env.OSS_SERVICE_MAP ?? "ORD-0901=SVC-ORD-0901,ORD-0902=SVC-ORD-0902,ORD-2101=SVC-LINE-BEREKE-003,ORD-2102=SVC-LINE-BEREKE-008,ORD-2103=SVC-LINE-BEREKE-021,ORD-0803=SVC-ORD-0801,ORD-0703=SVC-ORD-0701")
+  serviceMap: Object.fromEntries((env.OSS_SERVICE_MAP ?? "ORD-0901=SVC-ORD-0901,ORD-0902=SVC-ORD-0902,ORD-2101=SVC-LINE-MNS-FLAT16-003,ORD-2102=SVC-LINE-MNS-FLAT16-008,ORD-2103=SVC-LINE-MNS-FLAT16-017,ORD-0803=SVC-ORD-0801,ORD-0703=SVC-ORD-0701")
     .split(",").map((s) => s.trim().split("=").map((x) => x.trim().toUpperCase())).filter((kv) => kv.length === 2 && kv[0] && kv[1])) as Record<string, string>,
   retryBaseMs: Number(env.OSS_RETRY_BASE_MS ?? 3000),
   /** attempts of one access-mode series = MODE_ORDER_MAX_RETRIES (spec v1.2.1, D-01) */

@@ -14,6 +14,7 @@ import { clock, localDate, localDateTime } from "../clock.ts";
 import { repo, TmfError } from "../engine/repo.ts";
 import { C, journal, ref } from "./common.ts";
 import { addressRef } from "./places.ts";
+import { openAttention } from "./attention.ts";
 import { ontSerialOf } from "./coverage.ts";
 import { AP, appointmentDate, patchAppointment } from "./appointments.ts";
 import { customerRef, installerRef, installerView, installers, worksOn } from "./parties.ts";
@@ -74,7 +75,7 @@ export function setFieldStage(woId: string, installerId: string, stage: string) 
   return { workOrder: woId, stage };
 }
 
-export const DECLINE_REASONS: Record<string, string> = { sick: "заболел", car: "сломалась машина", delayed: "задерживается на другом объекте", family: "семейные обстоятельства", cantFix: "не смог устранить: проверка услуги не прошла", other: "другая причина" };
+export const DECLINE_REASONS: Record<string, string> = { sick: "заболел", car: "сломалась машина", delayed: "задерживается на другом объекте", family: "семейные обстоятельства", other: "другая причина" };
 
 /** the installer cannot come: his assignment becomes "rejected" with the reason, WFM picks another free installer at once */
 export function declineWO(woId: string, installerId: string, reasonCode: string, comment?: string) {
@@ -280,6 +281,21 @@ export function markChecklist(woId: string, installerId: string, item: string, d
   return { workOrder: woId, checklist: list };
 }
 
+/** «Не могу исправить» (handoff2: WFM brief §1 p.5, OSS brief §10): the cause is on the network side — the job goes held
+ *  («ждёт сети»), the order stays in work (no service, no charges, the ONT stays reserved), the operator of the control centre
+ *  gets it in «Требует внимания». The installer stays on the job; «Выполнено» stays closed. */
+export function cantFixWO(woId: string, installerId: string, reason: string) {
+  const w = mine(woId, installerId);
+  if (testView(w)?.state !== "failed") throw new TmfError(409, "«Не могу исправить» — после того как 3 попытки проверки не прошли", "Conflict", "TEST_NOT_FAILED");
+  const why = String(reason ?? "").trim();
+  if (!why) throw new TmfError(422, "Укажите причину", "Unprocessable Entity", "REASON_REQUIRED");
+  const now = clock.nowUtc();
+  repo.upsert(WO[0], WO[1], { ...w, state: "held", stateChangeDate: now, note: { author: installerId, date: now, text: `Не могу исправить: ${why}. Ждёт сети — разбирает оператор центра управления` } });
+  const att = openAttention(w.billingAccount?.id ?? null, "INSTALL_CANNOT_FIX", woId, `Наряд ${woId}, ${w.place?.name ?? ""}: ${why}`);
+  journal(w.billingAccount?.id ?? null, "ORDER", `Наряд ${woId}: инсталлятор — «Не могу исправить» (${why}); работа на паузе «ждёт сети», разбирает оператор центра управления (${att})`, { refType: "WorkOrder", refId: woId });
+  return { workOrder: woId, state: "held", reason: why, attention: att };
+}
+
 /** «Выполнено»: the ONT scanned on site is written on the TMF637 product (its Wi-Fi is then managed in the app) */
 export function attachOnt(w: any) {
   const serial = charV(w, "ontSerial"), pid = productOfWO(w);
@@ -327,7 +343,7 @@ export function testView(w: any) {
     const n = Math.min(MAX_ATTEMPTS, Math.floor(el / ATTEMPT_MS) + 1);
     if (el < MAX_ATTEMPTS * ATTEMPT_MS) return { ...base, state: "running", attempts: n, failedAttempts: n - 1, title: `Система проверяет услугу · попытка ${n} из ${MAX_ATTEMPTS}` };
     return { ...base, state: "failed", attempts: MAX_ATTEMPTS, failedAttempts: MAX_ATTEMPTS, title: `Услуга не работает: ${MAX_ATTEMPTS} попытки не прошли`, generated: true,
-      diagnosis: { broken: `Оптический уровень на модеме −29,4 дБм, норма ${norm}`, cause: "грязный или повреждённый коннектор, перегиб дропа", check: "коннекторы на коробке и в розетке, дроп-кабель" },
+      diagnosis: { broken: `Оптический уровень ниже −27 дБм: на ONT −29,4 дБм, норма ${norm}`, cause: "Грязный или повреждённый коннектор, перегиб или обрыв дропа", check: "Коннекторы на ОРК и в розетке, дроп-кабель, при необходимости замена патч-корда" },
       checks: [{ name: "Оптический уровень Rx", value: "−29,4 дБм", norm, ok: false }] };
   }
   if (el < ATTEMPT_MS) return { ...base, state: "running", attempts: 1, failedAttempts: 0, title: `Система проверяет услугу · попытка 1 из ${MAX_ATTEMPTS}` };

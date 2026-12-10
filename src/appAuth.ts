@@ -70,7 +70,7 @@ export function checkApp(s: AppSession, method: string, path: string, body: any)
   // the presenter panel of the demo screen (prompt «демо-стенд», §2): open to any session, the route itself needs DEMO_LOGINS
   if (path === `${D}/app/demo/presenter`) return;
   if (s.kind === "installer") {
-    if ((x = path.match(/^\/dalacom\/v1\/app\/installers\/([^/]+)(\/jobs\/[^/]+\/(stage|decline|checklist|test)|\/availability)?$/))) {
+    if ((x = path.match(/^\/dalacom\/v1\/app\/installers\/([^/]+)(\/jobs\/[^/]+\/(stage|decline|checklist|test|cantfix)|\/availability)?$/))) {
       if (x[1] !== s.subject) throw deny("Инсталлятор видит и меняет только свои наряды");
       if (((!x[2] || x[3] === "inside") && m === "GET") || (x[2] && x[3] !== "inside" && m === "POST")) return;
     }

@@ -160,7 +160,7 @@ function MapScreen({ onConnect }: { onConnect: (addrId: string) => void }) {
     if (!doc) return;
     let list: House[] = [];
     try { list = JSON.parse(doc.getElementById("data")?.textContent ?? "{}").buildings.map((b: any) => ({ id: b.id, street: b.street, number: String(b.number) })); } catch { /* no data: search stays empty */ }
-    list.push({ id: "flat16", street: "Восточная", number: "11, 21-квартирный дом" });   // ЖК: one more address of the network (coverage.ts MDU)
+    list.push({ id: "flat16", street: "Восточная", number: "11, 18-квартирный дом" });   // ЖК: one more address of the network (coverage.ts MDU)
     setHouses(list);
     doc.addEventListener("map:building", (e: any) => { if (e.detail?.id) pick(e.detail.id, list); });
   };
@@ -612,6 +612,7 @@ function Cabinet({ account, onLogout, onInstaller, onSwitch, onAdd }: { account:
             ? [kz ? "Инсталлятор жолда" : "Инсталлятор в пути", kz ? `${who} сізге келе жатыр.` : `${who} едет к вам.`]
             : !tst ? [kz ? "Инсталлятор орнында" : "Инсталлятор на месте", kz ? `${who} ONT-ты қосып жатыр.` : `${who} подключает ONT.`]
             : tst.state === "running" ? [kz ? "Қосылып жатыр…" : "Идёт подключение…", kz ? `Жүйе байланысты тексеріп жатыр: ${tst.maxAttempts} әрекеттің ${tst.attempts}-і.` : `Система проверяет связь: попытка ${tst.attempts} из ${tst.maxAttempts}.`]
+            : tst.state === "failed" && pending.workOrder?.state === "held" ? [kz ? "Желі жағында ақау" : "Причина на стороне сети", kz ? "Оны орталық басқару операторы шешеді. Тапсырыс жұмыста, ақы алынбайды." : "Разбирает оператор центра управления. Заказ в работе, начислений нет."]
             : tst.state === "failed" ? [kz ? "Желіде ақау" : "На линии неисправность", kz ? `${who} оны жойып жатыр, содан кейін тексеру қайталанады.` : `${who} устраняет её, затем проверка повторится.`]
             : [kz ? "Байланыс тексерілді" : "Связь проверена", kz ? "Интернет жұмыс істейді — инсталлятор нарядты жабады." : "Интернет работает — инсталлятор закрывает наряд."];
           return <div className={`cst ${tst?.state === "failed" ? "cst--warn" : "cst--info"}`} role="status"><p translate="no"><b>{title}</b><br />{line}</p>

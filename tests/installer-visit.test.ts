@@ -76,7 +76,7 @@ test("шаг 3: «Выполнено» — только после подтве�
   assert.equal(ok(await s.get(`${T.wo}/workOrder/${b.w}`), 200).state, "completed");
 });
 
-test("шаг 3: переключатель ведущего выключен — проверка проходит с первой попытки; «Не могу исправить» передаёт наряд", async () => {
+test("шаг 3: переключатель ведущего выключен — проверка проходит с первой попытки; «Не могу исправить» — работа ждёт сети, разбирает оператор", async () => {
   ok(await s.post(`${D}/oss/demo-test`, { failsFirst: false }), 200);
   assert.equal(ok(await s.get(`${D}/oss/demo-test`), 200).failsFirst, false);
   const b = await book("Самат Демо", "+7 700 600 00 02", "MNS-h17");
@@ -90,10 +90,18 @@ test("шаг 3: переключатель ведущего выключен —
   const c = await book("Нурлан Демо", "+7 700 600 00 03", "MNS-h18");
   for (const stage of ["accepted", "enRoute", "onSite"]) ok(await act(c.inst, c.w, "stage", { stage }), 200);
   for (const x of (await job(c.inst, c.w)).checklist) ok(await act(c.inst, c.w, "checklist", { item: x.key }), 200);
-  const out = ok(await act(c.inst, c.w, "decline", { reason: "cantFix" }), 200);
-  assert.notEqual(out.to.id, c.inst);
-  assert.match(out.reason, /проверка услуги не прошла/);
-  const j2 = await job(out.to.id, c.w);
-  assert.equal(j2.stage, "assigned");
-  assert.ok(j2.checklist.every((x: any) => !x.done) && j2.test === null, "новый инсталлятор начинает визит заново");
+  ok(await act(c.inst, c.w, "test"), 200);
+  assert.equal((await act(c.inst, c.w, "cantfix", { reason: "Авария на ветке" })).body.code, "TEST_NOT_FAILED", "«Не могу исправить» — только после 3 неудачных попыток");
+  await wait(4700);
+  assert.equal((await act(c.inst, c.w, "cantfix", { reason: " " })).body.code, "REASON_REQUIRED", "причина обязательна");
+  const out = ok(await act(c.inst, c.w, "cantfix", { reason: "Авария на ветке" }), 200);
+  assert.equal(out.state, "held", "работа на паузе «ждёт сети» (бриф WFM §1 п.5)");
+  const j2 = await job(c.inst, c.w);
+  assert.equal(j2.state, "held");
+  assert.match(j2.note, /Ждёт сети — разбирает оператор центра управления/);
+  assert.equal((await act(c.inst, c.w, "stage", { stage: "done" })).body.code, "SERVICE_NOT_CONFIRMED", "«Выполнено» закрыта");
+  assert.equal(ok(await s.get(`${T.inv}/product/${c.product}`), 200).status, "pendingActive", "услуга не включена, начислений нет");
+  const att = ok(await s.get(`${D}/attention`), 200) as any;
+  const items = Array.isArray(att) ? att : att.items ?? att.open ?? [];
+  assert.ok(JSON.stringify(items).includes("INSTALL_CANNOT_FIX"), "у оператора центра управления — «Требует внимания»");
 });

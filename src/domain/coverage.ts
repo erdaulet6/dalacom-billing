@@ -24,14 +24,16 @@ export interface Address {
   ontPreinstalled?: boolean;
   /** a block of flats (ЖК): one subscription per flat, not per house */
   flats?: number;
+  /** entrances and floors of the block (flats are numbered entrance by entrance, floor by floor) */
+  entrances?: number; floors?: number;
 }
 
 /**
  * Blocks of flats on the Маншук map (the user, 10.12: «ЖК и выбор квартиры — там уже должны быть ОНТ, квартирант просто покупает услугу»).
- * The map has one: «16-квартирный дом для сотрудников» (object flat16, ТОО «Ен-дала») at the end of ул. Восточная, whose houses go 1–10 — It has 21 flats (the user, 10.12.2026; the map label says 16).
+ * The map has one: «16-квартирный дом для сотрудников» (object flat16, ТОО «Ен-дала») at the end of ул. Восточная, whose houses go 1–10 — It has 18 flats: 3 entrances × 3 floors × 2 flats (the user, 10.12.2026; the map label says 16).
  * so its address is Восточная, 11. An ONT stands in every flat; its serial is DLCM + the house number (2 digits) + the flat (2 digits).
  */
-export const MDU = [{ buildingId: "flat16", name: "21-квартирный дом", street: "Восточная", number: "11", flats: 21, code: "11", cabinet: "1/7" }] as const;
+export const MDU = [{ buildingId: "flat16", name: "18-квартирный дом", street: "Восточная", number: "11", flats: 18, entrances: 3, floors: 3, code: "11", cabinet: "1/7" }] as const;
 
 /** demo: private houses of Маншук where an ONT is already installed (fitted when the network was built) — connected by QR, no visit */
 export const MANSHUK_ONT = ["MNS-h10", "MNS-h12", "MNS-h44", "MNS-h88", "MNS-h90", "MNS-h97", "MNS-h98", "MNS-h99"];   // Целинная 11, 13; Победы 7; Дала 5, 7, 14, 15, 16
@@ -89,7 +91,7 @@ export function manshuk() {
     const c = cab.get(m.cabinet);
     addresses.push({ id: `MNS-${m.buildingId}`, buildingId: m.buildingId, name: `Маншук, ${m.street}, д. ${m.number} (${m.name})`, city: "Маншук", street: m.street, number: m.number,
       feasibility: c ? "confirmed" : "unverified", box: c ? `ОРКСПн ${m.cabinet}` : null, freePorts: m.flats, route: null, mapUrl: `/map/manshuk/#obj=${m.buildingId}`,
-      ontPreinstalled: true, flats: m.flats });
+      ontPreinstalled: true, flats: m.flats, entrances: m.entrances, floors: m.floors });
   }
   return (cache = { map, addresses });
 }
@@ -111,7 +113,10 @@ export function flatsOf(addressId: string) {
   return { address: { id: a.id, name: a.name }, flats: Array.from({ length: a.flats }, (_, i) => {
     const n = String(i + 1);
     const p = subs.find((x) => (x.productCharacteristic ?? []).some((c: any) => c.name === "flat" && String(c.value) === n));
-    return { flat: n, serial: ontSerialOf(a.id, n), taken: !!p, state: p ? (p.status === "pendingActive" ? "pending" : "connected") : "free" };
+    // 18 flats = 3 entrances × 3 floors × 2 (the user, 10.12): entrance 1 — flats 1–6, floor 1 — flats 1–2
+    const per = a.entrances ? Math.ceil(a.flats! / a.entrances) : 0, perFloor = per && a.floors ? Math.ceil(per / a.floors) : 0;
+    const place = per ? { entrance: Math.floor(i / per) + 1, ...(perFloor ? { floor: Math.floor((i % per) / perFloor) + 1 } : {}) } : {};
+    return { flat: n, serial: ontSerialOf(a.id, n), taken: !!p, state: p ? (p.status === "pendingActive" ? "pending" : "connected") : "free", ...place };
   }) };
 }
 
