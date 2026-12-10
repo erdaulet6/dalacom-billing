@@ -188,3 +188,12 @@ html:has(.is-embed), .is-embed .w-page * { scrollbar-color: #D6D1C5 transparent;
   .is-embed .a-hero__r .u-actions { justify-content: flex-start; }
 }
 @media (prefers-reduced-motion: reduce) { .is-embed .a-stats--tabs button, .is-embed .a-btn { transition: none; } }
+
+/* ── entrance: the same as the console dashboard (pageIn 240 ms, 6 px up), each block a beat after the one above ──
+   backwards (not both): a held transform would trap position:fixed children (menus, dialogs) inside the block */
+@keyframes cPageIn { from { opacity: 0; transform: translateY(6px); } }
+.is-embed .w-page > * { animation: cPageIn .24s cubic-bezier(.23, 1, .32, 1) backwards; }
+.is-embed .w-page > :nth-child(2) { animation-delay: 30ms; }
+.is-embed .w-page > :nth-child(3) { animation-delay: 60ms; }
+.is-embed .w-page > :nth-child(n+4) { animation-delay: 90ms; }
+@media (prefers-reduced-motion: reduce) { .is-embed .w-page > * { animation: none; } }
