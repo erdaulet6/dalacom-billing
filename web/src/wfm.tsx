@@ -59,6 +59,15 @@ const D = {
     mat_title: 'Материалы', on_hands: 'На руках', low_stock: 'Ниже минимума — заявка на склад создана', get_stock: 'Получить на складе (скан)',
     get_stock_how: 'Подойдите к складу: кладовщик сканирует QR на ONT и выдаёт его на вас под заказ, расходники — по количеству. Выдача сразу появится здесь.',
     nothing_to_pick: 'Под ваши наряды получать ничего не нужно.',
+    recv: 'Получил на складе', recv_how: 'Отсканируйте QR на упаковке материала (или введите код) и укажите, сколько получили. Остаток на руках увеличится сразу.',
+    ret: 'Сдать на склад', ret_how: 'Отсканируйте каждый сдаваемый материал и укажите, сколько у вас фактически. Если не совпадёт с учётом — руководитель полевой службы увидит расхождение.',
+    code: 'Код материала', add_line: 'Добавить', to_send: 'К отправке', recv_go: 'Записать получение', ret_go: 'Сдать',
+    ont_by_uto: 'ONT под заказ выдаёт склад УТО со сканом серийного номера — он сразу появится в «ONT на руках».',
+    repl: 'Заявки на пополнение', repl_item: '{m}: на руках {q} {u}, минимум {min} {u} (на {n} подключения)', low_req: 'заявка {id}',
+    k_reconcile: 'Расхождение при сдаче', resolve: 'Разобрано', jeo_auto: 'Система: {t}', crm_told: 'CRM уведомлена',
+    sched: 'График смен', sched_hint: 'Смены и отсутствия на неделю. Новое отсутствие сразу переназначает работы.', day_off: 'выходной',
+    catalog: 'Каталог работ и нормы', c_work: 'Вид работы', c_visit: 'Визит', c_norm: 'Норматив', c_skill: 'Навык', c_sla: 'Срок', c_close: 'Обязательно при закрытии',
+    c_mat: 'Норма материалов', c_complex: 'сложная', yes: 'да', no: 'нет', h_u: 'ч', abs_kind: 'Тип отсутствия',
   },
   kk: {
     title_my: 'Менің күнім', title_board: 'Нарядтар', sub_my: 'Бүгінгі нарядтарыңыз. Барлық дерек жиналғанда ғана жабуға болады.',
@@ -106,6 +115,15 @@ const D = {
     mat_title: 'Материалдар', on_hands: 'Қолда', low_stock: 'Минимумнан төмен — қоймаға өтінім жасалды', get_stock: 'Қоймадан алу (сканерлеу)',
     get_stock_how: 'Қоймаға барыңыз: қоймашы ONT-тағы QR-ды сканерлеп, тапсырысқа сізге береді, шығын материалдары — саны бойынша. Беру осында бірден шығады.',
     nothing_to_pick: 'Нарядтарыңызға ештеңе алу керек емес.',
+    recv: 'Қоймадан алдым', recv_how: 'Материал қаптамасындағы QR-ды сканерлеңіз (немесе кодын енгізіңіз) және қанша алғаныңызды көрсетіңіз. Қолдағы қалдық бірден артады.',
+    ret: 'Қоймаға тапсыру', ret_how: 'Тапсыратын әр материалды сканерлеп, нақты қаншасы бар екенін көрсетіңіз. Есеппен сәйкес келмесе — далалық қызмет басшысы айырмашылықты көреді.',
+    code: 'Материал коды', add_line: 'Қосу', to_send: 'Жіберуге', recv_go: 'Алғанын жазу', ret_go: 'Тапсыру',
+    ont_by_uto: 'Тапсырысқа ONT-ты УТО қоймасы сериялық нөмірін сканерлеп береді — ол бірден «Қолдағы ONT» тізімінде шығады.',
+    repl: 'Толықтыру өтінімдері', repl_item: '{m}: қолда {q} {u}, минимум {min} {u} ({n} қосылымға)', low_req: '{id} өтінімі',
+    k_reconcile: 'Тапсыру кезіндегі айырмашылық', resolve: 'Шешілді', jeo_auto: 'Жүйе: {t}', crm_told: 'CRM хабардар етілді',
+    sched: 'Ауысым кестесі', sched_hint: 'Аптаға арналған ауысымдар мен келмеулер. Жаңа келмеу жұмыстарды бірден қайта тағайындайды.', day_off: 'демалыс',
+    catalog: 'Жұмыстар каталогы және нормалар', c_work: 'Жұмыс түрі', c_visit: 'Бару', c_norm: 'Норматив', c_skill: 'Дағды', c_sla: 'Мерзім', c_close: 'Жабу үшін міндетті',
+    c_mat: 'Материал нормасы', c_complex: 'күрделі', yes: 'иә', no: 'жоқ', h_u: 'сағ', abs_kind: 'Келмеу түрі',
   },
 };
 type Dict = typeof D.ru;
@@ -157,31 +175,81 @@ export function WorkPage({ lang, snap, user, id, go, header, mode }: { lang: Lan
 /* ═══════════════ Материалы (экран 8 пакета) ═══════════════ */
 function MaterialsPage({ lang, snap, q, header }: { lang: Lang; snap: Snap; q: string; header: (t: string, s: ReactNode, r?: ReactNode) => ReactNode }) {
   const d = D[lang];
-  const [data, err] = useJson<any>(`/api/wfm/my${q}`, snap.version);
-  const [pick, setPick] = useState(false);
+  const [data, err, reload] = useJson<any>(`/api/wfm/my${q}`, snap.version);
+  const [mode, setMode] = useState<null | 'receive' | 'return'>(null);
   const head = header(d.mat_title, <span>{d.on_hands}{data ? ` · ${data.installer.name}` : ''}</span>);
   if (err) return <>{head}<p className="u-err" role="alert">{err}</p></>;
   if (!data) return <>{head}<div className="w-loading">…</div></>;
-  const low = data.materials.items.some((i: any) => i.low);
+  const m = data.materials;
+  const low = m.items.filter((i: any) => i.low);
   const waiting = data.today.concat(data.upcoming).filter((v: any) => v.characteristic?.needs_pickup && ['acknowledged', 'inProgress', 'pending', 'held'].includes(v.state));
+  const inst = q ? data.installer.id : undefined;
   return (
     <>
       {head}
       <div className="wf-matpage">
-        <Materials lang={lang} m={data.materials} />
-        {low && <p className="a-note wf-low" role="status"><Icon name="info" />{d.low_stock}</p>}
-        <button type="button" className="a-btn a-btn--ghost" aria-expanded={pick} onClick={() => setPick((x) => !x)}><Icon name="ont" />{d.get_stock}</button>
-        {pick && (
+        <Materials lang={lang} m={m} />
+        {low.length > 0 && (
+          <section className="a-card" data-testid="wfm-replenish">
+            <h3 className="a-h3">{d.repl} <span className="a-count">{low.length}</span></h3>
+            <ul className="wf-list">{low.map((i: any) => <li key={i.id} className="wf-row wf-row--flat">
+              <span className="wf-row__m"><b>{fmt(d.repl_item, { m: lang === 'kk' ? MAT_KK[i.id] ?? i.name : i.name, q: i.qty, u: i.unit, min: i.min_on_hand, n: m.min_connections ?? 3 })}</b>
+                {i.request && <small>{fmt(d.low_req, { id: i.request })}</small>}</span><span className="w-tag w-tag--warn">{d.low}</span></li>)}</ul>
+          </section>
+        )}
+        <div className="wf-actions__sec">
+          <button type="button" className="a-btn a-btn--primary" aria-expanded={mode === 'receive'} onClick={() => setMode((x) => (x === 'receive' ? null : 'receive'))} data-act="mat_receive"><Icon name="ont" />{d.recv}</button>
+          <button type="button" className="a-btn a-btn--ghost" aria-expanded={mode === 'return'} onClick={() => setMode((x) => (x === 'return' ? null : 'return'))} data-act="mat_return">{d.ret}</button>
+        </div>
+        {mode && <ScanMaterials key={mode} lang={lang} mode={mode} installer={inst} onDone={reload} />}
+        {waiting.length > 0 && (
           <section className="a-card">
-            <p className="w-muted">{d.get_stock_how}</p>
-            {waiting.length ? <ul className="wf-list">{waiting.map((v: any) => <li key={v.id} className="wf-row wf-row--flat"><span className="wf-row__t">{hm(v.assignment?.start)}</span>
+            <h3 className="a-h3">{d.get_stock}</h3>
+            <p className="w-muted">{d.ont_by_uto}</p>
+            <ul className="wf-list">{waiting.map((v: any) => <li key={v.id} className="wf-row wf-row--flat"><span className="wf-row__t">{hm(v.assignment?.start)}</span>
               <span className="wf-row__m"><b>{v.order_id} · {v.id}</b><small>{addrShort(v.address?.name)}{v.apartment ? `, ${d.apt} ${v.apartment}` : ''}</small></span><span className="w-tag w-tag--warn">ONT</span></li>)}</ul>
-              : <p className="w-muted">{d.nothing_to_pick}</p>}
           </section>
         )}
         <p className="wf-tmf">ONT — Resource (TMF639) с relatedParty «держатель»; расходники — запас с количеством (расширение)</p>
       </div>
     </>
+  );
+}
+
+/** Скан материалов на складе: получение (правило 37) или сдача со сверкой (правило 41). */
+function ScanMaterials({ lang, mode, installer, onDone }: { lang: Lang; mode: 'receive' | 'return'; installer?: string; onDone: () => void }) {
+  const d = D[lang];
+  const [code, setCode] = useState('');
+  const [qty, setQty] = useState('');
+  const [lines, setLines] = useState<Array<{ code: string; qty: number }>>([]);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const add = () => {
+    const c = code.trim(); const n = Number(qty);
+    if (!c || !Number.isFinite(n) || n < 0) return;
+    setLines((l) => [...l, { code: c, qty: n }]); setCode(''); setQty('');
+  };
+  const send = async () => {
+    setBusy(true); setMsg(null);
+    try { const j = await post(`/api/wfm/materials/${mode}`, { items: lines, ...(installer ? { installer_id: installer } : {}) }); setMsg({ ok: true, text: j.message }); setLines([]); onDone(); }
+    catch (e: any) { setMsg({ ok: false, text: e.message }); }
+    setBusy(false);
+  };
+  const name = (c: string) => { const id = c.toUpperCase().replace(/^DALACOM:MAT:/, ''); return (lang === 'kk' ? MAT_KK[id] : MAT_RU[id]) ?? id; };
+  return (
+    <section className="a-card" data-testid={`wfm-mat-${mode}`}>
+      <h3 className="a-h3">{mode === 'receive' ? d.recv : d.ret}</h3>
+      <p className="w-muted">{mode === 'receive' ? d.recv_how : d.ret_how}</p>
+      <form className="wf-in" onSubmit={(e) => { e.preventDefault(); add(); }}>
+        <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="DALACOM:MAT:MAT-DROP" aria-label={d.code} name="code" autoComplete="off" autoCapitalize="characters" spellCheck={false} list="wf-mat-codes" />
+        <input value={qty} onChange={(e) => setQty(e.target.value)} type="number" inputMode="decimal" min={0} step="any" placeholder={d.qty} aria-label={d.qty} name="qty" />
+        <button type="submit" className="a-btn a-btn--ghost a-btn--sm" disabled={!code.trim() || qty === ''}>{d.add_line}</button>
+        <datalist id="wf-mat-codes">{Object.keys(MAT_RU).map((k) => <option key={k} value={k}>{MAT_RU[k]}</option>)}</datalist>
+      </form>
+      {lines.length > 0 && <ul className="wf-list">{lines.map((l, i) => <li key={i} className="wf-row wf-row--flat"><span className="wf-row__m"><b>{name(l.code)}</b><small className="w-mono">{l.code}</small></span><b>{l.qty}</b></li>)}</ul>}
+      <button type="button" className="a-btn a-btn--primary a-btn--sm" disabled={!lines.length || busy} onClick={send}>{busy ? '…' : mode === 'receive' ? d.recv_go : d.ret_go}</button>
+      {msg && <p className={msg.ok ? 'wf-msg' : 'u-err'} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}
+    </section>
   );
 }
 
@@ -225,6 +293,7 @@ function ShiftBar({ lang, sh, onChange }: { lang: Lang; sh: any; onChange: () =>
   const d = D[lang];
   const [busy, setBusy] = useState(false);
   const [dlg, setDlg] = useState<null | 'wont_come' | 'cant_continue'>(null);
+  const [absType, setAbsType] = useState('sick');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   if (!sh || !canDo('wfm_execute')) return null;
   const send = async (body: any) => {
@@ -242,7 +311,7 @@ function ShiftBar({ lang, sh, onChange }: { lang: Lang; sh: any; onChange: () =>
     <section className="a-card wf-shiftbar" data-testid="wfm-shift">
       <div className="wf-shiftbar__m">
         <b>{sh.off ? fmt(d.sh_off, { r: d.absent[sh.off.type] ?? sh.off.type }) : sh.started ? fmt(d.sh_started, { t: hm(sh.started) }) : sh.start ? `${d.shift_from.replace('{t}', hm(sh.start))}` : d.sh_none}</b>
-        {pending && <small>{fmt(d.sh_wait, { r: sh.request.reason })}</small>}
+        {pending && <small>{fmt(d.sh_wait, { r: `${sh.request.type ? `${d.abs_t[sh.request.type] ?? sh.request.type}: ` : ''}${sh.request.reason}` })}</small>}
         {!sh.started && !sh.off && sh.start && <small>{d.sh_hint}</small>}
       </div>
       {!sh.off && sh.start && (
@@ -253,7 +322,11 @@ function ShiftBar({ lang, sh, onChange }: { lang: Lang; sh: any; onChange: () =>
         </div>
       )}
       {msg && <p className={msg.ok ? 'wf-msg' : 'u-err'} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}
-      {dlg && <ReasonDialog lang={lang} title={dlg === 'wont_come' ? d.sh_wont : d.sh_cant} onClose={() => setDlg(null)} onSubmit={async (reason) => { await send({ action: dlg, reason }); setDlg(null); }} />}
+      {dlg && <ReasonDialog lang={lang} title={dlg === 'wont_come' ? d.sh_wont : d.sh_cant} onClose={() => setDlg(null)}
+        onSubmit={async (reason) => { await send(dlg === 'wont_come' ? { action: dlg, reason, type: absType } : { action: dlg, reason }); setDlg(null); }}>
+        {dlg === 'wont_come' && <label className="u-field"><span>{d.abs_kind}</span>
+          <select value={absType} onChange={(e) => setAbsType(e.target.value)} name="type">{['sick', 'vacation', 'training'].map((k) => <option key={k} value={k}>{d.abs_t[k]}</option>)}</select></label>}
+      </ReasonDialog>}
     </section>
   );
 }
@@ -624,16 +697,16 @@ function Board({ lang, snap, go, head }: { lang: Lang; snap: Snap; go: (r: Route
       {msg && <p className={msg.ok ? 'wf-msg' : 'u-err'} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}
 
       <section className="a-card" data-testid="wfm-exceptions">
-        <h3 className="a-h3">{d.exceptions} <span className="a-count">{data.exceptions.length + data.people.length}</span></h3>
+        <h3 className="a-h3">{d.exceptions} <span className="a-count">{data.exceptions.length + data.people.length + (data.records?.length ?? 0)}</span></h3>
         <p className="wf-hint">{d.auto_hint}</p>
-        {!data.exceptions.length && !data.people.length && <p className="w-muted">{d.no_exc}</p>}
+        {!data.exceptions.length && !data.people.length && !data.records?.length && <p className="w-muted">{d.no_exc}</p>}
         <ul className="wf-exc">
           {data.people.map((p: any) => (
             <li key={p.kind + p.installer_id} className="is-bad" data-kind={p.kind}>
               <div className="wf-exc__m">
                 <div className="wf-exc__top"><span className="w-tag w-tag--bad">{p.kind === 'no_show' ? d.no_show : d.wont_come}</span></div>
                 <b className="wf-exc__t">{p.name}{p.shift_start ? ` · ${fmt(d.shift_from, { t: hm(p.shift_start) })}` : ''}</b>
-                <small>{p.kind === 'no_show' ? fmt(d.no_mark, { m: p.minutes }) + ' ' : `${p.reason}. `}{fmt(d.ahead, { n: p.works.length })}{p.works.length ? ` — ${p.works.map((w: any) => `${w.category} ${hm(w.start)}`).join(', ')}` : ''}</small>
+                <small>{p.kind === 'no_show' ? fmt(d.no_mark, { m: p.minutes }) + ' ' : `${p.type ? `${d.abs_t[p.type] ?? p.type}: ` : ''}${p.reason}. `}{fmt(d.ahead, { n: p.works.length })}{p.works.length ? ` — ${p.works.map((w: any) => `${w.category} ${hm(w.start)}`).join(', ')}` : ''}</small>
               </div>
               {p.works.length > 0 && <div className="wf-prop"><Icon name="user" /><div><b>{d.if_confirm}</b><small>{fmt(d.will_reassign, { n: p.works.length })}</small></div></div>}
               {lead && (
@@ -661,6 +734,7 @@ function Board({ lang, snap, go, head }: { lang: Lang; snap: Snap; go: (r: Route
                     <a className="wf-exc__id" href={toHash({ page: 'work', id: e.wo.id })} onClick={(ev) => { ev.preventDefault(); go({ page: 'work', id: e.wo.id }); }}>{e.wo.id}</a></div>
                   <b className="wf-exc__t">{e.wo.category} · {addrShort(e.wo.address?.name)}{e.wo.apartment ? `, ${d.apt} ${e.wo.apartment}` : ''}</b>
                   <small>{[visit, e.wo.assignment?.installer_name].filter(Boolean).join(' · ')}{why ? `${visit || e.wo.assignment ? ' — ' : ''}${why}` : ''}</small>
+                  {e.auto && <small data-testid="wfm-jeo-auto"><b>{fmt(d.jeo_auto, { t: e.auto.to_name ? `${d.reassign.toLowerCase()} → ${e.auto.to_name}` : d.no_free.toLowerCase() })}</b> · {d.crm_told} · {hm(e.auto.at)}</small>}
                 </div>
                 {p && (
                   <div className="wf-prop" data-testid="wfm-proposal">
@@ -686,6 +760,19 @@ function Board({ lang, snap, go, head }: { lang: Lang; snap: Snap; go: (r: Route
               </li>
             );
           })}
+          {(data.records ?? []).map((r: any) => (
+            <li key={r.id} className="is-warn" data-kind={r.kind}>
+              <div className="wf-exc__m">
+                <div className="wf-exc__top"><span className="w-tag w-tag--warn">{d[`k_${r.kind}` as keyof Dict] as string ?? r.kind}</span><span className="wf-exc__id">{r.id}</span></div>
+                <b className="wf-exc__t">{r.name} · {dm(r.at)} {hm(r.at)}</b>
+                <small>{r.text}</small>
+              </div>
+              {lead && <div className="wf-exc__a"><button type="button" className="a-btn a-btn--ghost a-btn--sm" onClick={async () => {
+                setMsg(null);
+                try { const j = await post(`/api/wfm/exceptions/${r.id}/resolve`, {}); setMsg({ ok: true, text: j.message }); reload(); } catch (er: any) { setMsg({ ok: false, text: er.message }); }
+              }}>{d.resolve}</button></div>}
+            </li>
+          ))}
         </ul>
         {!lead && <p className="a-note">{d.read_only}</p>}
       </section>
@@ -742,6 +829,44 @@ function Board({ lang, snap, go, head }: { lang: Lang; snap: Snap; go: (r: Route
             </li>
           ))}
         </ul>
+      </section>
+
+      {data.schedule && (
+        <section className="a-card a-card--table" data-testid="wfm-schedule">
+          <div className="a-card__bar"><h3 className="a-h3">{d.sched}</h3>
+            {lead && <button type="button" className="a-btn a-btn--ghost a-btn--sm" onClick={() => setAbsence({})}>{d.add_abs}</button>}</div>
+          <p className="wf-hint">{d.sched_hint}</p>
+          <div className="wf-tablewrap">
+            <table className="wf-table">
+              <thead><tr><th scope="col">{d.pick_inst}</th>{data.schedule.days.map((k: string) => <th key={k} scope="col">{dm(`${k}T12:00:00`)}</th>)}</tr></thead>
+              <tbody>{data.schedule.rows.map((r: any) => (
+                <tr key={r.id}><th scope="row">{r.name}</th>{r.cells.map((c: any) => (
+                  <td key={c.day} className={c.off.length ? 'is-off' : c.work.length ? '' : 'is-free'}>
+                    {c.off.length ? <span className="w-tag w-tag--warn">{d.absent[c.off[0].type] ?? c.off[0].type}</span>
+                      : c.work.length ? c.work.map((x: any, i: number) => <span key={i}>{hm(x.start)}–{hm(x.end)}</span>) : <small className="w-muted">{d.day_off}</small>}
+                  </td>))}</tr>))}</tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      <section className="a-card a-card--table" data-testid="wfm-catalog">
+        <div className="a-card__bar"><h3 className="a-h3">{d.catalog} <span className="a-count">{data.specs.length}</span></h3></div>
+        <div className="wf-tablewrap">
+          <table className="wf-table">
+            <thead><tr><th scope="col">{d.c_work}</th><th scope="col">{d.c_visit}</th><th scope="col">{d.c_norm}</th><th scope="col">{d.c_skill}</th><th scope="col">{d.c_sla}</th><th scope="col">{d.c_close}</th><th scope="col">{d.c_mat}</th></tr></thead>
+            <tbody>{data.specs.map((sp: any) => (
+              <tr key={sp.id}>
+                <th scope="row">{sp.name}{sp.complex && <> <span className="w-tag w-tag--info">{d.c_complex}</span></>}<small className="w-mono"> {sp.id}</small></th>
+                <td>{sp.appointment ? d.yes : d.no}</td>
+                <td>{sp.duration_min >= 60 && sp.duration_min % 60 === 0 ? `${sp.duration_min / 60} ${d.h_u}` : `${sp.duration_min} ${d.min_u}`}</td>
+                <td>{d.sk[sp.skill] ?? sp.skill}</td>
+                <td>{sp.sla_hours ? `${sp.sla_hours} ${d.h_u}` : '—'}</td>
+                <td><small>{sp.required.join(', ')}</small></td>
+                <td><small>{Object.keys(sp.norm).length ? Object.entries(sp.norm).map(([m, q]) => `${(lang === 'kk' ? MAT_KK[m] : MAT_RU[m]) ?? m} ${q}`).join(', ') : '—'}</small></td>
+              </tr>))}</tbody>
+          </table>
+        </div>
       </section>
 
       <section className="a-card a-card--table">

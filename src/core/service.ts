@@ -2,8 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { type Db, tx, nowIso, stateVersion } from './db.ts';
 import { DomainError, fail } from './errors.ts';
 import { profileForTariff } from './seed.ts';
-import { createWfm, type Diagnosis } from './wfm.ts';
+import { createWfm, WFM_EVENTS, type Diagnosis } from './wfm.ts';
 import { createAssurance, type Assurance } from './assurance.ts';
+import { SETTINGS } from './settings.ts';
 
 /* ═══════════════════════════ Типы ═══════════════════════════ */
 
@@ -77,28 +78,38 @@ export const LABEL_RU = {
 } as const;
 
 export type WorkQueue = 'attention' | 'in_progress' | 'done';
-export type WorkOwner = 'tech_accounting' | 'warehouse' | 'installer' | 'network' | 'billing';
+export type WorkOwner = 'tech_accounting' | 'warehouse' | 'installer' | 'network' | 'billing' | 'operator';
 export type NextStep = 'survey_address' | 'add_capacity' | 'reserve_port' | 'issue_ont' | 'install_ont' | 'await_activation' | 'check_registration'
-  | 'resolve_incident' | 'confirm_return' | 'await_payment';
-export type AttentionReason = 'address_unverified' | 'no_free_ports' | 'activation_failed' | 'network_incident' | 'return_pending';
+  | 'resolve_incident' | 'confirm_return' | 'await_payment'
+  | 'visit_and_fix' | 'check_network' | 'analyze_cause' | 'fix_on_site' | 'check_system_answer' | 'replace_ont';
+export type AttentionReason = 'address_unverified' | 'no_free_ports' | 'activation_failed' | 'network_incident' | 'return_pending'
+  | 'test_failed_visit' | 'test_failed_network' | 'cant_fix' | 'no_system_answer';
 
 export const WORK_RU = {
-  owner: { tech_accounting: 'Техучёт сети', warehouse: 'Склад (УТО)', installer: 'Инсталлятор', network: 'Сетевой блок', billing: 'Биллинг' },
+  owner: { tech_accounting: 'Техучёт сети', warehouse: 'Склад (УТО)', installer: 'Инсталлятор', network: 'Сетевой блок', billing: 'Биллинг', operator: 'Оператор центра управления' },
   next: {
     survey_address: 'Обследовать адрес и подтвердить обслуживающую ОРК', add_capacity: 'Завести в линию дополнительный порт ОРК',
     reserve_port: 'Зарезервировать порт ОРК', issue_ont: 'Выдать ONT инсталлятору', install_ont: 'Смонтировать ONT и подтвердить монтаж',
     await_activation: 'Дождаться результата активации', check_registration: 'Проверить регистрацию ONT на OLT и повторить активацию',
     resolve_incident: 'Устранить аварию на участке', confirm_return: 'Принять ONT на склад',
     await_payment: 'Дождаться оплаты: биллинг переключит профиль скорости',
+    // Бриф OSS, «Что хотят видеть» → «Требует внимания»; разд. 10
+    visit_and_fix: 'Визит через CRM и наряд «Устранение неисправности при подключении»', check_network: 'Проверить сеть',
+    analyze_cause: 'Разобрать причину', fix_on_site: 'Исправить по диагностике и повторить тест — инсталлятор на месте',
+    check_system_answer: 'Проверить активацию и тест: ответа системы нет', replace_ont: 'Заменить ONT: наряд «Замена ONT» в WFM',
   },
   reason: {
     address_unverified: 'Требуется проверка адреса: техническая возможность не подтверждена', no_free_ports: 'Нет свободных портов в ОРК',
     activation_failed: 'Автотест не пройден 3 раза', network_incident: 'Авария на участке сети', return_pending: 'Заказ отменён, ONT не возвращён на склад',
+    test_failed_visit: 'Автотест не пройден 3 раза — нужен выезд', test_failed_network: 'Автотест не пройден 3 раза: причина на стороне сети',
+    cant_fix: 'Инсталлятор нажал «Не могу исправить»', no_system_answer: 'Нет ответа системы дольше 10 минут',
   },
 } as const;
 
-/** Срок резерва порта по умолчанию — 72 часа (TMF685 validFor). */
-export const DEFAULT_RESERVATION_TTL_MIN = 72 * 60;
+/** Бронь (TMF716 reservationPeriod) в ветке «ONT нет» — 7 дней (settings.ts, правило OSS 8). Ветка «ONT есть» — на время выполнения заказа. */
+export const reservationTtlMin = () => Math.round(SETTINGS.reservationDaysInstall * 24 * 60);
+/** @deprecated значение на момент загрузки модуля; используйте reservationTtlMin(). */
+export const DEFAULT_RESERVATION_TTL_MIN = reservationTtlMin();
 
 /* ═══════════════════════════ Шина событий: соответствие TMF ═══════════════════════════ */
 
@@ -113,9 +124,9 @@ export const TOPICS = {
 
 /** Действие журнала → тип события TMF и топик. Входящие события (order_registered) наружу не публикуются. */
 const EVENT_MAP: Record<string, { type: string; topic: string; api: string; entity: string }> = {
-  port_reserved: { type: 'ResourceReservationCreateEvent', topic: TOPICS.reservation, api: 'TMF685', entity: 'reservation' },
-  reservation_released: { type: 'ResourceReservationStateChangeEvent', topic: TOPICS.reservation, api: 'TMF685', entity: 'reservation' },
-  reservation_expired: { type: 'ResourceReservationStateChangeEvent', topic: TOPICS.reservation, api: 'TMF685', entity: 'reservation' },
+  port_reserved: { type: 'ResourceReservationCreateEvent', topic: TOPICS.reservation, api: 'TMF716', entity: 'resourceReservation' },
+  reservation_released: { type: 'ResourceReservationStateChangeEvent', topic: TOPICS.reservation, api: 'TMF716', entity: 'resourceReservation' },
+  reservation_expired: { type: 'ResourceReservationStateChangeEvent', topic: TOPICS.reservation, api: 'TMF716', entity: 'resourceReservation' },
   terminal_issued: { type: 'ResourceStateChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
   installation_confirmed: { type: 'ResourceStateChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
   terminal_returned: { type: 'ResourceStateChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
@@ -155,6 +166,13 @@ const EVENT_MAP: Record<string, { type: string; topic: string; api: string; enti
   service_test_network: { type: 'ServiceTestAttributeValueChangeEvent', topic: TOPICS.service, api: 'TMF653', entity: 'serviceTest' },
   service_test_cant_fix: { type: 'WorkOrderAttributeValueChangeEvent', topic: TOPICS.workforce, api: 'TMF697', entity: 'workOrder' },
   visit_required: { type: 'ServiceOrderJeopardyAlertEvent', topic: TOPICS.service, api: 'TMF641', entity: 'serviceOrder' },
+  service_test_retry: { type: 'ServiceTestCreateEvent', topic: TOPICS.service, api: 'TMF653', entity: 'serviceTest' },
+  service_test_no_answer: { type: 'ServiceTestAttributeValueChangeEvent', topic: TOPICS.service, api: 'TMF653', entity: 'serviceTest' },
+  visit_appointment_received: { type: 'AppointmentCreateEvent', topic: TOPICS.workforce, api: 'TMF646', entity: 'appointment' },
+  ont_reserved: { type: 'ResourceReservationCreateEvent', topic: TOPICS.reservation, api: 'TMF716', entity: 'resourceReservation' },
+  ont_fault_found: { type: 'ResourceStateChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  qualification_unqualified: { type: 'CheckServiceQualificationStateChangeEvent', topic: TOPICS.service, api: 'TMF645', entity: 'checkServiceQualification' },
+  survey_requested: { type: 'WorkOrderCreateEvent', topic: TOPICS.workforce, api: 'TMF697', entity: 'workOrder' },
   connect_fix_created: { type: 'WorkOrderCreateEvent', topic: TOPICS.workforce, api: 'TMF697', entity: 'workOrder' },
   wo_service_check: { type: 'WorkOrderAttributeValueChangeEvent', topic: TOPICS.workforce, api: 'TMF697', entity: 'workOrder' },
   // Смена и отсутствия инсталлятора (расширение: SID WorkSchedule / Calendar), переназначения (TMF713 WorkforceEmployeeAssignment)
@@ -238,7 +256,7 @@ export function createService(db: Db) {
        VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
     ).run(at, e.action, e.order_id ?? null, e.ont_serial ?? null, e.port_id ?? null,
       ctx.channel, ctx.tool ?? null, e.source ?? null, ctx.actor ?? null, e.summary, e.data ? JSON.stringify(e.data) : null);
-    const m = EVENT_MAP[e.action];
+    const m = EVENT_MAP[e.action] ?? WFM_EVENTS[e.action];   // события WFM (TMF646 визит, угроза срыва, материалы) — в wfm.ts
     if (!m) return;
     // Событие пишется в той же транзакции, что и изменение состояния: либо оба, либо ничего.
     const eventId = `EVT-${randomUUID()}`;
@@ -273,8 +291,7 @@ export function createService(db: Db) {
     confirmSurvey: (c, i) => confirmSurvey(c, i),
     onCompleted: (c, id) => assurance.workOrderCompleted(c, id),
     startServiceTest: (c, orderId) => startServiceTest(c, orderId),
-    cantFix: (c, orderId, reason) => logEvent(c, { action: 'service_test_cant_fix', order_id: orderId,
-      summary: `${orderId}: инсталлятор не может исправить — «${reason}». Заказ в работе, услуга не включена; разбирает оператор центра управления.`, data: { reason } }),
+    cantFix: (c, orderId, reason) => onCantFix(c, orderId, reason),
   });
   /* ───────────── Аварии (TMF656/642), ограничения, загрузки и сверка, обзор ───────────── */
   const assurance: Assurance = createAssurance(db, {
@@ -296,7 +313,8 @@ export function createService(db: Db) {
       logEvent(TTL_CTX, {
         action: 'reservation_expired', order_id: p.order_id, port_id: p.id, at: now,
         summary: `Срок резерва истёк: ${box.name}, порт ${p.number} освобождён. Заказ ${p.order_id} вернулся в очередь на резерв.`,
-        data: { box: box.name, port: p.number, reserved_until: p.reserved_until }, entity: { reservationState: 'expired', validFor: { endDateTime: p.reserved_until } },
+        data: { box: box.name, port: p.number, reserved_until: p.reserved_until },
+        entity: { '@type': 'ResourceReservation', state: 'cancelled', stateChangeReason: 'истёк reservationPeriod', reservationPeriod: { endDateTime: p.reserved_until } },
       });
     }
     return due.length;
@@ -304,7 +322,10 @@ export function createService(db: Db) {
   /** Самостоятельный вызов (таймер API/MCP-сервера): открывает транзакцию, только если есть что освобождать. */
   function expireDue() {
     const any = db.prepare(`SELECT 1 FROM box_ports WHERE state = 'reserved' AND reserved_until IS NOT NULL AND reserved_until <= ? LIMIT 1`).get(nowIso());
-    return any ? tx(db, () => expireDueIn()) : 0;
+    const n = any ? tx(db, () => expireDueIn()) : 0;
+    // Тот же фоновый тик ведёт повторы автотеста и ожидание ответа системы (бриф OSS, разд. 10)
+    try { runDueTests(); } catch (e) { if (!/database is (locked|not open)|not open/i.test(String((e as Error)?.message))) throw e; }
+    return n;
   }
 
   /* ───────────── Адресный справочник ───────────── */
@@ -392,7 +413,7 @@ export function createService(db: Db) {
       `SELECT b.id box_id, b.name box_name, s.id splitter_id, s.name splitter_name, s.ratio, s.outputs,
               s.odf_port, o.id odf_id, o.name odf_name, o.capacity odf_capacity, op.id olt_port_id, op.name olt_port_name, op.slot, op.number pon_number,
               ol.id olt_id, ol.name olt_name, ol.pon_capacity,
-              ps.id parent_id, ps.name parent_name, ps.ratio parent_ratio, s.parent_output, ps.location parent_location
+              ps.id parent_id, ps.name parent_name, nullif(ps.ratio, '') parent_ratio, s.parent_output, ps.location parent_location
          FROM boxes b
          LEFT JOIN splitters s ON s.id = b.splitter_id
          LEFT JOIN splitters ps ON ps.id = s.parent_splitter_id
@@ -412,7 +433,7 @@ export function createService(db: Db) {
       parent_splitter: r.parent_id ? { id: r.parent_id, name: r.parent_name, ratio: r.parent_ratio, output: r.parent_output, location: r.parent_location } : null,
       text: r.splitter_id == null
         ? `${r.box_name}: без сплиттера (прямое волокно)`
-        : [`${r.olt_name} ${r.olt_port_name}`, r.odf_name, r.parent_id ? `${r.parent_name} (${String(r.parent_ratio).replace('x', '×')}), выход ${r.parent_output}` : null,
+        : [`${r.olt_name} ${r.olt_port_name}`, r.odf_name, r.parent_id ? `${r.parent_name}${r.parent_ratio ? ` (${String(r.parent_ratio).replace('x', '×')})` : ''}, выход ${r.parent_output}` : null,
             `${r.splitter_name} (${String(r.ratio).replace('x', '×')})`, r.box_name].filter(Boolean).join(' → '),
     };
   }
@@ -477,13 +498,21 @@ export function createService(db: Db) {
       origin: loc?.origin ?? null, ...(a.lat != null ? { lat: a.lat, lon: a.lon } : {}),
     };
     const unitInfo = unit ? { ...locView(unit), line: unitLine(unit.id) } : null;
-    const tmf = (f: Feasibility) => ({ qualificationResult: f === 'available' ? 'qualified' : 'unqualified',
-      expirationDate: addMin(nowIso(), 24 * 60) });
+    /**
+     * Ответ TMF645 v5.0.0 (serviceQualificationItem): appointmentRequired — нужен ли выезд; alternateServiceProposal.alternateServiceAvailabilityDate —
+     * срок появления ёмкости (не известен — null, не выдумываем); eligibilityResultReason — причина отказа.
+     */
+    const tmf = (f: Feasibility, appointmentRequired: boolean | null, reason?: { code: string; label: string }) => ({
+      qualificationResult: f === 'available' ? 'qualified' : 'unqualified',
+      expirationDate: addMin(nowIso(), 24 * 60), appointmentRequired,
+      eligibilityResultReason: f === 'available' ? [] : [{ '@type': 'EligibilityResultReason', code: reason?.code ?? f, label: reason?.label ?? LABEL_RU.feasibility[f] }],
+      alternateServiceProposal: f === 'no_free_ports' ? [{ '@type': 'AlternateServiceProposal', alternateServiceAvailabilityDate: null }] : [],
+    });
     if (a.feasibility !== 'confirmed' || !a.serving_box_id) {
       return {
         address, unit: unitInfo, feasibility: 'requires_check' as Feasibility, label: LABEL_RU.feasibility.requires_check,
         available_ports: 0, reason: a.note ?? 'Нет подтверждённых данных об обслуживающей ОРК.', box: null, path: null,
-        connection_mode: null, tmf: tmf('requires_check'),
+        connection_mode: null, tmf: tmf('requires_check', null, { code: 'surveyRequired', label: 'Требуется обследование' }),
       };
     }
     const ports = q.ports(a.serving_box_id);
@@ -502,17 +531,23 @@ export function createService(db: Db) {
       const unitLineInfo = unit ? unitLine(unit.id) : null;
       const unitFree = unitLineInfo ? !unitLineInfo.order_id : null;
       const feasibility: Feasibility = unit ? (unitLineInfo ? (unitFree ? 'available' : 'no_free_ports') : 'requires_check') : (freeLines > 0 ? 'available' : 'no_free_ports');
+      // Ветка «ONT есть»: ONT квартиры неисправен или не виден на OLT — qualified с выездом на замену ONT (бриф OSS, разд. 2)
+      const fault = unit && unitFree ? ontFault(unitLineInfo!.ont_serial) : null;
       const reason = unit
         ? (unitLineInfo
           ? (unitFree
-            ? `${unit.full_name}: ONT ${unitLineInfo.ont_serial} уже установлен (${unitLineInfo.box_name}, порт ${unitLineInfo.port_number}), работает Free 1 Мбит/с. Подключение — регистрацией договора, без выезда инсталлятора.`
+            ? (fault
+              ? `${unit.full_name}: ${fault}. Подключение возможно с выездом на замену ONT; в учёте — расхождение.`
+              : `${unit.full_name}: ONT ${unitLineInfo.ont_serial} уже установлен (${unitLineInfo.box_name}, порт ${unitLineInfo.port_number}), работает Free 1 Мбит/с. Подключение — регистрацией договора, без выезда инсталлятора.`)
             : `${unit.full_name}: линия уже закреплена за заказом ${unitLineInfo.order_id}.`)
           : `${unit.full_name}: линия в квартиру не найдена — требуется обследование.`)
         : `Дом сдан застройщиком с ONT в каждой квартире. В подъезде ${lines.length} линий (${path.box.name}), без абонента — ${freeLines}: работают на Free 1 Мбит/с.`;
       return {
         address, unit: unitInfo, feasibility, label: LABEL_RU.feasibility[feasibility], available_ports: unit ? (unitFree ? 1 : 0) : freeLines, reason,
         box: { id: path.box.id, name: path.box.name }, path: path.text, counts, available_port_numbers: availableNumbers,
-        connection_mode: 'preinstalled_line', lines: { total: lines.length, without_subscriber: freeLines }, coverage, tmf: tmf(feasibility), ...warning,
+        connection_mode: 'preinstalled_line', lines: { total: lines.length, without_subscriber: freeLines }, coverage, ...warning,
+        ...(fault ? { ont_fault: fault } : {}),
+        tmf: tmf(feasibility, feasibility === 'available' ? !!fault : null, feasibility === 'requires_check' ? { code: 'surveyRequired', label: 'Требуется обследование' } : feasibility === 'no_free_ports' ? { code: 'noCapacity', label: 'Нет ёмкости' } : undefined),
       };
     }
 
@@ -523,11 +558,75 @@ export function createService(db: Db) {
     return {
       address, unit: unitInfo, feasibility, label: LABEL_RU.feasibility[feasibility], available_ports: counts.available, reason,
       box: { id: path.box.id, name: path.box.name }, path: path.text, counts, available_port_numbers: availableNumbers,
-      connection_mode: 'new_port', coverage, tmf: tmf(feasibility), ...warning,
+      connection_mode: 'new_port', coverage, ...warning,
+      tmf: tmf(feasibility, feasibility === 'available' ? true : null, feasibility === 'no_free_ports' ? { code: 'noCapacity', label: 'Нет ёмкости' } : undefined),
     };
   }
 
-  /* ───────────── reserve_port (TMF685) ───────────── */
+  /** ONT квартиры в учёте, но неисправен или не зарегистрирован на OLT (бриф OSS, разд. 2; правило OSS 2). Авария сети — не неисправность ONT. */
+  function ontFault(serial: string | null): string | null {
+    if (!serial) return null;
+    const t = q.terminal(serial);
+    if (!t) return null;
+    if (t.status === 'faulty') return `ONT ${t.serial} неисправен`;
+    const port = db.prepare('SELECT box_id FROM box_ports WHERE ont_serial = ?').get(t.serial) as { box_id: string } | undefined;
+    if (port && activeIncidentsFor(port.box_id).length) return null;
+    const svc = q.serviceOfOnt(t.serial);
+    if (svc?.status === 'activation_failed') return `ONT ${t.serial} не виден на OLT${svc.reason ? ` (${svc.reason})` : ''}`;
+    return null;
+  }
+
+  /**
+   * Проверка техвозможности по запросу CRM (TMF645 POST): тот же расчёт, что check_address, плюс следствия из правил OSS:
+   * unqualified — адрес в список «спрос без покрытия» (бриф OSS, разд. 2; правило 3); адрес не обследован — наряд «Обследование адреса» в WFM (правило 4).
+   */
+  function qualify(ctx: Ctx, addressInput: string) {
+    const r = checkAddress(addressInput);
+    if (r.tmf.qualificationResult === 'qualified') return r;
+    return tx(db, () => {
+      recordDemand(ctx, r);
+      const survey = r.feasibility === 'requires_check' ? requestSurvey(ctx, r.address.id, null) : null;
+      return { ...r, ...(survey ? { survey_work_order: survey } : {}) };
+    });
+  }
+  /** Спрос без покрытия: адреса, по которым проверка дала unqualified (eTOM 1.5.4.1.1 — для планирования сети). */
+  function recordDemand(ctx: Ctx, r: ReturnType<typeof checkAddress>, orderId: string | null = null) {
+    const at = nowIso();
+    const key = (r.unit?.id as string | undefined) ?? r.address.id;
+    const reason = r.tmf.eligibilityResultReason[0] ?? { code: r.feasibility, label: r.label };
+    const ex = db.prepare('SELECT id, requests FROM oss_demand WHERE place_id = ?').get(key) as { id: number; requests: number } | undefined;
+    if (ex) {
+      db.prepare('UPDATE oss_demand SET requests = requests + 1, last_at = ?, reason_code = ?, reason = ?, order_id = coalesce(?, order_id) WHERE id = ?')
+        .run(at, reason.code, reason.label, orderId, ex.id);
+    } else {
+      db.prepare(`INSERT INTO oss_demand(place_id, address_id, location_id, rka_id, name, reason_code, reason, requests, first_at, last_at, order_id, channel)
+                  VALUES(?,?,?,?,?,?,?, 1, ?,?,?,?)`)
+        .run(key, r.address.id, (r.unit?.id as string | undefined) ?? r.address.location_id, r.address.rka_id, (r.unit?.full_name as string | undefined) ?? r.address.name,
+          reason.code, reason.label, at, at, orderId, ctx.channel);
+    }
+    logEvent(ctx, { action: 'qualification_unqualified', order_id: orderId, summary: `${(r.unit?.full_name as string | undefined) ?? r.address.name}: unqualified — ${reason.label}. Адрес в списке «спрос без покрытия».`,
+      data: { place: key, address: r.address.id, reason: reason.code },
+      entity: { '@type': 'CheckServiceQualification', state: 'done', qualificationResult: 'unqualified', eligibilityResultReason: [reason] } });
+  }
+  function demandWithoutCoverage() {
+    const rows = db.prepare('SELECT * FROM oss_demand ORDER BY last_at DESC').all() as Array<Record<string, unknown>>;
+    return { total: rows.length, requests: rows.reduce((s, x) => s + Number(x.requests ?? 0), 0), items: rows };
+  }
+  /** Наряд «Обследование адреса» в WFM — один на адрес, пока не выполнен. */
+  function requestSurvey(ctx: Ctx, addressId: string, orderId: string | null) {
+    const cur = db.prepare(`SELECT o.id FROM wfm_work_orders o JOIN wfm_works w ON w.work_order_id = o.id
+      WHERE o.address_id = ? AND w.spec_id = 'WS-SURVEY' AND o.state IN ('acknowledged','pending','held','inProgress') LIMIT 1`).get(addressId) as { id: string } | undefined;
+    if (cur) return cur.id;
+    const a = q.address(addressId);
+    const wo = wfm.createWorkOrder(ctx, { spec_id: 'WS-SURVEY', order_id: orderId, address_id: addressId,
+      description: `Обследование адреса: ${a?.name ?? addressId} — найти ОРК и свободный порт, подтвердить техвозможность`,
+      related: orderId ? [{ id: orderId, '@referredType': 'ServiceOrder', role: 'origin' }] : [] });
+    logEvent(ctx, { action: 'survey_requested', order_id: orderId, summary: `${a?.name ?? addressId}: адрес не обследован — OSS заказала в WFM наряд ${wo.id} «Обследование адреса».`,
+      data: { work_order: wo.id, address: addressId } });
+    return wo.id;
+  }
+
+  /* ───────────── reserve_port: бронь ресурса (TMF716 ResourceReservation; ветка «ONT нет» — reservationPeriod 7 дней) ───────────── */
 
   function reservePort(ctx: Ctx, orderId: string, addressId: string, ttlMinutes?: number) {
     return tx(db, () => {
@@ -558,7 +657,7 @@ export function createService(db: Db) {
         fail('LINE_ALREADY_INSTALLED', `В квартиру уже проложена линия (${p.id}, ONT ${p.ont_serial}). Резерв не нужен: подключение выполняется регистрацией заказа на готовую линию.`,
           { unit_id: o.unit_id, port_id: p.id, ont_serial: p.ont_serial });
       }
-      const ttl = ttlMinutes ?? DEFAULT_RESERVATION_TTL_MIN;
+      const ttl = ttlMinutes ?? reservationTtlMin();
       if (!Number.isFinite(ttl) || ttl < 1 || ttl > 30 * 24 * 60) fail('VALIDATION_ERROR', 'ttl_minutes: от 1 минуты до 30 суток.', { ttl_minutes: ttlMinutes });
       // Детерминированный выбор: свободный, исправный, заведённый в линию порт с наименьшим номером.
       const candidate = db.prepare(
@@ -578,7 +677,9 @@ export function createService(db: Db) {
         action: 'port_reserved', order_id: o.id, port_id: candidate!.id,
         summary: `${box.name}, порт ${candidate!.number} зарезервирован под ${o.id} до ${until.slice(0, 16).replace('T', ' ')} UTC. Доступно портов: ${available}.`,
         data: { box: box.name, port: candidate!.number, available, reserved_until: until },
-        entity: { reservationState: 'completed', validFor: { startDateTime: at, endDateTime: until }, resource: { id: candidate!.id, '@referredType': 'PhysicalPort' } },
+        entity: { '@type': 'ResourceReservation', state: 'completed', reservationPeriod: { startDateTime: at, endDateTime: until },
+          relatedEntity: [{ id: o.id, '@referredType': 'ServiceOrder', role: 'reservedFor' }],
+          reservationItem: [{ id: '1', action: 'add', state: 'completed', reservationPeriod: { startDateTime: at, endDateTime: until }, resource: { id: candidate!.id, '@referredType': 'PhysicalPort' } }] },
       });
       wfm.hooks.portReserved(ctx, o.id);   // WFM: наряд «Подключение с монтажом ONT» + визит + автоназначение
       return {
@@ -624,7 +725,7 @@ export function createService(db: Db) {
         action: 'reservation_released', order_id: o.id, port_id: port!.id, ont_serial: ont?.serial,
         summary: `Резерв ${box.name}, порт ${port!.number} снят: заказ ${o.id} отменён до монтажа.${ont ? ` ONT ${ont.serial} ожидает возврата.` : ''}`,
         data: { box: box.name, port: port!.number, available, ont: ont?.serial ?? null, reason: reason ?? null },
-        entity: { reservationState: 'cancelled' },
+        entity: { '@type': 'ResourceReservation', state: 'cancelled', cancellationDate: at, cancellationReason: reason ?? 'Заказ отменён до монтажа' },
       });
       wfm.hooks.orderCancelled(ctx, o.id, reason ?? 'Заказ отменён до монтажа');   // WFM: cancelWorkOrder
       return {
@@ -795,11 +896,29 @@ export function createService(db: Db) {
     occurred_at: string; reason?: string | null;
   }
 
-  /* ───────────── Проверка услуги при подключении (TMF653 ServiceTest): до 3 попыток, диагностика, ветки «с инсталлятором» / «без выезда» ───────────── */
-  const TEST_ATTEMPTS = 3, TEST_PAUSE_MIN = 2;
-  const DEMO_TEST_STEP_MS = Number(process.env.DALACOM_TEST_STEP_MS ?? 2500);   // в демо пауза 2 мин сжата до секунд
-  type TestRow = { id: string; order_id: string | null; service_id: string; cycle: number; attempt: number; state: string; result: string | null; violation: string | null };
+  /* ───────────── Проверка услуги при подключении (TMF653 ServiceTest): до 3 попыток, диагностика, ветки «с инсталлятором» / «без выезда» ─────────────
+   * Число попыток, пауза и ожидание ответа — settings.ts (бриф OSS, разд. 10; README пакета «Что изменилось 08.12» п. 3).
+   * Попытка в service_tests: acknowledged — повтор назначен на started_at; inProgress — активация отправлена, ждём результат;
+   * completed / failed — результат. Повторы ведёт сама OSS по таймеру (runDueTests): в режиме стенда она снова отправляет
+   * активацию (TMF702) и ждёт ответа сетевого блока; в демо отвечает симулятор. */
+  type TestRow = { id: string; order_id: string | null; service_id: string; cycle: number; attempt: number; state: string; result: string | null; violation: string | null;
+    event_id: string | null; started_at: string; completed_at: string | null };
   const lastTest = (serviceId: string) => db.prepare(`SELECT * FROM service_tests WHERE service_id = ? ORDER BY started_at DESC, cycle DESC, attempt DESC LIMIT 1`).get(serviceId) as TestRow | undefined;
+  const testById = (id: string) => db.prepare('SELECT * FROM service_tests WHERE id = ?').get(id) as TestRow | undefined;
+  /** Последняя неудачная попытка с диагностикой. */
+  const lastFailedDiag = (serviceId: string) => {
+    const r = db.prepare(`SELECT violation FROM service_tests WHERE service_id = ? AND result = 'failed' AND violation IS NOT NULL ORDER BY completed_at DESC LIMIT 1`).get(serviceId) as { violation: string } | undefined;
+    try { return r ? JSON.parse(r.violation) as Diagnosis : null; } catch { return null; }
+  };
+  const pauseText = () => {
+    const ms = SETTINGS.testPauseMs;
+    return ms >= 60_000 ? `${Math.round(ms / 60_000)} мин` : `${Math.max(1, Math.round(ms / 1000))} с (демо; по правилу ${SETTINGS.testPauseMin} мин)`;
+  };
+  /** Таймер в процессе: повтор или ответ симулятора — не ждать фоновый тик. Фоновый тик (expireDue) подхватит то же после перезапуска. */
+  function kickTests(ms: number) {
+    const h = setTimeout(() => { try { runDueTests(); } catch { /* база закрыта или пересоздана — повторит фоновый тик */ } }, Math.max(0, ms) + 5);
+    (h as { unref?: () => void }).unref?.();
+  }
   /** Диагностика для инсталлятора (бриф OSS, разд. 10): что нарушено, вероятная причина, что проверить. Сеть — инсталлятор не исправит. */
   function diagnose(reason: string | null, portId: string | null): Diagnosis {
     const r = String(reason ?? '');
@@ -826,71 +945,225 @@ export function createService(db: Db) {
   }
   /** Запись попытки: текущая открытая попытка закрывается результатом; если открытой нет (прямое событие сети) — создаётся. */
   function recordAttempt(ctx: Ctx, s: ServiceRow, norm: { event_id: string; status: string; reason: string | null; occurred_at: string }) {
+    const N = SETTINGS.testAttempts;
     let t = lastTest(s.id);
-    if (!t || t.state !== 'inProgress') {
-      const cycle = t ? (t.state === 'failed' && t.attempt < TEST_ATTEMPTS ? t.cycle : t.cycle + 1) : 1;
+    if (!t || !['inProgress', 'acknowledged'].includes(t.state)) {
+      const cycle = t ? (t.state === 'failed' && t.attempt < N ? t.cycle : t.cycle + 1) : 1;
       const attempt = t && t.cycle === cycle ? t.attempt + 1 : 1;
       const id = `ST-${s.order_id ?? s.id}-${cycle}-${attempt}`;
       db.prepare(`INSERT OR REPLACE INTO service_tests(id, order_id, service_id, cycle, attempt, state, reason, started_at) VALUES(?,?,?,?,?, 'inProgress', 'приёмка при подключении', ?)`).run(id, s.order_id, s.id, cycle, attempt, norm.occurred_at);
-      t = lastTest(s.id)!;
+      t = testById(id)!;
     }
     const ok = norm.status === 'active';
     const diag = ok ? null : diagnose(norm.reason, s.port_id);
     db.prepare(`UPDATE service_tests SET state = ?, result = ?, violation = ?, event_id = ?, completed_at = ? WHERE id = ?`)
       .run(ok ? 'completed' : 'failed', ok ? 'passed' : 'failed', diag ? JSON.stringify(diag) : null, norm.event_id, nowIso(), t.id);
-    if (!ok && t.attempt < TEST_ATTEMPTS) {
-      db.prepare(`INSERT OR REPLACE INTO service_tests(id, order_id, service_id, cycle, attempt, state, reason, started_at) VALUES(?,?,?,?,?, 'inProgress', 'приёмка при подключении', ?)`)
-        .run(`ST-${s.order_id ?? s.id}-${t.cycle}-${t.attempt + 1}`, s.order_id, s.id, t.cycle, t.attempt + 1, new Date(Date.parse(norm.occurred_at) + 1).toISOString());
+    if (!ok && t.attempt < N) {
+      // Следующая попытка — через паузу; её запустит сама OSS (runDueTests)
+      const due = new Date(Math.max(Date.parse(norm.occurred_at), Date.now()) + SETTINGS.testPauseMs).toISOString();
+      db.prepare(`INSERT OR REPLACE INTO service_tests(id, order_id, service_id, cycle, attempt, state, reason, started_at) VALUES(?,?,?,?,?, 'acknowledged', 'приёмка при подключении', ?)`)
+        .run(`ST-${s.order_id ?? s.id}-${t.cycle}-${t.attempt + 1}`, s.order_id, s.id, t.cycle, t.attempt + 1, due);
+      kickTests(SETTINGS.testPauseMs);
     }
     return { ...t, diag };
   }
-  /** Итог цикла: «услуга работает» в наряд; 3 неудачи — диагностика инсталлятору на месте или выезд (наряд «Устранение неисправности при подключении»). */
+  /** Итог цикла: «услуга работает» в наряд; 3 неудачи — диагностика инсталлятору на месте, «проверить сеть» оператору или запрос визита в CRM. */
   function afterTest(ctx: Ctx, s: ServiceRow, t: TestRow & { diag: Diagnosis | null }, ok: boolean, norm: { reason: string | null }) {
     if (!s.order_id) return;
-    if (ok) { wfm.hooks.serviceTest(ctx, s.order_id, { state: 'ok', cycle: t.cycle, attempt: t.attempt, test_id: t.id, measures: 'оптика −21,6 дБм, скорость 98 Мбит/с' }); return; }
+    const N = SETTINGS.testAttempts;
+    if (ok) {
+      wfm.hooks.serviceTest(ctx, s.order_id, { state: 'ok', cycle: t.cycle, attempt: t.attempt, test_id: t.id, measures: 'оптика −21,6 дБм, скорость 98 Мбит/с' });
+      db.prepare(`UPDATE oss_visit_requests SET state = 'completed', closed_at = ? WHERE order_id = ? AND state IN ('requested','scheduled')`).run(nowIso(), s.order_id);
+      return;
+    }
     const d = t.diag ?? diagnose(norm.reason, s.port_id);
-    if (wfm.hooks.serviceTest(ctx, s.order_id, { state: 'fail', cycle: t.cycle, attempt: t.attempt, test_id: t.id, diagnosis: d })) return;   // инсталлятор на месте
+    // С выездом: инсталлятор на месте получает диагностику в наряд; строку оператору не поднимаем (бриф OSS, разд. 10)
+    if (wfm.hooks.serviceTest(ctx, s.order_id, { state: 'fail', cycle: t.cycle, attempt: t.attempt, test_id: t.id, diagnosis: d })) return;
     const o = q.order(s.order_id);
     if (!o) return;
     if (d.network) {
-      logEvent(ctx, { action: 'service_test_network', order_id: o.id, summary: `${o.id}: автотест не пройден ${TEST_ATTEMPTS} раза, причина на стороне сети (${d.metric}) — инсталлятора не отправляем, разбирает оператор центра управления.`, data: { diagnosis: d } });
+      const sp = problemForOrder(o.id);
+      logEvent(ctx, { action: 'service_test_network', order_id: o.id,
+        summary: `${o.id}: автотест не пройден ${N} раза, причина на стороне сети (${d.metric}) — инсталлятора не отправляем, «проверить сеть» у оператора центра управления${sp ? `; связано с проблемой ${sp.id}` : ''}.`,
+        data: { diagnosis: d, service_problem: sp?.id ?? null } });
       return;
     }
-    // Без выезда: CRM согласует визит (TMF646) и сообщает абоненту о задержке (TMF681), OSS создаёт наряд с диагностикой (TMF697)
-    logEvent(ctx, { action: 'visit_required', order_id: o.id, summary: `${o.id}: автотест не пройден ${TEST_ATTEMPTS} раза (${d.metric}) — событие в CRM «нужен визит», абонент уведомлён о задержке подключения.`, data: { diagnosis: d } });
-    const woId = wfm.hooks.connectFix(ctx, o.id, d);
-    if (woId) logEvent(ctx, { action: 'connect_fix_created', order_id: o.id, summary: `${o.id}: наряд ${woId} «Устранение неисправности при подключении» с диагностикой.`, data: { work_order: woId } });
+    requestVisit(ctx, o, t, d);
+  }
+
+  /* ───────────── Выезд после автотеста без выезда: событие в CRM «нужен визит» → визит (TMF646) → наряд (TMF697) ─────────────
+   * OSS не создаёт наряд сразу: CRM согласует с абонентом точное время и сообщает о задержке (TMF681), присылает визит —
+   * только тогда OSS заказывает в WFM «Устранение неисправности при подключении» с диагностикой и ссылкой на визит (правило OSS 19). */
+  type VisitRow = { id: string; order_id: string; test_id: string | null; diagnosis: string; state: 'requested' | 'scheduled' | 'completed' | 'cancelled';
+    requested_at: string; appointment_id: string | null; start_at: string | null; end_at: string | null; work_order_id: string | null; scheduled_at: string | null; closed_at: string | null };
+  const openVisit = (orderId: string) => db.prepare(`SELECT * FROM oss_visit_requests WHERE order_id = ? AND state IN ('requested','scheduled') ORDER BY requested_at DESC LIMIT 1`).get(orderId) as VisitRow | undefined;
+  function requestVisit(ctx: Ctx, o: OrderRow, t: TestRow, d: Diagnosis) {
+    if (openVisit(o.id)) return;
+    const n = (db.prepare('SELECT count(*) n FROM oss_visit_requests WHERE order_id = ?').get(o.id) as { n: number }).n;
+    const id = `VR-${o.id}${n ? `-${n + 1}` : ''}`;
+    const at = nowIso();
+    db.prepare(`INSERT INTO oss_visit_requests(id, order_id, test_id, diagnosis, state, requested_at) VALUES(?,?,?,?, 'requested', ?)`).run(id, o.id, t.id, JSON.stringify(d), at);
+    const a = q.address(o.address_id);
+    logEvent(ctx, { action: 'visit_required', order_id: o.id,
+      summary: `${o.id}: автотест не пройден ${SETTINGS.testAttempts} раза (${d.metric}) — событие в CRM «нужен визит». CRM согласует с абонентом время визита и сообщает о задержке подключения; наряд OSS закажет, когда придёт визит.`,
+      data: { visit_request: id, diagnosis: d, test: t.id, work_specification: { id: 'WS-CONNECT-FIX', name: 'Устранение неисправности при подключении' },
+        place: { id: o.address_id, name: a?.name ?? null, apartment: o.apartment }, customer: o.customer, appointment_required: true, notify_delay: true },
+      entity: { id: o.id, '@type': 'ServiceOrder', state: 'inProgress',
+        jeopardyAlert: [{ id, name: 'нужен визит', jeopardyType: 'visitRequired', alertDate: at,
+          message: `Автотест не пройден ${SETTINGS.testAttempts} раза: ${d.metric}. Нужен визит инсталлятора (TMF646) и уведомление абонента о задержке (TMF681).` }] } });
   }
   /**
-   * «Монтаж готов» / «Исправил — повторить тест»: новый цикл до 3 попыток. В демо (симулятор) результат приходит сам:
-   * первый цикл не проходит (низкий оптический уровень — как в макете), после «Исправил» — проходит.
+   * CRM прислала согласованный визит (TMF646 Appointment: relatedEntity → ServiceOrder, validFor) — OSS создаёт наряд в WFM
+   * «Устранение неисправности при подключении» с диагностикой (TMF697 note, relatedEntity → ServiceTest) и ссылкой на визит.
+   */
+  function receiveVisitAppointment(ctx: Ctx, body: Record<string, any>) {
+    const rel: Array<Record<string, any>> = Array.isArray(body?.relatedEntity) ? body.relatedEntity : [];
+    const orderId = up(body?.order_id ?? rel.find((r) => r?.['@referredType'] === 'ServiceOrder')?.id ?? '');
+    const start = String(body?.start ?? body?.validFor?.startDateTime ?? '');
+    const end = body?.end ?? body?.validFor?.endDateTime ?? null;
+    const aptId = body?.appointment_id ?? body?.id ?? null;
+    if (!orderId) fail('VALIDATION_ERROR', 'Нужен заказ: order_id или relatedEntity[] с @referredType = ServiceOrder.');
+    if (!start || Number.isNaN(Date.parse(start))) fail('VALIDATION_ERROR', 'Нужно время визита: start или validFor.startDateTime (ISO-8601).');
+    return tx(db, () => {
+      const o = q.order(orderId) ?? fail('ORDER_NOT_FOUND', `Заказ ${orderId} не найден.`, { order_id: orderId });
+      const vr = openVisit(o.id) ?? fail('NO_VISIT_REQUEST', `По заказу ${o.id} OSS не запрашивала визит: автотест не проваливался 3 раза или выезд уже не нужен.`, { order_id: o.id });
+      const startIso = new Date(start).toISOString();
+      if (vr.state === 'scheduled') {
+        if (vr.start_at === startIso && (vr.appointment_id ?? null) === (aptId ?? null)) {
+          return { idempotent: true, order_id: o.id, visit_request: vr.id, work_order_id: vr.work_order_id, message: `Повтор: визит по ${o.id} уже получен, наряд ${vr.work_order_id}.` };
+        }
+        fail('VISIT_ALREADY_SCHEDULED', `По ${o.id} визит уже согласован (${vr.start_at}), наряд ${vr.work_order_id}. Перенос визита ведёт WFM.`, { order_id: o.id, work_order_id: vr.work_order_id });
+      }
+      const d = JSON.parse(vr.diagnosis) as Diagnosis;
+      const wo = wfm.createWorkOrder(ctx, { spec_id: 'WS-CONNECT-FIX', order_id: o.id, address_id: o.address_id, unit_id: o.unit_id, customer: o.customer,
+        description: `Устранение неисправности при подключении${o.apartment ? `, кв. ${o.apartment}` : ''}: ${d.metric}`, start: startIso,
+        related: [{ id: o.id, '@referredType': 'ServiceOrder', role: 'origin' },
+          ...(vr.test_id ? [{ id: vr.test_id, '@referredType': 'ServiceTest', role: 'diagnosis' }] : []),
+          ...(aptId ? [{ id: String(aptId), '@referredType': 'Appointment', role: 'crmAppointment' }] : [])] });
+      // Диагностика в наряд: TMF697 PATCH (note, relatedEntity → ServiceTest); на месте — то же правило «уходит после подтверждения системы»
+      const work = db.prepare('SELECT id, characteristic FROM wfm_works WHERE work_order_id = ? ORDER BY id LIMIT 1').get(wo.id) as { id: string; characteristic: string } | undefined;
+      if (work) {
+        let ch: Record<string, unknown> = {};
+        try { ch = JSON.parse(work.characteristic || '{}'); } catch { /* пустая характеристика */ }
+        ch.service_check = { state: 'fail', cycle: 1, attempt: SETTINGS.testAttempts, started_at: nowIso(), diagnosis: d };
+        db.prepare('UPDATE wfm_works SET characteristic = ? WHERE id = ?').run(JSON.stringify(ch), work.id);
+      }
+      db.prepare('UPDATE wfm_work_orders SET note = ? WHERE id = ?').run(JSON.stringify([{ text: `Диагностика OSS: ${d.metric} (${d.value}, норма ${d.norm}). Вероятная причина: ${d.cause}. Что проверить: ${d.check}`, date: nowIso(), author: 'OSS' }]), wo.id);
+      const at = nowIso();
+      db.prepare(`UPDATE oss_visit_requests SET state = 'scheduled', appointment_id = ?, start_at = ?, end_at = ?, work_order_id = ?, scheduled_at = ? WHERE id = ?`)
+        .run(aptId ? String(aptId) : null, startIso, end ? new Date(end).toISOString() : null, wo.id, at, vr.id);
+      logEvent(ctx, { action: 'visit_appointment_received', order_id: o.id, summary: `${o.id}: CRM согласовала визит на ${startIso.slice(0, 16).replace('T', ' ')} UTC${aptId ? ` (${aptId})` : ''}.`,
+        data: { visit_request: vr.id, appointment: aptId, start: startIso, end }, entity: { id: aptId ?? vr.id, '@type': 'Appointment', status: 'confirmed', validFor: { startDateTime: startIso, endDateTime: end } } });
+      logEvent(ctx, { action: 'connect_fix_created', order_id: o.id, summary: `${o.id}: наряд ${wo.id} «Устранение неисправности при подключении» с диагностикой и ссылкой на визит.`,
+        data: { work_order: wo.id, visit_request: vr.id, appointment: aptId } });
+      return { idempotent: false, order_id: o.id, visit_request: vr.id, work_order_id: wo.id, state: wo.state, start: startIso,
+        message: `Визит получен. Наряд ${wo.id} «Устранение неисправности при подключении» создан с диагностикой: ${d.metric}.` };
+    });
+  }
+  function visitRequests(filter: { state?: string; order_id?: string } = {}) {
+    const rows = db.prepare('SELECT * FROM oss_visit_requests ORDER BY requested_at DESC').all() as unknown as VisitRow[];
+    return { visit_requests: rows.filter((r) => (!filter.state || r.state === filter.state) && (!filter.order_id || r.order_id === up(filter.order_id)))
+      .map((r) => ({ ...r, diagnosis: (() => { try { return JSON.parse(r.diagnosis); } catch { return null; } })() })) };
+  }
+
+  /** Открытая проблема услуги (TMF656) на той же ветке, что и заказ: по затронутой услуге или ресурсу (ОРК, сплиттеры, порт PON, OLT). */
+  function problemForOrder(orderId: string) {
+    const port = q.portOfOrder(orderId);
+    const box = port ? q.box(port.box_id) : undefined;
+    const path = box ? networkPath(box.id) : null;
+    const ids = [port?.id, box?.id, path?.splitter.id, path?.parent_splitter?.id, path?.olt_port.id, path?.olt.id].filter(Boolean).map(String);
+    const open = db.prepare(`SELECT id, name, status, priority, affected_service, affected_resource, root_cause_resource, incident_id FROM service_problems
+      WHERE status IN ('acknowledged','inProgress','held','pending') ORDER BY priority, creation_date DESC`).all() as Array<Record<string, string | number | null>>;
+    const hit = open.find((p) => String(p.affected_service ?? '').includes(`"${orderId}"`)
+      || ids.some((id) => String(p.affected_resource ?? '').includes(`"${id}"`) || p.root_cause_resource === id || p.incident_id === id));
+    return hit ? { id: String(hit.id), name: String(hit.name), status: String(hit.status), priority: Number(hit.priority) } : null;
+  }
+  /** «Не могу исправить» у инсталлятора → строка оператору центра управления; при открытой аварии на ветке — связь с проблемой услуги. */
+  function onCantFix(ctx: Ctx, orderId: string, reason: string) {
+    const sp = problemForOrder(orderId);
+    logEvent(ctx, { action: 'service_test_cant_fix', order_id: orderId,
+      summary: `${orderId}: инсталлятор не может исправить — «${reason}». Заказ в работе, услуга не включена; разбирает оператор центра управления${sp ? `, связано с проблемой ${sp.id}` : ''}.`,
+      data: { reason, service_problem: sp?.id ?? null }, entity: sp ? { relatedEntity: [{ id: sp.id, '@referredType': 'ServiceProblem', role: 'cause' }] } : undefined });
+  }
+
+  /** Демо: что ответит симулятор сети. Причина не устранена — тот же результат; «Монтаж готов» в первом цикле — низкий уровень (как в макете). */
+  function simOutcome(t: TestRow): { status: 'active' | 'failed'; reason: string | null } {
+    if (t.attempt > 1) {
+      const prev = db.prepare(`SELECT st.result, ae.reason FROM service_tests st LEFT JOIN activation_events ae ON ae.event_id = st.event_id
+        WHERE st.service_id = ? AND st.cycle = ? AND st.attempt = ?`).get(t.service_id, t.cycle, t.attempt - 1) as { result: string | null; reason: string | null } | undefined;
+      return prev?.result === 'failed' ? { status: 'failed', reason: prev.reason ?? 'Причина не указана' } : { status: 'active', reason: null };
+    }
+    return t.cycle === 1 ? { status: 'failed', reason: 'Оптический уровень на ONT −29,4 дБм' } : { status: 'active', reason: null };
+  }
+  const TEST_CTX: Ctx = { channel: 'system', tool: 'service-test', actor: 'system:service-test' };
+  /**
+   * Таймер OSS (фоновый тик и kickTests): 1) подошла пауза — OSS сама повторяет активацию (TMF702) и тест (TMF653);
+   * 2) демо — ответ симулятора; 3) нет ответа системы дольше 10 минут — событие (исключение руководителю полевой службы и оператору).
+   */
+  function runDueTests() {
+    const now = nowIso();
+    const simCut = new Date(Date.now() - SETTINGS.simAnswerMs).toISOString();
+    const answerCut = new Date(Date.now() - SETTINGS.testAnswerMin * 60_000).toISOString();
+    const SIM = `t.state = 'inProgress' AND t.result IS NULL AND coalesce(s.source, 'simulator') <> 'stand' AND t.started_at <= ?`;
+    const LATE = `t.state = 'inProgress' AND t.result IS NULL AND t.started_at <= ? AND NOT EXISTS (SELECT 1 FROM events e WHERE e.action = 'service_test_no_answer' AND e.data LIKE '%"' || t.id || '"%')`;
+    const any = db.prepare(`SELECT 1 FROM service_tests t JOIN services s ON s.id = t.service_id
+      WHERE (t.state = 'acknowledged' AND t.started_at <= ?) OR (${SIM}) OR (${LATE}) LIMIT 1`).get(now, simCut, answerCut);
+    if (!any) return 0;
+    return tx(db, () => {
+      let n = 0;
+      const svcOf = (id: string) => db.prepare('SELECT * FROM services WHERE id = ?').get(id) as ServiceRow | undefined;
+      for (const t of db.prepare(`SELECT * FROM service_tests WHERE state = 'acknowledged' AND started_at <= ? ORDER BY started_at`).all(now) as unknown as TestRow[]) {
+        const s = svcOf(t.service_id);
+        if (!s || s.status === 'terminated' || s.status === 'active') { db.prepare(`UPDATE service_tests SET state = 'cancelled' WHERE id = ?`).run(t.id); continue; }
+        const at = nowIso();
+        db.prepare(`UPDATE service_tests SET state = 'inProgress', started_at = ? WHERE id = ?`).run(at, t.id);
+        logEvent(TEST_CTX, { action: 'service_test_retry', order_id: s.order_id, ont_serial: s.ont_serial, at,
+          summary: `${s.order_id ?? s.id}: OSS повторяет активацию (TMF702) и тест (TMF653) — попытка ${t.attempt} из ${SETTINGS.testAttempts}.`,
+          data: { test: t.id, cycle: t.cycle, attempt: t.attempt },
+          entity: { id: t.id, '@type': 'ServiceTest', state: 'inProgress', mode: 'ONDEMAND', relatedService: { id: s.id },
+            characteristic: [{ name: 'причина запуска', value: 'приёмка при подключении' }, { name: 'номер попытки', value: t.attempt }] } });
+        if (s.order_id) wfm.hooks.serviceTest(TEST_CTX, s.order_id, { state: 'checking', cycle: t.cycle, attempt: t.attempt, test_id: t.id });
+        if (s.source !== 'stand') kickTests(SETTINGS.simAnswerMs);
+        n++;
+      }
+      for (const t of db.prepare(`SELECT t.* FROM service_tests t JOIN services s ON s.id = t.service_id WHERE ${SIM}`).all(simCut) as unknown as TestRow[]) {
+        const s = svcOf(t.service_id);
+        const o = s?.order_id ? q.order(s.order_id) : undefined;
+        if (!s?.ont_serial || (s.order_id && o?.status !== 'installed')) { db.prepare(`UPDATE service_tests SET state = 'cancelled' WHERE id = ?`).run(t.id); continue; }
+        const r = simOutcome(t);
+        try {
+          applyActivation({ ...TEST_CTX, tool: 'simulator', actor: 'system:network-simulator', driven: true }, { event_id: `SIM-${t.id}-${randomUUID().slice(0, 6)}`, order_id: s.order_id,
+            ont_serial: s.ont_serial, status: r.status, source: 'simulator', occurred_at: nowIso(), reason: r.reason });
+        } catch { db.prepare(`UPDATE service_tests SET state = 'cancelled' WHERE id = ?`).run(t.id); }
+        n++;
+      }
+      for (const t of db.prepare(`SELECT t.* FROM service_tests t JOIN services s ON s.id = t.service_id WHERE ${LATE}`).all(answerCut) as unknown as TestRow[]) {
+        const s = svcOf(t.service_id);
+        logEvent(TEST_CTX, { action: 'service_test_no_answer', order_id: s?.order_id ?? null, ont_serial: s?.ont_serial ?? null,
+          summary: `${s?.order_id ?? t.service_id}: нет ответа системы на активацию и тест дольше ${SETTINGS.testAnswerMin} мин — исключение руководителю полевой службы и оператору центра управления.`,
+          data: { test: t.id, started_at: t.started_at } });
+        n++;
+      }
+      return n;
+    });
+  }
+  /**
+   * «Монтаж готов» / «Исправил — повторить тест»: новый цикл до 3 попыток (TMF702 + TMF653). Повторы ведёт runDueTests.
+   * В демо (симулятор) результат приходит сам: первый цикл не проходит (низкий оптический уровень — как в макете), после «Исправил» — проходит.
    */
   function startServiceTest(ctx: Ctx, orderId: string) {
     const s = q.serviceOfOrder(orderId) ?? fail('NOT_INSTALLED', `По ${orderId} монтаж не подтверждён — проверять нечего.`);
-    const prev = lastTest(s.id);
-    const cycle = (prev?.cycle ?? 0) + 1;
+    const cycle = ((db.prepare('SELECT max(cycle) c FROM service_tests WHERE service_id = ?').get(s.id) as { c: number | null }).c ?? 0) + 1;
     const at = nowIso();
     tx(db, () => {
-      db.prepare(`UPDATE service_tests SET state = 'cancelled' WHERE service_id = ? AND state = 'inProgress'`).run(s.id);
+      db.prepare(`UPDATE service_tests SET state = 'cancelled' WHERE service_id = ? AND state IN ('inProgress','acknowledged')`).run(s.id);
       db.prepare(`INSERT INTO service_tests(id, order_id, service_id, cycle, attempt, state, reason, started_at) VALUES(?,?,?,?,1, 'inProgress', 'приёмка при подключении', ?)`).run(`ST-${orderId}-${cycle}-1`, orderId, s.id, cycle, at);
       db.prepare(`UPDATE services SET status = 'pending_activation', reason = NULL, updated_at = ? WHERE id = ?`).run(at, s.id);
       wfm.hooks.serviceTest(ctx, orderId, { state: 'checking', cycle, attempt: 1, test_id: `ST-${orderId}-${cycle}-1` });
-      logEvent(ctx, { action: 'service_test_started', order_id: orderId, ont_serial: s.ont_serial, summary: `${orderId}: OSS включает и проверяет услугу (TMF702 + TMF653), цикл ${cycle}, до ${TEST_ATTEMPTS} попыток.`, data: { cycle } });
+      logEvent(ctx, { action: 'service_test_started', order_id: orderId, ont_serial: s.ont_serial,
+        summary: `${orderId}: OSS включает и проверяет услугу (TMF702 + TMF653), цикл ${cycle}, до ${SETTINGS.testAttempts} попыток, пауза ${pauseText()}.`, data: { cycle } });
     });
-    const fails = cycle === 1;
-    let attempt = 0;
-    const step = () => {
-      attempt++;
-      try {
-        const cur = q.serviceOfOrder(orderId);
-        const t = cur ? lastTest(cur.id) : undefined;
-        if (!cur || !t || t.cycle !== cycle || t.state !== 'inProgress') return;   // цикл отменён или завершён
-        submitActivationResult({ ...ctx, driven: true }, { event_id: `SIM-${orderId}-${cycle}-${attempt}-${randomUUID().slice(0, 6)}`, order_id: orderId, ont_serial: cur.ont_serial!,
-          status: fails ? 'failed' : 'active', source: 'simulator', occurred_at: nowIso(), reason: fails ? 'Оптический уровень на ONT −29,4 дБм' : null });
-        if (fails && attempt < TEST_ATTEMPTS) setTimeout(step, DEMO_TEST_STEP_MS);
-      } catch { /* сервер остановлен / база пересоздана — цикл прерывается */ }
-    };
-    setTimeout(step, DEMO_TEST_STEP_MS);
+    if (s.source !== 'stand') kickTests(SETTINGS.simAnswerMs);
     return { ok: true, cycle };
   }
 
@@ -950,19 +1223,18 @@ export function createService(db: Db) {
         message: 'Событие старее уже применённого — сохранено в истории, статус не изменён.' };
     }
     // Попытка проверки (TMF653 ServiceTest): до 3 подряд; заказ failed — только по решению оператора (бриф OSS, разд. 10)
+    const N = SETTINGS.testAttempts;
     const t = recordAttempt(ctx, s!, norm);
-    if (norm.status === 'failed' && t.attempt < TEST_ATTEMPTS) {
+    if (norm.status === 'failed' && t.attempt < N) {
       db.prepare(`UPDATE services SET status = 'pending_activation', source = ?, reason = ?, event_id = ?, updated_at = ? WHERE id = ?`).run(norm.source, norm.reason, norm.event_id, norm.occurred_at, s!.id);
       logEvent(ctx, { action: 'service_test_attempt', order_id: s!.order_id, ont_serial: norm.ont_serial, source: norm.source,
-        summary: `Проверка услуги по ${s!.order_id ?? s!.id}: попытка ${t.attempt} из ${TEST_ATTEMPTS} не прошла (${norm.reason ?? 'без причины'}). Повтор через ${TEST_PAUSE_MIN} мин.`,
+        summary: `Проверка услуги по ${s!.order_id ?? s!.id}: попытка ${t.attempt} из ${N} не прошла (${norm.reason ?? 'без причины'}). OSS повторит активацию и тест через ${pauseText()}.`,
         data: { test: t.id, cycle: t.cycle, attempt: t.attempt } });
       if (s!.order_id) wfm.hooks.serviceTest(ctx, s!.order_id, { state: 'checking', cycle: t.cycle, attempt: t.attempt + 1, test_id: t.id });
-      if (norm.source === 'simulator' && !ctx.driven) {
-        // Прямой вызов симулятора (MCP/пульт): повторы выполняются сразу, причина не устранена — тот же результат.
-        return applyActivation({ ...ctx }, { ...norm, event_id: `${norm.event_id}-r${t.attempt + 1}`, occurred_at: new Date(Date.parse(norm.occurred_at) + 1000).toISOString() });
-      }
-      return { duplicate: false, applied: true, event_id: norm.event_id, order_id: s!.order_id, service_id: s!.id, ont_serial: norm.ont_serial, attempt: t.attempt, attempts: TEST_ATTEMPTS,
-        service_status: 'pending_activation' as ServiceStatus, service_status_label: `Проверка: попытка ${t.attempt} из ${TEST_ATTEMPTS} не прошла, повтор`, reason: norm.reason };
+      // Повтор ведёт сама OSS по таймеру (runDueTests): и для симулятора, и для стенда
+      return { duplicate: false, applied: true, event_id: norm.event_id, order_id: s!.order_id, service_id: s!.id, ont_serial: norm.ont_serial, attempt: t.attempt, attempts: N,
+        next_attempt_in: pauseText(),
+        service_status: 'pending_activation' as ServiceStatus, service_status_label: `Проверка: попытка ${t.attempt} из ${N} не прошла, повтор через ${pauseText()}`, reason: norm.reason };
     }
     const newStatus: ServiceStatus = norm.status === 'active' ? 'active' : 'activation_failed';
     const reason = newStatus === 'activation_failed' ? (norm.reason ?? 'Причина не указана') : null;
@@ -1072,15 +1344,49 @@ export function createService(db: Db) {
           summary: `${id}: абонент оформлен на готовую линию ${unit!.name} (${box.name}, порт ${line.number}). Выезд инсталлятора не нужен. Сейчас Free 1 Мбит/с, скорость тарифа — после оплаты.`,
           data: { unit: unit!.id, apartment, port: line.number, profile: lineSvc.profile_id, line_id: lineIdOf(line) },
           entity: { resource: { id: t.serial, '@type': 'PhysicalResource' } } });
+        // Бронь ONT квартиры (TMF716): на время выполнения заказа, без срока (правило OSS 7)
+        logEvent(ctx, { action: 'ont_reserved', order_id: id, ont_serial: t.serial, port_id: line.id,
+          summary: `${id}: ONT ${t.serial} квартиры забронирован под заказ на время его выполнения.`,
+          data: { reservation_period: 'на время выполнения заказа' },
+          entity: { '@type': 'ResourceReservation', state: 'completed', reservationPeriod: { startDateTime: at },
+            relatedEntity: [{ id, '@referredType': 'ServiceOrder', role: 'reservedFor' }],
+            reservationItem: [{ id: '1', action: 'add', state: 'completed', resource: { id: t.serial, '@referredType': 'PhysicalResource' } },
+              { id: '2', action: 'add', state: 'completed', resource: { id: line.id, '@referredType': 'PhysicalPort' } }] } });
+        // ONT в учёте, но неисправен или не виден на OLT: наряд на замену ONT в WFM и расхождение учёта (бриф OSS, разд. 2; правило OSS 2)
+        const fault = ontFault(t.serial);
+        let replaceWo: string | null = null; let dsc: string | null = null;
+        if (fault) {
+          const cur = db.prepare(`SELECT o.id FROM wfm_work_orders o JOIN wfm_works w ON w.work_order_id = o.id WHERE o.order_id = ? AND w.spec_id = 'WS-REPLACE-ONT' AND o.state IN ('acknowledged','pending','held','inProgress') LIMIT 1`).get(id) as { id: string } | undefined;
+          replaceWo = cur?.id ?? wfm.createWorkOrder(ctx, { spec_id: 'WS-REPLACE-ONT', order_id: id, address_id: a!.id, unit_id: unit!.id, customer: input.customer ?? null,
+            description: `Замена ONT ${t.serial}, ${unit!.name}: ${fault}`,
+            related: [{ id, '@referredType': 'ServiceOrder', role: 'origin' }, { id: t.serial, '@referredType': 'PhysicalResource', role: 'faultyResource' }] }).id;
+          const open = db.prepare(`SELECT id FROM discrepancies WHERE kind = 'ont_state' AND resource_id = ? AND state = 'open'`).get(t.serial) as { id: string } | undefined;
+          dsc = open?.id ?? (() => {
+            const max = (db.prepare('SELECT id FROM discrepancies').all() as Array<{ id: string }>).map((r) => Number(/(\d+)$/.exec(r.id)?.[1] ?? 0)).reduce((x, y) => Math.max(x, y), 0);
+            const did = `DSC-${String(max + 1).padStart(4, '0')}`;
+            db.prepare(`INSERT INTO discrepancies(id, kind, resource_id, source, upload_id, in_account, in_source, payload, state, work_order_id, created_at) VALUES(?, 'ont_state', ?, ?, NULL, ?, ?, ?, 'open', ?, ?)`)
+              .run(did, t.serial, `заказ ${id}`, `ONT ${t.serial} в ${unit!.name}: исправен, без услуги`, fault, JSON.stringify({ port_id: line.id, order_id: id, unit_id: unit!.id }), replaceWo, at);
+            return did;
+          })();
+          logEvent(ctx, { action: 'ont_fault_found', order_id: id, ont_serial: t.serial, port_id: line.id,
+            summary: `${id}: ${fault}. Наряд ${replaceWo} «Замена ONT» в WFM, расхождение учёта ${dsc}.`, data: { fault, work_order: replaceWo, discrepancy: dsc },
+            entity: { resource: { id: t.serial, '@type': 'PhysicalResource', operationalState: 'disable', resourceStatus: 'alarm' } } });
+        }
         return {
-          idempotent: false, order_id: id, address_id: a!.id, unit_id: unit!.id, status: 'installed', connection_mode: 'preinstalled_line', no_truck_roll: true,
+          idempotent: false, order_id: id, address_id: a!.id, unit_id: unit!.id, status: 'installed', connection_mode: 'preinstalled_line', no_truck_roll: !fault,
           line: unitLine(unit!.id),
-          next_step: 'Биллинг после оплаты присылает submit_service_event(type=profile_change, profile_id=BB-…) — скорость переключится без визита.',
-          message: `Заказ ${id} подключён к готовой линии: ONT ${t.serial}, ${box.name}, порт ${line.number}. Монтаж не требуется.`,
+          ...(fault ? { ont_fault: fault, work_order_id: replaceWo, discrepancy_id: dsc } : {}),
+          next_step: fault ? `Наряд ${replaceWo} «Замена ONT»: инсталлятор меняет ONT (replace_terminal), затем включение по оплате.`
+            : 'Биллинг после оплаты присылает submit_service_event(type=profile_change, profile_id=BB-…) — скорость переключится без визита.',
+          message: fault ? `Заказ ${id} закреплён за линией ${box.name}, порт ${line.number}, но ${fault}: нужен выезд на замену ONT.`
+            : `Заказ ${id} подключён к готовой линии: ONT ${t.serial}, ${box.name}, порт ${line.number}. Монтаж не требуется.`,
         };
       }
+      // Адрес не обследован или его нет в РКА: OSS сама заказывает в WFM «Обследование адреса» (правило OSS 4)
+      const survey = a!.feasibility !== 'confirmed' || !a!.serving_box_id ? requestSurvey(ctx, a!.id, id) : null;
       return { idempotent: false, order_id: id, address_id: a!.id, unit_id: unit?.id ?? null, status: 'new', connection_mode: 'new_port',
-        message: `Заказ ${id} зарегистрирован в техучёте.` };
+        ...(survey ? { survey_work_order: survey } : {}),
+        message: survey ? `Заказ ${id} зарегистрирован. Адрес не обследован — наряд ${survey} «Обследование адреса» в WFM.` : `Заказ ${id} зарегистрирован в техучёте.` };
     });
   }
 
@@ -1182,10 +1488,12 @@ export function createService(db: Db) {
    * Правило выводится из состояния порта, ONT, услуги и адреса — без ручных статусов.
    */
   function workOf(o: OrderRow, a: AddressRow, port: PortRow | undefined, ont: TerminalRow | undefined, svc: ServiceRow | undefined, overlays: Array<{ type: string }>) {
-    const W = (queue: WorkQueue, owner: WorkOwner | null, next: NextStep | null, reason: AttentionReason | null) => ({
+    const W = (queue: WorkQueue, owner: WorkOwner | null, next: NextStep | null, reason: AttentionReason | null,
+      related?: { service_problem?: { id: string; name: string; status: string; priority: number } | null; work_order?: string | null; visit_request?: string | null; diagnosis?: Diagnosis | null }) => ({
       queue, owner, next_step: next, reason,
       owner_label: owner ? WORK_RU.owner[owner] : null, next_step_label: next ? WORK_RU.next[next] : null,
       reason_label: reason ? WORK_RU.reason[reason] : null,
+      ...(related ? { related } : {}),
     });
     if (o.status === 'terminated') return W('done', null, null, null);
     if (o.status === 'cancelled') {
@@ -1194,6 +1502,20 @@ export function createService(db: Db) {
         : W('done', null, null, null);
     }
     if (o.status === 'installed') {
+      // Автотест при подключении (бриф OSS, разд. 10 и «Что хотят видеть» → «Требует внимания»)
+      const f = fieldOf(o.id);
+      const vr = openVisit(o.id);
+      const t = svc ? lastTest(svc.id) : undefined;
+      const diag = svc ? lastFailedDiag(svc.id) : null;
+      if (f.wo && f.check?.state === 'cant_fix') return W('attention', 'operator', 'analyze_cause', 'cant_fix', { service_problem: problemForOrder(o.id), work_order: f.wo, diagnosis: f.check.diagnosis ?? diag });
+      if (t?.state === 'inProgress' && !t.result && Date.now() - Date.parse(t.started_at) > SETTINGS.testAnswerMin * 60_000) {
+        return W('attention', 'operator', 'check_system_answer', 'no_system_answer', { work_order: f.wo });
+      }
+      if (vr && f.check?.state !== 'checking') return W('attention', 'installer', 'visit_and_fix', 'test_failed_visit', { visit_request: vr.id, work_order: vr.work_order_id, diagnosis: diag });
+      // Инсталлятор на месте: диагностика у него, строку оператору не поднимаем
+      if (f.wo && f.check && (f.check.state === 'fail' || f.check.state === 'checking')) return W('in_progress', 'installer', 'fix_on_site', null, { work_order: f.wo, diagnosis: f.check.diagnosis ?? null });
+      if (svc?.status === 'activation_failed' && diag?.network) return W('attention', 'operator', 'check_network', 'test_failed_network', { service_problem: problemForOrder(o.id), diagnosis: diag });
+      if (f.wo && f.spec === 'WS-REPLACE-ONT') return W('in_progress', 'installer', 'replace_ont', null, { work_order: f.wo });
       if (svc?.status === 'activation_failed') return W('attention', 'network', 'check_registration', 'activation_failed');
       if (overlays.some((x) => x.type === 'network_incident')) return W('attention', 'network', 'resolve_incident', 'network_incident');
       if (svc?.status === 'pending_activation') return W('in_progress', 'network', 'await_activation', null);
@@ -1210,6 +1532,15 @@ export function createService(db: Db) {
     }
     if (ont && ont.status === 'issued' && ont.order_id === o.id) return W('in_progress', 'installer', 'install_ont', null);
     return W('in_progress', 'warehouse', 'issue_ont', null);
+  }
+
+  /** Наряд WFM по заказу (активный) и ход проверки услуги в нём (характеристика работы service_check). */
+  function fieldOf(orderId: string) {
+    const wo = db.prepare(`SELECT id, state FROM wfm_work_orders WHERE order_id = ? AND state IN ('acknowledged','pending','held','inProgress') ORDER BY order_date DESC LIMIT 1`).get(orderId) as { id: string; state: string } | undefined;
+    const work = wo ? db.prepare('SELECT spec_id, characteristic FROM wfm_works WHERE work_order_id = ? ORDER BY id LIMIT 1').get(wo.id) as { spec_id: string; characteristic: string } | undefined : undefined;
+    let check: { state: string; diagnosis?: Diagnosis | null } | null = null;
+    try { check = work ? (JSON.parse(work.characteristic || '{}').service_check ?? null) : null; } catch { /* пустая характеристика */ }
+    return { wo: wo?.id ?? null, spec: work?.spec_id ?? null, check };
   }
 
   function profileView(id: string | null) {
@@ -1959,7 +2290,8 @@ export function createService(db: Db) {
       const box = db.prepare('SELECT id FROM boxes WHERE splitter_id = ?').get(id) as { id: string } | undefined;
       return physical(id, spl.name, {
         resourceSpecification: tmfSpec(spl.spec_id),
-        resourceCharacteristic: tmfChars({ ratio: spl.ratio, outputs: spl.outputs, cascade: spl.parent_splitter_id ? 2 : 1, parentOutput: spl.parent_output, location: spl.location }),
+        // Коэффициент деления 1-го каскада на схеме Маншука не указан — характеристика не заполняется
+        resourceCharacteristic: tmfChars({ ratio: spl.ratio || null, outputs: spl.ratio ? spl.outputs : null, cascade: spl.parent_splitter_id ? 2 : 1, parentOutput: spl.parent_output, location: spl.location }),
         resourceRelationship: [...(spl.parent_splitter_id ? tmfRel('isFedBy', spl.parent_splitter_id) : tmfRel('isFedBy', spl.olt_port_id)),
           ...children.flatMap((c) => tmfRel('feeds', c.id)), ...tmfRel('isContainedIn', spl.closure_id ?? box?.id)],
       });
@@ -2015,7 +2347,7 @@ export function createService(db: Db) {
       .filter((s) => s.lat != null)
       .map((s) => ({ id: s.id, kind: s.kind, kind_label: STRUCT_RU[s.kind] ?? s.kind, name: s.name, lat: s.lat, lon: s.lon, note: s.note,
         source_label: GEO_SOURCE_RU[s.geo_source ?? ''] ?? s.geo_source, accuracy_m: s.geo_accuracy_m,
-        splitters: (db.prepare('SELECT id, name, ratio, outputs FROM splitters WHERE closure_id = ?').all(s.id) as Array<Record<string, unknown>>) }));
+        splitters: (db.prepare(`SELECT id, name, coalesce(nullif(ratio, ''), 'коэффициент не указан на схеме') ratio, nullif(outputs, 0) outputs FROM splitters WHERE closure_id = ?`).all(s.id) as Array<Record<string, unknown>>) }));
     const cables = (db.prepare('SELECT * FROM cable_segments ORDER BY id').all() as unknown as SegmentRow[])
       .map((c) => ({ id: c.id, cable_name: c.cable_name, fibers: c.fibers, from_id: c.from_id, to_id: c.to_id, length_m: c.length_m, note: c.note,
         path: (JSON.parse(c.geometry) as number[][]).map(([lon, lat]) => [lat, lon]) }));
@@ -2450,12 +2782,15 @@ export function createService(db: Db) {
         return { idempotent: false, address_id: a.id, box_id: box.id, box_name: box.name, lit_ports: lit, from_scheme: true, orders_linked: orders.map((o) => o.id), feasibility: 'available',
           message: `Обследование подтверждено: ${a.name} — подключение от ${box.name} (по исполнительной схеме). Заказы адреса можно подключать.` };
       }
+      // ОРК по пакету — 1×8 (README пакета «Что в макете условно»: 18 ОРК 1×8): ОРК на 18 портов и другие сплиттеры обследование не создаёт
       const ratio = input.splitter_ratio ?? '1x8';
-      const outputs = Number(ratio.split('x')[1]);
+      if (ratio !== '1x8') fail('VALIDATION_ERROR', `ОРК — 1×8: сплиттер ${ratio.replace('x', '×')} в ОРК не ставится.`, { splitter_ratio: ratio });
+      const outputs = 8;
+      const BOX_PORTS = 8;
       const lit = input.lit_ports ?? outputs;
       const apartments = input.apartments ?? 8;
       const floors = input.floors ?? Math.max(1, Math.ceil(apartments / 4));
-      if (!Number.isInteger(lit) || lit < 1 || lit > outputs || lit > 18) fail('VALIDATION_ERROR', `lit_ports: от 1 до ${Math.min(outputs, 18)} (выходов у сплиттера ${ratio} — ${outputs}, портов в ОРК — 18).`, { lit_ports: lit });
+      if (!Number.isInteger(lit) || lit < 1 || lit > outputs) fail('VALIDATION_ERROR', `lit_ports: от 1 до ${outputs} (ОРК 1×8 — ${BOX_PORTS} портов).`, { lit_ports: lit });
       if (!Number.isInteger(apartments) || apartments < 1 || apartments > 200) fail('VALIDATION_ERROR', 'apartments: от 1 до 200.', { apartments });
       if (input.lat != null && (input.lat < 40.5 || input.lat > 55.5 || input.lon == null || input.lon < 46 || input.lon > 87.5)) {
         fail('VALIDATION_ERROR', `Координаты ${input.lat}, ${input.lon} вне Казахстана.`, { lat: input.lat, lon: input.lon });
@@ -2470,10 +2805,10 @@ export function createService(db: Db) {
       const splId = `SPL-${String(n('splitters', 'SPL-')).padStart(2, '0')}`;
       const boxNo = n('boxes', 'ORK-');
       const boxId = `ORK-${String(boxNo).padStart(2, '0')}`;
-      const odf = (db.prepare('SELECT id FROM odfs ORDER BY id DESC LIMIT 1').get() as { id: string }).id;
+      const odf = (db.prepare('SELECT id FROM odfs ORDER BY id DESC LIMIT 1').get() as { id: string } | undefined)?.id ?? null;
       const specSpl = `SPL-${ratio}`;
       db.prepare('INSERT INTO olt_ports VALUES(?,?,?,?,?)').run(ponId, olt.id, `PON-${String(ponNo).padStart(2, '0')}`, 1, ponNo);
-      const odfPort = ((db.prepare('SELECT max(odf_port) m FROM splitters WHERE odf_id = ?').get(odf) as { m: number | null }).m ?? 0) + 1;
+      const odfPort = odf ? ((db.prepare('SELECT max(odf_port) m FROM splitters WHERE odf_id = ?').get(odf) as { m: number | null }).m ?? 0) + 1 : null;
       db.prepare('INSERT INTO splitters(id, name, ratio, outputs, olt_port_id, odf_id, spec_id, odf_port) VALUES(?,?,?,?,?,?,?,?)').run(splId, splId, ratio, outputs, ponId, odf, q.spec(specSpl) ? specSpl : null, odfPort);
       // Справочник: подъезд и квартиры (из обследования)
       const code = bld.id.replace(/^LOC-B-/, '');
@@ -2500,8 +2835,8 @@ export function createService(db: Db) {
       }
       if (input.rka_id) db.prepare('UPDATE locations SET rka_id = ? WHERE id = ? AND rka_id IS NULL').run(input.rka_id, bld.id);
       db.prepare('INSERT INTO boxes(id, name, spec_id, capacity, splitter_id, location_id, location) VALUES(?,?,?,?,?,?,?)')
-        .run(boxId, `ОРК-${String(boxNo).padStart(2, '0')}`, 'ORK-FTTH-18', 18, splId, entId, `${bld.full_name}, щит 1-го этажа (обследование)`);
-      for (let k = 1; k <= 18; k++) {
+        .run(boxId, `ОРК-${String(boxNo).padStart(2, '0')}`, 'ORKSPN-1x8', BOX_PORTS, splId, entId, `${bld.full_name} (обследование)`);
+      for (let k = 1; k <= BOX_PORTS; k++) {
         db.prepare(`INSERT INTO box_ports(id, box_id, number, splitter_output, condition, state, updated_at) VALUES(?,?,?,?, 'ok', 'free', ?)`)
           .run(`${boxId}-P${String(k).padStart(2, '0')}`, boxId, k, k <= lit ? k : null, at);
       }
@@ -2517,9 +2852,9 @@ export function createService(db: Db) {
         if (o.apartment && Number(o.apartment) <= apartments) db.prepare('UPDATE orders SET unit_id = ? WHERE id = ?').run(`LOC-U-${code}-${o.apartment.padStart(3, '0')}`, o.id);
       }
       logEvent(ctx, { action: 'survey_confirmed',
-        summary: `Адрес обследован: ${bld.full_name}. Заведены ${ponId} → ${splId} (${ratio.replace('x', '×')}) → ${boxId}, в линии ${lit} из 18 портов; квартир ${apartments}. Техническая возможность подтверждена.`,
+        summary: `Адрес обследован: ${bld.full_name}. Заведены ${ponId} → ${splId} (${ratio.replace('x', '×')}) → ${boxId}, в линии ${lit} из ${BOX_PORTS} портов; квартир ${apartments}. Техническая возможность подтверждена.`,
         data: { address: a.id, olt_port: ponId, splitter: splId, box: boxId, lit, apartments, orders: orders.map((o) => o.id) },
-        entity: { resource: { id: boxId, '@type': 'Equipment', resourceSpecification: { id: 'ORK-FTTH-18' }, place: [{ id: entId }] } } });
+        entity: { resource: { id: boxId, '@type': 'Equipment', resourceSpecification: { id: 'ORKSPN-1x8' }, place: [{ id: entId }] } } });
       wfm.hooks.surveyed(ctx, a.id);
       return { idempotent: false, address_id: a.id, olt_port: ponId, splitter_id: splId, box_id: boxId, box_name: `ОРК-${String(boxNo).padStart(2, '0')}`, lit_ports: lit,
         apartments, entrance_id: entId, orders_linked: orders.map((o) => o.id), feasibility: 'available',
@@ -2569,7 +2904,7 @@ export function createService(db: Db) {
       work_orders: wfm.listWorkOrders().map((v) => ({ id: v.id, order_id: v.order_id, category: v.category, state: v.state, state_label: v.state_label,
         installer_id: v.assignment?.installer_id ?? null, installer_name: v.assignment?.installer_name ?? null, start: v.assignment?.start ?? null,
         jeopardy: v.jeopardy?.text ?? null, needs_pickup: !!v.characteristic.needs_pickup })),
-      locations, units, catalog: getCatalog(), bus: busStats(), map: mapObjects(), stock: { ...stockOverview(), ...installerStock() }, devices: Object.fromEntries((db.prepare("SELECT serial FROM terminals WHERE status = 'installed'").all() as Array<{ serial: string }>).map(({ serial }) => [serial, deviceStatus(serial)])), reservation_ttl_min: DEFAULT_RESERVATION_TTL_MIN,
+      locations, units, catalog: getCatalog(), bus: busStats(), map: mapObjects(), stock: { ...stockOverview(), ...installerStock() }, devices: Object.fromEntries((db.prepare("SELECT serial FROM terminals WHERE status = 'installed'").all() as Array<{ serial: string }>).map(({ serial }) => [serial, deviceStatus(serial)])), reservation_ttl_min: reservationTtlMin(),
     };
   }
 
@@ -2581,6 +2916,7 @@ export function createService(db: Db) {
     tmfService, listTmfServices, createServiceOrder, getServiceOrder, listServiceOrders, processServiceOrders, registerHub, deleteHub, deliverTmf, tmfDeliveryStats, setGeoLocation, confirmSurvey,
     receiveTerminals, transferTerminals, installerStock, inventoryCount, addOlt, stockOverview,
     deviceStatus, runPing, rebootDevice, simulateDeviceInform, snapshot, wfm, assurance,
+    qualify, demandWithoutCoverage, receiveVisitAppointment, visitRequests, runDueTests,
   };
 }
 

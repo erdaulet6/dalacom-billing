@@ -13,6 +13,7 @@ import { canDo, type User } from './handbook.tsx';
 import { toHash, type Route, type Snap } from './useLive.ts';
 import type { Lang } from './i18n.ts';
 import { useJson, post, ReasonDialog } from './wfm.tsx';
+import { CatalogPanel, ResourceOrdersPanel, ChangeRequestsPanel } from './techacc.tsx';
 
 type H = (title: string, sub: ReactNode, right?: ReactNode) => ReactNode;
 const MONTHS = { ru: ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'],
@@ -46,6 +47,11 @@ const T = {
     openFaults: 'Открытые аварии', openFaultsSub: '{n} массовая · {s} услуг', inTime: 'Аварии решены в срок', connWeeks: 'Подключения по неделям', avgConn: 'Среднее время подключения',
     coverage: 'Покрытие адресов', portsLoad: 'Занятость выходов ОРК', of: 'из', outs: 'выходов', boxes: 'ОРК', olts: 'OLT', poles: 'опор', ontWhere: 'ONT по местам',
     flatBusy: 'В квартирах с услугой', flatIdle: 'В квартирах без услуги', stock: 'На складе', holders: 'У инсталляторов', broken: 'Неисправны', probTypes: 'Аварии за месяц по типу', wk: 'н', noData: 'нет данных',
+    catTab: 'Каталог', roTab: 'Заказы на ресурс', crTab: 'Плановые работы', fileX: 'Файл Excel или CSV',
+    ticketList: 'Обращения абонентов (CRM)', dup: 'дубль, привязан', closeTest: 'Закрыть: оператор подтвердил по тесту', closeHint: 'Или абонент подтвердит в CRM — тогда проблема закроется сама',
+    falseAlarm: 'Отменить: ложный аларм', outOfService: 'во время плановых работ', ful: 'Выполнение заказов', inProg: 'Заказы в работе', failHeld: 'Сбой или приостановлен',
+    jeop: 'Угроза срыва', degraded: 'Услуги с деградацией', testViol: 'Тесты с нарушением порогов', byKind: 'Заказы в работе по видам',
+    kinds: { connect_no_visit: 'Подключение без выезда', connect_visit: 'Подключение с монтажом', limit: 'Ограничение', unlimit: 'Снятие ограничения', suspend: 'Приостановка', disconnect: 'Отключение', move: 'Перенос', tariff: 'Смена тарифа' } as Record<string, string>,
   },
   kk: {
     faults: 'Апаттар', faults_sub: 'Қабылдау 15 мин · шешу 1 сағ (жаппай) / 72 сағ (жеке)', prTab: 'Қызмет мәселелері', alTab: 'Алармдар', mass: 'Жаппай', single: 'Жеке',
@@ -74,6 +80,11 @@ const T = {
     openFaults: 'Ашық апаттар', openFaultsSub: '{n} жаппай · {s} қызмет', inTime: 'Апаттар мерзімінде шешілді', connWeeks: 'Апта бойынша қосылулар', avgConn: 'Қосылудың орташа уақыты',
     coverage: 'Мекенжайларды қамту', portsLoad: 'ОРК шығыстарының бос еместігі', of: '/', outs: 'шығыс', boxes: 'ОРК', olts: 'OLT', poles: 'тірек', ontWhere: 'ONT орналасуы',
     flatBusy: 'Пәтерлерде қызметпен', flatIdle: 'Пәтерлерде қызметсіз', stock: 'Қоймада', holders: 'Монтажшыларда', broken: 'Ақаулы', probTypes: 'Ай бойынша апаттар түрі', wk: 'а', noData: 'дерек жоқ',
+    catTab: 'Каталог', roTab: 'Ресурсқа тапсырыстар', crTab: 'Жоспарлы жұмыстар', fileX: 'Excel немесе CSV файлы',
+    ticketList: 'Абонент өтініштері (CRM)', dup: 'қайталама, байланыстырылды', closeTest: 'Жабу: оператор тест бойынша растады', closeHint: 'Немесе абонент CRM-де растайды — сонда мәселе өзі жабылады',
+    falseAlarm: 'Бас тарту: жалған аларм', outOfService: 'жоспарлы жұмыс кезінде', ful: 'Тапсырыстарды орындау', inProg: 'Жұмыстағы тапсырыстар', failHeld: 'Іркіліс немесе тоқтатылған',
+    jeop: 'Мерзім бұзылу қаупі', degraded: 'Сапасы төмендеген қызметтер', testViol: 'Шегі бұзылған тесттер', byKind: 'Жұмыстағы тапсырыстар түрлері бойынша',
+    kinds: { connect_no_visit: 'Шығусыз қосу', connect_visit: 'Монтажбен қосу', limit: 'Шектеу', unlimit: 'Шектеуді алу', suspend: 'Тоқтата тұру', disconnect: 'Ажырату', move: 'Көшіру', tariff: 'Тарифті ауыстыру' } as Record<string, string>,
   },
 };
 type Dict = typeof T.ru;
@@ -220,7 +231,8 @@ function ProblemPage({ lang, snap, id, go, header }: { lang: Lang; snap: Snap; i
               {p.alarms.map((a: any) => (
                 <li key={a.id} className="os-row">
                   <span className={`os-ico is-${SEV_TONE[a.severity]}`}><Icon name={a.state === 'cleared' ? 'check' : 'alert'} /></span>
-                  <span className="os-row__m"><b className="os-row__t">{a.problem ?? a.cause}{a.root ? ' · root' : ''}</b><small className="w-mono">{a.object} · {hm(a.raised)}{a.cleared ? ` → ${hm(a.cleared)}` : ''}</small></span>
+                  <span className="os-row__m"><b className="os-row__t">{a.problem ?? a.cause}{a.root ? ' · root' : ''}</b><small className="w-mono">{a.object} · {hm(a.raised)}{a.cleared ? ` → ${hm(a.cleared)}` : ''}</small>
+                    {a.planned_outage === 'OutOfService' && <small className="os-bad">OutOfService · {d.outOfService} {a.change_request}</small>}</span>
                   <span className="os-row__r"><span className={`w-tag w-tag--${SEV_TONE[a.severity]}`}>{a.state === 'cleared' ? 'cleared' : a.severity}</span>
                     {!a.ack && can && a.state !== 'cleared' ? <button type="button" className="a-btn a-btn--ghost a-btn--sm" disabled={!!busy} onClick={() => act('ack_alarm', { alarm_id: a.id })}>{d.doAck}</button> : <small>{a.ack ? d.ack : d.notAck}</small>}</span>
                 </li>
@@ -238,6 +250,13 @@ function ProblemPage({ lang, snap, id, go, header }: { lang: Lang; snap: Snap; i
               </ul>
             </section>
           )}
+          {p.ticket_list?.length > 0 && (
+            <section className="a-card os-list" data-testid="tickets">
+              <h3 className="a-h3">{d.ticketList} <span className="a-count">{p.ticket_list.length}</span></h3>
+              <ul>{p.ticket_list.map((t: any) => <li key={t.ticket_id} className="os-row"><span className="os-row__m"><b className="os-row__t w-mono">{t.ticket_id}</b><small>{t.status}{t.duplicate ? ` · ${d.dup}` : ''} · {dmhm(t.received_at)}</small></span></li>)}</ul>
+              <Tmf>ServiceProblem.troubleTicket — TroubleTicket TMF621 ведёт CRM</Tmf>
+            </section>
+          )}
           {p.work_order && (
             <section className="a-card os-list">
               <a className="os-row" {...link(go, { page: 'work', id: p.work_order.id })}><span className="os-ico"><Icon name="user" /></span>
@@ -250,13 +269,14 @@ function ProblemPage({ lang, snap, id, go, header }: { lang: Lang; snap: Snap; i
       {can && (open || p.status === 'resolved') && (
         <div className="os-actions">
           {p.status === 'resolved'
-            ? <button type="button" className="a-btn a-btn--primary" disabled={!!busy} onClick={() => act('close')}>{d.close}</button>
+            ? <><button type="button" className="a-btn a-btn--primary" disabled={!!busy} onClick={() => act('close')}>{d.closeTest}</button><small className="w-muted">{d.closeHint}</small></>
             : <>
               {p.status !== 'inProgress' && <button type="button" className="a-btn a-btn--primary" disabled={!!busy} onClick={() => act('accept')}>{d.accept}</button>}
               {!woActive && <button type="button" className={`a-btn ${p.status === 'inProgress' ? 'a-btn--primary' : 'a-btn--ghost'}`} disabled={!!busy} onClick={() => act('call_out')}>{d.callOut}</button>}
               <button type="button" className="a-btn a-btn--ghost" disabled={!!busy || !p.can_resolve} title={p.can_resolve ? undefined : d.cant_resolve} onClick={() => act('resolve')}>{d.markResolved}</button>
               <button type="button" className="a-btn a-btn--ghost" disabled={!!busy} onClick={() => setAsk('hold')}>{d.postpone}</button>
               <button type="button" className="a-btn a-btn--ghost" disabled={!!busy} onClick={() => setAsk('reject')}>{d.reject}</button>
+              {p.can_false_alarm && <button type="button" className="a-btn a-btn--ghost" disabled={!!busy} onClick={() => act('false_alarm')}>{d.falseAlarm}</button>}
             </>}
           {!p.can_resolve && open && <small className="w-muted">{d.cant_resolve}</small>}
         </div>
@@ -353,7 +373,7 @@ export function UploadsPage({ lang, snap, user, tab, go, header }: { lang: Lang;
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState('');
   const [drag, setDrag] = useState(false);
-  const cur = tab === 'dsc' ? 'dsc' : 'up';
+  const cur = tab === 'dsc' || tab === 'catalog' || tab === 'ro' || tab === 'cr' ? tab : 'up';
   const head = header(user.role_id === 'engineer' ? d.uploads : d.uploadsFull, <span>{d.autoNote}</span>);
   if (err) return <>{head}<p className="u-err" role="alert">{err}</p></>;
   if (!data) return <>{head}<div className="w-loading">…</div></>;
@@ -362,7 +382,10 @@ export function UploadsPage({ lang, snap, user, tab, go, header }: { lang: Lang;
   const send = async () => {
     if (!file) return;
     setBusy('up'); setMsg(null);
-    try { const j = await post('/api/oss/uploads', { doc_type: type, file_name: file.name, content: await file.text() }); setMsg({ ok: true, text: `${j.upload_id}: ${j.message}` }); setFile(null); reload(); }
+    try {
+      const xlsx = /\.xlsx$/i.test(file.name);
+      const b64 = xlsx ? await new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => no(r.error); r.readAsDataURL(file); }) : '';
+      const j = await post('/api/oss/uploads', { doc_type: type, file_name: file.name, ...(xlsx ? { content_base64: b64 } : { content: await file.text() }) }); setMsg({ ok: true, text: `${j.upload_id}: ${j.message}` }); setFile(null); reload(); }
     catch (e: any) { setMsg({ ok: false, text: e.message }); }
     setBusy('');
   };
@@ -380,9 +403,12 @@ export function UploadsPage({ lang, snap, user, tab, go, header }: { lang: Lang;
       <div className="w-seg os-seg" role="group" aria-label={d.uploadsFull}>
         <button type="button" className={cur === 'up' ? 'is-on' : ''} aria-pressed={cur === 'up'} onClick={() => go({ page: 'uploads' })}>{d.upTab}</button>
         <button type="button" className={cur === 'dsc' ? 'is-on' : ''} aria-pressed={cur === 'dsc'} onClick={() => go({ page: 'uploads', id: 'dsc' })}>{d.dscTab} · {openN}</button>
+        <button type="button" className={cur === 'catalog' ? 'is-on' : ''} aria-pressed={cur === 'catalog'} onClick={() => go({ page: 'uploads', id: 'catalog' })}>{d.catTab}</button>
+        <button type="button" className={cur === 'ro' ? 'is-on' : ''} aria-pressed={cur === 'ro'} onClick={() => go({ page: 'uploads', id: 'ro' })}>{d.roTab}</button>
+        <button type="button" className={cur === 'cr' ? 'is-on' : ''} aria-pressed={cur === 'cr'} onClick={() => go({ page: 'uploads', id: 'cr' })}>{d.crTab}</button>
       </div>
       <Msg m={msg} />
-      {cur === 'up' ? <>
+      {cur === 'catalog' ? <CatalogPanel lang={lang} snap={snap} /> : cur === 'ro' ? <ResourceOrdersPanel lang={lang} snap={snap} /> : cur === 'cr' ? <ChangeRequestsPanel lang={lang} snap={snap} /> : cur === 'up' ? <>
         {canUp && (
           <section className={`a-card os-drop ${drag ? 'is-drag' : ''}`} onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
             onDrop={(e) => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files?.[0]; if (f) setFile(f); }} data-testid="drop">
@@ -394,8 +420,8 @@ export function UploadsPage({ lang, snap, user, tab, go, header }: { lang: Lang;
                 <select value={type} onChange={(e) => setType(e.target.value)} name="doc_type">
                   {data.types.map((t: any) => <option key={t.type} value={t.type} disabled={!t.supported}>{t.name}{t.supported ? '' : ` — ${d.notYet}`}</option>)}
                 </select></label>
-              <label className="u-field"><span>{d.file}</span>
-                <input type="file" accept=".csv,.txt,text/csv" name="file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
+              <label className="u-field"><span>{d.fileX}</span>
+                <input type="file" accept=".xlsx,.csv,.txt,text/csv" name="file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
               <button type="button" className="a-btn a-btn--primary" disabled={!file || !!busy} onClick={send}>{busy === 'up' ? '…' : d.send}</button>
             </div>
             {tpl && <small className="w-muted">{d.template}: <a href={`/api/oss/template/${tpl.type}`} download className="w-mono">{tpl.columns.join(';')}</a> · {tpl.about}</small>}
@@ -472,6 +498,24 @@ export function OverviewPage({ lang, snap, header }: { lang: Lang; snap: Snap; h
         <Stat n={k.open_faults} l={d.openFaults} tone={k.open_faults ? 'bad' : ''} sub={k.open_mass ? fmt(d.openFaultsSub, { n: k.open_mass, s: k.open_mass_services }) : undefined} />
         <Stat n={k.in_time_pct == null ? '—' : `${k.in_time_pct}%`} l={d.inTime} tone="ok" />
       </div>
+      {data.fulfilment && (
+        <section className="a-card" data-testid="fulfilment">
+          <h3 className="a-h3">{d.ful}</h3>
+          <div className="wf-stats os-stats6" role="list">
+            <Stat n={data.fulfilment.in_progress} l={d.inProg} />
+            <Stat n={data.fulfilment.failed_held} l={d.failHeld} tone={data.fulfilment.failed_held ? 'bad' : ''} />
+            <Stat n={data.fulfilment.jeopardy} l={d.jeop} tone={data.fulfilment.jeopardy ? 'warn' : ''} />
+            <Stat n={data.fulfilment.degraded} l={d.degraded} tone={data.fulfilment.degraded ? 'warn' : ''} />
+            <Stat n={data.fulfilment.test_violations} l={d.testViol} />
+          </div>
+          <h3 className="a-h3">{d.byKind}</h3>
+          {Object.entries(data.fulfilment.by_kind as Record<string, number>).map(([k, v]) => {
+            const mx = Math.max(1, ...Object.values(data.fulfilment.by_kind as Record<string, number>));
+            return <Hbar key={k} l={d.kinds[k] ?? k} v={String(v)} w={(v / mx) * 100} color="var(--a-brand)" />;
+          })}
+          <Tmf>Файл 08, метрики 1, 2, 3, 5, 13, 14: ServiceOrder.state (inProgress, failed, held), action и основание, jeopardyAlert, Service.operatingStatus degraded / failed, ServiceTest.testMeasure.ruleViolation</Tmf>
+        </section>
+      )}
       <div className="os-grid">
         <section className="a-card" data-testid="weeks">
           <h3 className="a-h3">{d.connWeeks}</h3>

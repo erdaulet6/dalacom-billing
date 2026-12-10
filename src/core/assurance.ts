@@ -15,6 +15,9 @@ import { nowIso } from './db.ts';
 import { fail } from './errors.ts';
 import type { Ctx } from './service.ts';
 import type { Wfm } from './wfm.ts';
+import { SETTINGS } from './settings.ts';
+import { createTechAcc } from './techacc.ts';
+import { readXlsx } from './xlsx.ts';
 
 export const SLA = { acceptMin: 15, massMin: 60, singleMin: 72 * 60 } as const;
 export const PST_RU: Record<string, string> = { acknowledged: 'Принята', inProgress: 'В работе', resolved: 'Решена, ждёт подтверждения', closed: 'Закрыта',
@@ -30,7 +33,8 @@ type Alarm = { id: string; external_alarm_id: string | null; state: string; alar
   ack_state: string; ack_user_id: string | null; service_affecting: number; is_root_cause: number; problem_id: string | null; crossed_threshold: string | null };
 
 export interface AssuranceDeps {
-  logEvent: (ctx: Ctx, e: { action: string; order_id?: string | null; ont_serial?: string | null; port_id?: string | null; summary: string; data?: Record<string, unknown>; entity?: Record<string, unknown> }) => void;
+  logEvent: (ctx: Ctx, e: { action: string; order_id?: string | null; ont_serial?: string | null; port_id?: string | null; summary: string; data?: Record<string, unknown>; entity?: Record<string, unknown>;
+    at?: string; source?: string | null }) => void;
   tx: <T>(fn: () => T) => T;
   wfm: () => Wfm;
   affectedByElement: (id: string) => Array<{ order_id: string | null; port_id: string; ont_serial: string | null; unit_id: string | null; box: string }>;
@@ -51,6 +55,11 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
   const elementName = (id: string) => (db.prepare(`SELECT name FROM boxes WHERE id = ? UNION ALL SELECT name FROM splitters WHERE id = ? UNION ALL SELECT name FROM olts WHERE id = ?
     UNION ALL SELECT name FROM odfs WHERE id = ?`).get(id, id, id, id) as { name: string } | undefined)?.name ?? id;
   const objType = (id: string) => (id.startsWith('ORK') || /^\d+\/\d+/.test(id) ? 'Equipment:ORK' : id.includes('/PON') ? 'PhysicalPort:PON' : id.startsWith('SPL') ? 'Equipment:Splitter' : id.startsWith('OLT') ? 'Equipment:OLT' : 'Equipment');
+  /** Техучёт: каталог, связи, ввод/вывод, заказы на ресурс, плановые работы (src/core/techacc.ts). */
+  const ta = createTechAcc(db, { logEvent: (c, e) => deps.logEvent(c, e), tx: <T>(fn: () => T) => deps.tx(fn), normalizePortId: (r) => deps.normalizePortId(r) });
+  if ((deps as Partial<AssuranceDeps>).logEvent) ta.ensureSeeded();   // существующая база: слой появляется без сброса
+  /** priority ServiceProblem (1–10): массовая / единичная — «предложение» пакета, значения в settings.ts. */
+  const PRIO = () => ({ mass: SETTINGS.problemPriorityMass, single: SETTINGS.problemPrioritySingle });
   const addrOfOrder = (oid: string | null) => (oid ? (db.prepare('SELECT a.id, a.name FROM orders o JOIN addresses a ON a.id = o.address_id WHERE o.id = ?').get(oid) as { id: string; name: string } | undefined) : undefined);
 
   /* ═══════════════ 7. Аварии ═══════════════ */
@@ -92,8 +101,8 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
     const addr = addrOfOrder(affected.find((x) => x.order_id)?.order_id ?? null);
     db.prepare(`INSERT INTO service_problems(id, name, description, category, priority, reason, status, status_change_date, creation_date, last_update, mass,
       affected_service, affected_resource, affected_location, root_cause_resource, root_cause_text, originator_party, trouble_tickets, incident_id)
-      VALUES(?,?,?, 'optics', 1, ?, 'acknowledged', ?,?,?, ?, ?,?,?,?,?, 'Мониторинг сети', 0, ?)`)
-      .run(id, `Нет связи у абонентов: ${name}`, `Потеря сигнала на ${name}. Затронуто услуг: ${affected.length}.`, 'Потеря оптического сигнала (LOS)', at, at, at, mass,
+      VALUES(?,?,?, 'optics', ?, ?, 'acknowledged', ?,?,?, ?, ?,?,?,?,?, 'Мониторинг сети', 0, ?)`)
+      .run(id, `Нет связи у абонентов: ${name}`, `Потеря сигнала на ${name}. Затронуто услуг: ${affected.length}.`, PRIO().mass, 'Потеря оптического сигнала (LOS)', at, at, at, mass,
         JSON.stringify(affected.map((x) => ({ id: x.order_id ? `SVC-${x.order_id}` : x.unit_id, order_id: x.order_id, ont: x.ont_serial }))),
         JSON.stringify([elementId, ...affected.map((x) => x.port_id)]), addr?.name ?? null, elementId, `${name} (${elementId}): потеря сигнала на ветке, ONT пропали одновременно`, incidentId);
     raiseAlarm({ alarm_type: 'communicationsAlarm', perceived_severity: 'critical', probable_cause: 'lossOfSignal', specific_problem: 'LOS', alarmed_object: elementId,
@@ -103,7 +112,16 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
         alarmed_object_type: 'Equipment:ONT', source_system_id: oltId(), raised_time: at, service_affecting: 1, is_root_cause: 0, problem_id: id, crossed_threshold: null });
     }
     deps.logEvent(ctx, { action: 'problem_created', summary: `${id}: массовая авария на ${name} — затронуто услуг ${affected.length}. Принять до ${hm(addMin(at, SLA.acceptMin))}, решить до ${hm(addMin(at, SLA.massMin))}.`,
-      data: { problem: id, element: elementId, affected: affected.length }, entity: { serviceProblem: { id, status: 'acknowledged', priority: 1, affectedNumberOfServices: affected.length } } });
+      data: { problem: id, element: elementId, affected: affected.length }, entity: { serviceProblem: { id, status: 'acknowledged', priority: PRIO().mass, affectedNumberOfServices: affected.length } } });
+    // Ложный аларм (правило 54): ресурс под плановыми работами → plannedOutageIndicator = OutOfService, проблема cancelled «ложный аларм».
+    const crId = ta.plannedWorkFor(elementId);
+    if (crId) {
+      for (const al of alarmsOf(id)) db.prepare('INSERT OR REPLACE INTO ops_alarm_outage(alarm_id, planned_outage_indicator, change_request_id) VALUES(?, ?, ?)').run(al.id, 'OutOfService', crId);
+      setStatus(ctx, problem(id)!, 'cancelled', `Ложный аларм: плановые работы ${crId} (plannedOutageIndicator = OutOfService)`);
+      return id;
+    }
+    // Массовая авария (правило 50): событие в CRM — CRM уведомляет затронутых абонентов (TMF681 на стороне CRM).
+    notifyCustomers(ctx, id, 'outage');
     return id;
   }
   /** Сеть сняла аварию → алармы cleared. Проблема остаётся у оператора: «Отметить решённой» после проверки. */
@@ -111,13 +129,86 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
     const p = db.prepare('SELECT * FROM service_problems WHERE incident_id = ?').get(incidentId) as Problem | undefined;
     if (p) clearAlarms(ctx, p.id, 'сеть восстановлена');
   }
+  /** Событие в CRM для оповещения абонентов массовой аварии (авария / услуга восстановлена). Сообщение (TMF681) отправляет CRM. */
+  function notifyCustomers(ctx: Ctx, pid: string, kind: 'outage' | 'restored') {
+    const p = problem(pid);
+    if (!p || !p.mass) return;
+    const svc = J<Array<{ id: string }>>(p.affected_service, []).map((s) => s.id).filter(Boolean);
+    ta.publish(ctx, { action: 'problem_customer_notice', summary: `${p.id}: событие в CRM — ${kind === 'outage' ? 'оповестить абонентов об аварии' : 'сообщить абонентам о восстановлении'} (${svc.length}).`,
+      data: { problem: p.id, purpose: kind, affected: svc.length },
+      entity: { serviceProblem: { id: p.id, status: p.status, affectedService: svc.map((id) => ({ id, '@referredType': 'Service' })), affectedNumberOfServices: svc.length,
+        characteristic: [{ name: 'customerNotification', value: kind === 'outage' ? 'outage' : 'restored' }] } } });
+  }
+
+  /**
+   * Обращение абонента из CRM (TMF621 TroubleTicket, вход Б). CRM уже провёл изоляцию: причина в сети.
+   * По ресурсу с открытой проблемой — тикет привязывается к ней (дубль, troubleTicket), иначе — единичная проблема.
+   * Закрытие тикета абонентом в CRM (status closed) подтверждает решённую проблему → closed.
+   */
+  function troubleTicketEvent(ctx: Ctx, body: Record<string, any>) {
+    return deps.tx(() => {
+      const tt = body?.event?.troubleTicket ?? body?.troubleTicket ?? body;
+      const tid = String(tt?.id ?? '').trim();
+      if (!tid) fail('VALIDATION_ERROR', 'Нужен troubleTicket.id (TMF621).');
+      const status = String(tt?.status ?? 'acknowledged');
+      const at = nowIso();
+      const known = db.prepare('SELECT * FROM ops_trouble_tickets WHERE ticket_id = ?').get(tid) as { ticket_id: string; problem_id: string | null; status: string } | undefined;
+      if (known) {
+        db.prepare('UPDATE ops_trouble_tickets SET status = ?, updated_at = ? WHERE ticket_id = ?').run(status, at, tid);
+        const p = known.problem_id ? problem(known.problem_id) : undefined;
+        if (status === 'closed' && p && p.status === 'resolved') {
+          setStatus(ctx, p, 'closed', `Подтверждено абонентом в CRM (тикет ${tid})`);
+          return { ok: true, ticket_id: tid, problem_id: p.id, message: `${p.id} закрыта: абонент подтвердил в CRM.` };
+        }
+        return { ok: true, idempotent: status === known.status, ticket_id: tid, problem_id: known.problem_id, message: `Тикет ${tid}: ${status}.` };
+      }
+      // Что затронуто: услуга (SVC-…/заказ) или ресурс (ONT)
+      const rel = (Array.isArray(tt?.relatedEntity) ? tt.relatedEntity : []) as Array<{ id: string; '@referredType'?: string }>;
+      let svcRow: { id: string; order_id: string | null; port_id: string | null; ont_serial: string | null } | undefined;
+      for (const r of rel) {
+        const rid = String(r.id ?? '').trim();
+        svcRow = db.prepare(`SELECT id, order_id, port_id, ont_serial FROM services WHERE (id = ? OR order_id = ? OR ont_serial = ?) AND status <> 'terminated'`).get(rid, rid.toUpperCase(), rid.toUpperCase()) as typeof svcRow;
+        if (svcRow) break;
+      }
+      if (!svcRow) fail('VALIDATION_ERROR', 'В relatedEntity тикета нет услуги или ONT из учёта OSS.', { relatedEntity: rel });
+      const s = svcRow!;
+      const candidates = new Set<string>([s.id, ...(s.order_id ? [s.order_id] : []), ...(s.ont_serial ? [s.ont_serial] : []), ...(s.port_id ? [s.port_id] : [])]);
+      try { for (const x of ta.chain(s.port_id ?? s.ont_serial ?? '').items) candidates.add(x.id); } catch { /* цепочка не заведена */ }
+      const open = (db.prepare(`SELECT * FROM service_problems WHERE status IN ('acknowledged','inProgress','held','pending')`).all() as unknown as Problem[]).find((p) =>
+        (p.root_cause_resource && candidates.has(p.root_cause_resource)) || J<string[]>(p.affected_resource, []).some((r) => candidates.has(r))
+        || J<Array<{ id: string; order_id: string | null }>>(p.affected_service, []).some((x) => candidates.has(x.id) || (!!x.order_id && candidates.has(x.order_id))));
+      if (open) {
+        db.prepare('INSERT INTO ops_trouble_tickets(ticket_id, problem_id, status, description, related, duplicate, received_at, updated_at) VALUES(?,?,?,?,?,1,?,?)')
+          .run(tid, open.id, status, tt?.description ?? null, JSON.stringify(rel), at, at);
+        db.prepare('UPDATE service_problems SET trouble_tickets = trouble_tickets + 1, last_update = ? WHERE id = ?').run(at, open.id);
+        ta.publish(ctx, { action: 'trouble_ticket_linked', summary: `Обращение ${tid} привязано к открытой проблеме ${open.id} (дубль, новая не создаётся).`,
+          data: { problem: open.id, ticket: tid }, entity: { serviceProblem: { id: open.id, troubleTicket: [{ id: tid, '@referredType': 'TroubleTicket' }] } } });
+        return { ok: true, ticket_id: tid, problem_id: open.id, duplicate: true, message: `Тикет ${tid} привязан к ${open.id}.` };
+      }
+      const id = nextId('service_problems', 'SP');
+      const cat = tt?.characteristic?.find?.((c: any) => c?.name === 'problemCategory')?.value === 'optics' ? 'optics' : 'equipment';
+      const addr = addrOfOrder(s.order_id);
+      db.prepare(`INSERT INTO service_problems(id, name, description, category, priority, reason, status, status_change_date, creation_date, last_update, mass, affected_service, affected_resource,
+        affected_location, root_cause_resource, root_cause_text, originator_party, trouble_tickets) VALUES(?,?,?,?,?, 'Unknown', 'acknowledged', ?,?,?, 0, ?,?,?, NULL, NULL, 'CRM (обращение абонента)', 1)`)
+        .run(id, String(tt?.name ?? 'Обращение абонента'), String(tt?.description ?? 'Обращение абонента из CRM: причина в сети'), cat, PRIO().single, at, at, at,
+          JSON.stringify([{ id: s.id, order_id: s.order_id, ont: s.ont_serial }]), JSON.stringify([s.ont_serial, s.port_id].filter(Boolean)), addr?.name ?? null);
+      db.prepare('INSERT INTO ops_trouble_tickets(ticket_id, problem_id, status, description, related, duplicate, received_at, updated_at) VALUES(?,?,?,?,?,0,?,?)')
+        .run(tid, id, status, tt?.description ?? null, JSON.stringify(rel), at, at);
+      deps.logEvent(ctx, { action: 'problem_created', summary: `${id}: единичная проблема по обращению ${tid} из CRM. Принять до ${hm(addMin(at, SLA.acceptMin))}.`,
+        data: { problem: id, ticket: tid }, entity: { serviceProblem: { id, status: 'acknowledged', priority: PRIO().single, troubleTicket: [{ id: tid }] } } });
+      return { ok: true, ticket_id: tid, problem_id: id, duplicate: false, message: `Создана проблема ${id} по тикету ${tid}.` };
+    });
+  }
+  const ticketsOf = (pid: string) => db.prepare('SELECT ticket_id, status, duplicate, received_at FROM ops_trouble_tickets WHERE problem_id = ? ORDER BY received_at').all(pid) as Array<{ ticket_id: string; status: string; duplicate: number; received_at: string }>;
+  const outageOf = (aid: string) => db.prepare('SELECT planned_outage_indicator, change_request_id FROM ops_alarm_outage WHERE alarm_id = ?').get(aid) as { planned_outage_indicator: string; change_request_id: string } | undefined;
+
   /** Наряд по проблеме выполнен → тест пройден: алармы сняты (для единичной — замена/ремонт ONT). */
   function workOrderCompleted(ctx: Ctx, woId: string) {
     const p = db.prepare('SELECT * FROM service_problems WHERE work_order_id = ?').get(woId) as Problem | undefined;
     if (p && OPEN.includes(p.status) && !p.incident_id) clearAlarms(ctx, p.id, `наряд ${woId} выполнен`);
   }
 
-  function problemAct(ctx: Ctx, id: string, a: { action: 'accept' | 'call_out' | 'hold' | 'resolve' | 'close' | 'reject' | 'ack_alarm'; reason?: string; alarm_id?: string }) {
+  function problemAct(ctx: Ctx, id: string, a: { action: 'accept' | 'call_out' | 'hold' | 'resolve' | 'close' | 'reject' | 'false_alarm' | 'ack_alarm'; reason?: string; alarm_id?: string }) {
     return deps.tx(() => {
       const p = problem(id) ?? fail('ELEMENT_NOT_FOUND', `Проблема услуги ${id} не найдена.`);
       const reason = String(a.reason ?? '').trim();
@@ -154,17 +245,30 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
           const raised = alarmsOf(p.id).filter((x) => x.state !== 'cleared');
           if (raised.length) fail('VALIDATION_ERROR', `«Решена» — только после успешного теста: алармы ещё не сняты (${raised.map((x) => x.specific_problem ?? x.probable_cause).join(', ')}).`, { raised: raised.map((x) => x.id) });
           setStatus(ctx, p, 'resolved', reason || 'Тест пройден: алармы сняты');
+          notifyCustomers(ctx, p.id, 'restored');
           return { ok: true, message: `${p.id} решена — ждёт подтверждения.` };
         }
-        case 'close':
+        case 'close': {
+          // Правило 53: закрытие только после подтверждения — абонент в CRM (событие тикета) либо оператор по результату теста.
           if (p.status !== 'resolved') fail('VALIDATION_ERROR', '«Закрыть» можно только решённую проблему — после подтверждения абонента или теста.');
-          setStatus(ctx, p, 'closed', reason || 'Подтверждено оператором по результату теста');
+          const raised = alarmsOf(p.id).filter((x) => x.state !== 'cleared');
+          if (raised.length) fail('VALIDATION_ERROR', 'Оператор закрывает по результату теста: алармы ещё не сняты — тест не подтверждает решение.');
+          setStatus(ctx, p, 'closed', 'Подтверждено оператором по результату теста');
           return { ok: true, message: `${p.id} закрыта.` };
+        }
         case 'reject':
           if (!reason) fail('VALIDATION_ERROR', 'Укажите причину отклонения (например, «ложный аларм»).');
           if (!OPEN.includes(p.status)) fail('VALIDATION_ERROR', `${p.id} уже «${PST_RU[p.status]}».`);
-          setStatus(ctx, p, /ложн/i.test(reason) ? 'cancelled' : 'rejected', reason);
-          return { ok: true, message: `${p.id}: ${/ложн/i.test(reason) ? 'отменена (ложный аларм)' : 'отклонена'}.` };
+          setStatus(ctx, p, 'rejected', reason);
+          return { ok: true, message: `${p.id}: отклонена.` };
+        case 'false_alarm': {
+          // Правило 54: «ложный аларм» — по признаку plannedOutageIndicator = OutOfService (аларм во время плановых работ), не по слову в причине.
+          if (!OPEN.includes(p.status)) fail('VALIDATION_ERROR', `${p.id} уже «${PST_RU[p.status]}».`);
+          const out = alarmsOf(p.id).map((x) => outageOf(x.id)).find((x) => x?.planned_outage_indicator === 'OutOfService');
+          if (!out) fail('VALIDATION_ERROR', 'Ложный аларм — только для аларма во время плановых работ (plannedOutageIndicator = OutOfService). Иначе — «Отклонить» с причиной.');
+          setStatus(ctx, p, 'cancelled', `Ложный аларм: плановые работы ${out!.change_request_id} (plannedOutageIndicator = OutOfService)`);
+          return { ok: true, message: `${p.id}: отменена (ложный аларм).` };
+        }
         case 'ack_alarm': {
           const al = db.prepare('SELECT * FROM alarms WHERE id = ? AND problem_id = ?').get(String(a.alarm_id ?? ''), p.id) as Alarm | undefined ?? fail('ELEMENT_NOT_FOUND', 'Аларм не найден.');
           db.prepare(`UPDATE alarms SET ack_state = 'acknowledged', ack_user_id = ?, changed_time = ? WHERE id = ?`).run(ctx.actor ?? null, nowIso(), al.id);
@@ -195,7 +299,9 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
       responsible: p.responsible_party, tickets: p.trouble_tickets,
       work_order: wo ? { id: wo.id, state: wo.state } : null,
       alarms: alarms.map((a) => ({ id: a.id, state: a.state, severity: a.perceived_severity, type: a.alarm_type, cause: a.probable_cause, problem: a.specific_problem, object: a.alarmed_object,
-        raised: a.raised_time, cleared: a.cleared_time, ack: a.ack_state === 'acknowledged', root: !!a.is_root_cause })),
+        raised: a.raised_time, cleared: a.cleared_time, ack: a.ack_state === 'acknowledged', root: !!a.is_root_cause,
+        planned_outage: outageOf(a.id)?.planned_outage_indicator ?? 'InService', change_request: outageOf(a.id)?.change_request_id ?? null })),
+      ticket_list: ticketsOf(p.id), can_false_alarm: open && alarms.some((a) => outageOf(a.id)?.planned_outage_indicator === 'OutOfService'),
       can_resolve: open && alarms.every((a) => a.state === 'cleared'),
     };
   }
@@ -224,6 +330,7 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
       underlyingAlarm: v.alarms.map((a) => ({ id: a.id, href: `/tmf-api/alarmManagement/v5/alarm/${a.id}`, '@referredType': 'Alarm' })),
       problemEscalation: String(v.escalation),
       relatedEntity: v.work_order ? [{ id: v.work_order.id, '@referredType': 'WorkOrder', role: 'callOut' }] : [],
+      troubleTicket: v.ticket_list.map((t) => ({ id: t.ticket_id, '@referredType': 'TroubleTicket' })),
       characteristic: [
         { name: 'scale', valueType: 'string', value: v.mass ? 'mass' : 'single' },
         { name: 'acceptDeadline', valueType: 'string', value: v.accept_by },
@@ -240,7 +347,7 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
       alarmedObject: { id: a.alarmed_object, '@referredType': a.alarmed_object_type }, alarmedObjectType: a.alarmed_object_type, sourceSystemId: a.source_system_id,
       reportingSystemId: 'dalacom-tech-accounting', alarmRaisedTime: a.raised_time, alarmReportingTime: a.reporting_time, alarmChangedTime: a.changed_time ?? undefined,
       alarmClearedTime: a.cleared_time ?? undefined, ackState: a.ack_state, ackUserId: a.ack_user_id ?? undefined, serviceAffecting: !!a.service_affecting, isRootCause: !!a.is_root_cause,
-      crossedThresholdInformation: a.crossed_threshold ? J(a.crossed_threshold, {}) : undefined, plannedOutageIndicator: 'InService' };
+      crossedThresholdInformation: a.crossed_threshold ? J(a.crossed_threshold, {}) : undefined, plannedOutageIndicator: outageOf(a.id)?.planned_outage_indicator ?? 'InService' };
   }
 
   /* ═══════════════ 5. Ограничения и белый список ═══════════════ */
@@ -288,19 +395,40 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
   }
 
   /* ═══════════════ 6. Загрузки и расхождения ═══════════════ */
-  const TYPE_RU: Record<string, string> = { project: 'Проект', asbuilt: 'Исполнительная', invoice: 'Накладная', olt_export: 'Выгрузка OLT', house_handover: 'Сдача дома', rka: 'РКА' };
-  /** Шаблоны CSV первой версии (разделитель «;», первая строка — заголовки). */
-  const TEMPLATES: Record<string, { columns: string[]; example: string[]; about: string }> = {
+  const TYPE_RU: Record<string, string> = { project: 'Проект', asbuilt: 'Исполнительная', house_handover: 'Сдача дома', rka: 'РКА', invoice: 'Накладная', olt_export: 'Выгрузка OLT' };
+  /**
+   * Табличные шаблоны первой версии (бриф 03 «Вне первой версии»: Excel или CSV; первая строка — заголовки, разделитель CSV «;»).
+   * Примеры — образец заполнения, а не данные сети.
+   */
+  const TEMPLATES: Record<string, { columns: string[]; alt?: string[]; example: string[]; about: string }> = {
+    project: { columns: ['resource_id', 'name', 'spec_id', 'connected_to', 'container', 'site', 'coverage'],
+      example: ['ПРИМЕР-УЗЕЛ-1;Узел 1-го каскада (проект);NODE-OMSP;OLT-MNS;;;', 'ПРИМЕР-ОРК-1;ОРК (проект);ORK-1x8;ПРИМЕР-УЗЕЛ-1;;;LOC-…'],
+      about: 'Проект: ресурсы, связи «подключён к» / «находится в», зоны покрытия — в учёт со статусом площадки planned' },
+    asbuilt: { columns: ['resource_id', 'name', 'spec_id', 'connected_to', 'container', 'site', 'coverage'], alt: ['box_id', 'port', 'in_line'],
+      example: ['ПРИМЕР-ОРК-1;ОРК;ORK-1x8;ПРИМЕР-УЗЕЛ-1;;;LOC-…'],
+      about: 'Исполнительная: ресурсы переводятся в построенные (приняты: locked, standby), сверка с проектом; либо порты ОРК: box_id;port;in_line' },
+    house_handover: { columns: ['building', 'unit', 'ont_serial', 'box_id', 'port'], example: ['LOC-B-…;1;DLCM…;ORKSPN-…;1'],
+      about: 'Сдача дома: ONT в квартирах (серийный номер, квартира, порт ОРК), дом — «ONT в квартирах установлены»' },
+    rka: { columns: ['rka_id', 'parent_rka_id', 'level', 'name', 'number', 'floor', 'lat', 'lon'], example: ['…;…;unit;кв. 1;1;1;;'],
+      about: 'Импорт из РКА: адреса до квартиры с кодом РКА и координатами' },
     invoice: { columns: ['serial', 'spec_id'], example: ['DAL-ONT-301;ONT-HG8145', 'DAL-ONT-302;ONT-HG8145'], about: 'Накладная на ONT: серийные номера приходуются на склад' },
     olt_export: { columns: ['ont_serial', 'box_id', 'port'], example: ['DAL-ONT-001;ORKSPN-MNS-1-3;1'], about: 'Выгрузка с OLT: на каком порту ОРК виден каждый ONT' },
-    asbuilt: { columns: ['box_id', 'port', 'in_line'], example: ['ORKSPN-MNS-1-3;1;1', 'ORK-MNS-0-01;1;0'], about: 'Исполнительная схема: какие порты ОРК заведены в линию (1/0)' },
   };
-  function parseCsv(text: string) {
-    const lines = String(text ?? '').replace(/^﻿/, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    if (!lines.length) fail('VALIDATION_ERROR', 'Файл пустой.');
-    const sep = lines[0].includes(';') ? ';' : ',';
-    const head = lines[0].split(sep).map((h) => h.trim().toLowerCase());
-    return { head, rows: lines.slice(1).map((l, i) => ({ n: i + 2, cells: Object.fromEntries(l.split(sep).map((c, j) => [head[j], c.trim()])) as Record<string, string> })) };
+  function parseTable(input: { file_name: string; content?: string; content_base64?: string }) {
+    let grid: string[][];
+    if (/\.xlsx$/i.test(input.file_name)) {
+      const b64 = String(input.content_base64 ?? '').replace(/^data:[^,]*,/, '');
+      if (!b64) fail('VALIDATION_ERROR', 'Файл Excel не получен (content_base64).');
+      grid = readXlsx(Buffer.from(b64, 'base64'));
+    } else {
+      const text = input.content ?? (input.content_base64 ? Buffer.from(String(input.content_base64).replace(/^data:[^,]*,/, ''), 'base64').toString('utf8') : '');
+      const lines = String(text).replace(/^﻿/, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const sep = (lines[0] ?? '').includes(';') ? ';' : ',';
+      grid = lines.map((l) => l.split(sep).map((c) => c.trim()));
+    }
+    if (!grid.length) fail('VALIDATION_ERROR', 'Файл пустой.');
+    const head = grid[0].map((h) => String(h).trim().toLowerCase());
+    return { head, rows: grid.slice(1).map((cells, i) => ({ n: i + 2, cells: Object.fromEntries(head.map((h, j) => [h, String(cells[j] ?? '').trim()])) as Record<string, string> })) };
   }
   function addDiscrepancy(d: { kind: string; resource_id: string; source: string; upload_id: string | null; in_account: string; in_source: string; payload: object; at?: string }) {
     const open = db.prepare(`SELECT id FROM discrepancies WHERE kind = ? AND resource_id = ? AND state = 'open'`).get(d.kind, d.resource_id) as { id: string } | undefined;
@@ -310,72 +438,227 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
       .run(id, d.kind, d.resource_id, d.source, d.upload_id, d.in_account, d.in_source, JSON.stringify(d.payload), d.at ?? nowIso());
     return id;
   }
-  function upload(ctx: Ctx, input: { doc_type: string; file_name: string; content: string; title?: string }) {
+  type UpRes = { created: number; updated: number; discrepancies: string[]; errors: string[]; summary: string };
+  type Row = { n: number; cells: Record<string, string> };
+  const splitList = (s: string) => String(s ?? '').split(/[\s,|]+/).map((x) => x.trim()).filter(Boolean);
+
+  /** Проект и исполнительная (ресурсы): новое — добавить, совпало — обновить, расхождение — запись (TAM 7.2). */
+  function reconcileResources(mode: 'project' | 'asbuilt', id: string, src: string, rows: Row[], res: UpRes) {
+    const inFile = new Set(rows.map((r) => r.cells.resource_id).filter(Boolean));
+    const fmt = (spec: string | null, up: string | null, cont: string | null) => `тип ${spec ?? '—'}, подключён к ${up ?? '—'}${cont ? `, находится в ${cont}` : ''}`;
+    for (const r of rows) {
+      const c = r.cells;
+      const rid = String(c.resource_id ?? '').trim();
+      if (!rid) { res.errors.push(`строка ${r.n}: нет resource_id`); continue; }
+      const specId = c.spec_id || null, up = c.connected_to || null, cont = c.container || null;
+      if (specId && !ta.specExists(specId)) { res.errors.push(`строка ${r.n}: тип ${specId} не заведён в каталоге (TMF634) — заведите тип`); continue; }
+      if (specId && ta.spec(specId)?.lifecycle_status === 'retired') { res.errors.push(`строка ${r.n}: тип ${specId} выведен из употребления`); continue; }
+      const bad = [up, cont].filter((x): x is string => !!x && !ta.element(x) && !inFile.has(x));
+      if (bad.length) { res.errors.push(`строка ${r.n}: нет в учёте и в файле: ${bad.join(', ')}`); continue; }
+      const cov = splitList(c.coverage);
+      const badCov = cov.filter((l) => !db.prepare('SELECT 1 FROM locations WHERE id = ?').get(l));
+      if (badCov.length) { res.errors.push(`строка ${r.n}: адресов нет в справочнике: ${badCov.join(', ')}`); continue; }
+      const e = ta.element(rid);
+      const own = ta.res(rid);
+      const payload = { spec_id: specId, connected_to: up, container: cont, coverage: cov, site: c.site || null, name: c.name || null, mode };
+      if (!e) {
+        db.prepare(`INSERT INTO ops_resources(id, name, spec_id, legacy, lifecycle, resource_status, administrative_state, site, coverage, source, updated_at) VALUES(?,?,?,0,?,?,?,?,?,?,?)`)
+          .run(rid, c.name || rid, specId, mode === 'project' ? 'planned' : 'built', mode === 'project' ? null : 'standby', mode === 'project' ? null : 'locked', c.site || null, JSON.stringify(cov), src, nowIso());
+        if (up) ta.addRel(rid, up, 'connectedTo', src);
+        if (cont) ta.addRel(rid, cont, 'isContainedIn', src);
+        res.created++;
+        continue;
+      }
+      const curUp = ta.relOf(e.id, 'connectedTo'), curCont = ta.relOf(e.id, 'isContainedIn'), curSpec = ta.specOf(e.id);
+      const same = (!specId || specId === curSpec) && (!up || up === curUp) && (!cont || cont === curCont);
+      if (same) {
+        if (e.kind === 'resource') {
+          if (mode === 'asbuilt' && own?.lifecycle === 'planned') ta.accept(e.id, src);
+          if (cov.length) db.prepare('UPDATE ops_resources SET coverage = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(cov), nowIso(), e.id);
+        } else if (cov.length && e.kind === 'box') {
+          // Зона покрытия ОРК из таблиц сети: адрес без ОРК получает её; другая ОРК — расхождение
+          for (const l of cov) {
+            const a = db.prepare('SELECT id, serving_box_id FROM addresses WHERE location_id = ?').get(l) as { id: string; serving_box_id: string | null } | undefined;
+            if (!a) continue;
+            if (!a.serving_box_id) db.prepare(`UPDATE addresses SET serving_box_id = ?, feasibility = 'confirmed' WHERE id = ?`).run(e.id, a.id);
+            else if (a.serving_box_id !== e.id) res.discrepancies.push(addDiscrepancy({ kind: 'coverage', resource_id: a.id, source: src, upload_id: id,
+              in_account: `адрес обслуживает ${a.serving_box_id}`, in_source: `по документу — ${e.id}`, payload: { box_id: e.id } }));
+          }
+        }
+        res.updated++;
+        continue;
+      }
+      const kind = e.kind !== 'resource' ? 'asbuilt_vs_account' : mode === 'asbuilt' && own?.lifecycle === 'planned' ? 'asbuilt_vs_project' : 'project_mismatch';
+      res.discrepancies.push(addDiscrepancy({ kind, resource_id: e.id, source: src, upload_id: id,
+        in_account: `${kind === 'asbuilt_vs_project' ? 'по проекту' : 'в учёте'}: ${fmt(curSpec, curUp, curCont)}`, in_source: fmt(specId ?? curSpec, up ?? curUp, cont ?? curCont), payload }));
+    }
+    res.summary = mode === 'project' ? `Проект: создано ${res.created} (planned), совпало ${res.updated}` : `Исполнительная: создано ${res.created}, построено/сверено ${res.updated}`;
+  }
+  /** Сдача дома: ONT в квартирах, признак дома «ONT в квартирах установлены». */
+  function reconcileHandover(id: string, src: string, file: string, rows: Row[], res: UpRes) {
+    const at = nowIso();
+    const buildings = new Set<string>();
+    for (const r of rows) {
+      const c = r.cells;
+      const b = (db.prepare(`SELECT * FROM locations WHERE (id = ? OR rka_id = ?) AND level = 'building'`).get(c.building, c.building) as { id: string } | undefined);
+      if (!b) { res.errors.push(`строка ${r.n}: дома ${c.building} нет в адресном справочнике`); continue; }
+      const unit = (db.prepare(`SELECT u.* FROM locations u WHERE u.id = ? AND u.level = 'unit'`).get(c.unit) ?? db.prepare(`SELECT u.* FROM locations u JOIN locations e ON e.id = u.parent_id
+        WHERE u.level = 'unit' AND u.number = ? AND (e.parent_id = ? OR u.parent_id = ?)`).get(c.unit, b.id, b.id)) as { id: string; parent_id: string; number: string } | undefined;
+      if (!unit) { res.errors.push(`строка ${r.n}: квартиры ${c.unit} в доме ${b.id} нет в справочнике (загрузите РКА)`); continue; }
+      const sn = String(c.ont_serial ?? '').toUpperCase();
+      if (!sn) { res.errors.push(`строка ${r.n}: нет серийного номера ONT`); continue; }
+      const portId = deps.normalizePortId(`${c.box_id}-P${c.port}`);
+      const p = db.prepare('SELECT * FROM box_ports WHERE id = ?').get(portId) as { id: string; box_id: string; state: string; splitter_output: number | null; ont_serial: string | null; unit_id: string | null } | undefined;
+      if (!p) { res.errors.push(`строка ${r.n}: порта ${portId} нет в учёте`); continue; }
+      buildings.add(b.id);
+      const t = db.prepare('SELECT serial, status, port_id, unit_id FROM terminals WHERE serial = ?').get(sn) as { serial: string; status: string; port_id: string | null; unit_id: string | null } | undefined;
+      if (t) {
+        if (t.port_id === portId && t.unit_id === unit.id) { res.updated++; continue; }
+        res.discrepancies.push(addDiscrepancy({ kind: 'handover_ont', resource_id: sn, source: src, upload_id: id,
+          in_account: t.port_id ? `ONT на порту ${t.port_id}${t.unit_id ? `, ${t.unit_id}` : ''}` : `ONT ${t.status}, не на порту`, in_source: `ONT в ${unit.id} на порту ${portId}`, payload: { port_id: portId, unit_id: unit.id } }));
+        continue;
+      }
+      if (p.state !== 'free' || p.splitter_output == null || p.unit_id) {
+        res.discrepancies.push(addDiscrepancy({ kind: 'handover_port', resource_id: portId, source: src, upload_id: id,
+          in_account: p.splitter_output == null ? 'порт не заведён в линию' : p.ont_serial ? `на порту ONT ${p.ont_serial}` : `порт ${p.state}`, in_source: `ONT ${sn} в ${unit.id}`, payload: { ont_serial: sn, unit_id: unit.id } }));
+        continue;
+      }
+      const addr = (db.prepare('SELECT id FROM addresses WHERE location_id IN (?, ?) LIMIT 1').get(unit.parent_id, b.id) as { id: string } | undefined)?.id ?? null;
+      const spec = c.spec_id ? db.prepare(`SELECT id, name FROM resource_specs WHERE id = ? AND category = 'ont'`).get(c.spec_id) as { id: string; name: string } | undefined : undefined;
+      db.prepare(`INSERT INTO terminals(serial, kind, model, spec_id, status, port_id, address_id, unit_id, qr_payload, updated_at) VALUES(?, 'ONT', ?, ?, 'installed', ?, ?, ?, ?, ?)`)
+        .run(sn, spec ? spec.name : 'ONT', spec ? spec.id : null, portId, addr, unit.id, `DALACOM:ONT:${sn}`, at);
+      db.prepare(`INSERT INTO terminal_history(serial, at, action, from_status, to_status, address_id, box_id, port_id, actor, document_ref, note) VALUES(?,?, 'preinstalled', NULL, 'installed', ?,?,?,?,?,?)`)
+        .run(sn, at, addr, p.box_id, portId, null, `${id} · ${file}`, `Сдача дома: ONT в квартире ${unit.number}`);
+      db.prepare(`UPDATE box_ports SET state = 'occupied', ont_serial = ?, unit_id = ?, updated_at = ? WHERE id = ?`).run(sn, unit.id, at, portId);
+      // ONT регистрируется на OLT при вводе дома, линия на WELCOME-1M (правила «Тех. учёт» 15–16, OSS 14)
+      db.prepare(`INSERT OR IGNORE INTO services(id, order_id, unit_id, port_id, ont_serial, profile_id, status, source, updated_at, activated_at, baseline_at) VALUES(?, NULL, ?,?,?, 'WELCOME-1M', 'active', 'simulator', ?,?,?)`)
+        .run(`SVC-LINE-${unit.id.replace(/^LOC-U-/, '')}`, unit.id, portId, sn, at, at, at);
+      res.created++;
+    }
+    for (const bid of buildings) db.prepare(`UPDATE locations SET build_model = 'preinstalled', updated_at = ? WHERE id = ?`).run(at, bid);
+    res.summary = `ONT в квартирах: создано ${res.created}, совпало ${res.updated}${buildings.size ? ' · дом: «ONT в квартирах установлены»' : ''}`;
+  }
+  /** Импорт из РКА: адреса до квартиры с кодом РКА. */
+  function reconcileRka(id: string, src: string, rows: Row[], res: UpRes) {
+    const at = nowIso();
+    for (const r of rows) {
+      const c = r.cells;
+      const rka = String(c.rka_id ?? '').trim();
+      if (!rka) { res.errors.push(`строка ${r.n}: нет кода РКА`); continue; }
+      if (!['street', 'building', 'entrance', 'unit'].includes(c.level)) { res.errors.push(`строка ${r.n}: level — street, building, entrance, unit`); continue; }
+      const lat = c.lat ? Number(c.lat.replace(',', '.')) : null, lon = c.lon ? Number(c.lon.replace(',', '.')) : null;
+      const cur = db.prepare('SELECT * FROM locations WHERE rka_id = ?').get(rka) as { id: string; level: string; name: string; number: string | null; parent_id: string | null; lat: number | null } | undefined;
+      const parent = c.parent_rka_id ? db.prepare('SELECT * FROM locations WHERE rka_id = ? OR id = ?').get(c.parent_rka_id, c.parent_rka_id) as { id: string; full_name: string } | undefined : undefined;
+      if (cur) {
+        const differs = cur.level !== c.level || (!!c.name && cur.name !== c.name) || (!!c.number && (cur.number ?? '') !== c.number) || (!!parent && cur.parent_id !== parent.id);
+        if (differs) {
+          res.discrepancies.push(addDiscrepancy({ kind: 'rka_address', resource_id: cur.id, source: src, upload_id: id, in_account: `${cur.level} «${cur.name}»${cur.number ? `, № ${cur.number}` : ''}`,
+            in_source: `${c.level} «${c.name}»${c.number ? `, № ${c.number}` : ''}`, payload: { name: c.name, number: c.number || null, parent_id: parent?.id ?? null } }));
+          continue;
+        }
+        if (lat != null && lon != null && Number.isFinite(lat) && Number.isFinite(lon) && cur.lat == null)
+          db.prepare(`UPDATE locations SET lat = ?, lon = ?, geo_source = 'РКА', updated_at = ? WHERE id = ?`).run(lat, lon, at, cur.id);
+        res.updated++;
+        continue;
+      }
+      if (!parent) { res.errors.push(`строка ${r.n}: родительского адреса ${c.parent_rka_id || '—'} нет в справочнике`); continue; }
+      db.prepare(`INSERT INTO locations(id, parent_id, level, name, full_name, rka_id, origin, floor, number, lat, lon, geo_source, updated_at) VALUES(?,?,?,?,?,?, 'rka', ?,?,?,?,?,?)`)
+        .run(`LOC-RKA-${rka}`, parent.id, c.level, c.name || c.number, `${parent.full_name}, ${c.name || c.number}`, rka, c.floor ? Number(c.floor) : null, c.number || null,
+          lat, lon, lat != null ? 'РКА' : null, at);
+      res.created++;
+    }
+    res.summary = `Адреса РКА: создано ${res.created}, совпало ${res.updated}`;
+  }
+
+  function upload(ctx: Ctx, input: { doc_type: string; file_name: string; content?: string; content_base64?: string; title?: string }) {
     const type = String(input.doc_type ?? '');
     if (!TYPE_RU[type]) fail('VALIDATION_ERROR', `Тип документа: ${Object.keys(TYPE_RU).join(', ')}.`);
-    if (!TEMPLATES[type]) fail('VALIDATION_ERROR', `Шаблон «${TYPE_RU[type]}» в первой версии ещё не разбирается. Поддерживаются: ${Object.keys(TEMPLATES).map((k) => TYPE_RU[k]).join(', ')}.`);
     const file = String(input.file_name ?? '').trim() || `${type}.csv`;
-    if (!/\.(csv|txt)$/i.test(file)) fail('VALIDATION_ERROR', 'Первая версия читает таблицу в CSV (сохраните Excel как «CSV, разделитель — точка с запятой»).');
-    const { head, rows } = parseCsv(input.content);
-    const need = TEMPLATES[type].columns;
+    if (!/\.(csv|txt|xlsx)$/i.test(file)) fail('VALIDATION_ERROR', 'Шаблон загружается файлом Excel (.xlsx) или CSV (разделитель — точка с запятой).');
+    const { head, rows } = parseTable({ file_name: file, content: input.content, content_base64: input.content_base64 });
+    const T = TEMPLATES[type];
+    const has = (cols: string[]) => cols.every((c) => head.includes(c));
+    const portMode = type === 'asbuilt' && !head.includes('resource_id') && has(T.alt!);
+    const need = portMode ? T.alt! : type === 'project' || type === 'asbuilt' ? ['resource_id'] : T.columns.filter((c) => !['floor', 'lat', 'lon', 'parent_rka_id', 'name', 'number'].includes(c));
     const miss = need.filter((c) => !head.includes(c));
-    if (miss.length) fail('VALIDATION_ERROR', `Не тот шаблон: нет столбцов ${miss.join(', ')}. Нужны: ${need.join(';')}.`, { missing: miss });
-    const at = nowIso();
+    if (miss.length) fail('VALIDATION_ERROR', `Не тот шаблон: нет столбцов ${miss.join(', ')}. Нужны: ${T.columns.join(';')}${T.alt ? ` или ${T.alt.join(';')}` : ''}.`, { missing: miss });
     const id = nextId('doc_uploads', 'UPL', 16);
-    db.prepare(`INSERT INTO doc_uploads(id, title, doc_type, file_name, state, author, created_at) VALUES(?,?,?,?, 'parsing', ?, ?)`)
-      .run(id, input.title?.trim() || `${TYPE_RU[type]}: ${file}`, type, file, ctx.actor ?? 'system', at);
-    const res = { created: 0, updated: 0, discrepancies: [] as string[], errors: [] as string[], summary: '' };
     const src = `${TYPE_RU[type]} ${id}`;
+    const res: UpRes = { created: 0, updated: 0, discrepancies: [], errors: [], summary: '' };
+    // Накладная: приход идёт транзакцией склада (receiveTerminals); модель, не совпавшая с учётом, — расхождение
+    const specMismatch: Array<{ serial: string; account: string; source: string }> = [];
     if (type === 'invoice') {
       const bySpec = new Map<string, string[]>();
       for (const r of rows) {
         const sn = String(r.cells.serial ?? '').toUpperCase();
         if (!sn) { res.errors.push(`строка ${r.n}: нет серийного номера`); continue; }
-        const t = db.prepare('SELECT serial, status FROM terminals WHERE serial = ?').get(sn) as { serial: string; status: string } | undefined;
-        if (t) { res.errors.push(`строка ${r.n}: ${sn} уже в учёте`); continue; }
         const spec = String(r.cells.spec_id ?? '');
+        const t = db.prepare('SELECT serial, status, spec_id FROM terminals WHERE serial = ?').get(sn) as { serial: string; status: string; spec_id: string | null } | undefined;
+        if (t) {
+          if (!spec || t.spec_id === spec) res.updated++;
+          else specMismatch.push({ serial: sn, account: t.spec_id ?? '—', source: spec });
+          continue;
+        }
         bySpec.set(spec, [...(bySpec.get(spec) ?? []), sn]);
       }
       for (const [spec, serials] of bySpec) {
         try { deps.receiveTerminals(ctx, { warehouse_id: 'WH-TEST', spec_id: spec, serials, document_ref: `${id} · ${file}` }); res.created += serials.length; }
         catch (e: any) { res.errors.push(`${spec}: ${e.message}`); }
       }
-      res.summary = `Оприходовано ${res.created} ONT`;
-    } else if (type === 'olt_export') {
-      for (const r of rows) {
-        const sn = String(r.cells.ont_serial ?? '').toUpperCase();
-        const portId = deps.normalizePortId(`${r.cells.box_id}-P${r.cells.port}`);
-        const t = db.prepare('SELECT serial, status, port_id FROM terminals WHERE serial = ?').get(sn) as { serial: string; status: string; port_id: string | null } | undefined;
-        const p = db.prepare('SELECT id FROM box_ports WHERE id = ?').get(portId) as { id: string } | undefined;
-        if (!p) { res.errors.push(`строка ${r.n}: порта ${portId} нет в учёте`); continue; }
-        if (!t) {
-          res.discrepancies.push(addDiscrepancy({ kind: 'unknown_ont', resource_id: sn, source: src, upload_id: id, in_account: 'ONT нет в реестре УТО', in_source: `ONT ${sn} виден на ${portId}`, payload: { port_id: portId } }));
-        } else if (t.port_id === portId) res.updated++;
-        else {
-          res.discrepancies.push(addDiscrepancy({ kind: 'ont_port', resource_id: sn, source: src, upload_id: id,
+    }
+    return deps.tx(() => {
+      const at = nowIso();
+      db.prepare(`INSERT INTO doc_uploads(id, title, doc_type, file_name, state, author, created_at) VALUES(?,?,?,?, 'parsing', ?, ?)`)
+        .run(id, input.title?.trim() || `${TYPE_RU[type]}: ${file}`, type, file, ctx.actor ?? 'system', at);
+      if (type === 'invoice') {
+        for (const x of specMismatch) res.discrepancies.push(addDiscrepancy({ kind: 'invoice_spec', resource_id: x.serial, source: src, upload_id: id,
+          in_account: `модель ${x.account}`, in_source: `по накладной — ${x.source}`, payload: { spec_id: x.source } }));
+        res.summary = `Оприходовано ${res.created} ONT${res.updated ? `, уже в учёте ${res.updated}` : ''}`;
+      } else if (type === 'olt_export') {
+        const perBox = new Map<string, Set<string>>();
+        for (const r of rows) {
+          const sn = String(r.cells.ont_serial ?? '').toUpperCase();
+          const boxId = String(r.cells.box_id ?? '');
+          if (!db.prepare('SELECT 1 FROM boxes WHERE id = ?').get(boxId)) { res.errors.push(`строка ${r.n}: ОРК ${boxId} нет в учёте`); continue; }
+          perBox.set(boxId, new Set([...(perBox.get(boxId) ?? []), sn]));
+          const portId = deps.normalizePortId(`${r.cells.box_id}-P${r.cells.port}`);
+          if (!db.prepare('SELECT 1 FROM box_ports WHERE id = ?').get(portId)) continue;   // порта нет — учтётся в сверке ёмкости ОРК
+          const t = db.prepare('SELECT serial, status, port_id FROM terminals WHERE serial = ?').get(sn) as { serial: string; status: string; port_id: string | null } | undefined;
+          if (!t) res.discrepancies.push(addDiscrepancy({ kind: 'unknown_ont', resource_id: sn, source: src, upload_id: id, in_account: 'ONT нет в реестре УТО', in_source: `ONT ${sn} виден на ${portId}`, payload: { port_id: portId } }));
+          else if (t.port_id === portId) res.updated++;
+          else res.discrepancies.push(addDiscrepancy({ kind: 'ont_port', resource_id: sn, source: src, upload_id: id,
             in_account: t.port_id ? `ONT на порту ${t.port_id}` : `ONT не установлен (${t.status})`, in_source: `ONT виден на порту ${portId}`, payload: { port_id: portId, account_port: t.port_id } }));
         }
-      }
-      res.summary = `Сверено ${res.updated} ONT`;
-    } else if (type === 'asbuilt') {
-      for (const r of rows) {
-        const portId = deps.normalizePortId(`${r.cells.box_id}-P${r.cells.port}`);
-        const p = db.prepare('SELECT id, number, splitter_output, state FROM box_ports WHERE id = ?').get(portId) as { id: string; number: number; splitter_output: number | null; state: string } | undefined;
-        if (!p) { res.errors.push(`строка ${r.n}: порта ${portId} нет в учёте`); continue; }
-        const inLine = r.cells.in_line === '1';
-        if ((p.splitter_output != null) === inLine) { res.updated++; continue; }
-        res.discrepancies.push(addDiscrepancy({ kind: 'port_line', resource_id: portId, source: src, upload_id: id,
-          in_account: p.splitter_output != null ? 'Порт заведён в линию' : 'Порт не заведён в линию', in_source: inLine ? 'Порт заведён в линию' : 'Порт не заведён в линию',
-          payload: { in_line: inLine } }));
-      }
-      res.summary = `Сверено ${res.updated} портов`;
-    }
-    const state = res.discrepancies.length ? 'done_with_discrepancies' : res.errors.length && !res.created && !res.updated ? 'error' : 'done';
-    db.prepare('UPDATE doc_uploads SET state = ?, result = ? WHERE id = ?').run(state, JSON.stringify(res), id);
-    deps.logEvent(ctx, { action: 'document_uploaded', summary: `${id} «${TYPE_RU[type]}» (${file}): ${res.summary}${res.discrepancies.length ? `, расхождений ${res.discrepancies.length}` : ''}${res.errors.length ? `, ошибок ${res.errors.length}` : ''}.`,
-      data: { upload: id, ...res } });
-    return { ok: true, upload_id: id, state, ...res, message: `${res.summary}${res.discrepancies.length ? ` · расхождений: ${res.discrepancies.length}` : ''}${res.errors.length ? ` · ошибок: ${res.errors.length}` : ''}.` };
+        // Ёмкость ОРК (пример пакета DSC-017: «в учёте сплиттер 1×8 — по опросу OLT 9 ONT»)
+        for (const [boxId, set] of perBox) {
+          const box = db.prepare('SELECT b.id, b.name, b.capacity, s.ratio FROM boxes b LEFT JOIN splitters s ON s.id = b.splitter_id WHERE b.id = ?').get(boxId) as { id: string; name: string; capacity: number; ratio: string | null };
+          if (set.size > box.capacity) res.discrepancies.push(addDiscrepancy({ kind: 'box_capacity', resource_id: box.id, source: src, upload_id: id,
+            in_account: `${box.ratio ? `сплиттер ${box.ratio.replace('x', '×')}, ` : ''}${box.capacity} выходов`, in_source: `по выгрузке OLT на этой ОРК ${set.size} ONT`, payload: { seen: set.size } }));
+        }
+        res.summary = `Сверено ${res.updated} ONT`;
+      } else if (type === 'asbuilt' && portMode) {
+        for (const r of rows) {
+          const portId = deps.normalizePortId(`${r.cells.box_id}-P${r.cells.port}`);
+          const p = db.prepare('SELECT id, number, splitter_output, state FROM box_ports WHERE id = ?').get(portId) as { id: string; number: number; splitter_output: number | null; state: string } | undefined;
+          if (!p) { res.errors.push(`строка ${r.n}: порта ${portId} нет в учёте`); continue; }
+          const inLine = r.cells.in_line === '1';
+          if ((p.splitter_output != null) === inLine) { res.updated++; continue; }
+          res.discrepancies.push(addDiscrepancy({ kind: 'port_line', resource_id: portId, source: src, upload_id: id,
+            in_account: p.splitter_output != null ? 'Порт заведён в линию' : 'Порт не заведён в линию', in_source: inLine ? 'Порт заведён в линию' : 'Порт не заведён в линию', payload: { in_line: inLine } }));
+        }
+        res.summary = `Сверено ${res.updated} портов`;
+      } else if (type === 'project' || type === 'asbuilt') reconcileResources(type, id, src, rows, res);
+      else if (type === 'house_handover') reconcileHandover(id, src, file, rows, res);
+      else if (type === 'rka') reconcileRka(id, src, rows, res);
+      const state = res.discrepancies.length ? 'done_with_discrepancies' : res.errors.length && !res.created && !res.updated ? 'error' : 'done';
+      db.prepare('UPDATE doc_uploads SET state = ?, result = ? WHERE id = ?').run(state, JSON.stringify(res), id);
+      ta.publish(ctx, { action: 'document_uploaded', summary: `${id} «${TYPE_RU[type]}» (${file}): ${res.summary}${res.discrepancies.length ? `, расхождений ${res.discrepancies.length}` : ''}${res.errors.length ? `, ошибок ${res.errors.length}` : ''}.`,
+        data: { upload: id, ...res } });
+      return { ok: true, upload_id: id, state, ...res, message: `${res.summary}${res.discrepancies.length ? ` · расхождений: ${res.discrepancies.length}` : ''}${res.errors.length ? ` · ошибок: ${res.errors.length}` : ''}.` };
+    });
   }
+  /** Где «Исправить учёт» возможно: учёт меняется под источник без влияния на услуги. */
+  const FIX_ACCOUNT = ['port_line', 'project_mismatch', 'asbuilt_vs_project', 'rka_address', 'invoice_spec'];
   /** Разбор расхождения: три решения. «Исправить учёт» меняет запись учёта под источник; «Наряд на сеть» — наряд TMF697 в WFM; «Принять как есть» — учёт верен. */
   function resolveDiscrepancy(ctx: Ctx, id: string, decision: 'fix_account' | 'fix_network' | 'accept') {
     return deps.tx(() => {
@@ -392,18 +675,33 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
           if (!pl.in_line && p.state !== 'free') fail('VALIDATION_ERROR', `Порт ${d.resource_id} занят или зарезервирован — вывести его из линии в учёте нельзя. Нужен наряд на сеть.`);
           db.prepare('UPDATE box_ports SET splitter_output = ?, updated_at = ? WHERE id = ?').run(pl.in_line ? p.number : null, at, d.resource_id);
           msg = `Учёт исправлен: ${d.resource_id} — ${pl.in_line ? 'заведён в линию' : 'не заведён в линию'}.`;
+        } else if (d.kind === 'project_mismatch' || d.kind === 'asbuilt_vs_project') {
+          if (pl.spec_id) db.prepare('UPDATE ops_resources SET spec_id = ?, updated_at = ? WHERE id = ?').run(pl.spec_id, at, d.resource_id);
+          if (pl.connected_to) ta.setRel(d.resource_id, pl.connected_to, 'connectedTo', `${d.id}: исправлен учёт`);
+          if (pl.container) ta.setRel(d.resource_id, pl.container, 'isContainedIn', `${d.id}: исправлен учёт`);
+          if (pl.mode === 'asbuilt') ta.accept(d.resource_id, `${d.id}: исправлен учёт по исполнительной`);
+          msg = `Учёт исправлен по документу: ${d.resource_id}.`;
+        } else if (d.kind === 'rka_address') {
+          db.prepare('UPDATE locations SET name = COALESCE(?, name), number = COALESCE(?, number), parent_id = COALESCE(?, parent_id), updated_at = ? WHERE id = ?').run(pl.name || null, pl.number ?? null, pl.parent_id ?? null, at, d.resource_id);
+          msg = `Адрес ${d.resource_id} исправлен по РКА.`;
+        } else if (d.kind === 'invoice_spec') {
+          db.prepare('UPDATE terminals SET spec_id = ?, updated_at = ? WHERE serial = ?').run(pl.spec_id, at, d.resource_id);
+          msg = `Модель ${d.resource_id} исправлена по накладной: ${pl.spec_id}.`;
         } else fail('VALIDATION_ERROR', d.kind === 'unknown_ont' ? 'ONT без накладной в учёт не вносится: загрузите накладную или закажите проверку на сети.'
-          : 'Перенос установленного ONT между портами меняет услугу абонента — исправьте на сети нарядом или примите учёт как есть.');
+          : d.kind === 'ont_port' ? 'Перенос установленного ONT между портами меняет услугу абонента — исправьте на сети нарядом или примите учёт как есть.'
+            : 'Здесь учёт отражает сеть, а не документ: исправьте сеть нарядом или примите как есть.');
       } else if (decision === 'fix_network') {
-        const portId = d.kind === 'port_line' ? d.resource_id : (pl.account_port ?? pl.port_id);
-        const addr = db.prepare(`SELECT a.id FROM box_ports bp JOIN addresses a ON a.serving_box_id = bp.box_id WHERE bp.id = ? LIMIT 1`).get(portId) as { id: string } | undefined;
-        if (!addr) fail('VALIDATION_ERROR', `Не найден адрес обслуживания для ${portId}.`);
+        const el = ta.element(d.resource_id);
+        const portId: string | null = d.kind === 'port_line' || d.kind === 'handover_port' ? d.resource_id : (pl.account_port ?? pl.port_id ?? null);
+        const boxId = portId ? (db.prepare('SELECT box_id FROM box_ports WHERE id = ?').get(portId) as { box_id: string } | undefined)?.box_id : el?.kind === 'box' ? el.id : null;
+        const addr = (boxId ? db.prepare(`SELECT id FROM addresses WHERE serving_box_id = ? LIMIT 1`).get(boxId) : d.kind === 'coverage' ? db.prepare('SELECT id FROM addresses WHERE id = ?').get(d.resource_id) : undefined) as { id: string } | undefined;
+        if (!addr) fail('VALIDATION_ERROR', `Не найден адрес выезда для ${d.resource_id}: наряд на сеть — для расхождений на ОРК и портах.`);
         const w = deps.wfm().createWorkOrder(ctx, { spec_id: 'WS-PLANNED', address_id: addr!.id, description: `Привести сеть к учёту по ${d.id}: ${d.resource_id} — ${d.in_source}`,
           related: [{ id: d.id, '@referredType': 'Discrepancy', role: 'origin' }] });
         wo = w.id; msg = `Наряд на сеть: ${w.id}.`;
       } else msg = 'Принято как есть: учёт верен.';
       db.prepare(`UPDATE discrepancies SET state = 'resolved', decision = ?, decided_by = ?, decided_at = ?, work_order_id = ? WHERE id = ?`).run(decision, ctx.actor ?? null, at, wo, d.id);
-      deps.logEvent(ctx, { action: 'discrepancy_resolved', summary: `${d.id} (${d.resource_id}): ${msg}`, data: { discrepancy: d.id, decision, work_order: wo } });
+      ta.publish(ctx, { action: 'discrepancy_resolved', summary: `${d.id} (${d.resource_id}): ${msg}`, data: { discrepancy: d.id, decision, work_order: wo } });
       return { ok: true, message: msg };
     });
   }
@@ -411,15 +709,67 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
     const DEC: Record<string, string> = { fix_account: 'Исправлен учёт', fix_network: 'Наряд на сеть', accept: 'Принято как есть' };
     return {
       templates: Object.entries(TEMPLATES).map(([k, v]) => ({ type: k, name: TYPE_RU[k], ...v })),
-      types: Object.entries(TYPE_RU).map(([k, v]) => ({ type: k, name: v, supported: !!TEMPLATES[k] })),
+      types: Object.entries(TYPE_RU).map(([k, v]) => ({ type: k, name: v, supported: true })),
       uploads: (db.prepare('SELECT * FROM doc_uploads ORDER BY created_at DESC').all() as Array<Record<string, any>>).map((u) => ({ ...u, type_name: TYPE_RU[u.doc_type], result: J(u.result, {}) })),
       discrepancies: (db.prepare(`SELECT * FROM discrepancies ORDER BY (state <> 'open'), created_at DESC`).all() as Array<Record<string, any>>)
-        .map((d) => ({ ...d, payload: J(d.payload, {}), decision_label: d.decision ? DEC[d.decision] : null,
-          can_fix_account: d.kind === 'port_line' })),
+        .map((d) => ({ ...d, payload: J(d.payload, {}), decision_label: d.decision ? DEC[d.decision] : null, can_fix_account: FIX_ACCOUNT.includes(d.kind) })),
     };
+  }
+  /** «Требует внимания» (бриф 03, правило OSS 35; макет DSC-017): открытые расхождения учёта — где, что, что сделать, кто. */
+  function attention() {
+    const rows = db.prepare(`SELECT * FROM discrepancies WHERE state = 'open' ORDER BY created_at DESC`).all() as Array<{ id: string; resource_id: string; source: string; in_account: string; in_source: string; created_at: string }>;
+    return rows.map((d) => {
+      let node: string | null = null;
+      try { const c = ta.chain(d.resource_id); node = c.node.kind === 'node' ? (c.node as { name: string }).name : null; } catch { /* не ресурс сети */ }
+      const el = ta.element(d.resource_id);
+      return { id: d.id, where: `${el?.name ?? d.resource_id}${node ? ` · ${node}` : ''}`, resource_id: d.resource_id, what: 'Расхождение учёта',
+        why: `В учёте: ${d.in_account}. ${d.source}: ${d.in_source}`, todo: 'Разобрать расхождение: исправить учёт или сеть', owner: 'network', created_at: d.created_at };
+    });
   }
 
   /* ═══════════════ 10. Обзор для руководителя ═══════════════ */
+  /**
+   * Метрики файла 08 (первая версия, по записям OSS):
+   *   1 «Заказы в работе» — заказы подключения в работе + TMF641 serviceOrder inProgress;
+   *   2 «Сбой / приостановлен» — подключение с ошибкой активации (failed), наряд held/failed (held), TMF641 failed/held;
+   *   3 «Заказы по видам» — action и основание: подключение без выезда / с монтажом, ограничение, снятие, смена тарифа, отключение;
+   *   5 «Угроза срыва» — наряды WFM заказов с jeopardy;
+   *   13 «Деградация» — активные услуги в открытой проблеме услуги (operatingStatus degraded/failed при аварии, файл 06);
+   *   14 «Тесты с нарушениями порогов» — ServiceTest с ruleViolation.
+   */
+  function fulfilment() {
+    const n = (sql: string, ...a: Array<string | number>) => (db.prepare(sql).get(...a) as { n: number }).n;
+    const conn = db.prepare(`SELECT o.id, o.no_truck_roll, s.status svc FROM orders o LEFT JOIN services s ON s.order_id = o.id WHERE o.status IN ('new','port_reserved','installed')
+      AND NOT (o.status = 'installed' AND s.status = 'active')`).all() as Array<{ id: string; no_truck_roll: number; svc: string | null }>;
+    const wos = deps.wfm ? deps.wfm().listWorkOrders() : [];
+    const woOf = new Map<string, Array<{ state: string; jeopardy: unknown }>>();
+    for (const w of wos) if (w.order_id) woOf.set(w.order_id, [...(woOf.get(w.order_id) ?? []), { state: w.state, jeopardy: w.jeopardy }]);
+    const failed = conn.filter((o) => o.svc === 'activation_failed').map((o) => o.id);
+    const held = conn.filter((o) => !failed.includes(o.id) && (woOf.get(o.id) ?? []).some((w) => ['held', 'failed'].includes(w.state))).map((o) => o.id);
+    const inProg = conn.filter((o) => !failed.includes(o.id) && !held.includes(o.id));
+    const so = db.prepare(`SELECT state, items FROM service_orders`).all() as Array<{ state: string; items: string }>;
+    const soKind = (items: string) => {
+      const ch = J<Array<{ service?: { serviceCharacteristic?: Array<{ name: string; value: unknown }> } }>>(items, []).flatMap((i) => i.service?.serviceCharacteristic ?? []);
+      const am = ch.find((c) => c.name === 'accessMode')?.value;
+      return am === 'limited' ? 'limit' : am === 'full' ? 'unlimit' : ch.some((c) => c.name === 'speedProfile') ? 'tariff' : 'other';
+    };
+    const soLive = so.filter((x) => ['acknowledged', 'inProgress'].includes(x.state));
+    const byKind = { connect_no_visit: inProg.filter((o) => o.no_truck_roll).length, connect_visit: inProg.filter((o) => !o.no_truck_roll).length,
+      limit: soLive.filter((x) => soKind(x.items) === 'limit').length, unlimit: soLive.filter((x) => soKind(x.items) === 'unlimit').length,
+      tariff: soLive.filter((x) => soKind(x.items) === 'tariff').length, suspend: 0, disconnect: 0, move: 0 };
+    const jeopardy = [...new Set(wos.filter((w) => w.order_id && w.jeopardy && ['acknowledged', 'pending', 'inProgress', 'held'].includes(w.state)).map((w) => w.order_id))];
+    const open = (db.prepare(`SELECT affected_service FROM service_problems WHERE status IN ('acknowledged','inProgress','held','pending')`).all() as Array<{ affected_service: string }>);
+    const degradedIds = new Set<string>();
+    for (const p of open) for (const s of J<Array<{ id: string }>>(p.affected_service, [])) if (s.id && db.prepare(`SELECT 1 FROM services WHERE id = ? AND status = 'active'`).get(s.id)) degradedIds.add(s.id);
+    return {
+      in_progress: inProg.length + soLive.filter((x) => x.state === 'inProgress').length,
+      failed_held: failed.length + held.length + so.filter((x) => ['failed', 'held'].includes(x.state)).length,
+      failed: failed.length + so.filter((x) => x.state === 'failed').length, held: held.length + so.filter((x) => x.state === 'held').length,
+      by_kind: byKind, jeopardy: jeopardy.length, jeopardy_orders: jeopardy,
+      degraded: degradedIds.size, test_violations: n(`SELECT count(*) n FROM service_tests WHERE violation IS NOT NULL OR result = 'failed'`),
+    };
+  }
+
   function overview() {
     const n = (sql: string, ...a: Array<string | number>) => (db.prepare(sql).get(...a) as { n: number }).n;
     const month0 = new Date(); month0.setDate(1); month0.setHours(0, 0, 0, 0);
@@ -458,7 +808,7 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
       weeks, avg_min: { no_visit: avg(1), visit: avg(0) },
       coverage: { addresses: addrTotal, covered: addrCovered, ports: portsLit, busy: portsBusy,
         olts: n('SELECT count(*) n FROM olts'), boxes: n('SELECT count(*) n FROM boxes'), poles: n(`SELECT count(*) n FROM structures WHERE kind = 'pole'`) },
-      ont, problem_types: cats,
+      ont, problem_types: cats, fulfilment: fulfilment(),
     };
   }
 
@@ -466,6 +816,7 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
   function seed(actor: string) {
     const now = Date.now(), H = 3_600_000;
     const iso = (t: number) => new Date(t).toISOString();
+    ta.seed(actor);   // каталог (типы узлов), связи и типы узлов Маншука
     // Белый список (состав — пример из пакета, не утверждён)
     db.prepare('INSERT INTO whitelist_versions VALUES(?,?,?,?,?)').run(1, JSON.stringify([{ address: 'dalacom.kz', purpose: 'сайт оператора' }]), iso(now - 40 * 24 * H), actor, 'Первая версия');
     db.prepare('INSERT INTO whitelist_versions VALUES(?,?,?,?,?)').run(2, JSON.stringify([{ address: 'dalacom.kz', purpose: 'сайт оператора' }, { address: 'my.dalacom.kz', purpose: 'личный кабинет и приложение' }]), iso(now - 20 * 24 * H), actor, 'Добавлен личный кабинет');
@@ -520,7 +871,7 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
       in_source: `ONT виден на порту ${other.id}`, payload: { port_id: other.id, account_port: inst.port_id }, at: iso(now - 26 * H) });
   }
 
-  return { incidentStarted, incidentCleared, workOrderCompleted, problemAct, faults, problemView: (id: string) => problemView(problem(id) ?? fail('ELEMENT_NOT_FOUND', `Проблема ${id} не найдена.`)),
+  return { ta, troubleTicketEvent, attention, notifyCustomers, incidentStarted, incidentCleared, workOrderCompleted, problemAct, faults, problemView: (id: string) => problemView(problem(id) ?? fail('ELEMENT_NOT_FOUND', `Проблема ${id} не найдена.`)),
     tmfProblem, tmfAlarm, limits, whitelist, setWhitelist, tmfPolicy, upload, resolveDiscrepancy, uploads, overview, seed, TEMPLATES, listProblemIds: () => (db.prepare('SELECT id FROM service_problems').all() as Array<{ id: string }>).map((r) => r.id),
     listAlarmIds: () => (db.prepare('SELECT id FROM alarms').all() as Array<{ id: string }>).map((r) => r.id) };
 }

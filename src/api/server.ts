@@ -21,6 +21,7 @@ import * as acc from '../core/access.ts';
 import { registerUto } from './uto-routes.ts';
 import { registerWfm } from './wfm-routes.ts';
 import { registerOss } from './oss-routes.ts';
+import { registerOps } from './ops-routes.ts';
 
 const db = openDb();
 if (isEmpty(db)) resetDemo(db);
@@ -297,8 +298,9 @@ app.post('/api/geo', async (req, res, next) => {
 
 /* ── УТО: приход, перемещение, выдача, установка, возврат — от имени вошедшего сотрудника (src/api/uto-routes.ts) ── */
 registerUto(app, svc, (req) => { const s = sessionOf(req); return (s && employeeOf(s)) || fail('UNAUTHORIZED', 'Нужно войти в систему.'); });
-registerWfm(app, svc, (req) => { const s = sessionOf(req); return (s && employeeOf(s)) || fail('UNAUTHORIZED', 'Нужно войти в систему.'); });
+registerWfm(app, svc, (req) => { const s = sessionOf(req); return (s && employeeOf(s)) || fail('UNAUTHORIZED', 'Нужно войти в систему.'); }, (req) => systemOf(req, 'billing'));
 registerOss(app, svc, (req) => { const s = sessionOf(req); return (s && employeeOf(s)) || fail('UNAUTHORIZED', 'Нужно войти в систему.'); });
+registerOps(app, svc, (req) => { const s = sessionOf(req); return (s && employeeOf(s)) || fail('UNAUTHORIZED', 'Нужно войти в систему.'); }, systemOf);   // техучёт: каталог, TMF652/655, тикеты CRM
 
 /* ── «Проверить ещё раз» для красной квартиры: повторная активация через MCP (в демо — симулятор) ── */
 app.post('/api/recheck', async (req, res, next) => {
@@ -384,16 +386,17 @@ const sqPlaces = (id: string): string[] => {
   } catch { /* не наш id */ }
   return fail('ELEMENT_NOT_FOUND', `Проверка ${id} не найдена.`, { id });
 };
-const tmfCheck = (places: string[]) => {
+const tmfCheck = (places: string[], record?: Ctx) => {
   const now = new Date().toISOString();
   const items = places.map((place, i) => {
-    const r = svc.checkAddress(place) as any;
+    const r = (record ? svc.qualify(record, place) : svc.checkAddress(place)) as any;
     const addrId = r.address.location_id ?? r.address.id;
     return {
       '@type': 'CheckServiceQualificationItem', id: String(i + 1), state: 'done', qualificationResult: r.tmf.qualificationResult, expirationDate: r.tmf.expirationDate,
       service: { '@type': 'Service', place: [{ '@type': 'RelatedPlaceRefOrValue', role: 'installationAddress',
         place: { '@type': 'PlaceRef', id: addrId, href: `${TMF}/geographicAddressManagement/v4/geographicAddress/${encodeURIComponent(addrId)}`, '@referredType': 'GeographicAddress' } }] },
-      eligibilityResultReason: r.feasibility === 'available' ? [] : [{ '@type': 'EligibilityResultReason', code: r.feasibility, label: r.reason ?? r.label }],
+      eligibilityResultReason: r.tmf.eligibilityResultReason ?? (r.feasibility === 'available' ? [] : [{ '@type': 'EligibilityResultReason', code: r.feasibility, label: r.reason ?? r.label }]),
+      appointmentRequired: r.tmf.appointmentRequired, alternateServiceProposal: r.tmf.alternateServiceProposal,
     };
   });
   const id = sqId(places);
@@ -412,7 +415,7 @@ app.post(SQ, (req, res, next) => {
       const p = (it?.service?.place ?? []).map((x: any) => x?.place?.id).find(Boolean);
       return p ? String(p) : fail('VALIDATION_ERROR', 'Нужен serviceQualificationItem[].service.place[].place.id — адрес проверки.');
     });
-    res.status(201).json(tmfCheck(places));
+    res.status(201).json(tmfCheck(places, { channel: 'integration', tool: 'TMF645 POST /checkServiceQualification', actor: 'integration:tmf645' }));
   } catch (e) { next(e); }
 });
 app.get(`${SQ}/:id`, raw((req) => tmfCheck(sqPlaces(String(req.params.id)))));
@@ -477,6 +480,8 @@ app.post('/api/integration/activation-events', wrap((req) => {
   return svc.submitActivationResult(integ('POST /activation-events', sys), { ...req.body, source: 'stand' });
 }));
 app.post('/api/integration/orders', wrap((req) => svc.registerOrder(integ('POST /orders', systemOf(req, 'orders')), req.body)));
+/* CRM согласовала визит после автотеста без выезда (TMF646 Appointment) → OSS заказывает наряд в WFM (бриф OSS, разд. 10) */
+app.post('/api/integration/visit-appointments', wrap((req) => svc.receiveVisitAppointment(integ('POST /visit-appointments', systemOf(req, 'billing')), req.body ?? {})));
 app.post('/api/integration/service-events', wrap((req) => {
   const sys = systemOf(req, 'billing');
   return svc.submitServiceEvent(integ('POST /service-events', sys), { ...req.body, source: 'billing' });

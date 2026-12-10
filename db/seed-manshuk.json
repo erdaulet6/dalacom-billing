@@ -2987,7 +2987,16 @@
    "category": "closure",
    "name": "Муфта оптическая со сплиттером (ОМСп)",
    "attrs": {
-    "splitter": "1×8, 1-й каскад",
+    "splitter": "1-й каскад (коэффициент деления на схеме не указан)",
+    "mount": "колодец ККС"
+   }
+  },
+  {
+   "id": "OPSP",
+   "category": "closure",
+   "name": "Муфта оптическая со сплиттером (ОПСп)",
+   "attrs": {
+    "splitter": "1-й каскад (коэффициент деления на схеме не указан)",
     "mount": "колодец ККС"
    }
   },
@@ -3051,7 +3060,7 @@
  ],
  "olt": {
   "id": "OLT-MNS",
-  "name": "OLT АТС50",
+  "name": "OLT50",
   "site": "АТС50, с. Маншук (здание акимата)",
   "pon_capacity": 16
  },
@@ -3082,7 +3091,7 @@
   "locks": 0,
   "ports": {
    "1": "Аплинк: СЛ2/1/002 ОК8 → АТС Жалгызкудук (17 651 м)",
-   "2": "OLT АТС50"
+   "2": "OLT50"
   }
  },
  "site": {
@@ -3094,11 +3103,11 @@
   {
    "id": "SPL-MNS-1",
    "name": "Сплиттер 1-го каскада №1",
-   "ratio": "1x8",
-   "outputs": 8,
+   "ratio": null,
+   "outputs": null,
    "olt_port_id": "OLT-MNS/PON-1",
    "odf_id": null,
-   "spec": "SPL-1x8",
+   "spec": null,
    "parent": null,
    "parent_output": null,
    "location": "ОМСп №1 в ККС у акимата (колодец 301)",
@@ -3211,11 +3220,11 @@
   {
    "id": "SPL-MNS-2",
    "name": "Сплиттер 1-го каскада №2",
-   "ratio": "1x8",
-   "outputs": 8,
+   "ratio": null,
+   "outputs": null,
    "olt_port_id": "OLT-MNS/PON-2",
    "odf_id": null,
-   "spec": "SPL-1x8",
+   "spec": null,
    "parent": null,
    "parent_output": null,
    "location": "ОПСп №2 в ККС у ФАП (колодец 307)",
@@ -4242,7 +4251,8 @@
   {
    "id": "MNS-OMSP-50-001",
    "kind": "closure",
-   "name": "ОМСп 50/001",
+   "name": "ОМСп №1",
+   "spec": "OMSP",
    "lat": 50.74315,
    "lon": 70.845441,
    "note": "в колодце 301 (ККС у акимата)",
@@ -4251,7 +4261,8 @@
   {
    "id": "MNS-OMSP-50-001-1",
    "kind": "closure",
-   "name": "ОМСп 50/001/1",
+   "name": "ОПСп №2",
+   "spec": "OPSP",
    "lat": 50.742552,
    "lon": 70.845087,
    "note": "в колодце 307 (ККС у ФАП)",

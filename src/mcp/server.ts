@@ -33,7 +33,7 @@ const server = new McpServer(
       'Все операции идемпотентны: повтор не создаёт дублей; несовпадающие данные по тому же заказу возвращают конфликт с кодом и объяснением.',
       'Модель застройщика (ONT в каждой квартире): resolve_qr → register_order(unit_id) — линия закрепляется без выезда, Free 1 Мбит/с до оплаты; скорость меняет биллинг через submit_service_event(type=profile_change); отключение — submit_service_event(type=service_terminate): линия возвращается в Welcome 1 Мбит/с для следующего жильца.',
       'Адреса: find_location ищет по тексту, ID справочника или коду РКА; check_address принимает ADDR-…, LOC-… или РКА.',
-      'Резерв порта действует ttl_minutes (по умолчанию 72 ч) и освобождается автоматически, если ONT не выдан.',
+      'Бронь порта (TMF716) действует ttl_minutes (по умолчанию 7 дней — настройка DALACOM_RESERVATION_DAYS) и снимается автоматически, если ONT не выдан.',
       'Каждое изменение публикуется событием TMF в шину (transactional outbox): get_event_feed читает топики по offset, как Kafka consumer.',
       'Демо-режим: активация выполняется симулятором, команды на оборудование не отправляются.',
     ].join('\n'),
@@ -87,7 +87,7 @@ server.registerTool('reserve_port', {
     + 'Резерв со сроком (reserved_until); выдача ONT снимает срок. '
     + 'Отказы: ORDER_NOT_FOUND, ADDRESS_NOT_FOUND, ORDER_ADDRESS_MISMATCH, ORDER_CANCELLED, REQUIRES_CHECK, NO_FREE_PORTS, LINE_ALREADY_INSTALLED.',
   inputSchema: { order_id: orderId, address_id: z.string().min(1).describe('ID точки обслуживания, например ADDR-MNS-029'),
-    ttl_minutes: z.number().int().min(1).max(43200).optional().describe('Срок резерва в минутах, по умолчанию 4320 (72 ч). По истечении порт освобождается, если ONT не выдан.') },
+    ttl_minutes: z.number().int().min(1).max(43200).optional().describe('Срок брони в минутах, по умолчанию 10080 (7 дней, TMF716 reservationPeriod). По истечении порт освобождается, если ONT не выдан.') },
   annotations: RW,
 }, ({ order_id, address_id, ttl_minutes }) => run('reserve_port', (ctx) => svc.reservePort(ctx, order_id, address_id, ttl_minutes)));
 
@@ -277,8 +277,8 @@ server.registerTool('confirm_survey', {
   title: 'Подтвердить обследование адреса',
   description: 'Для адреса со статусом «Требуется проверка»: техник был на месте и подтверждает подключение. Если шкаф адреса известен по исполнительной схеме, '
     + 'обследование подтверждает его (новая сеть не создаётся; можно передать координаты lat/lon, accuracy_m с GPS). '
-    + 'Если шкафа нет и на схеме — указываются число квартир (apartments), этажность (floors), тип сплиттера (splitter_ratio 1x4 | 1x8 | 1x16) и сколько портов ОРК заводится в линию (lit_ports); '
-    + 'система создаёт цепочку учёта: свободный PON-порт OLT → сплиттер → ОРК дома → 18 портов; подъезд и квартиры в адресном справочнике (источник: обследование); '
+    + 'Если шкафа нет и на схеме — указываются число квартир (apartments), этажность (floors), сплиттер ОРК (splitter_ratio — только 1x8: ОРК 1×8) и сколько портов ОРК заводится в линию (lit_ports, до 8); '
+    + 'система создаёт цепочку учёта: свободный PON-порт OLT → сплиттер → ОРК 1×8 дома → 8 портов; подъезд и квартиры в адресном справочнике (источник: обследование); '
     + 'привязывает заказы адреса к квартирам. После этого check_address возвращает «Техническая возможность есть», и заказ подключается обычным путём (reserve_port …). '
     + 'Повтор для уже обследованного адреса ничего не создаёт (idempotent). Отказы: ADDRESS_NOT_FOUND, VALIDATION_ERROR.',
   inputSchema: { address_id: z.string().min(1).describe('Точка обслуживания, например ADDR-MNS-001'), apartments: z.number().int().min(1).max(200).optional(),

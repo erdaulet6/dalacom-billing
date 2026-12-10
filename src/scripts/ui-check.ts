@@ -623,7 +623,7 @@ await test('Карта: метки домов, ОРК, OLT и коммутато
   // Коммутатор: модель, порты, шкаф, замки
   await p.locator('[data-pick="switch:SW-MNS"]').click(); await p.waitForSelector('[data-testid=map-card][data-obj="switch:SW-MNS"]');
   const sw = await p.locator('[data-testid=map-card]').innerText();
-  expect(/Портов/.test(sw) && /Шкаф/.test(sw) && /Замков/.test(sw) && sw.includes("OLT АТС50"), sw.slice(0, 300));
+  expect(/Портов/.test(sw) && /Шкаф/.test(sw) && /Замков/.test(sw) && sw.includes("OLT50"), sw.slice(0, 300));
   await p.locator('.mp-back').click();
   // Дом без координат → «Указать на карте» → клик → сохранить → появилась метка и запись в истории
   await p.locator('[data-pick="building:LOC-B-MNS-FLAT16"]').click(); await p.waitForSelector('[data-testid=map-card]');

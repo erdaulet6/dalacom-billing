@@ -11,6 +11,7 @@ import type { createService, Ctx } from '../core/service.ts';
 import { fail } from '../core/errors.ts';
 import { ROLES, type RoleId } from '../core/roles.ts';
 import * as acc from '../core/access.ts';
+import { settingsView } from '../core/settings.ts';
 
 type Svc = ReturnType<typeof createService>;
 
@@ -70,6 +71,11 @@ export function registerOss(app: Express, svc: Svc, whoOf: (req: Request) => acc
     if (!['fix_account', 'fix_network', 'accept'].includes(d)) fail('VALIDATION_ERROR', 'decision: fix_account | fix_network | accept.');
     return a.resolveDiscrepancy(ctxOf(e, 'discrepancy_resolve'), String(req.params.id), d as 'fix_account');
   }));
+
+  /* Подключение: спрос без покрытия (бриф OSS, «Что хотят видеть»), запросы визита после автотеста, настраиваемые значения пакета */
+  app.get('/api/oss/demand', ok((req) => { see(req, ['noc', 'engineer', 'viewer'], 'Спрос без покрытия'); return svc.demandWithoutCoverage(); }));
+  app.get('/api/oss/visit-requests', ok((req) => { see(req, ['noc', 'viewer'], 'Заказы'); return svc.visitRequests({ state: req.query.state as string | undefined, order_id: req.query.order_id as string | undefined }); }));
+  app.get('/api/oss/settings', ok((req) => { whoOf(req); return { settings: settingsView() }; }));
 
   /* 10. Обзор */
   app.get('/api/oss/overview', ok((req) => { see(req, ['viewer'], 'Обзор'); return a.overview(); }));

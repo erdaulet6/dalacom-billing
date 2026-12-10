@@ -3,6 +3,7 @@
  * Время наряда считается от текущего момента, чтобы доска руководителя и «Мой день» были живыми в любой час.
  */
 import type { Db } from './db.ts';
+import { SETTINGS } from './settings.ts';
 
 const DEMO_PHOTO = 'data:image/svg+xml,' + encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120"><rect width="160" height="120" fill="#dfe7e2"/><rect x="52" y="20" width="56" height="80" rx="4" fill="#fff" stroke="#06452f" stroke-width="3"/>' +
@@ -97,6 +98,14 @@ export function seedWfm(db: Db, ins: Ins, actor: string) {
   for (const [i, m] of Object.entries(stock)) for (const [k, v] of Object.entries(m)) {
     ins('INSERT INTO wfm_material_stock VALUES(?,?,?)', i, k, v);
     ins('INSERT INTO wfm_material_moves(at, installer_id, material_id, delta, actor) VALUES(?,?,?,?,?)', iso(at(-1, 8.5)), i, k, v, actor);
+  }
+  // Остаток меньше чем на N подключений (правило 40) — заявка на пополнение уже ушла на склад.
+  const installNorm = SPECS.find((s) => s[0] === 'WS-INSTALL-ONT')![9];
+  let rpl = 0;
+  for (const [i, m] of Object.entries(stock)) for (const [k, v] of Object.entries(m)) {
+    const min = (installNorm[k] ?? 0) * SETTINGS.minStockConnections;
+    if (v < min) ins(`INSERT INTO wfm_replenishments(id, installer_id, material_id, on_hand, minimum, state, created_at) VALUES(?,?,?,?,?, 'open', ?)`,
+      `RPL-${String(++rpl).padStart(4, '0')}`, i, k, v, min, iso(at(-1, 18)));
   }
 
   const addr = (id: string) => db.prepare('SELECT lat, lon FROM addresses WHERE id = ?').get(id) as { lat: number | null; lon: number | null } | undefined;

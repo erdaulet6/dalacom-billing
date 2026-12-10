@@ -12,6 +12,7 @@ import { UtoFlow, UtoActions, PassportActions, ActorChip } from './uto.tsx';
 import { WorkPage } from './wfm.tsx';
 import { FaultsPage, LimitsPage, UploadsPage, OverviewPage, NoAccess, SchemePage } from './oss.tsx';
 import { canSee, homeOf, navOf, navLabel, MORE_LABEL, NO_ACCESS } from './screens.ts';
+import { useDscAlerts } from './techacc.tsx';
 
 /* ═══════════════ Язык ═══════════════ */
 
@@ -57,6 +58,7 @@ const svcTone = (s: string | null): Tone => (s === 'active' ? 'ok' : s === 'pend
 function orderStage(lang: Lang, o: any): { label: string; tone: Tone } {
   const kk = lang === 'kk';
   if (o.line) return { label: kk ? 'Роутер желіде жоқ' : 'Роутер не в сети', tone: 'bad' };
+  if (o.dsc) return { label: kk ? 'Сәйкессіздік' : 'Расхождение учёта', tone: 'bad' };
   if (o.order_status === 'cancelled') return { label: kk ? 'Жойылды' : 'Отменён', tone: 'mute' };
   if (o.service.status === 'active') return { label: SERVICE_STATUS[lang].active, tone: 'ok' };
   if (o.service.status === 'activation_failed') return { label: SERVICE_STATUS[lang].activation_failed, tone: 'bad' };
@@ -131,7 +133,7 @@ function lineAlerts(snap: Snap): any[] {
   });
 }
 /** Куда ведёт строка: заказ — в карточку заказа, линия без договора — в атлас к порту квартиры. */
-const rowRoute = (o: any): Route => (o.line ? { page: 'network', id: o.network.port_id } : { page: 'orders', id: o.order_id });
+const rowRoute = (o: any): Route => (o.dsc ? { page: 'uploads', id: 'dsc' } : o.line ? { page: 'network', id: o.network.port_id } : { page: 'orders', id: o.order_id });
 
 function SitePicker({ t, lang, snap, value, onChange, testid }: { t: T; lang: Lang; snap: Snap; value: string; onChange: (v: string) => void; testid?: string }) {
   const [open, setOpen] = useState(false);
@@ -340,7 +342,7 @@ export function App() {
   const counts = useMemo(() => {
     if (!snap) return null;
     return {
-      attention: snap.orders.filter((o: any) => o.work.queue === 'attention').length + lineAlerts(snap).length,
+      attention: snap.orders.filter((o: any) => o.work.queue === 'attention').length + lineAlerts(snap).length + (snap.oss_counts?.dsc_open ?? 0),
       free: snap.boxes.reduce((n: number, b: any) => n + b.counts.available, 0),
       terminals: snap.terminals.length,
       orders: snap.orders.length,
@@ -567,7 +569,7 @@ function AttentionList({ t, lang, orders, go }: { t: T; lang: Lang; orders: any[
   };
   const detail = (o: any) => {
     switch (o.work.reason) {
-      case 'activation_failed': case 'line_offline': return o.service.reason ?? '';
+      case 'activation_failed': case 'line_offline': case 'discrepancy': return o.service.reason ?? '';
       case 'return_pending': return kk ? `${o.terminal.serial} монтажшыда, қоймаға қайтарылмаған` : `Роутер ${o.terminal.serial} у инсталлятора, на склад не вернули`;
       case 'address_unverified': return kk ? 'Мекенжай РКА-да жоқ, зерттелмеген — порт брондауға болмайды' : 'Адреса нет в РКА, не обследован — порт зарезервировать нельзя';
       case 'network_incident': return o.service.overlays?.find((x: any) => x.type === 'network_incident')?.note ?? '';
@@ -580,7 +582,7 @@ function AttentionList({ t, lang, orders, go }: { t: T; lang: Lang; orders: any[
       <h3 className="a-h3"><Icon name="alert" />{t('att_title')}<span className="a-count a-count--bad">{orders.length}</span></h3>
       <ul>
         {orders.map((o) => {
-          const pl = place(o); const sev = ['activation_failed', 'network_incident', 'line_offline'].includes(o.work.reason) ? 'bad' : 'warn';
+          const pl = place(o); const sev = ['activation_failed', 'network_incident', 'line_offline', 'discrepancy'].includes(o.work.reason) ? 'bad' : 'warn';
           return (
             <li key={o.key ?? o.order_id}>
               <a href={toHash(rowRoute(o))} className={`a-att__row is-${sev}`} data-order={o.order_id || undefined} data-line={o.line ? o.terminal.serial : undefined}
@@ -588,7 +590,7 @@ function AttentionList({ t, lang, orders, go }: { t: T; lang: Lang; orders: any[
                 <span className="a-att__where"><b>{pl.house}</b><small>{pl.where}</small></span>
                 <span className="a-att__what"><b>{t(`reason_${o.work.reason}`)}</b>{detail(o) && <small>{detail(o)}</small>}</span>
                 <span className="a-att__who"><small>{t('att_next')}</small><b>{o.work.next_step ? t(`next_${o.work.next_step}`) : '—'}</b><em>{o.work.owner ? t(`owner_${o.work.owner}`) : ''}</em></span>
-                <span className="a-att__go"><span className="w-mono">{o.line ? o.terminal.serial : o.order_id}</span><Icon name="arrow" /></span>
+                <span className="a-att__go"><span className="w-mono">{o.line || o.dsc ? o.terminal.serial : o.order_id}</span><Icon name="arrow" /></span>
               </a>
             </li>
           );
@@ -604,7 +606,8 @@ function Dispatch({ t, lang, snap, go }: { t: T; lang: Lang; snap: Snap; go: (r:
   useEffect(() => { try { sessionStorage.setItem('dl-queue', queue); sessionStorage.setItem('dl-site', site); } catch { /* noop */ } }, [queue, site]);
   const [q, setQ] = useState('');
   const inSite = siteMatch(snap, site);
-  const bySite = [...snap.orders, ...lineAlerts(snap)].filter((o: any) => inSite(o) && matchOrder(o, q) > 0);
+  const dsc = useDscAlerts(snap, true);   // расхождения учёта — без привязки к дому, видны при выборе «все участки»
+  const bySite = [...snap.orders, ...lineAlerts(snap), ...(site ? [] : dsc)].filter((o: any) => inSite(o) && matchOrder(o, q) > 0);
   const n = (q: Queue) => (q === 'all' ? bySite.length : bySite.filter((o: any) => o.work.queue === q).length);
   const rows = bySite.filter((o: any) => queue === 'all' || o.work.queue === queue).sort(sortOrders);
 
@@ -637,11 +640,11 @@ function Dispatch({ t, lang, snap, go }: { t: T; lang: Lang; snap: Snap; go: (r:
           <tbody>
             {rows.map((o: any) => {
               const st = orderStage(lang, o); const w = o.work;
-              const sev = w.queue === 'attention' ? (['activation_failed', 'network_incident', 'line_offline'].includes(w.reason) ? 'bad' : 'warn') : '';
+              const sev = w.queue === 'attention' ? (['activation_failed', 'network_incident', 'line_offline', 'discrepancy'].includes(w.reason) ? 'bad' : 'warn') : '';
               return (
                 <tr key={o.key ?? o.order_id} className={sev ? `is-${sev}` : ''} data-order={o.order_id || undefined} data-line={o.line ? o.terminal.serial : undefined} data-queue={w.queue} onClick={() => go(rowRoute(o))}>
-                  <td>{o.line
-                    ? <a className="a-idlink a-linerow" href={toHash(rowRoute(o))} onClick={(e) => e.stopPropagation()}><small>{t('line_no_contract')}</small><span className="w-mono">{o.terminal.serial}</span></a>
+                  <td>{o.line || o.dsc
+                    ? <a className="a-idlink a-linerow" href={toHash(rowRoute(o))} onClick={(e) => e.stopPropagation()}><small>{o.dsc ? t('reason_discrepancy') : t('line_no_contract')}</small><span className="w-mono">{o.terminal.serial}</span></a>
                     : <a className="w-mono a-idlink" href={toHash({ page: 'orders', id: o.order_id })} onClick={(e) => e.stopPropagation()}>{o.order_id}</a>}</td>
                   <td className="w-addr"><span>{addrTiny(o.address.name)}</span>{o.apartment && <b>{aptLabel(lang, o.apartment)}</b>}</td>
                   <td><Tag tone={st.tone}>{st.label}</Tag></td>

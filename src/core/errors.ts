@@ -35,7 +35,9 @@ export type ErrorCode =
   | 'FORBIDDEN'
   | 'TERMINAL_EXISTS'
   | 'DEVICE_OFFLINE'
-  | 'DEVICE_NOT_MANAGED';
+  | 'DEVICE_NOT_MANAGED'
+  | 'NO_VISIT_REQUEST'
+  | 'VISIT_ALREADY_SCHEDULED';
 
 export class DomainError extends Error {
   readonly code: ErrorCode;

@@ -35,8 +35,9 @@ interface Seed {
 }
 
 export const TABLES_IN_DELETE_ORDER = [
+  'oss_visit_requests', 'oss_demand',
   'alarms', 'service_problems', 'whitelist_versions', 'discrepancies', 'doc_uploads',
-  'service_tests', 'wfm_reassignments', 'wfm_absence_requests', 'wfm_shift_marks', 'wfm_profiles', 'wfm_geo_marks', 'wfm_material_moves', 'wfm_material_stock', 'wfm_materials', 'wfm_appointments', 'wfm_assignments', 'wfm_works', 'wfm_work_orders', 'wfm_shifts', 'wfm_skills', 'wfm_work_specs',
+  'service_tests', 'wfm_exceptions', 'wfm_replenishments', 'wfm_reassignments', 'wfm_absence_requests', 'wfm_shift_marks', 'wfm_profiles', 'wfm_geo_marks', 'wfm_material_moves', 'wfm_material_stock', 'wfm_materials', 'wfm_appointments', 'wfm_assignments', 'wfm_works', 'wfm_work_orders', 'wfm_shifts', 'wfm_skills', 'wfm_work_specs',
   'tmf_deliveries', 'service_orders', 'cable_segments', 'structures', 'device_diag', 'device_mgmt', 'bus_consumers', 'bus_messages', 'outbox', 'events', 'incidents', 'service_events', 'activation_events', 'services', 'terminal_history',
   'box_ports', 'terminals', 'orders', 'addresses', 'boxes', 'splitters', 'odfs', 'olt_ports', 'olts', 'installers', 'warehouses',
   'geo_history', 'geo_points', 'switch_ports', 'switches', 'service_profiles', 'resource_specs', 'locations',
@@ -276,9 +277,9 @@ type ManshukSeed = {
   olt_ports: Array<{ id: string; olt_id: string; name: string; slot: number; number: number }>;
   switch: { id: string; name: string; spec: string; model: string; serial: string; site: string; cabinet: string; locks: number; ports: Record<string, string> };
   site: { id: string; lat: number; lon: number };
-  splitters: Array<{ id: string; name: string; ratio: string; outputs: number; olt_port_id: string; spec: string; parent: string | null; parent_output: number | null; location: string; closure: string | null }>;
+  splitters: Array<{ id: string; name: string; ratio: string | null; outputs: number | null; olt_port_id: string; spec: string; parent: string | null; parent_output: number | null; location: string; closure: string | null }>;
   boxes: Array<{ id: string; name: string; capacity: number; splitter_id: string | null; spec: string; location: string; location_id: string | null; lit_ports: Record<string, number>; lat: number; lon: number }>;
-  structures: Array<{ id: string; kind: string; name: string; lat: number | null; lon: number | null; note: string | null; parent?: string }>;
+  structures: Array<{ id: string; kind: string; name: string; lat: number | null; lon: number | null; note: string | null; parent?: string; spec?: string }>;
   cable_segments: Array<{ id: string; cable_name: string; fibers: number; from_id: string; to_id: string; length_m: number | null; geometry: number[][]; note: string | null }>;
   /** Многоквартирный дом посёлка (объект карты flat16): факты — от заказчика и из биллинга, неизвестное не заполнено. */
   mdu: {
@@ -324,13 +325,14 @@ function loadManshuk(db: Db, ins: Ins, loc: Loc, at: string, actor: string) {
   }
 
   const specOf = (k: string) => ({ pole: 'POLE', manhole: 'MANHOLE-KKS', closure: 'OMSP', site: null } as Record<string, string | null>)[k];
+  // Тип узла из схемы (ОМСп / ОПСп), иначе — по виду; коэффициент деления, которого нет на схеме, — пустой (не заполняем)
   for (const s of M.structures) {
     ins(`INSERT INTO structures(id, kind, name, spec_id, locality_id, parent_id, lat, lon, geo_source, geo_accuracy_m, geo_measured_at, note) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-      s.id, s.kind, s.name, specOf(s.kind), L.id, s.parent ?? null, s.lat, s.lon, s.lat == null ? null : g.source, s.lat == null ? null : g.accuracy_m, s.lat == null ? null : g.measured_at, s.note);
+      s.id, s.kind, s.name, s.spec ?? specOf(s.kind), L.id, s.parent ?? null, s.lat, s.lon, s.lat == null ? null : g.source, s.lat == null ? null : g.accuracy_m, s.lat == null ? null : g.measured_at, s.note);
   }
   for (const s of M.splitters) {
     ins(`INSERT INTO splitters(id, name, ratio, outputs, olt_port_id, odf_id, spec_id, odf_port, parent_splitter_id, parent_output, location, closure_id) VALUES(?,?,?,?,?, NULL, ?, NULL, ?,?,?,?)`,
-      s.id, s.name, s.ratio, s.outputs, s.olt_port_id, s.spec, s.parent, s.parent_output, s.location, s.closure);
+      s.id, s.name, s.ratio ?? '', s.outputs ?? 0, s.olt_port_id, s.spec, s.parent, s.parent_output, s.location, s.closure);
   }
   for (const b of M.boxes) {
     ins('INSERT INTO boxes(id, name, spec_id, capacity, splitter_id, location_id, location) VALUES(?,?,?,?,?,?,?)', b.id, b.name, b.spec, b.capacity, b.splitter_id, b.location_id, b.location);

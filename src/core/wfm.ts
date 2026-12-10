@@ -15,6 +15,7 @@ import type { Db } from './db.ts';
 import { nowIso } from './db.ts';
 import { fail } from './errors.ts';
 import type { Ctx } from './service.ts';
+import { SETTINGS } from './settings.ts';
 
 export const WO_STATES = ['acknowledged', 'rejected', 'pending', 'held', 'inProgress', 'cancelled', 'completed', 'failed', 'partial'] as const;
 export type WoState = typeof WO_STATES[number];
@@ -35,12 +36,18 @@ export const CLOSE_RU: Record<CloseItem, string> = {
   service_ok: 'Система подтвердила: услуга работает',
 };
 
-/** Пороги — бизнес-правила брифа (предложенные значения). */
-export const RULES = { travelMin: 30, enrouteBeforeMin: 30, geoZoneM: 200, overusePct: 20, slotStepMin: 30, leadMin: 60,
-  noShowMin: 15, maxKm: 30, testAttempts: 3, testPauseMin: 2, testAnswerMin: 10 } as const;
-/** Веса баллов выбора инсталлятора (бриф 14, п. 8.2; предложение — согласовать с полевой службой). */
-export const SCORE_WEIGHTS = { complex: { proximity: 0.5, load: 0.3, skill: 0.2 }, normal: { proximity: 0.6, load: 0.4, skill: 0 } } as const;
-const LEVEL_SCORE: Record<string, number> = { trainee: 0, regular: 50, senior: 100 };
+/** Решённое в пакете (не «предложение»): 3 попытки теста (правило 31). Шаг сетки поиска времени и минимальный запас до первого визита — параметры поиска, не бизнес-правила.
+ *  Всё, что помечено «предложение» (веса, 30 км, 30 мин, 200 м, 20 %, 15 мин, 10 мин, 3 подключения), — в SETTINGS (settings.ts) и читается при каждом вызове. */
+export const RULES = { slotStepMin: 30, leadMin: 60 } as const;
+
+/** События WFM в шину (TMF646 / TMF697 / TMF639) — дополняют EVENT_MAP сервиса. */
+export const WFM_EVENTS: Record<string, { type: string; topic: string; api: string; entity: string }> = {
+  appointment_state_changed: { type: 'AppointmentStateChangeEvent', topic: 'dalacom.workforce.workorder', api: 'TMF646', entity: 'appointment' },
+  wo_jeopardy: { type: 'WorkOrderAttributeValueChangeEvent', topic: 'dalacom.workforce.workorder', api: 'TMF697', entity: 'workOrder' },
+  materials_received: { type: 'ResourceAttributeValueChangeEvent', topic: 'dalacom.workforce.workorder', api: 'TMF639', entity: 'resource' },
+  materials_replenishment: { type: 'ResourceAttributeValueChangeEvent', topic: 'dalacom.workforce.workorder', api: 'TMF639', entity: 'resource' },
+  materials_returned: { type: 'ResourceAttributeValueChangeEvent', topic: 'dalacom.workforce.workorder', api: 'TMF639', entity: 'resource' },
+};
 
 type Spec = { id: string; name: string; description: string | null; is_appointment_required: number; standard_duration_min: number; skill: string; priority: number;
   sla_hours: number | null; required_close: string; material_norm: string; lifecycle_status: string; complex: number };
@@ -71,10 +78,14 @@ export type WorkChar = {
   /** Ход проверки услуги после «Монтаж готов»: попытка N из 3, диагностика при неудаче. */
   service_check?: { state: 'checking' | 'ok' | 'fail' | 'cant_fix'; cycle: number; attempt: number; started_at: string; diagnosis?: Diagnosis | null; reason?: string };
   scans_sent?: { at: string };
+  /** Угроза срыва, на которую система уже отреагировала (правило 30): переназначение → событие в CRM → исключение руководителю. Один раз на причину. */
+  jeopardy_auto?: Array<{ code: string; at: string; from: string | null; to: string | null; to_name: string | null; text: string }>;
 };
 export type Diagnosis = { metric: string; value: string; norm: string; cause: string; check: string; network: boolean };
+/** parts.proximity = null — координат нет (у адреса работ или у инсталлятора): критерий «близость» для этого кандидата не считается,
+ *  итог — по остальным критериям с их весами, приведённый к 0–100 (в пакете случай не описан). */
 export type Slot = { start: string; end: string; installer_id: string; installer_name: string; load_min: number; load_pct: number; ont_on_hands: number; level: number; level_code: string;
-  km: number | null; score: number; parts: { proximity: number; load: number; skill: number }; week: number };
+  km: number | null; score: number; parts: { proximity: number | null; load: number; skill: number }; week: number };
 type Mark = { at: string; lat?: number | null; lon?: number | null; distance_m?: number | null; in_zone?: boolean | null };
 
 export interface WfmDeps {
@@ -103,8 +114,14 @@ export function distanceM(lat1: number, lon1: number, lat2: number, lon2: number
   return Math.round(2 * R * Math.asin(Math.sqrt(h)));
 }
 const ACTIVE: WoState[] = ['acknowledged', 'pending', 'held', 'inProgress'];
+/** Визит в силе: создан или подтверждён (TMF646). */
+const LIVE_APT: AptStatus[] = ['initialized', 'confirmed'];
+/** Типы отсутствия, которые инсталлятор выбирает в «Не выйду» (бриф 14, разд. 3; «невыход» и «снят с линии» ставит система). */
+export const WONT_COME_TYPES = ['sick', 'vacation', 'training'] as const;
 
 export function createWfm(db: Db, deps: WfmDeps) {
+  // База, созданная до появления колонки «тип» в заявке «Не выйду», получает её без пересоздания.
+  if (!(db.prepare(`SELECT 1 FROM pragma_table_info('wfm_absence_requests') WHERE name = 'type'`).get())) db.exec(`ALTER TABLE wfm_absence_requests ADD COLUMN type TEXT`);
   const q = {
     spec: (id: string) => db.prepare('SELECT * FROM wfm_work_specs WHERE id = ?').get(id) as Spec | undefined,
     wo: (id: string) => db.prepare('SELECT * FROM wfm_work_orders WHERE id = ?').get(String(id).trim().toUpperCase()) as WoRow | undefined,
@@ -133,7 +150,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
 
   /* ───────────── Поиск времени: TMF646 SearchTimeSlot ─────────────
    * Время свободно, если есть инсталлятор с навыком, в смене на всё время работы, без пересечения с другими работами
-   * с запасом на дорогу 30 мин (RULES.travelMin). Выбор лучшего: раньше по времени → меньше загрузка за день → есть ONT на руках → выше уровень. */
+   * с запасом на дорогу 30 мин (SETTINGS.travelMin). Выбор лучшего: раньше по времени → меньше загрузка за день → есть ONT на руках → выше уровень. */
   function busyOf(inst: string, excludeWorkId?: string) {
     return (db.prepare(`SELECT a.start_at, a.end_at, a.work_id FROM wfm_assignments a JOIN wfm_works w ON w.id = a.work_id
       WHERE a.installer_id = ? AND a.state NOT IN ('cancelled','rejected') AND w.state NOT IN ('cancelled','rejected','failed') AND a.start_at IS NOT NULL`).all(inst) as Array<{ start_at: string; end_at: string; work_id: string }>)
@@ -163,7 +180,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
     const working = sh.some((s) => (s.type === 'shift' || s.type === 'duty') && Date.parse(s.start_at) <= start && Date.parse(s.end_at) >= end);
     const absent = sh.some((s) => !['shift', 'duty'].includes(s.type) && overlap(Date.parse(s.start_at), Date.parse(s.end_at), start, end));
     if (!working || absent) return false;
-    const pad = RULES.travelMin * 60_000;
+    const pad = SETTINGS.travelMin * 60_000;
     return !busyOf(inst, excludeWorkId).some(([s, e]) => overlap(s - pad, e + pad, start, end));
   }
   /** Где инсталлятор перед работой в момент t: адрес предыдущей работы, иначе последняя геоотметка (бриф 14, «Выбор лучшего»). */
@@ -192,7 +209,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
     const people = candidates(spec.skill);
     const target = input.address_id ? q.address(input.address_id) : undefined;
     const slots: Slot[] = [];
-    const W = spec.complex ? SCORE_WEIGHTS.complex : SCORE_WEIGHTS.normal;
+    const W = spec.complex ? SETTINGS.scoreWeights.complex : SETTINGS.scoreWeights.normal;
     const tryAt = (t: number) => {
       for (const p of people) {
         if (!freeAt(p.id, t, t + dur * 60_000, input.excludeWorkId)) continue;
@@ -203,10 +220,13 @@ export function createWfm(db: Db, deps: WfmDeps) {
         const loadMin = dayLoadMin(p.id, startIso);
         const shiftMin = dayShiftMin(p.id, startIso);
         // Баллы 0–100: близость (0 км = 100, от 30 км = 0), загрузка (100 − доля занятой смены с этой работой), уровень навыка (стажёр 0 / инсталлятор 50 / старший 100)
-        const proximity = km == null ? 50 : Math.max(0, Math.round(100 - (km / RULES.maxKm) * 100));
+        // Нет координат (адреса работ или места инсталлятора) — в пакете не описано: близость не считается (null), а не подставляется,
+        // итог — по остальным критериям с их весами, приведённый к шкале 0–100.
+        const proximity = km == null ? null : Math.max(0, Math.round(100 - (km / SETTINGS.scoreMaxKm) * 100));
         const load = shiftMin ? Math.max(0, Math.round(100 - ((loadMin + dur) / shiftMin) * 100)) : 0;
-        const skill = LEVEL_SCORE[lvlCode] ?? 50;
-        const score = Math.round(proximity * W.proximity + load * W.load + skill * W.skill);
+        const skill = SETTINGS.skillLevelScore[lvlCode] ?? SETTINGS.skillLevelScore.regular;
+        const wSum = (proximity == null ? 0 : W.proximity) + W.load + W.skill;
+        const score = wSum ? Math.round(((proximity ?? 0) * (proximity == null ? 0 : W.proximity) + load * W.load + skill * W.skill) / wSum) : 0;
         slots.push({ start: startIso, end: new Date(t + dur * 60_000).toISOString(), installer_id: p.id, installer_name: short(p.name),
           load_min: loadMin, load_pct: shiftMin ? Math.round(((loadMin + dur) / shiftMin) * 100) : 100, ont_on_hands: onHandsOnt(p.id), level: LEVEL[lvlCode] ?? 2, level_code: lvlCode, km,
           score, parts: { proximity, load, skill }, week: weekCount(p.id) });
@@ -268,16 +288,22 @@ export function createWfm(db: Db, deps: WfmDeps) {
     return { total: best.score, ...best.parts, km: best.km, load_pct: best.load_pct, level: best.level_code, ont_on_hands: best.ont_on_hands,
       candidates: slots.filter((s) => s.start === best.start).map((s) => ({ installer_id: s.installer_id, name: s.installer_name, score: s.score, km: s.km })) };
   }
-  function autoAssign(ctx: Ctx, woId: string, opt: { start?: string | null; from?: string; reason?: string; exclude?: string[] } = {}) {
+  /**
+   * opt.keepHeld — переназначение отложенной работы (выбыл с линии, правило 20): работа и наряд остаются held, новое назначение — acknowledged;
+   *   в работу (inProgress) их переводит «Принять» нового инсталлятора (правило 24).
+   * opt.aptStatus — статус нового визита TMF646: бронь CRM через API — initialized (confirmed — после подтверждения абонентом, правило 9).
+   */
+  function autoAssign(ctx: Ctx, woId: string, opt: { start?: string | null; from?: string; reason?: string; exclude?: string[]; keepHeld?: boolean; aptStatus?: AptStatus } = {}) {
     const wo = q.wo(woId)!;
     const work = q.works(woId)[0];
     const spec = q.spec(work.spec_id)!;
     const apt = q.apt(woId);
-    const exact = opt.start ?? (opt.from ? null : apt && apt.status !== 'cancelled' ? apt.start_at : null);
+    const exact = opt.start ?? (opt.from ? null : apt && LIVE_APT.includes(apt.status) ? apt.start_at : null);
     let { slots } = searchTimeSlot({ spec_id: spec.id, address_id: wo.address_id, exact, from: opt.from, excludeWorkId: work.id });
     slots = slots.filter((s) => !(opt.exclude ?? []).includes(s.installer_id));
     const at = nowIso();
     const best = slots[0];
+    const prev = q.asg(work.id);
     for (const a of q.asgAll(work.id).filter((x) => !['cancelled', 'rejected', 'completed'].includes(x.state))) {
       db.prepare(`UPDATE wfm_assignments SET state = 'cancelled', reason = ? WHERE id = ?`).run(opt.reason ?? 'переназначение', a.id);
     }
@@ -291,12 +317,15 @@ export function createWfm(db: Db, deps: WfmDeps) {
       VALUES(?,?,?,?,?,?,?, 'acknowledged', 'auto', ?, ?, ?)`)
       .run(asgId, work.id, best.installer_id, spec.skill, `${spec.name}: ${best.installer_name}`, best.start, best.end, opt.reason ?? null,
         JSON.stringify(scoreOf(best, slots)), at);
-    upsertAppointment(ctx, wo, spec, best.start, best.end);
+    upsertAppointment(ctx, wo, spec, best.start, best.end, opt.aptStatus);
     const ch = J<WorkChar>(work.characteristic, {});
+    // Другой инсталлятор начинает с «Принять»: этапы прежнего и его ONT (остаётся на нём до сдачи на склад, правило 22) к новому не переходят.
+    if (prev && prev.installer_id !== best.installer_id) { ch.stages = {}; delete ch.scan_ont; }
     ch.needs_pickup = spec.id === 'WS-INSTALL-ONT' && !hasOntForOrder(best.installer_id, wo.order_id);
-    db.prepare(`UPDATE wfm_works SET state = 'acknowledged', characteristic = ? WHERE id = ?`).run(JSON.stringify(ch), work.id);
+    const held = !!opt.keepHeld && wo.state === 'held';
+    db.prepare(`UPDATE wfm_works SET state = ?, characteristic = ? WHERE id = ?`).run(held ? 'held' : 'acknowledged', JSON.stringify(ch), work.id);
     db.prepare(`UPDATE wfm_work_orders SET requested_start_date = ?, expected_completion_date = ? WHERE id = ?`).run(best.start, best.end, woId);
-    setState(ctx, q.wo(woId)!, 'acknowledged', `Назначен автоматически: ${best.installer_name}, ${best.start}.`);
+    if (!held) setState(ctx, q.wo(woId)!, 'acknowledged', `Назначен автоматически: ${best.installer_name}, ${best.start}.`);
     deps.logEvent(ctx, { action: 'wo_assigned', order_id: wo.order_id, summary: `${woId}: назначен ${best.installer_name} на ${fmtLocal(best.start)} (автоматически${opt.reason ? `, ${opt.reason}` : ''}).`,
       data: { work_order: woId, installer: best.installer_id, start: best.start, method: 'auto' } });
     return best;
@@ -305,18 +334,26 @@ export function createWfm(db: Db, deps: WfmDeps) {
     if (!orderId) return true;
     return !!db.prepare(`SELECT 1 FROM terminals WHERE installer_id = ? AND order_id = ? AND status = 'issued'`).get(inst, orderId);
   }
-  function upsertAppointment(ctx: Ctx, wo: WoRow, spec: Spec, start: string, end: string) {
+  function upsertAppointment(ctx: Ctx, wo: WoRow, spec: Spec, start: string, end: string, status?: AptStatus) {
     if (!spec.is_appointment_required) return;
     const at = nowIso();
     const cur = q.apt(wo.id);
-    if (cur && cur.status !== 'cancelled' && cur.start_at === start) { db.prepare(`UPDATE wfm_appointments SET end_at = ?, last_update = ? WHERE id = ?`).run(end, at, cur.id); return; }
-    if (cur && cur.status !== 'cancelled') db.prepare(`UPDATE wfm_appointments SET status = 'cancelled', note = 'перенос: новый визит', last_update = ? WHERE id = ?`).run(at, cur.id);
+    if (cur && LIVE_APT.includes(cur.status) && cur.start_at === start) { db.prepare(`UPDATE wfm_appointments SET end_at = ?, last_update = ? WHERE id = ?`).run(end, at, cur.id); return; }
+    if (cur && LIVE_APT.includes(cur.status)) cancelAppointment(ctx, wo, cur, 'перенос: новый визит');
     const n = (db.prepare('SELECT count(*) n FROM wfm_appointments WHERE work_order_id = ?').get(wo.id) as { n: number }).n;
     const id = `APT-${wo.id.slice(3)}${n ? `-${n + 1}` : ''}`;
-    // Визит бронирует CRM (TMF646); в демо — подтверждён сразу при брони.
-    db.prepare(`INSERT INTO wfm_appointments(id, work_order_id, category, start_at, end_at, status, contact, note, creation_date, last_update) VALUES(?,?,?,?,?, 'confirmed', ?, ?, ?, ?)`)
-      .run(id, wo.id, spec.name, start, end, wo.contact, 'Подтверждён абонентом через CRM (демо)', at, at);
-    deps.logEvent(ctx, { action: 'appointment_created', order_id: wo.order_id, summary: `Визит ${id}: ${fmtLocal(start)}, точное время.`, data: { appointment: id, start, end, work_order: wo.id } });
+    // Визит бронирует CRM (TMF646). Внутреннее автоназначение (наряд из OSS) в демо подтверждает визит сразу; бронь через API — initialized → confirmed (правило 9).
+    const st = status ?? 'confirmed';
+    db.prepare(`INSERT INTO wfm_appointments(id, work_order_id, category, start_at, end_at, status, contact, note, creation_date, last_update) VALUES(?,?,?,?,?,?,?,?,?,?)`)
+      .run(id, wo.id, spec.name, start, end, st, wo.contact, st === 'confirmed' && !status ? 'Подтверждён абонентом через CRM (демо)' : null, at, at);
+    deps.logEvent(ctx, { action: 'appointment_created', order_id: wo.order_id, summary: `Визит ${id}: ${fmtLocal(start)}, точное время.`, data: { appointment: id, start, end, work_order: wo.id, status: st } });
+  }
+  /** Визит отменён (TMF646 cancelled). reschedule — CRM должна предложить абоненту новое время (правило 21): событие в CRM, нового времени система сама не бронирует. */
+  function cancelAppointment(ctx: Ctx, wo: WoRow, apt: AptRow, note: string, reschedule = false) {
+    db.prepare(`UPDATE wfm_appointments SET status = 'cancelled', note = ?, last_update = ? WHERE id = ?`).run(note, nowIso(), apt.id);
+    deps.logEvent(ctx, { action: 'appointment_state_changed', order_id: wo.order_id,
+      summary: `Визит ${apt.id} (${fmtLocal(apt.start_at)}) отменён: ${note}.${reschedule ? ' CRM предложит абоненту новое время.' : ''}`,
+      data: { appointment: apt.id, work_order: wo.id, status: 'cancelled', reason: note, reschedule_required: reschedule }, entity: { id: apt.id, status: 'cancelled' } });
   }
   function setState(ctx: Ctx, wo: WoRow, state: WoState, reason?: string) {
     const at = nowIso();
@@ -347,14 +384,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
     orderCancelled(ctx: Ctx, orderId: string, reason?: string | null) {
       const wo = q.woOfOrder(orderId);
       if (!wo || !ACTIVE.includes(wo.state)) return;
-      const at = nowIso();
-      db.prepare(`UPDATE wfm_work_orders SET cancellation_date = ?, cancellation_reason = ? WHERE id = ?`).run(at, reason ?? 'Заказ отменён в OSS', wo.id);
-      for (const w of q.works(wo.id)) {
-        db.prepare(`UPDATE wfm_works SET state = 'cancelled' WHERE id = ?`).run(w.id);
-        db.prepare(`UPDATE wfm_assignments SET state = 'cancelled', reason = 'наряд отменён' WHERE work_id = ? AND state NOT IN ('cancelled','rejected','completed')`).run(w.id);
-      }
-      db.prepare(`UPDATE wfm_appointments SET status = 'cancelled', note = 'Заказ отменён', last_update = ? WHERE work_order_id = ? AND status IN ('initialized','confirmed')`).run(at, wo.id);
-      setState(ctx, wo, 'cancelled', reason ?? 'Заказ отменён в OSS');
+      cancelWo(ctx, wo, reason ?? 'Заказ отменён в OSS');
     },
     /** Монтаж подтверждён (из наряда или командой OSS) → наряд выполнен, материалы списаны. */
     installed(ctx: Ctx, orderId: string) {
@@ -377,7 +407,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
       saveChar(work.id, ch, pctOf(spec, ch));
       if (ev.state !== 'checking') deps.logEvent(ctx, { action: 'wo_service_check', order_id: orderId, summary: ev.state === 'ok'
         ? `${wo.id}: система подтвердила — услуга работает${ev.measures ? ` (${ev.measures})` : ''}. Инсталлятор может закрыть наряд.`
-        : `${wo.id}: ${RULES.testAttempts} попытки не прошли — диагностика передана инсталлятору: ${ev.diagnosis?.metric ?? ''}.`, data: { work_order: wo.id, ...ev } });
+        : `${wo.id}: ${SETTINGS.testAttempts} попытки не прошли — диагностика передана инсталлятору: ${ev.diagnosis?.metric ?? ''}.`, data: { work_order: wo.id, ...ev } });
       return true;
     },
     /** Подключение без выезда не прошло автотест 3 раза → наряд «Устранение неисправности при подключении» с диагностикой; визит согласует CRM. */
@@ -392,7 +422,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
       const wo = q.woOfOrder(orderId)!;
       const work = q.works(wo.id)[0];
       const ch = J<WorkChar>(work.characteristic, {});
-      ch.service_check = { state: 'fail', cycle: 1, attempt: RULES.testAttempts, started_at: nowIso(), diagnosis };
+      ch.service_check = { state: 'fail', cycle: 1, attempt: SETTINGS.testAttempts, started_at: nowIso(), diagnosis };
       saveChar(work.id, ch);
       db.prepare(`UPDATE wfm_work_orders SET note = ? WHERE id = ?`).run(JSON.stringify([{ text: `Диагностика OSS: ${diagnosis.metric} (${diagnosis.value}, норма ${diagnosis.norm}). Что проверить: ${diagnosis.check}`, date: nowIso(), author: 'OSS' }]), wo.id);
       return wo.id;
@@ -403,6 +433,19 @@ export function createWfm(db: Db, deps: WfmDeps) {
       if (wo) completeInternal(ctx, wo, ctx.tool === 'wfm_complete' ? undefined : 'Обследование подтверждено в OSS');
     },
   };
+
+  /** cancelWorkOrder (TMF697, правило 36): наряд, работа, назначение и визит отменяются; инсталлятор видит отмену в «Мой день». */
+  function cancelWo(ctx: Ctx, wo: WoRow, reason: string) {
+    const at = nowIso();
+    db.prepare(`UPDATE wfm_work_orders SET cancellation_date = ?, cancellation_reason = ? WHERE id = ?`).run(at, reason, wo.id);
+    for (const w of q.works(wo.id)) {
+      db.prepare(`UPDATE wfm_works SET state = 'cancelled' WHERE id = ?`).run(w.id);
+      db.prepare(`UPDATE wfm_assignments SET state = 'cancelled', reason = 'наряд отменён' WHERE work_id = ? AND state NOT IN ('cancelled','rejected','completed')`).run(w.id);
+    }
+    const apt = q.apt(wo.id);
+    if (apt && LIVE_APT.includes(apt.status)) cancelAppointment(ctx, wo, apt, 'Заказ отменён');
+    setState(ctx, wo, 'cancelled', reason);
+  }
 
   function completeInternal(ctx: Ctx, wo: WoRow, note?: string) {
     const at = nowIso();
@@ -421,9 +464,10 @@ export function createWfm(db: Db, deps: WfmDeps) {
           db.prepare(`INSERT INTO wfm_material_stock(installer_id, material_id, quantity) VALUES(?,?,0) ON CONFLICT DO NOTHING`).run(asg.installer_id, mat);
           db.prepare(`UPDATE wfm_material_stock SET quantity = quantity - ? WHERE installer_id = ? AND material_id = ?`).run(qty, asg.installer_id, mat);
           db.prepare(`INSERT INTO wfm_material_moves(at, installer_id, material_id, delta, work_id, actor) VALUES(?,?,?,?,?,?)`).run(at, asg.installer_id, mat, -qty, w.id, ctx.actor ?? null);
-          if (norm[mat] && qty > norm[mat] * (1 + RULES.overusePct / 100)) over.push(mat);
+          if (norm[mat] && qty > norm[mat] * (1 + SETTINGS.overusePct / 100)) over.push(mat);
         }
         ch.materials.overuse = over;
+        checkReplenish(ctx, asg.installer_id);   // остаток ниже минимума — заявка на склад (правило 40)
       }
       db.prepare(`UPDATE wfm_works SET state = 'completed', percentage_complete = 100, actual_duration = ?, characteristic = ? WHERE id = ?`).run(actual, JSON.stringify(ch), w.id);
       db.prepare(`UPDATE wfm_assignments SET state = 'completed' WHERE work_id = ? AND state NOT IN ('cancelled','rejected')`).run(w.id);
@@ -463,7 +507,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
       const addr = wo.address_id ? q.address(wo.address_id) : undefined;
       const mark = (): Mark => {
         const m: Mark = { at, lat: a.lat ?? null, lon: a.lon ?? null };
-        if (a.lat != null && a.lon != null && addr?.lat != null && addr?.lon != null) { m.distance_m = distanceM(a.lat, a.lon, addr.lat, addr.lon); m.in_zone = m.distance_m <= RULES.geoZoneM; }
+        if (a.lat != null && a.lon != null && addr?.lat != null && addr?.lon != null) { m.distance_m = distanceM(a.lat, a.lon, addr.lat, addr.lon); m.in_zone = m.distance_m <= SETTINGS.geoZoneM; }
         return m;
       };
       const geoLog = (event: string, m: Mark) => db.prepare(`INSERT INTO wfm_geo_marks(installer_id, at, lat, lon, accuracy_m, event, work_id, distance_m, in_zone) VALUES(?,?,?,?,?,?,?,?,?)`)
@@ -487,7 +531,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
         case 'onsite': {
           if (!st.enroute) fail('VALIDATION_ERROR', 'Сначала отметьте «В пути».');
           st.onsite = mark(); geoLog('onsite', st.onsite);
-          msg = st.onsite.in_zone === false ? `Отмечено «на месте», но вы в ${st.onsite.distance_m} м от адреса (больше ${RULES.geoZoneM} м): руководитель увидит пометку «вне адреса».`
+          msg = st.onsite.in_zone === false ? `Отмечено «на месте», но вы в ${st.onsite.distance_m} м от адреса (больше ${SETTINGS.geoZoneM} м): руководитель увидит пометку «вне адреса».`
             : st.onsite.in_zone ? `На месте: ${st.onsite.distance_m} м до адреса.` : 'На месте (без геолокации — пометка для руководителя).';
           deps.logEvent(ctx, { action: 'wo_stage', order_id: wo.order_id, summary: `${wo.id}: инсталлятор на месте${st.onsite.distance_m != null ? ` (${st.onsite.distance_m} м до адреса)` : ''}.`, data: { work_order: wo.id, stage: 'onsite', distance_m: st.onsite.distance_m ?? null } });
           break;
@@ -628,7 +672,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
       if (a.action === 'tomorrow') {
         // «Перенести на завтра»: автоназначение с завтрашнего утра (09:00); визиты абонентов на точное время так не переносятся — их время меняет CRM.
         const apt = q.apt(wo.id);
-        if (apt && apt.status === 'confirmed') fail('VALIDATION_ERROR', `У ${wo.id} визит на точное время — новое время согласует CRM с абонентом.`);
+        if (apt && LIVE_APT.includes(apt.status)) fail('VALIDATION_ERROR', `У ${wo.id} визит на точное время — новое время согласует CRM с абонентом.`);
         const t = new Date(); t.setDate(t.getDate() + 1); t.setHours(9, 0, 0, 0);
         const r = autoAssign(ctx, wo.id, { from: t.toISOString(), reason: 'перенесено на завтра' });
         return { ok: true, message: r ? `${wo.id}: назначен ${r.installer_name}, ${fmtLocal(r.start)}.` : `${wo.id}: свободного инсталлятора нет и в ближайшие дни — наряд ждёт.` };
@@ -641,7 +685,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
       const inst = q.installer(String(a.installer_id ?? '')) ?? fail('INSTALLER_NOT_FOUND', 'Выберите инсталлятора.');
       if (!q.skills(inst.id).some((s) => s.skill_code === spec.skill)) fail('VALIDATION_ERROR', `У ${short(inst.name)} нет навыка «${spec.skill}».`);
       const apt = q.apt(wo.id);
-      const start = a.start ?? (apt && apt.status !== 'cancelled' ? apt.start_at : null)
+      const start = a.start ?? (apt && LIVE_APT.includes(apt.status) ? apt.start_at : null)
         ?? searchTimeSlot({ spec_id: spec.id, address_id: wo.address_id, excludeWorkId: work.id }).slots.find((s) => s.installer_id === inst.id)?.start
         ?? fail('VALIDATION_ERROR', `У ${short(inst.name)} нет свободного времени в ближайшие 3 дня.`);
       const end = addMin(start, spec.standard_duration_min);
@@ -674,7 +718,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
       .sort((a, b) => a.start_at.localeCompare(b.start_at))[0];
     const off = shiftsOf(inst).find((s) => !['shift', 'duty'].includes(s.type) && Date.parse(s.start_at) <= t && Date.parse(s.end_at) > t);
     const marks = db.prepare(`SELECT kind, at FROM wfm_shift_marks WHERE installer_id = ? AND day = ? ORDER BY id`).all(inst, dayKey(t)) as Array<{ kind: string; at: string }>;
-    const req = db.prepare(`SELECT * FROM wfm_absence_requests WHERE installer_id = ? AND day = ? ORDER BY created_at DESC LIMIT 1`).get(inst, dayKey(t)) as { id: string; reason: string; state: string; created_at: string } | undefined;
+    const req = db.prepare(`SELECT * FROM wfm_absence_requests WHERE installer_id = ? AND day = ? ORDER BY created_at DESC LIMIT 1`).get(inst, dayKey(t)) as { id: string; reason: string; state: string; created_at: string; type: string | null } | undefined;
     return { shift: sh ?? null, off: off ?? null, started: marks.find((m) => m.kind === 'started')?.at ?? null, late: marks.find((m) => m.kind === 'late')?.at ?? null, request: req ?? null };
   }
   /** Невыход: смена идёт больше 15 минут, нет «Начать смену», нет отсутствия и отметки «Опаздывает». */
@@ -682,11 +726,11 @@ export function createWfm(db: Db, deps: WfmDeps) {
     const s = shiftNow(inst, t);
     if (!s.shift || s.off || s.started || s.late) return null;
     const since = Date.parse(s.shift.start_at);
-    if (t - since < RULES.noShowMin * 60_000 || Date.parse(s.shift.end_at) <= t) return null;
+    if (t - since < SETTINGS.noShowMin * 60_000 || Date.parse(s.shift.end_at) <= t) return null;
     return { shift_start: s.shift.start_at, minutes: Math.round((t - since) / 60_000) };
   }
   function worksOf(inst: string, from: number, to: number) {
-    const ORDER = (v: ReturnType<typeof view>) => (v.spec.id === 'WS-OUTAGE' ? 0 : v.appointment && v.appointment.status !== 'cancelled' ? 1 : 2);
+    const ORDER = (v: ReturnType<typeof view>) => (v.spec.id === 'WS-OUTAGE' ? 0 : v.appointment && LIVE_APT.includes(v.appointment.status) ? 1 : 2);
     return listWorkOrders({ installer_id: inst }).filter((v) => ACTIVE.includes(v.state) && v.assignment &&
       (v.state === 'inProgress' || (Date.parse(v.assignment.end ?? v.assignment.start ?? '0') > from && Date.parse(v.assignment.start ?? '0') < to)))
       .sort((a, b) => ORDER(a) - ORDER(b) || String(a.assignment!.start).localeCompare(String(b.assignment!.start)));
@@ -698,23 +742,23 @@ export function createWfm(db: Db, deps: WfmDeps) {
     for (const v of worksOf(inst, from, to)) {
       const wo = q.wo(v.id)!;
       const work = q.works(wo.id)[0];
+      // Текущая работа — отложена (held, «инсталлятор выбыл», правило 20); новое назначение её не «размораживает» — в работу её переводит «Принять» нового инсталлятора.
       if (wo.state === 'inProgress') {
         db.prepare(`UPDATE wfm_works SET state = 'held' WHERE id = ?`).run(work.id);
         setState(ctx, wo, 'held', 'Инсталлятор выбыл');
       }
       const apt = q.apt(wo.id);
-      const visit = apt && apt.status === 'confirmed' ? apt.start_at : null;
-      let r = autoAssign(ctx, wo.id, { reason: why, exclude: [inst] });
-      let kept = !!r && (!visit || r.start === visit);
-      let result = r ? (visit ? 'время то же' : `${fmtLocal(r.start)}`) : '';
+      const visit = apt && LIVE_APT.includes(apt.status) ? apt.start_at : null;
+      const r = autoAssign(ctx, wo.id, { reason: why, exclude: [inst], keepHeld: true });
+      const kept = !!r && (!visit || r.start === visit);
+      let result = r ? (visit ? 'время то же' : `${fmtLocal(r.start)}`) : 'назначить некого — в «Не назначено»';
       if (!r && visit) {
-        // Сохранить время нельзя: визит отменяется, CRM предлагает абоненту новое время (TMF646), после брони — новый визит.
-        db.prepare(`UPDATE wfm_appointments SET status = 'cancelled', note = ?, last_update = ? WHERE id = ?`).run(`Переназначение (${why}): в ${fmtLocal(visit)} никто не свободен`, nowIso(), apt!.id);
-        r = autoAssign(ctx, wo.id, { reason: why, exclude: [inst], from: new Date(Date.now() + RULES.leadMin * 60_000).toISOString() });
-        kept = false;
-        result = r ? `в ${fmtLocal(visit)} никто не свободен → CRM предложил абоненту ${fmtLocal(r.start)}` : `в ${fmtLocal(visit)} никто не свободен → ждёт нового времени от CRM`;
+        // Сохранить время нельзя (правило 21): старый визит — cancelled, событие в CRM — она предложит абоненту новое время (TMF646 searchTimeSlot);
+        // новый визит появится после брони CRM. Наряд ждёт (pending) в «Не назначено».
+        cancelAppointment(ctx, wo, apt!, `Переназначение (${why}): в ${fmtLocal(visit)} никто не свободен`, true);
+        setState(ctx, q.wo(wo.id)!, 'pending', `Ждёт нового времени визита: в ${fmtLocal(visit)} никто не свободен, CRM предложит абоненту новое время.`);
+        result = `в ${fmtLocal(visit)} никто не свободен → визит отменён, CRM предложит абоненту новое время`;
       }
-      if (!r && !result) result = 'назначить некого — в «Не назначено»';
       const asg = r ? q.asg(work.id) : undefined;
       items.push({ wo: wo.id, what: v.spec.name, start: v.assignment!.start, to: r?.installer_id ?? null, to_name: r?.installer_name ?? null,
         score: asg?.score ? J<{ total?: number }>(asg.score, {}).total ?? null : null, kept_time: kept, result });
@@ -730,7 +774,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
   }
   const endOfShift = (inst: string) => shiftNow(inst).shift?.end_at ?? new Date(LOCAL_DAY(nowIso()).getTime() + 86_400_000).toISOString();
   /** Действия инсталлятора со сменой: «Начать смену», «Не выйду», «Не могу продолжить». */
-  function shiftAct(ctx: Ctx, inst: string, a: { action: 'start' | 'wont_come' | 'cant_continue'; reason?: string; lat?: number | null; lon?: number | null }) {
+  function shiftAct(ctx: Ctx, inst: string, a: { action: 'start' | 'wont_come' | 'cant_continue'; reason?: string; type?: string; lat?: number | null; lon?: number | null }) {
     return deps.tx(() => {
       const i = q.installer(inst) ?? fail('INSTALLER_NOT_FOUND', `Инсталлятор ${inst} не найден.`);
       const s = shiftNow(inst);
@@ -746,10 +790,12 @@ export function createWfm(db: Db, deps: WfmDeps) {
       if (!reason) fail('VALIDATION_ERROR', 'Укажите причину.');
       if (a.action === 'wont_come') {
         if (s.request?.state === 'pending') fail('VALIDATION_ERROR', 'Заявка «Не выйду» уже у руководителя.');
+        const type = String(a.type ?? '');
+        if (!(WONT_COME_TYPES as readonly string[]).includes(type)) fail('VALIDATION_ERROR', 'Выберите тип отсутствия: больничный, отпуск или обучение.', { allowed: WONT_COME_TYPES });
         const n = (db.prepare(`SELECT count(*) n FROM wfm_absence_requests`).get() as { n: number }).n;
         const id = `ABR-${String(n + 1).padStart(4, '0')}`;
-        db.prepare(`INSERT INTO wfm_absence_requests(id, installer_id, day, reason, state, created_at) VALUES(?,?,?,?, 'pending', ?)`).run(id, inst, dayKey(), reason, nowIso());
-        deps.logEvent(ctx, { action: 'wfm_absence_requested', summary: `${short(i.name)}: «Не выйду» — ${reason}. Ждёт подтверждения руководителя.`, data: { id, installer: inst } });
+        db.prepare(`INSERT INTO wfm_absence_requests(id, installer_id, day, reason, state, created_at, type) VALUES(?,?,?,?, 'pending', ?, ?)`).run(id, inst, dayKey(), reason, nowIso(), type);
+        deps.logEvent(ctx, { action: 'wfm_absence_requested', summary: `${short(i.name)}: «Не выйду» (${ABS_RU[type]}) — ${reason}. Ждёт подтверждения руководителя.`, data: { id, installer: inst, type } });
         return { ok: true, message: 'Руководитель полевой службы получил заявку. После подтверждения ваши работы на сегодня передадут другим.' };
       }
       // «Не могу продолжить»: снят с линии до конца смены, текущая работа — held, всё переназначается
@@ -792,14 +838,16 @@ export function createWfm(db: Db, deps: WfmDeps) {
           return { ok: true, message: `${name} снят с линии. Переназначено работ: ${r.items.length}.`, reassignment: r };
         }
         case 'request_confirm': case 'request_reject': {
-          const req = db.prepare(`SELECT * FROM wfm_absence_requests WHERE installer_id = ? AND state = 'pending' ORDER BY created_at DESC LIMIT 1`).get(inst) as { id: string; reason: string; day: string } | undefined
+          const req = db.prepare(`SELECT * FROM wfm_absence_requests WHERE installer_id = ? AND state = 'pending' ORDER BY created_at DESC LIMIT 1`).get(inst) as { id: string; reason: string; day: string; type: string | null } | undefined
             ?? fail('VALIDATION_ERROR', `У ${name} нет заявки «Не выйду».`);
           const ok = a.action === 'request_confirm';
           db.prepare(`UPDATE wfm_absence_requests SET state = ?, decided_by = ?, decided_at = ? WHERE id = ?`).run(ok ? 'confirmed' : 'rejected', ctx.actor ?? null, nowIso(), req.id);
           if (!ok) { deps.logEvent(ctx, { action: 'wfm_absence_rejected', summary: `${name}: «Не выйду» отклонено.`, data: { id: req.id } }); return { ok: true, message: 'Заявка отклонена.' }; }
+          // Тип отсутствия — тот, что выбрал инсталлятор (бриф 14, разд. 3: источник — инсталлятор «Не выйду»), а не подставленный.
+          const type = req.type && (WONT_COME_TYPES as readonly string[]).includes(req.type) ? req.type : fail('VALIDATION_ERROR', `В заявке ${req.id} не указан тип отсутствия — попросите инсталлятора подать её заново.`);
           const d0 = LOCAL_DAY(nowIso()).getTime();
-          addAbsenceRow(inst, 'sick', new Date(Math.max(d0, Date.now())).toISOString(), new Date(d0 + 86_400_000).toISOString(), 'installer', req.reason);
-          const r = reassignFor(ctx, inst, Date.now(), d0 + 86_400_000, 'absence', `«Не выйду»: ${req.reason} · подтвердил ${who}`);
+          addAbsenceRow(inst, type, new Date(Math.max(d0, Date.now())).toISOString(), new Date(d0 + 86_400_000).toISOString(), 'installer', req.reason);
+          const r = reassignFor(ctx, inst, Date.now(), d0 + 86_400_000, 'absence', `«Не выйду» (${ABS_RU[type]}): ${req.reason} · подтвердил ${who}`);
           return { ok: true, message: `Подтверждено. Работы ${name} на сегодня переназначены: ${r.items.length}.`, reassignment: r };
         }
       }
@@ -807,13 +855,53 @@ export function createWfm(db: Db, deps: WfmDeps) {
     });
   }
 
-  /* ───────────── Угроза срыва (eTOM 1.5.5.5.5) — считается на лету ───────────── */
+  /* ───────────── Угроза срыва (eTOM 1.5.5.5.5, правило 30) ─────────────
+   * jeopardyOf — признак (считается на лету, для доски и карточки). sweepJeopardy — реакция системы по порядку:
+   * 1) переназначение на свободного инсталлятора (время визита не меняется — визиты абонентов не сдвигаются);
+   * 2) событие в CRM (TMF697 WorkOrderAttributeValueChangeEvent: угроза срыва, кто теперь едет) — уведомление абоненту отправляет CRM (TMF681);
+   * 3) исключение у руководителя полевой службы (доска: «Угроза срыва» с тем, что система уже сделала).
+   * На каждую причину угрозы — один раз; инсталлятора, который уже на месте, система не снимает. */
+  const SWEEP_CTX: Ctx = { channel: 'system', tool: 'wfm-jeopardy', actor: 'system:wfm-jeopardy' };
+  function sweepJeopardy(ctx: Ctx = SWEEP_CTX, now = Date.now()) {
+    return deps.tx(() => {
+      const out: Array<{ wo: string; code: string; to: string | null }> = [];
+      const rows = db.prepare(`SELECT * FROM wfm_work_orders WHERE state IN ('acknowledged','inProgress') ORDER BY id`).all() as unknown as WoRow[];
+      for (const wo of rows) {
+        const work = q.works(wo.id)[0];
+        const ch0 = J<WorkChar>(work.characteristic, {});
+        const apt = q.apt(wo.id);
+        const j = jeopardyOf(wo, ch0, apt, now);
+        if (!j || (ch0.jeopardy_auto ?? []).some((x) => x.code === j.code)) continue;
+        const asg = q.asg(work.id);
+        const from = asg?.installer_id ?? null;
+        let to: { id: string; name: string } | null = null;
+        if (!ch0.stages?.onsite) {
+          const visit = apt && LIVE_APT.includes(apt.status) ? apt.start_at : null;
+          const free = searchTimeSlot({ spec_id: work.spec_id, address_id: wo.address_id, exact: visit, from: visit ? undefined : new Date(now).toISOString(), excludeWorkId: work.id })
+            .slots.filter((s) => s.installer_id !== from && (!visit || s.start === visit));
+          if (free.length) {
+            const r = autoAssign(ctx, wo.id, visit ? { reason: 'угроза срыва', exclude: from ? [from] : [] } : { reason: 'угроза срыва', exclude: from ? [from] : [], from: new Date(now).toISOString() });
+            if (r) to = { id: r.installer_id, name: r.installer_name };
+          }
+        }
+        const w2 = q.work(work.id)!;
+        const ch = J<WorkChar>(w2.characteristic, {});
+        const text = `${j.text}${to ? ` → переназначен на ${to.name}` : ' → свободного инсталлятора нет'}`;
+        ch.jeopardy_auto = [...(ch.jeopardy_auto ?? []), { code: j.code, at: new Date(now).toISOString(), from, to: to?.id ?? null, to_name: to?.name ?? null, text }];
+        saveChar(work.id, ch);
+        deps.logEvent(ctx, { action: 'wo_jeopardy', order_id: wo.order_id, summary: `${wo.id}: угроза срыва — ${text}. CRM уведомит абонента.`,
+          data: { work_order: wo.id, jeopardy: j.code, reason: j.text, appointment: apt && LIVE_APT.includes(apt.status) ? apt.id : null, from, to: to?.id ?? null, to_name: to?.name ?? null } });
+        out.push({ wo: wo.id, code: j.code, to: to?.id ?? null });
+      }
+      return out;
+    });
+  }
   function jeopardyOf(wo: WoRow, ch: WorkChar, apt: AptRow | undefined, now = Date.now()) {
     if (!['acknowledged', 'inProgress'].includes(wo.state)) return null;
-    if (apt && apt.status === 'confirmed') {
+    if (apt && LIVE_APT.includes(apt.status)) {
       const s = Date.parse(apt.start_at);
       if (now >= s && !ch.stages?.onsite) return { code: 'late', text: `Визит ${fmtLocal(apt.start_at)}, инсталлятор не на месте` };
-      if (now >= s - RULES.enrouteBeforeMin * 60_000 && !ch.stages?.enroute) return { code: 'not_enroute', text: `Визит ${fmtLocal(apt.start_at)}, инсталлятор не выехал за ${RULES.enrouteBeforeMin} мин` };
+      if (now >= s - SETTINGS.enrouteBeforeMin * 60_000 && !ch.stages?.enroute) return { code: 'not_enroute', text: `Визит ${fmtLocal(apt.start_at)}, инсталлятор не выехал за ${SETTINGS.enrouteBeforeMin} мин` };
     }
     if (wo.requested_completion_date && now > Date.parse(wo.requested_completion_date)) return { code: 'overdue', text: 'Просрочен срок по SLA' };
     return null;
@@ -859,7 +947,33 @@ export function createWfm(db: Db, deps: WfmDeps) {
       LEFT JOIN wfm_material_stock s ON s.material_id = m.id AND s.installer_id = ? ORDER BY m.id`).all(installerId) as Array<{ id: string; name: string; unit: string; min_on_hand: number; qty: number }>;
     const onts = db.prepare(`SELECT serial, order_id FROM terminals WHERE installer_id = ? AND status = 'issued' ORDER BY serial`).all(installerId) as Array<{ serial: string; order_id: string | null }>;
     const ret = db.prepare(`SELECT serial, order_id, status FROM terminals WHERE installer_id = ? AND status IN ('return_pending','removed') ORDER BY serial`).all(installerId) as Array<{ serial: string; order_id: string | null; status: string }>;
-    return { installer_id: installerId, onts, to_return: ret, items: rows.map((r) => ({ ...r, low: r.qty < r.min_on_hand })) };
+    const repl = db.prepare(`SELECT * FROM wfm_replenishments WHERE installer_id = ? AND state = 'open' ORDER BY created_at`).all(installerId) as Array<{ id: string; material_id: string; on_hand: number; minimum: number; created_at: string }>;
+    return { installer_id: installerId, onts, to_return: ret, min_connections: SETTINGS.minStockConnections, replenishments: repl,
+      items: rows.map((r) => { const min = minOf(r.id, r.min_on_hand); return { ...r, min_on_hand: min, low: r.qty < min, request: repl.find((x) => x.material_id === r.id)?.id ?? null }; }) };
+  }
+  /** Минимальный остаток (правило 40): «на N подключений» = норма вида «Подключение с монтажом ONT» × N из настроек. Материала нет в норме подключения — минимум из каталога материалов. */
+  function minOf(materialId: string, fallback = 0) {
+    const norm = J<Record<string, number>>(q.spec('WS-INSTALL-ONT')?.material_norm, {});
+    return norm[materialId] != null ? norm[materialId] * SETTINGS.minStockConnections : fallback;
+  }
+  /** Остаток ниже минимума → заявка на пополнение на склад (правило 40, TMF639); пополнили до минимума — заявка выполнена. Одна открытая заявка на материал. */
+  function checkReplenish(ctx: Ctx, installerId: string) {
+    const at = nowIso();
+    for (const r of db.prepare(`SELECT m.id, m.name, m.unit, m.min_on_hand, coalesce(s.quantity, 0) qty FROM wfm_materials m
+      LEFT JOIN wfm_material_stock s ON s.material_id = m.id AND s.installer_id = ?`).all(installerId) as Array<{ id: string; name: string; unit: string; min_on_hand: number; qty: number }>) {
+      const min = minOf(r.id, r.min_on_hand);
+      const open = db.prepare(`SELECT id FROM wfm_replenishments WHERE installer_id = ? AND material_id = ? AND state = 'open'`).get(installerId, r.id) as { id: string } | undefined;
+      if (r.qty < min && !open) {
+        const n = (db.prepare(`SELECT count(*) n FROM wfm_replenishments`).get() as { n: number }).n;
+        const id = `RPL-${String(n + 1).padStart(4, '0')}`;
+        db.prepare(`INSERT INTO wfm_replenishments(id, installer_id, material_id, on_hand, minimum, state, created_at) VALUES(?,?,?,?,?, 'open', ?)`).run(id, installerId, r.id, r.qty, min, at);
+        deps.logEvent(ctx, { action: 'materials_replenishment', summary: `Заявка ${id} на склад: у ${short(q.installer(installerId)?.name)} ${r.name.toLowerCase()} ${r.qty} ${r.unit} — меньше чем на ${SETTINGS.minStockConnections} подключения (${min} ${r.unit}).`,
+          data: { id, installer: installerId, material: r.id, on_hand: r.qty, minimum: min, state: 'open' } });
+      } else if (r.qty >= min && open) {
+        db.prepare(`UPDATE wfm_replenishments SET state = 'fulfilled', fulfilled_at = ? WHERE id = ?`).run(at, open.id);
+        deps.logEvent(ctx, { action: 'materials_replenishment', summary: `Заявка ${open.id} выполнена: остаток ${r.name.toLowerCase()} ${r.qty} ${r.unit}.`, data: { id: open.id, installer: installerId, material: r.id, on_hand: r.qty, state: 'fulfilled' } });
+      }
+    }
   }
   function listWorkOrders(filter: { installer_id?: string; day?: string } = {}) {
     const rows = db.prepare(`SELECT * FROM wfm_work_orders ORDER BY coalesce(requested_start_date, order_date)`).all() as unknown as WoRow[];
@@ -880,7 +994,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
     const all = listWorkOrders();
     const d0 = LOCAL_DAY(nowIso()).getTime(), d1 = d0 + 86_400_000;
     const todays = all.filter((v) => { const s = Date.parse(v.assignment?.start ?? v.requested_start_date ?? v.order_date); return s >= d0 && s < d1; });
-    const noAnswer = (v: ReturnType<typeof view>) => v.characteristic.service_check?.state === 'checking' && Date.now() - Date.parse(v.characteristic.service_check.started_at) > RULES.testAnswerMin * 60_000;
+    const noAnswer = (v: ReturnType<typeof view>) => v.characteristic.service_check?.state === 'checking' && Date.now() - Date.parse(v.characteristic.service_check.started_at) > SETTINGS.testAnswerMin * 60_000;
     const exceptions = all.filter((v) => ACTIVE.includes(v.state) && (v.state === 'pending' || v.state === 'held' || v.jeopardy || v.off_zone || noAnswer(v)))
       .concat(all.filter((v) => (v.state === 'failed' && Date.parse(v.completion_date ?? '0') >= d0) || (v.overuse.length && Date.parse(v.completion_date ?? '0') >= d0)))
       .map((v) => {
@@ -907,7 +1021,9 @@ export function createWfm(db: Db, deps: WfmDeps) {
             });
           }
         }
-        return { kind, wo: v, proposal, blocked, skill_name: SKILL_RU[v.spec.skill] ?? v.spec.skill };
+        // Что система уже сделала при угрозе срыва (правило 30): переназначение и событие в CRM
+        const auto = kind === 'risk' ? (v.characteristic.jeopardy_auto ?? []).slice(-1)[0] ?? null : null;
+        return { kind, wo: v, proposal, blocked, auto, skill_name: SKILL_RU[v.spec.skill] ?? v.spec.skill };
       });
     const crew = q.installers().map((i) => {
       const own = all.filter((v) => v.assignment?.installer_id === i.id);
@@ -941,7 +1057,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
       const ahead = (from: number) => worksOf(i.id, from, d1).map((v) => ({ id: v.id, category: v.category, start: v.appointment?.start ?? v.assignment?.start, visit: !!v.appointment }));
       if (ns) out.push({ kind: 'no_show', installer_id: i.id, name: short(i.name), shift_start: ns.shift_start, minutes: ns.minutes, works: ahead(Date.now()) });
       const sn = shiftNow(i.id);
-      if (sn.request?.state === 'pending') out.push({ kind: 'wont_come', installer_id: i.id, name: short(i.name), reason: sn.request.reason, at: sn.request.created_at, works: ahead(Date.now()) });
+      if (sn.request?.state === 'pending') out.push({ kind: 'wont_come', installer_id: i.id, name: short(i.name), reason: sn.request.reason, type: sn.request.type ?? null, at: sn.request.created_at, works: ahead(Date.now()) });
       return out;
     });
     const reassigned = (db.prepare(`SELECT * FROM wfm_reassignments WHERE at >= ? ORDER BY at DESC`).all(new Date(d0).toISOString()) as Array<{ id: string; at: string; installer_id: string; reason_code: string; reason_text: string; items: string }>)
@@ -955,7 +1071,24 @@ export function createWfm(db: Db, deps: WfmDeps) {
       risk: exceptions.filter((e) => e.kind === 'risk').length,
       done_today: todays.filter((v) => v.state === 'completed').length,
     };
-    return { generated_at: nowIso(), stats, people, exceptions, crew, reassigned, all, specs: specs() };
+    // График смен (бриф 14, «Что хотят видеть»): смены и отсутствия на 7 дней вперёд, по каждому инсталлятору.
+    const days = Array.from({ length: 7 }, (_, k) => { const t = new Date(d0); t.setDate(t.getDate() + k); return t; });
+    const schedule = { days: days.map((t) => dayKey(t.getTime())), rows: q.installers().map((i) => ({ id: i.id, name: short(i.name),
+      cells: days.map((t) => {
+        const a0 = t.getTime(), a1 = new Date(a0).setDate(new Date(a0).getDate() + 1);
+        const sh = shiftsOf(i.id).filter((x) => Date.parse(x.start_at) < a1 && Date.parse(x.end_at) > a0);
+        const work = sh.filter((x) => x.type === 'shift' || x.type === 'duty').map((x) => ({ type: x.type, start: x.start_at, end: x.end_at }));
+        const off = sh.filter((x) => !['shift', 'duty'].includes(x.type)).map((x) => ({ type: x.type, start: x.start_at, end: x.end_at }));
+        return { day: dayKey(a0), work, off };
+      }) })) };
+    // Исключения-записи (сверка при сдаче на склад, правило 41) и заявки на пополнение (правило 40)
+    const records = (db.prepare(`SELECT * FROM wfm_exceptions WHERE state = 'open' ORDER BY at DESC`).all() as Array<{ id: string; kind: string; at: string; installer_id: string | null; text: string; data: string }>)
+      .map((r) => ({ ...r, name: short(q.installer(r.installer_id ?? '')?.name), data: J<Record<string, unknown>>(r.data, {}) }));
+    const replenishments = (db.prepare(`SELECT r.*, m.name material_name, m.unit FROM wfm_replenishments r JOIN wfm_materials m ON m.id = r.material_id WHERE r.state = 'open' ORDER BY r.created_at`).all() as Array<Record<string, unknown>>)
+      .map((r) => ({ ...r, name: short(q.installer(String(r.installer_id))?.name) }));
+    return { generated_at: nowIso(), stats, people, exceptions, records, crew, reassigned, all, specs: specs(), schedule, replenishments,
+      settings: { travel_min: SETTINGS.travelMin, enroute_before_min: SETTINGS.enrouteBeforeMin, geo_zone_m: SETTINGS.geoZoneM, overuse_pct: SETTINGS.overusePct,
+        min_stock_connections: SETTINGS.minStockConnections, no_show_min: SETTINGS.noShowMin, test_answer_min: SETTINGS.testAnswerMin, score_weights: SETTINGS.scoreWeights, score_max_km: SETTINGS.scoreMaxKm } };
   }
   function specs() {
     return (db.prepare('SELECT * FROM wfm_work_specs ORDER BY priority, id').all() as unknown as Spec[]).map((s) => ({ id: s.id, name: s.name, description: s.description,
@@ -1015,29 +1148,185 @@ export function createWfm(db: Db, deps: WfmDeps) {
     };
   }
 
-  /* ───────────── Склад: выдача расходников инсталлятору ───────────── */
-  function issueMaterials(ctx: Ctx, installerId: string, items: Record<string, number>) {
+  /* ───────────── API для CRM / биллинга: TMF697 workOrder и cancelWorkOrder, TMF646 appointment ───────────── */
+  const refOf = (list: unknown, type: string) => (Array.isArray(list) ? list : []).find((e: any) => e?.['@referredType'] === type)?.id as string | undefined;
+  const woByExternal = (ext: string) => db.prepare(`SELECT o.* FROM wfm_work_orders o WHERE EXISTS (SELECT 1 FROM json_each(o.related_entity) j
+    WHERE json_extract(j.value, '$.role') = 'externalId' AND json_extract(j.value, '$.id') = ?) ORDER BY o.order_date DESC LIMIT 1`).get(ext) as WoRow | undefined;
+  /**
+   * POST workOrder (TMF697): наряд от соседней системы. Вид работы — workOrderItem[0].work.workSpecification.id (по умолчанию «Подключение с монтажом ONT»),
+   * адрес — place[0].id, заказ OSS — relatedEntity ServiceOrder, абонент — relatedParty role=customer, телефон — notificationContact.
+   * requestedStartDate — точное время визита из availableTimeSlot: назначение автоматическое по баллам именно на это время. Повтор с тем же externalId — тот же наряд.
+   */
+  function apiCreateWorkOrder(ctx: Ctx, body: any) {
+    return deps.tx(() => {
+      const ext = body?.externalId ? String(body.externalId) : null;
+      const same = ext ? woByExternal(ext) : undefined;
+      if (same) return { created: false, id: same.id };
+      const specId = String(body?.workOrderItem?.[0]?.work?.workSpecification?.id ?? 'WS-INSTALL-ONT');
+      const spec = q.spec(specId) ?? fail('VALIDATION_ERROR', `Вид работы ${specId} не найден в каталоге (TMF713 workSpecification).`, { spec_id: specId });
+      const addrId = String(body?.place?.[0]?.id ?? body?.place?.id ?? '');
+      const addr = q.address(addrId) ?? fail('ADDRESS_NOT_FOUND', `Адрес работ ${addrId || '(place не указан)'} не найден.`, { address_id: addrId });
+      const orderId = refOf(body?.relatedEntity, 'ServiceOrder') ?? null;
+      const order = orderId ? q.order(orderId) ?? fail('ORDER_NOT_FOUND', `Заказ ${orderId} не найден в OSS.`, { order_id: orderId }) : undefined;
+      if (order) {
+        const cur = q.woOfOrder(order.id);
+        if (cur && ACTIVE.includes(cur.state) && q.works(cur.id)[0]?.spec_id === spec.id) return { created: false, id: cur.id };
+      }
+      const customer = (Array.isArray(body?.relatedParty) ? body.relatedParty : []).find((p: any) => p?.role === 'customer');
+      const start = body?.requestedStartDate ? new Date(String(body.requestedStartDate)).toISOString() : null;
+      if (start && Number.isNaN(Date.parse(start))) fail('VALIDATION_ERROR', 'requestedStartDate — дата и время ISO 8601.');
+      const related = [...(order ? [{ id: order.id, '@referredType': 'ServiceOrder', role: 'origin' }] : []), ...(ext ? [{ id: ext, '@referredType': 'ExternalIdentifier', role: 'externalId' }] : [])];
+      const wo = createWorkOrder(ctx, { spec_id: spec.id, order_id: order?.id ?? null, address_id: addr.id, unit_id: order?.unit_id ?? null, customer: customer?.name ?? order?.customer ?? null,
+        contact: body?.notificationContact ? String(body.notificationContact) : null, description: body?.description ? String(body.description) : undefined, related, start });
+      return { created: true, id: wo.id };
+    });
+  }
+  /** POST cancelWorkOrder (TMF697): отмена наряда и визита. */
+  function apiCancelWorkOrder(ctx: Ctx, body: any) {
+    return deps.tx(() => {
+      const id = String(body?.workOrder?.id ?? '');
+      const wo = q.wo(id) ?? fail('ELEMENT_NOT_FOUND', `Наряд ${id || '(workOrder.id не указан)'} не найден.`);
+      const reason = String(body?.cancellationReason ?? '').trim() || 'Отменён по запросу';
+      if (ACTIVE.includes(wo.state)) cancelWo(ctx, wo, reason);
+      else if (wo.state !== 'cancelled') fail('VALIDATION_ERROR', `Наряд ${wo.id} уже «${WO_STATE_RU[wo.state]}» — отменять нечего.`, { state: wo.state });
+      return { id: `CWO-${wo.id.slice(3)}`, '@type': 'CancelWorkOrder', state: 'done', cancellationReason: reason, workOrder: { id: wo.id, href: `${BASE697}/workOrder/${wo.id}`, '@referredType': 'WorkOrder' } };
+    });
+  }
+  /**
+   * POST appointment (TMF646): бронь точного времени визита для наряда (relatedEntity WorkOrder; можно ServiceOrder — берётся его наряд).
+   * Время должно быть свободно (как в availableTimeSlot): исполнитель закрепляется сразу (правило 9), relatedParty role=performer — конкретный инсталлятор из слота.
+   * status: initialized (по умолчанию) или confirmed, если абонент уже подтвердил в CRM. Перенос — PATCH cancelled и новая бронь (правило 10).
+   */
+  function apiBookAppointment(ctx: Ctx, body: any) {
+    return deps.tx(() => {
+      const woId = refOf(body?.relatedEntity, 'WorkOrder');
+      const orderId = refOf(body?.relatedEntity, 'ServiceOrder');
+      const wo = (woId ? q.wo(woId) : orderId ? q.woOfOrder(orderId) : undefined) ?? fail('ELEMENT_NOT_FOUND', 'Нужен relatedEntity WorkOrder (или ServiceOrder с нарядом).', { work_order: woId ?? null, order_id: orderId ?? null });
+      if (!ACTIVE.includes(wo.state)) fail('VALIDATION_ERROR', `Наряд ${wo.id} уже «${WO_STATE_RU[wo.state]}».`, { state: wo.state });
+      const work = q.works(wo.id)[0];
+      const spec = q.spec(work.spec_id)!;
+      if (!spec.is_appointment_required) fail('VALIDATION_ERROR', `«${spec.name}» — без визита к абоненту (isAppointmentRequired = false).`);
+      const raw = body?.validFor?.startDateTime;
+      const start = raw && !Number.isNaN(Date.parse(String(raw))) ? new Date(String(raw)).toISOString() : fail('VALIDATION_ERROR', 'validFor.startDateTime — точное время визита (ISO 8601).');
+      const performer = (Array.isArray(body?.relatedParty) ? body.relatedParty : []).find((p: any) => p?.role === 'performer')?.id as string | undefined;
+      const free = searchTimeSlot({ spec_id: spec.id, address_id: wo.address_id, exact: start, excludeWorkId: work.id }).slots.filter((s) => !performer || s.installer_id === performer);
+      if (!free.length) fail('VALIDATION_ERROR', `Время ${fmtLocal(start)} уже не свободно${performer ? ` у ${performer}` : ''} — запросите свободное время заново (searchTimeSlot).`, { reason: 'slotNotAvailable', start });
+      const status: AptStatus = body?.status === 'confirmed' ? 'confirmed' : 'initialized';
+      const exclude = performer ? q.installers().map((i) => i.id).filter((id) => id !== performer) : [];
+      autoAssign(ctx, wo.id, { start, exclude, reason: 'бронь визита CRM', aptStatus: status }) ?? fail('VALIDATION_ERROR', 'Свободного инсталлятора на это время нет.');
+      const apt = q.apt(wo.id)!;
+      if (apt.status !== status && LIVE_APT.includes(apt.status)) db.prepare(`UPDATE wfm_appointments SET status = ?, last_update = ? WHERE id = ?`).run(status, nowIso(), apt.id);
+      if (body?.contactMedium?.[0]?.characteristic?.phoneNumber) db.prepare(`UPDATE wfm_appointments SET contact = ? WHERE id = ?`).run(String(body.contactMedium[0].characteristic.phoneNumber), apt.id);
+      return { id: apt.id };
+    });
+  }
+  /** PATCH appointment (TMF646): confirmed — абонент подтвердил в CRM; cancelled — визит отменён/переносится: наряд ждёт новой брони (pending). */
+  function apiPatchAppointment(ctx: Ctx, id: string, body: any) {
+    return deps.tx(() => {
+      const apt = q.aptById(id) ?? fail('ELEMENT_NOT_FOUND', `Визит ${id} не найден.`);
+      const wo = q.wo(apt.work_order_id)!;
+      const to = String(body?.status ?? '');
+      if (!['confirmed', 'cancelled'].includes(to)) fail('VALIDATION_ERROR', 'status: confirmed или cancelled (остальные статусы ставит WFM: completed, failed).');
+      if (!LIVE_APT.includes(apt.status)) fail('VALIDATION_ERROR', `Визит ${apt.id} уже «${APT_STATUS_RU[apt.status]}».`, { status: apt.status });
+      const note = String(body?.note?.[0]?.text ?? body?.note ?? '').trim();
+      if (to === 'confirmed') {
+        db.prepare(`UPDATE wfm_appointments SET status = 'confirmed', note = coalesce(?, note), last_update = ? WHERE id = ?`).run(note || null, nowIso(), apt.id);
+        deps.logEvent(ctx, { action: 'appointment_state_changed', order_id: wo.order_id, summary: `Визит ${apt.id} подтверждён абонентом (CRM).`, data: { appointment: apt.id, work_order: wo.id, status: 'confirmed' }, entity: { id: apt.id, status: 'confirmed' } });
+        return { id: apt.id };
+      }
+      cancelAppointment(ctx, wo, apt, note || 'Отменён CRM');
+      const work = q.works(wo.id)[0];
+      if (ACTIVE.includes(wo.state)) {
+        db.prepare(`UPDATE wfm_assignments SET state = 'cancelled', reason = 'визит отменён' WHERE work_id = ? AND state NOT IN ('cancelled','rejected','completed')`).run(work.id);
+        db.prepare(`UPDATE wfm_works SET state = 'pending' WHERE id = ?`).run(work.id);
+        setState(ctx, q.wo(wo.id)!, 'pending', 'Визит отменён: ждёт новой брони времени от CRM.');
+      }
+      return { id: apt.id };
+    });
+  }
+
+  /* ───────────── Материалы на руках: получение и сдача на склад (правила 37, 40, 41; TMF639) ───────────── */
+  /** Код со сканера: QR на упаковке «DALACOM:MAT:<код>» или сам код материала из каталога. */
+  const matCode = (raw: string) => String(raw ?? '').trim().toUpperCase().replace(/^DALACOM:MAT:/, '');
+  function scanItems(items: unknown) {
+    type It = { code?: string; material_id?: string; qty?: number | string };
+    const list: It[] = Array.isArray(items) ? items as It[] : Object.entries((items ?? {}) as Record<string, number>).map(([code, qty]) => ({ code, qty }));
+    const out: Record<string, number> = {};
+    for (const it of list) {
+      const id = matCode(String(it.code ?? it.material_id ?? ''));
+      const m = db.prepare('SELECT id FROM wfm_materials WHERE id = ?').get(id) as { id: string } | undefined;
+      if (!m) fail('VALIDATION_ERROR', `Код «${id}» не найден в каталоге материалов.`, { code: id });
+      const qty = Number(it.qty);
+      if (!Number.isFinite(qty) || qty < 0) fail('VALIDATION_ERROR', `Количество для ${id}: число не меньше 0.`, { code: id });
+      out[id] = (out[id] ?? 0) + qty;
+    }
+    return out;
+  }
+  const matRow = (id: string) => db.prepare('SELECT * FROM wfm_materials WHERE id = ?').get(id) as { id: string; name: string; unit: string };
+  const stockOf = (inst: string, mat: string) => (db.prepare('SELECT quantity FROM wfm_material_stock WHERE installer_id = ? AND material_id = ?').get(inst, mat) as { quantity: number } | undefined)?.quantity ?? 0;
+  /** «Получил на складе»: инсталлятор сканирует при получении — остаток у него увеличивается (правило 37). */
+  function receiveMaterials(ctx: Ctx, installerId: string, items: unknown) {
     return deps.tx(() => {
       const inst = q.installer(installerId) ?? fail('INSTALLER_NOT_FOUND', `Инсталлятор ${installerId} не найден.`);
+      const got = Object.entries(scanItems(items)).filter(([, qty]) => qty > 0);
+      if (!got.length) fail('VALIDATION_ERROR', 'Отсканируйте материал и укажите количество.');
       const at = nowIso();
       const done: string[] = [];
-      for (const [mat, qty0] of Object.entries(items)) {
-        const qty = Number(qty0);
-        if (!(qty > 0)) continue;
-        const m = db.prepare('SELECT * FROM wfm_materials WHERE id = ?').get(mat) as { id: string; name: string; unit: string } | undefined;
-        if (!m) fail('VALIDATION_ERROR', `Материал ${mat} не найден в каталоге.`);
+      for (const [mat, qty] of got) {
         db.prepare(`INSERT INTO wfm_material_stock(installer_id, material_id, quantity) VALUES(?,?,0) ON CONFLICT DO NOTHING`).run(inst.id, mat);
         db.prepare(`UPDATE wfm_material_stock SET quantity = quantity + ? WHERE installer_id = ? AND material_id = ?`).run(qty, inst.id, mat);
         db.prepare(`INSERT INTO wfm_material_moves(at, installer_id, material_id, delta, actor) VALUES(?,?,?,?,?)`).run(at, inst.id, mat, qty, ctx.actor ?? null);
-        done.push(`${m!.name} ${qty} ${m!.unit}`);
+        const m = matRow(mat); done.push(`${m.name} ${qty} ${m.unit}`);
       }
-      if (!done.length) fail('VALIDATION_ERROR', 'Укажите количество.');
-      deps.logEvent(ctx, { action: 'materials_issued', summary: `Выдано инсталлятору ${short(inst.name)}: ${done.join(', ')}.`, data: { installer: inst.id, items } });
-      return { ok: true, message: `Выдано: ${done.join(', ')}.` };
+      deps.logEvent(ctx, { action: 'materials_received', summary: `${short(inst.name)} получил на складе (скан): ${done.join(', ')}.`, data: { installer: inst.id, items: Object.fromEntries(got) } });
+      checkReplenish(ctx, inst.id);
+      return { ok: true, message: `Получено: ${done.join(', ')}.`, materials: materialsOf(inst.id) };
+    });
+  }
+  /**
+   * «Сдал на склад» (бриф 14, разд. 9 «Возврат»): инсталлятор сканирует каждый сдаваемый материал и указывает, сколько у него фактически — сдаёт всё.
+   * Сверка (правило 41): на руках по учёту ≠ фактически — исключение руководителю полевой службы. Остаток по сданному материалу становится 0.
+   */
+  function returnMaterials(ctx: Ctx, installerId: string, items: unknown) {
+    return deps.tx(() => {
+      const inst = q.installer(installerId) ?? fail('INSTALLER_NOT_FOUND', `Инсталлятор ${installerId} не найден.`);
+      const counted = scanItems(items);
+      if (!Object.keys(counted).length) fail('VALIDATION_ERROR', 'Отсканируйте сдаваемые материалы и укажите количество.');
+      const at = nowIso();
+      const diff: Array<{ material: string; name: string; unit: string; book: number; fact: number }> = [];
+      for (const [mat, fact] of Object.entries(counted)) {
+        const book = stockOf(inst.id, mat);
+        const m = matRow(mat);
+        if (book !== fact) diff.push({ material: mat, name: m.name, unit: m.unit, book, fact });
+        db.prepare(`INSERT INTO wfm_material_stock(installer_id, material_id, quantity) VALUES(?,?,0) ON CONFLICT DO NOTHING`).run(inst.id, mat);
+        db.prepare(`UPDATE wfm_material_stock SET quantity = 0 WHERE installer_id = ? AND material_id = ?`).run(inst.id, mat);
+        db.prepare(`INSERT INTO wfm_material_moves(at, installer_id, material_id, delta, actor) VALUES(?,?,?,?,?)`).run(at, inst.id, mat, -book, ctx.actor ?? null);
+      }
+      let exception: string | null = null;
+      if (diff.length) {
+        const n = (db.prepare(`SELECT count(*) n FROM wfm_exceptions`).get() as { n: number }).n;
+        exception = `EXC-${String(n + 1).padStart(4, '0')}`;
+        const text = diff.map((d) => `${d.name}: по учёту ${d.book} ${d.unit}, сдано ${d.fact} ${d.unit}`).join('; ');
+        db.prepare(`INSERT INTO wfm_exceptions(id, kind, at, installer_id, text, data, state) VALUES(?, 'reconcile', ?, ?, ?, ?, 'open')`).run(exception, at, inst.id, text, JSON.stringify({ diff }));
+      }
+      deps.logEvent(ctx, { action: 'materials_returned', summary: `${short(inst.name)} сдал на склад: ${Object.entries(counted).map(([k, v]) => `${matRow(k).name} ${v} ${matRow(k).unit}`).join(', ')}${diff.length ? `. Расхождение с учётом — исключение ${exception}` : '. Совпало с учётом'}.`,
+        data: { installer: inst.id, counted, diff, exception } });
+      checkReplenish(ctx, inst.id);
+      return { ok: true, message: diff.length ? `Сдано. Не совпало с учётом: ${diff.map((d) => `${d.name} ${d.book} → ${d.fact} ${d.unit}`).join(', ')} — руководитель полевой службы разберёт.` : 'Сдано, совпало с учётом.', diff, exception };
+    });
+  }
+  /** Руководитель полевой службы разобрал исключение-запись (сверка при сдаче). */
+  function resolveException(ctx: Ctx, id: string, note?: string) {
+    return deps.tx(() => {
+      const e = db.prepare(`SELECT * FROM wfm_exceptions WHERE id = ?`).get(String(id).toUpperCase()) as { id: string; state: string; text: string } | undefined ?? fail('ELEMENT_NOT_FOUND', `Исключение ${id} не найдено.`);
+      if (e.state !== 'open') return { ok: true, message: `${e.id} уже разобрано.` };
+      db.prepare(`UPDATE wfm_exceptions SET state = 'resolved', resolved_by = ?, resolved_at = ?, data = json_set(data, '$.note', ?) WHERE id = ?`).run(ctx.actor ?? null, nowIso(), note ?? null, e.id);
+      return { ok: true, message: `${e.id} разобрано.` };
     });
   }
 
   return { hooks, installReady, shiftAct, crewAct, noShowOf, createWorkOrder, autoAssign, searchTimeSlot, tmfSearchTimeSlot, act, complete, lead, view, myDay, board, listWorkOrders, materialsOf, specs,
-    tmfWorkOrder, tmfAppointment, issueMaterials, q };
+    tmfWorkOrder, tmfAppointment, receiveMaterials, returnMaterials, resolveException, sweepJeopardy, apiCreateWorkOrder, apiCancelWorkOrder, apiBookAppointment, apiPatchAppointment,
+    ownWork: (woId: string, installerId: string) => ownWork(woId, installerId).wo.id, q };
 }
 export type Wfm = ReturnType<typeof createWfm>;

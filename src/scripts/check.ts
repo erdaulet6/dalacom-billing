@@ -10,7 +10,7 @@ import { resetDemo } from '../core/seed.ts';
 import { connectMcp } from './mcp-client.ts';
 import { createService } from '../core/service.ts';
 
-const DB = resolve(ROOT, 'data/check.db');
+const DB = resolve(ROOT, process.env.DALACOM_CHECK_DB ?? 'data/check.db');   // своя база проверки: параллельные прогоны не мешают друг другу
 for (const f of [DB, `${DB}-wal`, `${DB}-shm`]) rmSync(f, { force: true });
 { const db = openDb(DB); resetDemo(db); db.close(); }
 
@@ -21,6 +21,8 @@ async function test(name: string, fn: () => Promise<string | void>) {
 }
 function expect(cond: unknown, msg: string): asserts cond { if (!cond) throw new Error(msg); }
 
+// Пауза между попытками автотеста по пакету — 2 мин; в проверке сжата (повторы ведёт таймер OSS в MCP-сервере)
+process.env.DALACOM_TEST_STEP_MS ??= '20';
 const A = await connectMcp({ dbFile: DB, name: 'check-agent-A' });
 const call = A.call;
 const okCall = async (tool: string, args: Record<string, unknown>) => {
@@ -209,8 +211,9 @@ await test('При ошибке активации порт занят, ONT ус
   await okCall('issue_terminal', { ont_serial: 'DAL-ONT-004', order_id: loser, installer_id: 'INST-01' });
   await okCall('confirm_installation', { order_id: loser, port_id: r.port_id, ont_serial: 'DAL-ONT-004' });
   const f = await okCall('simulate_activation', { order_id: loser, outcome: 'failure' });
-  expect(f.service_status === 'activation_failed', f.service_status);
-  const o = await okCall('get_order_status', { order_id: loser });
+  expect(f.service_status === 'pending_activation' && f.attempt === 1, `попытка 1: ${f.service_status}`);
+  let o = await okCall('get_order_status', { order_id: loser });
+  for (let i = 0; i < 100 && o.service.status !== 'activation_failed'; i++) { await new Promise((r) => setTimeout(r, 50)); o = await okCall('get_order_status', { order_id: loser }); }
   expect(o.network.port_state === 'occupied' && o.terminal.status === 'installed' && o.service.status === 'activation_failed' && !!o.service.reason, JSON.stringify(o));
   return `${o.network.port_state_label} / ${o.terminal.status_label} / ${o.service.status_label}`;
 });
@@ -277,7 +280,7 @@ await test('Резерв со сроком: истёкший резерв осв
   expect(o.order_status === 'new' && !o.network.port_id, JSON.stringify(o.network));
   expect(events().some((e) => e.action === 'reservation_expired' && e.order_id === 'ORD-TTL-1'), 'нет события reservation_expired');
   const r2 = await okCall('reserve_port', { order_id: 'ORD-TTL-1', address_id: 'ADDR-MNS-112' });
-  expect(r2.ttl_minutes === 4320, `срок по умолчанию: ${r2.ttl_minutes}`);
+  expect(r2.ttl_minutes === 7 * 24 * 60, `срок по умолчанию (TMF716, 7 дней): ${r2.ttl_minutes}`);
   // У заказа, по которому ONT уже выдан инсталлятору, резерв без срока.
   const issued = await okCall('get_order_status', { order_id: 'ORD-0804' });
   expect(issued.terminal.status === 'issued' && issued.network.reserved_until === null, JSON.stringify(issued.network));
@@ -460,7 +463,7 @@ await test('Дашборд получает обновление по SSE пос
     const sq = await sqPost.json();
     const sqGet = await (await fetch(`${base}${sq.href}`)).json();
     const spec = await (await fetch(`${base}/tmf-api/resourceCatalog/v5/resourceSpecification/ORK-FTTH-18`)).json();
-    if (sqPost.status !== 201 || sq.state !== 'done' || sqGet.id !== sq.id || sq.serviceQualificationItem?.[0]?.eligibilityResultReason?.[0]?.code !== 'requires_check'
+    if (sqPost.status !== 201 || sq.state !== 'done' || sqGet.id !== sq.id || sq.serviceQualificationItem?.[0]?.eligibilityResultReason?.[0]?.code !== 'surveyRequired' || sq.serviceQualificationItem?.[0]?.appointmentRequired !== null
       || spec['@type'] !== 'PhysicalResourceSpecification' || spec.resourceSpecCharacteristic?.[0]?.['@type'] !== 'CharacteristicSpecification') throw new Error('TMF645/TMF634: ' + JSON.stringify(sq).slice(0, 300));
     tmfNote = `TMF673 ${ga[0]?.id}, TMF639 ${rsc['@type']} usage=${rsc.usageState}, TMF645 ADDR-MNS-001 → ${sq.qualificationResult} (${sq.serviceQualificationItem?.[0]?.eligibilityResultReason?.[0]?.code}), TMF634 ${spec['@type']}`;
     const gl = ga[0]?.geographicLocation?.href ? await (await fetch(`${base}${ga[0].geographicLocation.href}`)).json() : null;
@@ -628,30 +631,123 @@ await test('WFM: баллы выбора сохраняются в назнач�
   const wo = w.listWorkOrders().find((v) => v.order_id === 'ORD-1001')!;
   const sc = JSON.parse((mem.prepare(`SELECT score FROM wfm_assignments WHERE work_id = ? AND state <> 'cancelled'`).get(`WRK-${wo.id.slice(3)}-1`) as { score: string }).score);
   expect(sc.total >= 0 && sc.total <= 100 && 'proximity' in sc && 'load' in sc && sc.candidates.length >= 1, `баллы: ${JSON.stringify(sc)}`);
-  // 2. Невыход: у Санжара Касенова нет «Начать смену» → исключение; подтверждение → его работы переданы
+  // 2. Невыход: у Санжара Касенова нет «Начать смену» → исключение; подтверждение → его работы переданы.
+  // Не зависит от часа запуска: демо-наряды стоят от «сейчас» (+3 ч, +5 ч) и вечером уходят за полночь — сверяем с его нарядами до конца смены, а не с числом.
   const b = w.board();
   const ns = b.people.find((p: any) => p.kind === 'no_show' && p.installer_id === 'INST-06') as any;
-  expect(ns && ns.works.length === 2, `нет исключения «Не вышел на смену»: ${JSON.stringify(b.people)}`);
+  const shiftEnd = Date.parse((mem.prepare(`SELECT end_at FROM wfm_shifts WHERE installer_id = 'INST-06' AND type = 'shift' AND start_at <= ? AND end_at > ? ORDER BY start_at LIMIT 1`)
+    .get(new Date().toISOString(), new Date().toISOString()) as { end_at: string }).end_at);
+  const own6 = w.listWorkOrders({ installer_id: 'INST-06' }).filter((v) => ['acknowledged', 'inProgress'].includes(v.state) && Date.parse(v.assignment!.start!) < shiftEnd);
+  expect(ns && own6.length >= 1 && ns.works.every((x: any) => own6.some((v) => v.id === x.id)), `нет исключения «Не вышел на смену»: ${JSON.stringify(b.people)}`);
   const r = w.crewAct(C, 'INST-06', { action: 'confirm_no_show' }) as any;
-  expect(r.reassignment.items.length === 2 && w.listWorkOrders({ installer_id: 'INST-06' }).every((v) => !['acknowledged', 'inProgress'].includes(v.state)), 'работы невышедшего не переназначены');
+  expect(r.reassignment.items.length === own6.length && own6.every((v) => w.view(v.id).assignment?.installer_id !== 'INST-06'), `работы невышедшего не переназначены: ${JSON.stringify(r.reassignment.items)}`);
   expect(!w.board().people.some((p: any) => p.installer_id === 'INST-06'), 'исключение не снято');
   // 3. «Не могу продолжить»: Данияр Ахметов на месте (WO-0404 в работе) → наряд переназначен, сам — снят с линии
   const m = w.shiftAct({ ...C, actor: 'montazh2' }, 'INST-02', { action: 'cant_continue', reason: 'сломалась машина' }) as any;
   const v4 = w.view('WO-0404');
   expect(v4.assignment?.installer_id !== 'INST-02', `WO-0404 остался за выбывшим: ${v4.state}`);
+  // Текущая работа отложена (held), новое назначение — acknowledged; «Принять» нового инсталлятора → inProgress (правила 20, 24)
+  if (v4.assignment) {
+    expect(v4.state === 'held' && v4.work.state === 'held' && v4.assignment.state === 'acknowledged', `WO-0404 после «Не могу продолжить»: наряд ${v4.state}, работа ${v4.work.state}, назначение ${v4.assignment.state}`);
+    w.act(C, 'WO-0404', v4.assignment.installer_id, { action: 'accept' });
+    const a4 = w.view('WO-0404');
+    expect(a4.state === 'inProgress' && a4.work.state === 'inProgress' && a4.assignment?.state === 'inProgress', `после «Принять»: ${a4.state}/${a4.work.state}/${a4.assignment?.state}`);
+  }
   // 4. Без выезда: сеть сообщила о сбое → 3 попытки → событие в CRM и наряд «Устранение неисправности при подключении»
   const unitOrder = (mem.prepare(`SELECT o.id FROM orders o JOIN services sv ON sv.order_id = o.id WHERE o.no_truck_roll = 1 AND sv.status <> 'active' LIMIT 1`).get() as { id: string } | undefined)?.id
     ?? (mem.prepare(`SELECT order_id id FROM services WHERE status = 'pending_activation' AND order_id IS NOT NULL LIMIT 1`).get() as { id: string } | undefined)?.id;
   let fix = 'нет заказа без выезда в демо-данных';
   if (unitOrder) {
+    process.env.DALACOM_TEST_STEP_MS = '5';   // пауза между попытками сжата для проверки (по пакету — 2 мин)
     s.simulateActivation(C, { order_id: unitOrder }, 'failure', 'ONT не зарегистрировался на OLT: таймаут авторизации');
+    // Повторы ведёт сама OSS по таймеру
+    for (let i = 0; i < 60 && (mem.prepare(`SELECT count(*) n FROM service_tests WHERE order_id = ? AND result = 'failed'`).get(unitOrder) as { n: number }).n < 3; i++) await new Promise((r) => setTimeout(r, 10));
     const n = (mem.prepare(`SELECT count(*) n FROM service_tests WHERE order_id = ? AND result = 'failed'`).get(unitOrder) as { n: number }).n;
+    // Наряд сразу не создаётся: событие в CRM «нужен визит», строка «Требует внимания» у инсталлятора
+    const early = w.listWorkOrders().find((v) => v.order_id === unitOrder && v.spec.id === 'WS-CONNECT-FIX');
+    const st = s.getOrderStatus(unitOrder) as any;
+    const vr = (s.visitRequests({ order_id: unitOrder }).visit_requests[0]) as any;
+    expect(n === 3 && !early && vr?.state === 'requested' && st.work.reason === 'test_failed_visit' && st.work.owner === 'installer',
+      `попыток ${n}, наряд до визита ${early?.id}, запрос ${vr?.state}, строка ${st.work.reason}/${st.work.owner}`);
+    // CRM согласовала визит (TMF646) → наряд с диагностикой
+    const start = new Date(Date.now() + 3 * 3600_000).toISOString();
+    const r = s.receiveVisitAppointment({ channel: 'integration', actor: 'integration:billing' }, { id: 'APT-CRM-1', validFor: { startDateTime: start }, relatedEntity: [{ id: unitOrder, '@referredType': 'ServiceOrder' }] }) as any;
     const fw = w.listWorkOrders().find((v) => v.order_id === unitOrder && v.spec.id === 'WS-CONNECT-FIX');
-    expect(n === 3 && fw && fw.characteristic.service_check?.diagnosis?.metric === 'ONT не зарегистрирован на OLT', `попыток ${n}, наряд ${fw?.id}`);
-    fix = `${unitOrder}: 3 попытки → ${fw!.id} «${fw!.category}»`;
+    expect(fw && fw.id === r.work_order_id && fw.characteristic.service_check?.diagnosis?.metric === 'ONT не зарегистрирован на OLT', `наряд ${fw?.id}`);
+    fix = `${unitOrder}: 3 попытки (таймер OSS) → «нужен визит» → визит CRM → ${fw!.id} «${fw!.category}»`;
   }
   mem.close();
   return `балл ${sc.total} (кандидатов ${sc.candidates.length}); невыход Касенова → ${r.reassignment.items.map((i: any) => `${i.wo}→${i.to_name ?? 'не назначено'}`).join(', ')}; Ахметов снят с линии (${m.message}); ${fix}`;
+});
+
+/* ── WFM: «Не выйду» с типом, визит не сохранить → CRM, угроза срыва → реакция системы, материалы: скан, заявка, сверка; API для биллинга ── */
+await test('WFM: «Не выйду» сохраняет тип; время визита не сохранить → визит отменён, событие в CRM, наряд ждёт брони; угроза срыва → переназначение, CRM, исключение; материалы: скан при получении, заявка ниже минимума, сверка при сдаче; бронь визита и наряд через TMF646/TMF697', async () => {
+  const mem = openDb(':memory:'); resetDemo(mem);
+  const s = createService(mem); const w = s.wfm;
+  const C = { channel: 'staff' as const, actor: 'Руководитель полевой службы Бауыржан Тлеуов (brigadir)' };
+  const code = (f: () => unknown) => { try { f(); return 'OK'; } catch (e: any) { return e.code as string; } };
+  const outbox = (t: string) => (mem.prepare(`SELECT count(*) n FROM outbox WHERE event_type = ? AND payload LIKE ?`).get(t, '%') as { n: number }).n;
+  // 1. «Не выйду»: тип обязателен и сохраняется при подтверждении (не подменяется больничным)
+  expect(code(() => w.shiftAct(C, 'INST-05', { action: 'wont_come', reason: 'курсы' })) === 'VALIDATION_ERROR', '«Не выйду» без типа принят');
+  w.shiftAct(C, 'INST-05', { action: 'wont_come', reason: 'курсы', type: 'training' });
+  w.crewAct(C, 'INST-05', { action: 'request_confirm' });
+  const abs = mem.prepare(`SELECT type FROM wfm_shifts WHERE installer_id = 'INST-05' AND source = 'installer'`).get() as { type: string };
+  expect(abs?.type === 'training', `тип отсутствия ${abs?.type}, ожидалось training`);
+  // 2. Визит нельзя сохранить: все с навыком заняты → старый визит cancelled, событие в CRM, нового времени система не бронирует, наряд pending
+  const apt0 = outbox('AppointmentStateChangeEvent');
+  for (const i of ['INST-02', 'INST-03', 'INST-05', 'INST-06']) mem.prepare(`INSERT INTO wfm_shifts(installer_id, start_at, end_at, type, source, reason) VALUES(?,?,?, 'training', 'lead', 'проверка')`)
+    .run(i, new Date(Date.now() - 3_600_000).toISOString(), new Date(Date.now() + 3 * 86_400_000).toISOString());
+  const before5 = w.view('WO-0405').appointment!;
+  w.crewAct(C, 'INST-01', { action: 'off_line', reason: 'проверка' });
+  const v5 = w.view('WO-0405');
+  const apts5 = mem.prepare(`SELECT status FROM wfm_appointments WHERE work_order_id = 'WO-0405'`).all() as Array<{ status: string }>;
+  expect(v5.state === 'pending' && !v5.assignment && apts5.length === 1 && apts5[0].status === 'cancelled', `WO-0405: ${v5.state}, визиты ${JSON.stringify(apts5)}`);
+  expect(outbox('AppointmentStateChangeEvent') > apt0, 'нет события TMF646 для CRM об отмене визита');
+  // 3. Бронь нового времени через TMF646 (как CRM): searchTimeSlot → appointment → назначение на это время
+  mem.prepare(`DELETE FROM wfm_shifts WHERE reason = 'проверка' AND type = 'training'`).run();
+  const sts = w.tmfSearchTimeSlot({ relatedPlace: { id: 'ADDR-MNS-111' }, relatedEntity: [{ id: 'WS-INSTALL-ONT', '@referredType': 'WorkSpecification' }] }) as any;
+  const slot = sts.availableTimeSlot[0];
+  expect(slot && Date.parse(slot.validFor.endDateTime) - Date.parse(slot.validFor.startDateTime) === 120 * 60_000 && slot.relatedParty[0].role === 'performer', `слот: ${JSON.stringify(slot)}`);
+  const ap = w.tmfAppointment(w.apiBookAppointment({ channel: 'integration', actor: 'integration:billing' }, { validFor: { startDateTime: slot.validFor.startDateTime },
+    relatedEntity: [{ id: 'WO-0405', '@referredType': 'WorkOrder' }], relatedParty: [{ id: slot.relatedParty[0].id, role: 'performer' }] }).id) as any;
+  const b5 = w.view('WO-0405');
+  expect(ap.status === 'initialized' && b5.state === 'acknowledged' && b5.assignment?.installer_id === slot.relatedParty[0].id && b5.assignment?.start === slot.validFor.startDateTime,
+    `бронь: визит ${ap.status}, наряд ${b5.state}, ${b5.assignment?.installer_id} ${b5.assignment?.start}`);
+  w.apiPatchAppointment({ channel: 'integration', actor: 'integration:billing' }, ap.id, { status: 'confirmed' });
+  expect(w.view('WO-0405').appointment?.status === 'confirmed' && before5.id !== ap.id, 'визит не подтверждён');
+  // 4. Наряд через TMF697 POST с точным временем; повтор с тем же externalId — тот же наряд
+  const wo1 = w.apiCreateWorkOrder({ channel: 'integration', actor: 'integration:billing' }, { externalId: 'CRM-T-1', place: [{ id: 'ADDR-MNS-117' }],
+    workOrderItem: [{ id: '1', action: 'add', work: { workSpecification: { id: 'WS-REPAIR' } } }], relatedParty: [{ role: 'customer', name: 'Абонент (проверка)' }], notificationContact: '+7 700 000 99 99' });
+  const wo2 = w.apiCreateWorkOrder({ channel: 'integration', actor: 'integration:billing' }, { externalId: 'CRM-T-1', place: [{ id: 'ADDR-MNS-117' }] });
+  const t1 = w.tmfWorkOrder(wo1.id) as any;
+  expect(wo1.created && !wo2.created && wo2.id === wo1.id && t1.state === 'acknowledged' && t1.workOrderItem[0].work.workforceEmployeeAssignment.length === 1, `TMF697 POST: ${JSON.stringify(t1.state)}`);
+  // 5. Угроза срыва: система сама переназначает → событие в CRM → исключение (один раз на причину)
+  const j0 = (mem.prepare(`SELECT count(*) n FROM events WHERE action = 'wo_jeopardy'`).get() as { n: number }).n;
+  const sw = w.sweepJeopardy();
+  const again = w.sweepJeopardy();
+  const risk = w.board().exceptions.find((e: any) => e.kind === 'risk' && e.auto) as any;
+  const j1 = (mem.prepare(`SELECT count(*) n FROM events WHERE action = 'wo_jeopardy'`).get() as { n: number }).n;
+  expect(sw.length >= 1 && again.length === 0 && j1 - j0 === sw.length && risk, `угроза срыва: ${JSON.stringify(sw)}, повтор ${again.length}`);
+  // 6. Материалы: скан при получении → остаток растёт, заявка закрывается; ниже минимума — заявка; сверка при сдаче → исключение
+  const open3 = mem.prepare(`SELECT id FROM wfm_replenishments WHERE installer_id = 'INST-03' AND material_id = 'MAT-ROSETTE' AND state = 'open'`).get() as { id: string } | undefined;
+  expect(open3, 'нет заявки на пополнение при остатке ниже минимума (розетки 2 < 3)');
+  w.receiveMaterials(C, 'INST-03', [{ code: 'DALACOM:MAT:MAT-ROSETTE', qty: 4 }]);
+  const ros = w.materialsOf('INST-03').items.find((i) => i.id === 'MAT-ROSETTE')!;
+  const st3 = (mem.prepare(`SELECT state FROM wfm_replenishments WHERE id = ?`).get(open3!.id) as { state: string }).state;
+  expect(ros.qty === 6 && !ros.low && st3 === 'fulfilled', `после получения: ${ros.qty}, заявка ${st3}`);
+  expect(code(() => w.receiveMaterials(C, 'INST-03', [{ code: 'MAT-NOPE', qty: 1 }])) === 'VALIDATION_ERROR', 'неизвестный код принят');
+  const rt = w.returnMaterials(C, 'INST-02', { 'MAT-CONN': 10 }) as any;
+  const rec = w.board().records as any[];
+  const repl2 = mem.prepare(`SELECT id FROM wfm_replenishments WHERE installer_id = 'INST-02' AND material_id = 'MAT-CONN' AND state = 'open'`).get();
+  expect(rt.exception && rec.some((x) => x.id === rt.exception && x.kind === 'reconcile') && repl2, `сверка: ${JSON.stringify(rt)}`);
+  w.resolveException(C, rt.exception);
+  expect(!w.board().records.some((x: any) => x.id === rt.exception), 'исключение не снято после разбора');
+  // 7. Близость без координат: не подставляется, итог — по остальным критериям
+  mem.prepare(`UPDATE addresses SET lat = NULL, lon = NULL WHERE id = 'ADDR-MNS-117'`).run();
+  const sl = w.searchTimeSlot({ spec_id: 'WS-REPAIR', address_id: 'ADDR-MNS-117' }).slots[0];
+  expect(sl && sl.parts.proximity === null && sl.km === null && sl.score === Math.round(sl.parts.load), `близость без координат: ${JSON.stringify(sl?.parts)} → ${sl?.score}`);
+  mem.close();
+  return `тип «обучение» сохранён; WO-0405: визит отменён → CRM → бронь ${ap.id} на ${slot.relatedParty[0].name}; TMF697 ${wo1.id}; угроза срыва: ${sw.map((x) => `${x.wo}→${x.to ?? 'некого'}`).join(', ')}; сверка → ${rt.exception}`;
 });
 
 /* ── Экраны 5, 6, 7 пакета: аварии (TMF656/642), ограничения и белый список, загрузки и расхождения ── */
@@ -696,6 +792,62 @@ await test('Аварии, ограничения, загрузки: авария
   expect(/WO-\d+/.test(net.message), 'наряд на сеть не создан');
   mem.close();
   return `${p.id} P1 (${p.affected_number} усл.) → ${wo.id} → закрыта; белый список v4; ${u.upload_id} → ${u.discrepancies[0]} исправлен, ${ont.id} → ${net.message}`;
+});
+
+/* ── Техучёт по пакету: каталог и цепочка, загрузки всех шаблонов, ввод TMF652, плановые работы TMF655, ложный аларм, тикеты CRM, метрики ── */
+await test('Техучёт: тип узла из каталога и цепочка по связям; проект → исполнительная → расхождение; ввод locked → измерение → available; окно 02:00–06:00; ложный аларм OutOfService; дубль тикета; метрики файла 08', async () => {
+  const mem = openDb(':memory:'); resetDemo(mem);
+  const s = createService(mem); const a = s.assurance; const ta = a.ta;
+  const C = { channel: 'staff' as const, actor: 'check' };
+  const code = (f: () => unknown) => { try { f(); return 'OK'; } catch (e: any) { return e.code as string; } };
+  // 26. Цепочка: ОМСп №1 (каталог), ОПСп №2, «без узла»; число каскадов — по связям
+  const c1 = ta.chain('ORKSPN-MNS-1-3-P03');
+  expect(c1.complete && c1.node.label === 'ОМСп' && c1.cascades === 2 && c1.items[0].kind === 'olt', `цепочка: ${JSON.stringify(c1.node)} ${c1.cascades}`);
+  expect(ta.chain('ORKSPN-MNS-2-1').node.label === 'ОПСп' && ta.chain('ORK-MNS-0-01').node.kind === 'none', 'ОПСп / без узла');
+  // 23. Каталог: новый тип узла — запись каталога
+  const sp = ta.createSpec(C, { name: 'Проверочный шкаф', category: 'EquipmentHolder', node_role: true, badge: 'ПШ' }) as any;
+  expect(code(() => ta.createSpec(C, { name: 'Проверочный шкаф', category: 'EquipmentHolder' })) === 'VALIDATION_ERROR', 'дубль типа принят');
+  // 21–22. Проект → исполнительная: совпало → построен (locked/standby), расхождение → запись
+  const pr = a.upload(C, { doc_type: 'project', file_name: 'p.csv', content: `resource_id;name;spec_id;connected_to\nCHK-N1;Узел;${sp.id};OLT-MNS/PON-2\nCHK-B1;ОРК;ORK-1x8;CHK-N1` }) as any;
+  expect(pr.created === 2 && ta.stateOf('CHK-N1').lifecycle === 'planned', `проект: ${pr.message}`);
+  const ab = a.upload(C, { doc_type: 'asbuilt', file_name: 'a.csv', content: 'resource_id;spec_id;connected_to\nCHK-N1;;OLT-MNS/PON-2\nCHK-B1;ORK-1x8;OLT-MNS/PON-1' }) as any;
+  expect(ab.updated === 1 && ab.discrepancies.length === 1 && ta.stateOf('CHK-N1').administrativeState === 'locked', `исполнительная: ${ab.message}`);
+  expect(ta.chain('CHK-B1').node.label === 'ПШ', 'тип нового узла из каталога');
+  const ol = a.upload(C, { doc_type: 'olt_export', file_name: 'o.csv', content: 'ont_serial;box_id;port\n' + Array.from({ length: 9 }, (_, i) => `CHK-X${i};ORKSPN-MNS-1-5;${i + 1}`).join('\n') }) as any;
+  expect(a.uploads().discrepancies.some((d: any) => d.kind === 'box_capacity' && d.state === 'open'), `ёмкость ОРК: ${ol.message}`);
+  expect(a.attention().some((x) => x.what === 'Расхождение учёта'), '«Требует внимания» без расхождений');
+  // 24–25. Ввод: без измерения не завершить; измерение в норме → unlocked / enable / available
+  ta.createResourceOrder(C, { order_type: 'commissioning', items: [{ action: 'add', resource_id: 'CHK-N1' }] });
+  const ro = ta.resourceOrders()[0];
+  ta.roAct(C, ro.id, { action: 'start' });
+  expect(code(() => ta.roAct(C, ro.id, { action: 'complete' })) === 'VALIDATION_ERROR', 'ввод без приёмочных измерений');
+  ta.measure(C, 'CHK-N1', '-18.5'); ta.roAct(C, ro.id, { action: 'complete' });
+  const st = ta.stateOf('CHK-N1');
+  expect(st.administrativeState === 'unlocked' && st.resourceStatus === 'available' && !!st.startOperatingDate, JSON.stringify(st));
+  // 25. Плановые работы: перерыв связи вне окна — отказ; в окне → … → inProgress; авария на ветке → ложный аларм
+  const d0 = new Date(Date.now() + 3 * 86_400_000); d0.setUTCHours(21, 0, 0, 0);   // 02:00 по Казахстану (UTC+5)
+  const iso = (h: number) => new Date(d0.getTime() + h * 3_600_000).toISOString();
+  expect(code(() => ta.createChangeRequest(C, { description: 'x', impact: 'outage', planned_start: iso(5), planned_end: iso(6), targets: ['SPL-MNS-1'] })) === 'VALIDATION_ERROR', 'перерыв вне окна принят');
+  const cr = ta.createChangeRequest(C, { description: 'Сварка', impact: 'outage', planned_start: iso(0), planned_end: iso(3), targets: ['SPL-MNS-1'] }) as any;
+  for (const act of ['request_authorization', 'await_approval', 'approve', 'schedule', 'start']) ta.crAct(C, cr.id, { action: act });
+  const inc = s.simulateNetworkIncident(C, 'ORKSPN-MNS-1-3', 'start') as any;
+  const pv = a.problemView(inc.problem_id);
+  expect(pv.status === 'cancelled' && (a.tmfAlarm(pv.alarms[0].id) as any).plannedOutageIndicator === 'OutOfService', `ложный аларм: ${pv.status}`);
+  // 28. Тикет из CRM: по ресурсу с открытой проблемой — привязка (дубль), иначе — новая единичная
+  const t1 = a.troubleTicketEvent(C, { event: { troubleTicket: { id: 'CHK-TT-1', status: 'acknowledged', relatedEntity: [{ id: 'ORD-0703' }] } } }) as any;
+  expect(t1.duplicate === true && t1.problem_id === 'SP-0001', JSON.stringify(t1));
+  // 31. Закрытие абонентом в CRM: решённая проблема по тикету → closed
+  const t2 = a.troubleTicketEvent(C, { event: { troubleTicket: { id: 'CHK-TT-2', status: 'acknowledged', relatedEntity: [{ id: 'ORD-0701' }] } } }) as any;
+  mem.prepare(`UPDATE service_problems SET status = 'resolved' WHERE id = ?`).run(t2.problem_id);
+  a.troubleTicketEvent(C, { event: { troubleTicket: { id: 'CHK-TT-2', status: 'closed' } } });
+  expect(a.problemView(t2.problem_id).status === 'closed', 'тикет закрыт абонентом — проблема не закрыта');
+  // 36. Метрики файла 08
+  const f = (a.overview() as any).fulfilment;
+  expect(['in_progress', 'failed_held', 'by_kind', 'jeopardy', 'degraded', 'test_violations'].every((k) => k in f), JSON.stringify(f));
+  const ob = (mem.prepare('SELECT count(*) n FROM outbox').get() as { n: number }).n, ev = (mem.prepare(`SELECT count(*) n FROM events WHERE channel <> 'seed' AND action NOT IN ('order_registered')`).get() as { n: number }).n;
+  expect(ob === ev, `outbox ${ob} ≠ журнал ${ev}`);
+  mem.close();
+  return `${c1.node.label}, ${c1.cascades} каскада; ${cr.id} → ложный аларм ${pv.id}; ${t1.ticket_id} → ${t1.problem_id}; в работе ${f.in_progress}`;
 });
 
 /* ── Обследование нового адреса ── */

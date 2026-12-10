@@ -10,12 +10,12 @@
 import type { Page } from './useLive.ts';
 import type { Lang } from './i18n.ts';
 
-type R = 'noc' | 'engineer' | 'storekeeper' | 'installer' | 'field_lead' | 'viewer';
+type R = 'noc' | 'engineer' | 'storekeeper' | 'installer' | 'field_lead' | 'viewer' | 'crm_manager';
 
 /** № экрана в пакете и кто его видит (✔ работа, 👁 только чтение — чтение решают права TMF672). */
 export const SCREEN_ROLES: Record<Page, R[]> = {
   main: ['noc'],                                                        // 1 Диспетчерская (пульт)
-  orders: ['noc', 'viewer'],                                            // 2 Заказы → карточка заказа
+  orders: ['noc', 'viewer', 'crm_manager'],                             // 2 Заказы → карточка заказа (менеджер CRM — только чтение, бриф 03 «Кто работает»)
   network: ['noc', 'engineer', 'viewer'],                               // 3 Атлас сети
   map: ['noc', 'engineer', 'installer', 'field_lead', 'viewer'],        // 3а Схема села
   equipment: ['noc', 'storekeeper'],                                    // 4 УТО → паспорт ONT
@@ -27,8 +27,8 @@ export const SCREEN_ROLES: Record<Page, R[]> = {
   work: ['installer', 'field_lead'],                                    // карточка наряда
   board: ['field_lead'],                                                // 9 Доска нарядов
   overview: ['viewer'],                                                 // 10 Обзор для руководителя
-  profile: ['noc', 'engineer', 'storekeeper', 'installer', 'field_lead', 'viewer'],
-  log: [], integration: [], login: ['noc', 'engineer', 'storekeeper', 'installer', 'field_lead', 'viewer'],
+  profile: ['noc', 'engineer', 'storekeeper', 'installer', 'field_lead', 'viewer', 'crm_manager'],
+  log: [], integration: [], login: ['noc', 'engineer', 'storekeeper', 'installer', 'field_lead', 'viewer', 'crm_manager'],
 };
 export const canSee = (role: string | undefined, page: Page) => role === 'admin' || (SCREEN_ROLES[page] ?? []).includes(role as R);
 
@@ -59,6 +59,7 @@ export const NAV: Record<string, { tabs: Item[]; more: Item[] }> = {
   installer: { tabs: [I.myday, I.mat], more: [] },
   field_lead: { tabs: [I.board], more: [] },
   viewer: { tabs: [I.overview, I.orders, I.faults], more: [I.atlas, I.limits] },
+  crm_manager: { tabs: [I.orders], more: [] },
   admin: { tabs: [I.disp, I.orders, I.net, I.faults, I.uto, I.limits, I.uploads], more: [I.myday, I.board, I.overview, I.scheme, I.log, I.integ] },
 };
 export const navOf = (role?: string) => NAV[role ?? ''] ?? NAV.viewer;

@@ -524,7 +524,8 @@ CREATE TABLE IF NOT EXISTS wfm_absence_requests (
   state         TEXT NOT NULL CHECK (state IN ('pending','confirmed','rejected')),
   created_at    TEXT NOT NULL,
   decided_by    TEXT,
-  decided_at    TEXT
+  decided_at    TEXT,
+  type          TEXT                         -- тип отсутствия, выбранный инсталлятором: sick | vacation | training (сохраняется при подтверждении)
 );
 -- Переназначения из-за отсутствия: кто выбыл, причина, что с каждой работой
 CREATE TABLE IF NOT EXISTS wfm_reassignments (
@@ -638,6 +639,30 @@ CREATE TABLE IF NOT EXISTS wfm_geo_marks (
   distance_m    REAL,                               -- до адреса работ
   in_zone       INTEGER                             -- 1 — в пределах 200 м
 );
+-- Заявка на пополнение материалов на руках (правило 40: остаток меньше чем на 3 подключения → заявка на склад, TMF639)
+CREATE TABLE IF NOT EXISTS wfm_replenishments (
+  id            TEXT PRIMARY KEY,                   -- RPL-0001
+  installer_id  TEXT NOT NULL REFERENCES installers(id),
+  material_id   TEXT NOT NULL REFERENCES wfm_materials(id),
+  on_hand       REAL NOT NULL,                      -- остаток по учёту в момент заявки
+  minimum       REAL NOT NULL,                      -- минимум = норма вида «Подключение с монтажом ONT» × число подключений из настроек
+  state         TEXT NOT NULL CHECK (state IN ('open','fulfilled')),
+  created_at    TEXT NOT NULL,
+  fulfilled_at  TEXT
+);
+-- Исключения руководителя полевой службы, которые хранятся записью: расхождение при сдаче на склад (правило 41)
+CREATE TABLE IF NOT EXISTS wfm_exceptions (
+  id            TEXT PRIMARY KEY,                   -- EXC-0001
+  kind          TEXT NOT NULL,                      -- reconcile
+  at            TEXT NOT NULL,
+  installer_id  TEXT REFERENCES installers(id),
+  work_order_id TEXT,
+  text          TEXT NOT NULL,
+  data          TEXT NOT NULL DEFAULT '{}',
+  state         TEXT NOT NULL CHECK (state IN ('open','resolved')),
+  resolved_by   TEXT,
+  resolved_at   TEXT
+);
 
 -- ═══════════════════ Аварии: ServiceProblem (TMF656 v5.0.0) и Alarm (TMF642 v5) ═══════════════════
 CREATE TABLE IF NOT EXISTS service_problems (
@@ -743,3 +768,39 @@ CREATE TABLE IF NOT EXISTS service_tests (
   completed_at  TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_service_tests_order ON service_tests(order_id);
+
+-- ═══════════════════ OSS: запрос визита после автотеста без выезда и спрос без покрытия (бриф OSS, разд. 2 и 10) ═══════════════════
+-- «Нужен визит»: событие в CRM → CRM согласует визит (TMF646) и уведомляет абонента (TMF681) → OSS создаёт наряд (TMF697).
+CREATE TABLE IF NOT EXISTS oss_visit_requests (
+  id              TEXT PRIMARY KEY,            -- VR-ORD-1105
+  order_id        TEXT NOT NULL,
+  test_id         TEXT,                        -- ServiceTest (TMF653) с диагностикой
+  diagnosis       TEXT NOT NULL,               -- JSON {metric, value, norm, cause, check, network}
+  state           TEXT NOT NULL CHECK (state IN ('requested','scheduled','completed','cancelled')),
+  requested_at    TEXT NOT NULL,
+  appointment_id  TEXT,                        -- визит CRM (TMF646 Appointment.id)
+  start_at        TEXT,
+  end_at          TEXT,
+  work_order_id   TEXT,                        -- наряд «Устранение неисправности при подключении»
+  scheduled_at    TEXT,
+  closed_at       TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_oss_visit_order ON oss_visit_requests(order_id);
+-- «Спрос без покрытия»: адреса, по которым проверка техвозможности (TMF645) дала unqualified (eTOM 1.5.4.1.1).
+CREATE TABLE IF NOT EXISTS oss_demand (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  place_id     TEXT NOT NULL UNIQUE,           -- квартира (LOC-U-…) или точка обслуживания (ADDR-…)
+  address_id   TEXT,
+  location_id  TEXT,
+  rka_id       TEXT,
+  name         TEXT NOT NULL,
+  reason_code  TEXT NOT NULL,                  -- surveyRequired | noCapacity
+  reason       TEXT NOT NULL,
+  requests     INTEGER NOT NULL DEFAULT 1,
+  first_at     TEXT NOT NULL,
+  last_at      TEXT NOT NULL,
+  order_id     TEXT,
+  channel      TEXT
+);
+
+-- Техучёт OSS (каталог TMF634, связи и состояния TMF639, TMF652, TMF655, тикеты TMF621, plannedOutageIndicator): таблицы ops_* создаёт src/core/techacc.ts (OPS_SCHEMA)

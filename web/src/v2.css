@@ -1020,5 +1020,17 @@ a.os-row > .ico:last-child { width: 16px; height: 16px; color: var(--a-muted-2);
 .wf-rsg ul { list-style: none; margin: 8px 0 0; padding: 0 0 0 24px; display: grid; gap: 8px; }
 .wf-rsg ul li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 14px; }
 .wf-rsg ul li small { flex-basis: 100%; color: var(--a-muted); font-size: 12.5px; }
+/* График смен и каталог работ (доска руководителя полевой службы) */
+.a-card--table > .wf-hint { margin: 10px 20px 0; }
+.wf-tablewrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.wf-table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.wf-table th, .wf-table td { padding: 9px 12px; border-bottom: 1px solid var(--a-line-2); text-align: left; vertical-align: top; }
+.wf-table thead th { font-size: 12px; font-weight: 600; color: var(--a-muted); white-space: nowrap; }
+.wf-table tbody th { font-weight: 600; min-width: 160px; }
+.wf-table tbody th small { display: block; font-weight: 400; color: var(--a-muted); }
+.wf-table td span { display: block; white-space: nowrap; }
+.wf-table td.is-off { background: #FFFAEB; }
+.wf-table tr:last-child > * { border-bottom: 0; }
+.wf-table small { color: var(--a-muted); }
 @media (max-width: 700px) { .wf-2col { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { .wf-prog { animation: none; } }

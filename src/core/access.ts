@@ -38,6 +38,7 @@ export const EMPLOYEES: Employee[] = [
   { login: 'montazh6', role: 'installer', givenName: 'Санжар', familyName: 'Касенов', installerId: 'INST-06' },
   { login: 'brigadir', role: 'field_lead', givenName: 'Бауыржан', familyName: 'Тлеуов' },
   { login: 'boss', role: 'viewer', givenName: 'Ерлан', familyName: 'Омаров' },
+  { login: 'crm', role: 'crm_manager', givenName: 'Айгерим', familyName: 'Сейтова' },
 ];
 const SYSTEMS: Array<{ id: string; role: RoleId; name: string }> = [
   { id: 'SYS-orders', role: 'orders', name: 'CRM — модуль заказов' },
