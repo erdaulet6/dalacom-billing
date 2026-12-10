@@ -67,10 +67,12 @@ export function checkApp(s: AppSession, method: string, path: string, body: any)
   const m = method.toUpperCase();
   let x: RegExpMatchArray | null;
 
+  // the presenter panel of the demo screen (prompt «демо-стенд», §2): open to any session, the route itself needs DEMO_LOGINS
+  if (path === `${D}/app/demo/presenter`) return;
   if (s.kind === "installer") {
     if ((x = path.match(/^\/dalacom\/v1\/app\/installers\/([^/]+)(\/jobs\/[^/]+\/(stage|decline|checklist|test)|\/availability)?$/))) {
       if (x[1] !== s.subject) throw deny("Инсталлятор видит и меняет только свои наряды");
-      if ((!x[2] && m === "GET") || (x[2] && m === "POST")) return;
+      if (((!x[2] || x[3] === "inside") && m === "GET") || (x[2] && x[3] !== "inside" && m === "POST")) return;
     }
     if (m === "GET" && path === `${D}/app/installers`) return;
     throw deny("Этот раздел недоступен в приложении инсталлятора");
@@ -78,9 +80,9 @@ export function checkApp(s: AppSession, method: string, path: string, body: any)
 
   // subscriber ('phone')
   if (m === "GET" && path === `${D}/app/me`) return;                          // own profile: TMF629 Customer of the confirmed phone
-  if ((x = path.match(/^\/dalacom\/v1\/app\/accounts\/([^/]+)(\/(wifi|upgrade|payment-model|hold|hold\/end|hold\/extend|disconnect|disconnect\/cancel|takeover\/[^/]+))?$/))) {
+  if ((x = path.match(/^\/dalacom\/v1\/app\/accounts\/([^/]+)(\/(wifi|inside|upgrade|payment-model|hold|hold\/end|hold\/extend|disconnect|disconnect\/cancel|takeover\/[^/]+))?$/))) {
     if (!ownsAccount(s, x[1])) throw deny("Это не ваш лицевой счёт");
-    if ((!x[2] && m === "GET") || (x[2] && m === "POST")) return;
+    if (((!x[2] || x[3] === "inside") && m === "GET") || (x[2] && x[3] !== "inside" && m === "POST")) return;
   }
   // QR tenant change: the new tenant's own request (the handler checks that the request is of this phone)
   if (m === "POST" && path === `${D}/app/takeover`) return;

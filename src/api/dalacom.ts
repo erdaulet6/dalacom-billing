@@ -52,6 +52,7 @@ import { flatsOf, ontBySerial } from "../domain/coverage.ts";
 import { AP, slotLabel } from "../domain/appointments.ts";
 import { messagesOf } from "../domain/notify.ts";
 import { autopayMethod, methodsOf } from "../domain/paymethods.ts";
+import { insideView } from "../domain/inside.ts";
 import { charOf, setChars } from "../domain/accounts.ts";
 
 const h = (fn: (req: Request, res: Response) => any) => async (req: Request, res: Response, next: any) => {
@@ -565,6 +566,17 @@ export function dalacomRouter() {
   }));
 
   /* the subscriber's own cabinet in the app / Wi-Fi portal: Wi-Fi of the ONT, upgrade from the free 1 Mbit/s */
+  /* the presenter panel above the three columns (prompt «демо-стенд», §2): «проверка не пройдёт» and «Начать заново».
+     Demo only (DEMO_LOGINS) — in production the route does not exist. */
+  r.get("/app/demo/presenter", h(() => { if (!ACCESS.demoLogins) throw new TmfError(404, "Недоступно", "Not Found", "NOT_FOUND"); return { failsFirst: testFailsFirst() }; }));
+  r.post("/app/demo/presenter", h(async (req) => {
+    if (!ACCESS.demoLogins) throw new TmfError(404, "Недоступно", "Not Found", "NOT_FOUND");
+    if (req.body?.failsFirst !== undefined) setTestFailsFirst(!!req.body.failsFirst);
+    if (req.body?.restart) { await seedDemo(); return { failsFirst: testFailsFirst(), restarted: true, today: clock.today() }; }
+    return { failsFirst: testFailsFirst() };
+  }));
+  /* «Что происходит внутри» — the centre column of the wide screen: CRM / OSS / WFM / Биллинг lanes and the log (prompt «демо-стенд», §2, §6) */
+  r.get("/app/accounts/:id/inside", h((req) => insideView(String(req.params.id))));
   r.post("/app/accounts/:id/wifi", h((req) => tx(() => {
     const acc = mustAccount(req.params.id as string, 404);
     const p = productsOf(acc.id).find((x) => x.status === "active" || x.status === "created");

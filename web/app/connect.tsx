@@ -47,7 +47,7 @@ const FLOW: Record<string, Step[]> = { self: ["addr", "qr", "self"], visit: ["ad
 const TITLE: Record<Step, string> = { addr: "Ваш адрес", qr: "Быстрое подключение", self: "Быстрое подключение", activating: "Подключаем", tariff: "Ваш тариф", date: "Визит инсталлятора", contacts: "Проверьте заявку", booked: "Заявка принята" };
 
 export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOnt, preMonths, preSims, preTv, me, qr }: {
-  onBack: () => void; onDone: (acc: string) => void; onInstaller: (id: string) => void; preAddr?: string | null; preTariff?: string; preOnt?: string | null; preMonths?: number; preSims?: number; preTv?: boolean;
+  onBack: () => void; onDone: (acc: string) => void; onInstaller: (id: string, account?: string) => void; preAddr?: string | null; preTariff?: string; preOnt?: string | null; preMonths?: number; preSims?: number; preTv?: boolean;
   /** «Подключиться по QR модема» (the user, 10.12): start at the scanner — the address comes from the ONT */
   qr?: boolean;
   /** signed in: the new connection opens one more billing account (ЛС) of the same customer — no name, phone or SMS again */
@@ -688,7 +688,7 @@ function Activating({ account, wifi, onDone }: { account: string; wifi?: { ssid:
 }
 
 /** visit branch done: who got the job, live progress, and the installer's app next to it */
-function Booked({ account, slot, onDone, onInstaller }: { account: string; slot: any; onDone: () => void; onInstaller: (id: string) => void }) {
+function Booked({ account, slot, onDone, onInstaller }: { account: string; slot: any; onDone: () => void; onInstaller: (id: string, account?: string) => void }) {
   const [a, setA] = useState<any>();
   useEffect(() => {
     const load = () => api("GET", `${D}/app/accounts/${account}`).then(setA, () => undefined);
@@ -699,7 +699,7 @@ function Booked({ account, slot, onDone, onInstaller }: { account: string; slot:
   }, [account]);
   const o = a?.orders?.[0];
   const inst = o?.installer;
-  useEffect(() => { if (inst?.id) onInstaller(inst.id); }, [inst?.id]);
+  useEffect(() => { if (inst?.id) onInstaller(inst.id, account); }, [inst?.id]);
   return (
     <div className="screen">
       <div className="fin fin--top"><div className="fin__ic"><Icon name="check" /></div><h2>Заявка {o?.id ?? ""} принята</h2>

@@ -30,7 +30,7 @@ const PUBLIC_QUERY: Record<string, RegExp> = {
 const INTERNAL: [RegExp, string | null][] = [
   [/^\/auth\//, null],
   // the app signs a person in by an SMS code: these three are public (the code is the proof); everything else in /app needs an app session
-  [/^\/app\/(otp|otp\/verify|login|session\/demo-installer)$/, null],
+  [/^\/app\/(otp|otp\/verify|login|session\/demo-installer|demo\/presenter)$/, null],   // demo/presenter: only with DEMO_LOGINS (checked in the route)
   [/^\/(clock|tick|demo\/load|reset)$/, "simulation"],
   [/^\/accounts(\/[^/]+\/products)?$/, "account"],
   [/^\/accounts\/[^/]+\/(payment-model|termination)$/, "account"],
@@ -65,7 +65,7 @@ const INTERNAL_READ: [RegExp, string | null][] = [
   [/^\/atlas$/, "techNetwork"],
   [/^\/auth\//, null],
   // before sign-in the app reads: the QR code of an ONT (address and flat only) and the installer list (names; work phones only in the demo)
-  [/^\/app\/(ont\/[^/]+|installers|addresses\/[^/]+\/flats)$/, null],
+  [/^\/app\/(ont\/[^/]+|installers|addresses\/[^/]+\/flats|demo\/presenter)$/, null],
   [/^\/app\//, "account"],
   [/^\/(overview|dashboard|journal|events|traffic|attention|reports\/long-minimal-access|spec\/invariants)$/, "dashboard"],
   [/^\/(accounts|subscriptions|debt-by-iin)(\/.*)?$/, "account"],

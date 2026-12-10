@@ -83,6 +83,7 @@ function Subscriber({ onStaff }: { onStaff: (s: Staff) => void }) {
   const [tariffs, setTariffs] = useState<any[]>([]);
   const [allTariffs, setAllTariffs] = useState<any[]>([]);
   const [inst, setInst] = useState<string | null>(null);
+  const [insideAcc, setInsideAcc] = useState<string | null>(null);
   useEffect(() => { api("GET", `${D}/tariffs`).then((t: any[]) => { setAllTariffs(t); setTariffs(gridTariffs(t)); }, () => undefined); }, []);
   const go = (t: Tab) => { setTab(t); toTop(); };
   const signIn = (acc: string) => { store.set(KEY, acc); setAccount(acc); go("me"); };
@@ -91,10 +92,10 @@ function Subscriber({ onStaff }: { onStaff: (s: Staff) => void }) {
   const connect = (s?: Sel) => { setFlow(s ? { tariff: s.offering.id, months: s.months, sims: s.sims, tv: s.tv } : {}); toTop(); };
   const leave = () => { history.replaceState(null, "", "/app/"); setFlow(null); };
   /** auto = the job was just assigned (open the side phone only where it fits); a tap opens it anyway */
-  const showInstaller = (id: string, auto = false) => { if (wide()) setInst(id); else if (!auto) window.open(`/app/?installer=${encodeURIComponent(id)}&intro=0`, "_blank"); };
+  const showInstaller = (id: string, auto = false, acc?: string) => { if (acc) setInsideAcc(acc); if (wide()) setInst(id); else if (!auto) window.open(`/app/?installer=${encodeURIComponent(id)}&intro=0`, "_blank"); };
   const phone = flow ? (
     <div className="phone">
-      <Connect qr={flow.qr} preAddr={flow.addr ?? preAddr} preOnt={preOnt} preTariff={flow.tariff} preMonths={flow.months} preSims={flow.sims} preTv={flow.tv} me={flow.me} onBack={leave} onDone={(a) => { leave(); signIn(a); }} onInstaller={(id) => showInstaller(id, true)} />
+      <Connect qr={flow.qr} preAddr={flow.addr ?? preAddr} preOnt={preOnt} preTariff={flow.tariff} preMonths={flow.months} preSims={flow.sims} preTv={flow.tv} me={flow.me} onBack={leave} onDone={(a) => { leave(); signIn(a); }} onInstaller={(id, acc) => showInstaller(id, true, acc)} />
     </div>
   ) : (
     <div className="phone">
@@ -103,7 +104,7 @@ function Subscriber({ onStaff }: { onStaff: (s: Staff) => void }) {
         {tab === "home" && <Home account={account} tariffs={tariffs} all={allTariffs} onConnect={connect} onTab={go} onQr={() => { setFlow({ qr: true }); toTop(); }} />}
         {tab === "map" && <MapScreen onConnect={(addr) => { setFlow({ addr }); toTop(); }} />}
         {tab === "help" && <Help onTab={go} />}
-        {tab === "me" && (account ? <Cabinet account={account} onLogout={signOut} onInstaller={(id) => showInstaller(id)} onSwitch={signIn} onAdd={(me) => { setFlow({ me }); toTop(); }} />
+        {tab === "me" && (account ? <Cabinet account={account} onLogout={signOut} onInstaller={(id, acc) => showInstaller(id, true, acc)} onSwitch={signIn} onAdd={(me) => { setFlow({ me }); toTop(); }} />
           : me ? <Prospect me={me} onConnect={() => { setFlow({ me }); toTop(); }} onMap={() => go("map")} onLogout={signOut} />
           : <Login onDone={signIn} onProspect={signInProspect} onConnect={() => connect()} onStaff={onStaff} />)}
       </div>
@@ -121,9 +122,10 @@ function Subscriber({ onStaff }: { onStaff: (s: Staff) => void }) {
   return (
     <div className={inst ? "duo" : "solo"}>
       <div className="duo__col">{inst ? <div className="duo__cap"><b>Абонент</b><span>приложение DALACOM</span></div> : null}{phone}</div>
-      {inst ? <div className="duo__link" aria-hidden="true"><i /><span>заявка</span><Icon name="arrow" /></div> : null}
+      {inst ? <Inside account={insideAcc ?? account} /> : null}
       {inst ? <div className="duo__col"><div className="duo__cap"><b>Инсталлятор</b><span>сюда падает заявка</span><button className="lnk" onClick={() => setInst(null)}>скрыть</button></div>
         <div className="phone phone--frame"><iframe title="Приложение инсталлятора" src={`/app/?installer=${encodeURIComponent(inst)}&embed=1&intro=0`} /></div></div> : null}
+      {inst ? <Presenter onRestart={() => { signOut(); setInsideAcc(null); location.replace("/app/?intro=0"); }} /> : null}
     </div>
   );
 }
@@ -469,7 +471,50 @@ function Accounts({ a, onSwitch, onAdd }: { a: any; onSwitch: (id: string) => vo
   </div>;
 }
 
-function Cabinet({ account, onLogout, onInstaller, onSwitch, onAdd }: { account: string; onLogout: () => void; onInstaller: (id: string) => void;
+/** «Что происходит внутри» (prompt «демо-стенд», §2, §6): the centre column between the subscriber's and the installer's phone.
+ *  Four lanes CRM / OSS / WFM / Биллинг (wait — grey, run — pulsing, done — check, bad — red) and the log «время · кто → кому: что»,
+ *  all from the real records of the account (server: /app/accounts/:id/inside). It follows the phones by itself — no «Далее». */
+function Inside({ account }: { account: string | null }) {
+  const [d, setD] = useState<any>();
+  const load = useCallback(() => { if (account) api("GET", `${D}/app/accounts/${account}/inside`).then(setD, () => undefined); }, [account]);
+  useEffect(() => {
+    load();
+    const es = new EventSource(`${D}/stream`); let k: any;
+    es.onmessage = () => { clearTimeout(k); k = setTimeout(load, 250); };
+    const iv = setInterval(load, 1500);   // the attempts of a service test change by time, not by events
+    return () => { es.close(); clearInterval(iv); clearTimeout(k); };
+  }, [load]);
+  const mark = (s: string) => (s === "done" ? <Icon name="check" /> : s === "bad" ? <b aria-hidden="true">!</b> : <i aria-hidden="true" />);
+  return <section className="inz" aria-label="Что происходит внутри">
+    <h2 className="inz__h">Что происходит внутри</h2>
+    {!account || !d ? <p className="inz__wait">Ждём заявку…</p> : <>
+      <div className="inz__lanes">{d.lanes.map((l: any) => <div key={l.key} className="inz__ln">
+        <b className="inz__n" translate="no">{l.name}</b>
+        <ol className="inz__s">{l.steps.map((s: any) => <li key={s.key} className={`inz__st inz__st--${s.state}`} title={s.note ?? undefined}>{mark(s.state)}<span>{s.title}</span></li>)}</ol>
+      </div>)}</div>
+      <h3 className="inz__lh">Журнал событий</h3>
+      <ul className="inz__log">{d.log.map((e: any) => <li key={e.id}><time translate="no">{e.time}</time><b>{e.who}</b><span>{e.text}</span></li>)}</ul>
+    </>}
+  </section>;
+}
+
+/** the presenter's panel above the three columns (prompt «демо-стенд», §2): РУС/ҚАЗ, «Проверка не пройдёт», «Начать заново» */
+function Presenter({ onRestart }: { onRestart: () => void }) {
+  const [f, setF] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api("GET", `${D}/app/demo/presenter`).then((x) => setF(!!x.failsFirst), () => setF(null)); }, []);
+  if (f === null) return null;
+  const set = (on: boolean) => api("POST", `${D}/app/demo/presenter`, { failsFirst: on }).then((x) => setF(!!x.failsFirst), () => undefined);
+  const restart = async () => { setBusy(true); try { await api("POST", `${D}/app/demo/presenter`, { restart: true }); onRestart(); } finally { setBusy(false); } };
+  return <div className="pp" role="group" aria-label="Панель ведущего">
+    <b className="pp__t">Панель ведущего</b>
+    <LangSwitch />
+    <label className="pp__sw"><input type="checkbox" checked={f} onChange={(e) => set(e.target.checked)} /><i aria-hidden="true" />Проверка не пройдёт</label>
+    <button type="button" className="pp__b" disabled={busy} onClick={restart}>{busy ? "Сбрасываем…" : "Начать заново"}</button>
+  </div>;
+}
+
+function Cabinet({ account, onLogout, onInstaller, onSwitch, onAdd }: { account: string; onLogout: () => void; onInstaller: (id: string, account?: string) => void;
   onSwitch: (id: string) => void; onAdd: (me: { customerId: string; name: string; phone: string }) => void }) {
   const [a, setA] = useState<any>();
   const [err, setErr] = useState<string>();
@@ -488,6 +533,9 @@ function Cabinet({ account, onLogout, onInstaller, onSwitch, onAdd }: { account:
   }, [a, load]);
   // step 3 of the prompt: while the installer tests the line, the attempts change by time — ask again until it is over
   const runTest = a?.orders?.find((o: any) => o.state === "inProgress")?.test;
+  // the wide demo screen: a visit in progress keeps the installer's phone and «Что происходит внутри» next to the cabinet
+  const visitInst = a?.orders?.find((o: any) => o.state === "inProgress" && o.kind === "technicianVisit")?.installer?.id;
+  useEffect(() => { if (visitInst && a?.id) onInstaller(visitInst, a.id); }, [visitInst, a?.id]);
   useEffect(() => { if (runTest?.state !== "running") return; const k = setInterval(load, 800); return () => clearInterval(k); }, [runTest?.state, load]);
   if (err) return <div className="screen"><div className="body"><div className="err">{err}</div><button className="b" onClick={onLogout}>Выйти из кабинета</button></div></div>;
   if (!a) return <div className="screen"><div className="body muted">Загрузка…</div></div>;
