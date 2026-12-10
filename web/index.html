@@ -53,10 +53,11 @@
       var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       var h = location.hash.replace(/^#\/?/, '');
       var mainRoute = h === '';                       // интро только при входе на главную, не на внутренних ссылках
+      var embed = /[?&]embed=1/.test(location.search) || window.top !== window; // внутри портала DALACOM — без интро
       var gl = false;
       try { var c = document.createElement('canvas'); gl = !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) {}
-      if (reduce || !mainRoute || !gl) { try { sessionStorage.setItem(KEY, '1'); } catch (e) {} }
-      if (!show || reduce || !mainRoute || !gl || !Element.prototype.animate) return;
+      if (embed || reduce || !mainRoute || !gl) { try { sessionStorage.setItem(KEY, '1'); } catch (e) {} }
+      if (!show || embed || reduce || !mainRoute || !gl || !Element.prototype.animate) return;
       document.documentElement.classList.add('dl-intro');
       window.__dlIntro = { key: KEY, started: false };
       // Страховка: сцена не стартовала за 3 с (медленная сеть) — открыть систему; и жёсткий предел 9 с.

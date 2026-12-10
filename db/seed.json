@@ -1,143 +1,11 @@
 {
-  "_comment": "Демо TELCO IN A DAY. Все данные вымышленные, коды РКА — демонстрационные. ЖК «Алтын Дала» (ул. Абая, 25) — классическая модель: ONT по заявке, 3 подъезда по 20 квартир; подъезд 2 (ADDR-01, ОРК-01) — сценарий ТЗ. ЖК «Береке» (ул. Жастар, 12) — модель застройщика: ONT установлен в каждой квартире при сдаче дома, QR на наклейке, Free 1 Мбит до оплаты; 2 подъезда по 16 квартир. ул. Новая, 7 (ADDR-02) — адрес создан вручную, нет в РКА, не обследован.",
+  "_comment": "Демо-слой TELCO IN A DAY поверх реальной сети с. Маншук (db/seed-manshuk.json). Сеть, дома и шкафы — по исполнительной схеме; здесь только тестовые заказы, абоненты «(тест)», склад ONT и состояния для сценариев. Частный дом — одна точка обслуживания; заказ без квартиры. «surveyed» — дома с тестовыми заказами, у которых демо считает обследование выполненным (шкаф из схемы подтверждён); остальные адреса — «требуется проверка». 18-квартирный дом ул. Восточная, 11 — модель застройщика: ONT в каждой квартире, Free 1 Мбит/с до оплаты.",
   "locations": {
     "regions": [
-      {
-        "id": "LOC-R-AST",
-        "name": "г. Астана",
-        "rka_id": "DEMO-RKA-01"
-      },
       {
         "id": "LOC-R-AKM",
         "name": "Акмолинская обл.",
         "rka_id": "DEMO-RKA-11"
-      }
-    ],
-    "localities": [
-      {
-        "id": "LOC-L-AST",
-        "parent": "LOC-R-AST",
-        "name": "Астана",
-        "rka_id": "DEMO-RKA-01-001"
-      },
-      {
-        "id": "LOC-L-DEMO",
-        "parent": "LOC-R-AKM",
-        "name": "Демо-ауыл",
-        "rka_id": "DEMO-RKA-11-047"
-      }
-    ],
-    "streets": [
-      {
-        "id": "LOC-S-ABAYA",
-        "parent": "LOC-L-AST",
-        "name": "ул. Абая",
-        "rka_id": "DEMO-RKA-01-001-0310"
-      },
-      {
-        "id": "LOC-S-ZHASTAR",
-        "parent": "LOC-L-AST",
-        "name": "ул. Жастар",
-        "rka_id": "DEMO-RKA-01-001-0522"
-      },
-      {
-        "id": "LOC-S-NOVAYA",
-        "parent": "LOC-L-DEMO",
-        "name": "ул. Новая",
-        "rka_id": "DEMO-RKA-11-047-0009"
-      }
-    ],
-    "buildings": [
-      {
-        "id": "LOC-B-ALTYN",
-        "code": "ALTYN",
-        "parent": "LOC-S-ABAYA",
-        "number": "25",
-        "complex": "ЖК «Алтын Дала»",
-        "rka_id": "DEMO-RKA-01-001-0310-0025",
-        "origin": "rka",
-        "lat": 51.162,
-        "lon": 71.445,
-        "geo_source": "2GIS",
-        "geo_accuracy_m": 5,
-        "geo_measured_at": "2026-10-14",
-        "geo_status": "confirmed",
-        "developer": null,
-        "build_model": "classic",
-        "entrances": [
-          {
-            "n": 1,
-            "from": 1,
-            "to": 20,
-            "floors": 5,
-            "per_floor": 4
-          },
-          {
-            "n": 2,
-            "from": 21,
-            "to": 40,
-            "floors": 5,
-            "per_floor": 4
-          },
-          {
-            "n": 3,
-            "from": 41,
-            "to": 60,
-            "floors": 5,
-            "per_floor": 4
-          }
-        ]
-      },
-      {
-        "id": "LOC-B-BEREKE",
-        "code": "BEREKE",
-        "parent": "LOC-S-ZHASTAR",
-        "number": "12",
-        "complex": "ЖК «Береке»",
-        "rka_id": "DEMO-RKA-01-001-0522-0012",
-        "origin": "rka",
-        "lat": 51.1655,
-        "lon": 71.4525,
-        "geo_source": "OSM",
-        "geo_accuracy_m": 8,
-        "geo_measured_at": "2026-11-02",
-        "geo_status": "confirmed",
-        "developer": "Застройщик-партнёр (модель BI Group)",
-        "build_model": "preinstalled",
-        "entrances": [
-          {
-            "n": 1,
-            "from": 1,
-            "to": 16,
-            "floors": 4,
-            "per_floor": 4
-          },
-          {
-            "n": 2,
-            "from": 17,
-            "to": 32,
-            "floors": 4,
-            "per_floor": 4
-          }
-        ]
-      },
-      {
-        "id": "LOC-B-NOVAYA7",
-        "code": "NOVAYA7",
-        "parent": "LOC-S-NOVAYA",
-        "number": "7",
-        "complex": null,
-        "rka_id": null,
-        "origin": "manual",
-        "lat": null,
-        "lon": null,
-        "geo_source": null,
-        "geo_accuracy_m": null,
-        "geo_measured_at": null,
-        "geo_status": "unconfirmed",
-        "developer": null,
-        "build_model": "classic",
-        "entrances": []
       }
     ]
   },
@@ -296,298 +164,6 @@
       "up_mbps": 1000
     }
   ],
-  "olts": [
-    {
-      "id": "OLT-01",
-      "name": "OLT-01",
-      "site": "Демо-узел связи",
-      "pon_capacity": 32
-    }
-  ],
-  "olt_ports": [
-    {
-      "id": "OLT-01/PON-01",
-      "olt_id": "OLT-01",
-      "name": "PON-01",
-      "slot": 1,
-      "number": 1
-    },
-    {
-      "id": "OLT-01/PON-02",
-      "olt_id": "OLT-01",
-      "name": "PON-02",
-      "slot": 1,
-      "number": 2
-    },
-    {
-      "id": "OLT-01/PON-03",
-      "olt_id": "OLT-01",
-      "name": "PON-03",
-      "slot": 1,
-      "number": 3
-    },
-    {
-      "id": "OLT-01/PON-04",
-      "olt_id": "OLT-01",
-      "name": "PON-04",
-      "slot": 1,
-      "number": 4
-    },
-    {
-      "id": "OLT-01/PON-05",
-      "olt_id": "OLT-01",
-      "name": "PON-05",
-      "slot": 1,
-      "number": 5
-    }
-  ],
-  "odfs": [
-    {
-      "id": "ORSH-01",
-      "name": "ОРШ-01",
-      "capacity": 16
-    },
-    {
-      "id": "ORSH-02",
-      "name": "ОРШ-02",
-      "capacity": 32
-    }
-  ],
-  "splitters": [
-    {
-      "id": "SPL-01",
-      "name": "SPL-01",
-      "ratio": "1x4",
-      "outputs": 4,
-      "olt_port_id": "OLT-01/PON-01",
-      "odf_id": "ORSH-01",
-      "spec": "SPL-1x4",
-      "odf_port": 1
-    },
-    {
-      "id": "SPL-02",
-      "name": "SPL-02",
-      "ratio": "1x8",
-      "outputs": 8,
-      "olt_port_id": "OLT-01/PON-02",
-      "odf_id": "ORSH-01",
-      "spec": "SPL-1x8",
-      "odf_port": 2
-    },
-    {
-      "id": "SPL-03",
-      "name": "SPL-03",
-      "ratio": "1x8",
-      "outputs": 8,
-      "olt_port_id": "OLT-01/PON-03",
-      "odf_id": "ORSH-01",
-      "spec": "SPL-1x8",
-      "odf_port": 3
-    },
-    {
-      "id": "SPL-04",
-      "name": "SPL-04",
-      "ratio": "1x16",
-      "outputs": 16,
-      "olt_port_id": "OLT-01/PON-04",
-      "odf_id": "ORSH-02",
-      "spec": "SPL-1x16",
-      "odf_port": 1
-    },
-    {
-      "id": "SPL-05",
-      "name": "SPL-05",
-      "ratio": "1x16",
-      "outputs": 16,
-      "olt_port_id": "OLT-01/PON-05",
-      "odf_id": "ORSH-02",
-      "spec": "SPL-1x16",
-      "odf_port": 2
-    }
-  ],
-  "boxes": [
-    {
-      "id": "ORK-01",
-      "name": "ОРК-01",
-      "capacity": 18,
-      "splitter_id": "SPL-01",
-      "location": "ЖК «Алтын Дала», подъезд 2, щит 1-го этажа",
-      "lit_ports": {
-        "1": 1,
-        "2": 2,
-        "3": 3,
-        "4": 4
-      },
-      "spec": "ORK-FTTH-18",
-      "location_id": "LOC-E-ALTYN-2"
-    },
-    {
-      "id": "ORK-02",
-      "name": "ОРК-02",
-      "capacity": 18,
-      "splitter_id": "SPL-02",
-      "location": "ЖК «Алтын Дала», подъезд 1, щит 1-го этажа",
-      "lit_ports": {
-        "1": 1,
-        "2": 2,
-        "3": 3,
-        "4": 4,
-        "5": 5,
-        "6": 6,
-        "7": 7,
-        "8": 8
-      },
-      "spec": "ORK-FTTH-18",
-      "location_id": "LOC-E-ALTYN-1"
-    },
-    {
-      "id": "ORK-03",
-      "name": "ОРК-03",
-      "capacity": 18,
-      "splitter_id": "SPL-03",
-      "location": "ЖК «Алтын Дала», подъезд 3, щит 1-го этажа",
-      "lit_ports": {
-        "1": 1,
-        "2": 2,
-        "3": 3,
-        "4": 4,
-        "5": 5,
-        "6": 6,
-        "7": 7,
-        "8": 8
-      },
-      "spec": "ORK-FTTH-18",
-      "location_id": "LOC-E-ALTYN-3"
-    },
-    {
-      "id": "ORK-04",
-      "name": "ОРК-04",
-      "capacity": 18,
-      "splitter_id": "SPL-04",
-      "location": "ЖК «Береке», подъезд 1, щит 1-го этажа",
-      "lit_ports": {
-        "1": 1,
-        "2": 2,
-        "3": 3,
-        "4": 4,
-        "5": 5,
-        "6": 6,
-        "7": 7,
-        "8": 8,
-        "9": 9,
-        "10": 10,
-        "11": 11,
-        "12": 12,
-        "13": 13,
-        "14": 14,
-        "15": 15,
-        "16": 16
-      },
-      "spec": "ORK-FTTH-18",
-      "location_id": "LOC-E-BEREKE-1"
-    },
-    {
-      "id": "ORK-05",
-      "name": "ОРК-05",
-      "capacity": 18,
-      "splitter_id": "SPL-05",
-      "location": "ЖК «Береке», подъезд 2, щит 1-го этажа",
-      "lit_ports": {
-        "1": 1,
-        "2": 2,
-        "3": 3,
-        "4": 4,
-        "5": 5,
-        "6": 6,
-        "7": 7,
-        "8": 8,
-        "9": 9,
-        "10": 10,
-        "11": 11,
-        "12": 12,
-        "13": 13,
-        "14": 14,
-        "15": 15,
-        "16": 16
-      },
-      "spec": "ORK-FTTH-18",
-      "location_id": "LOC-E-BEREKE-2"
-    }
-  ],
-  "addresses": [
-    {
-      "id": "ADDR-01",
-      "name": "ЖК «Алтын Дала», ул. Абая, 25, подъезд 2",
-      "house": "25",
-      "entrance": "2",
-      "lat": 51.162,
-      "lon": 71.445,
-      "serving_box_id": "ORK-01",
-      "feasibility": "confirmed",
-      "note": "Подъезд обслуживается ОРК-01",
-      "location_id": "LOC-E-ALTYN-2"
-    },
-    {
-      "id": "ADDR-02",
-      "name": "Демо-ауыл, ул. Новая, дом 7",
-      "house": "7",
-      "entrance": null,
-      "lat": null,
-      "lon": null,
-      "serving_box_id": null,
-      "feasibility": "unverified",
-      "note": "Адрес заведён вручную: в РКА не найден, обследования не было. Техническая возможность не подтверждена.",
-      "location_id": "LOC-B-NOVAYA7"
-    },
-    {
-      "id": "ADDR-03",
-      "name": "ЖК «Алтын Дала», ул. Абая, 25, подъезд 1",
-      "house": "25",
-      "entrance": "1",
-      "lat": 51.162,
-      "lon": 71.445,
-      "serving_box_id": "ORK-02",
-      "feasibility": "confirmed",
-      "note": "Подъезд обслуживается ОРК-02",
-      "location_id": "LOC-E-ALTYN-1"
-    },
-    {
-      "id": "ADDR-04",
-      "name": "ЖК «Алтын Дала», ул. Абая, 25, подъезд 3",
-      "house": "25",
-      "entrance": "3",
-      "lat": 51.162,
-      "lon": 71.445,
-      "serving_box_id": "ORK-03",
-      "feasibility": "confirmed",
-      "note": "Подъезд обслуживается ОРК-03",
-      "location_id": "LOC-E-ALTYN-3"
-    },
-    {
-      "id": "ADDR-05",
-      "name": "ЖК «Береке», ул. Жастар, 12, подъезд 1",
-      "house": "12",
-      "entrance": "1",
-      "lat": 51.1655,
-      "lon": 71.4525,
-      "serving_box_id": "ORK-04",
-      "feasibility": "confirmed",
-      "note": "Дом сдан с ONT в каждой квартире. Подъезд обслуживается ОРК-04",
-      "location_id": "LOC-E-BEREKE-1"
-    },
-    {
-      "id": "ADDR-06",
-      "name": "ЖК «Береке», ул. Жастар, 12, подъезд 2",
-      "house": "12",
-      "entrance": "2",
-      "lat": 51.1655,
-      "lon": 71.4525,
-      "serving_box_id": "ORK-05",
-      "feasibility": "confirmed",
-      "note": "Дом сдан с ONT в каждой квартире. Подъезд обслуживается ОРК-05",
-      "location_id": "LOC-E-BEREKE-2"
-    }
-  ],
   "installers": [
     {
       "id": "INST-01",
@@ -604,21 +180,35 @@
     {
       "id": "WH-TEST",
       "name": "Тестовый склад"
-    },
-    {
-      "id": "WH-AST-01",
-      "name": "Склад Астана-1"
     }
   ],
+  "surveyed": {
+    "addresses": [
+      "ADDR-MNS-027",
+      "ADDR-MNS-028",
+      "ADDR-MNS-029",
+      "ADDR-MNS-107",
+      "ADDR-MNS-108",
+      "ADDR-MNS-109",
+      "ADDR-MNS-110",
+      "ADDR-MNS-111",
+      "ADDR-MNS-112",
+      "ADDR-MNS-117",
+      "ADDR-MNS-019",
+      "ADDR-MNS-020",
+      "ADDR-MNS-022",
+      "ADDR-MNS-023"
+    ],
+    "note": "Демо: обследование подтвердило шкаф из исполнительной схемы (тестовые данные)."
+  },
   "orders": [
     {
       "id": "ORD-0901",
-      "address_id": "ADDR-01",
-      "apartment": "24",
+      "address_id": "ADDR-MNS-027",
       "customer": "Абонент А. (тест)",
       "tariff": "GPON 100",
       "status": "installed",
-      "box": "ORK-01",
+      "box": "ORKSPN-MNS-1-3",
       "port": 1,
       "ont": "DAL-ONT-001",
       "installer_id": "INST-02",
@@ -627,12 +217,11 @@
     },
     {
       "id": "ORD-0902",
-      "address_id": "ADDR-01",
-      "apartment": "27",
+      "address_id": "ADDR-MNS-028",
       "customer": "Абонент Б. (тест)",
       "tariff": "GPON 300",
       "status": "installed",
-      "box": "ORK-01",
+      "box": "ORKSPN-MNS-1-3",
       "port": 2,
       "ont": "DAL-ONT-002",
       "installer_id": "INST-02",
@@ -641,28 +230,25 @@
     },
     {
       "id": "ORD-1001",
-      "address_id": "ADDR-01",
-      "apartment": "34",
+      "address_id": "ADDR-MNS-029",
       "customer": "Абонент В. (тест)",
       "tariff": "GPON 300",
       "status": "new"
     },
     {
       "id": "ORD-1004",
-      "address_id": "ADDR-02",
-      "apartment": "5",
+      "address_id": "ADDR-MNS-001",
       "customer": "Абонент Л. (тест)",
       "tariff": "GPON 100",
       "status": "new"
     },
     {
       "id": "ORD-0801",
-      "address_id": "ADDR-03",
-      "apartment": "3",
+      "address_id": "ADDR-MNS-107",
       "customer": "Абонент Г. (тест)",
       "tariff": "GPON 100",
       "status": "installed",
-      "box": "ORK-02",
+      "box": "ORKSPN-MNS-1-4",
       "port": 1,
       "ont": "DAL-ONT-006",
       "installer_id": "INST-01",
@@ -671,12 +257,11 @@
     },
     {
       "id": "ORD-0802",
-      "address_id": "ADDR-03",
-      "apartment": "7",
+      "address_id": "ADDR-MNS-108",
       "customer": "Абонент Д. (тест)",
       "tariff": "GPON 300",
       "status": "installed",
-      "box": "ORK-02",
+      "box": "ORKSPN-MNS-1-4",
       "port": 2,
       "ont": "DAL-ONT-007",
       "installer_id": "INST-01",
@@ -686,12 +271,11 @@
     },
     {
       "id": "ORD-0803",
-      "address_id": "ADDR-03",
-      "apartment": "11",
+      "address_id": "ADDR-MNS-109",
       "customer": "Абонент Е. (тест)",
       "tariff": "GPON 500",
       "status": "installed",
-      "box": "ORK-02",
+      "box": "ORKSPN-MNS-1-4",
       "port": 3,
       "ont": "DAL-ONT-008",
       "installer_id": "INST-02",
@@ -700,12 +284,11 @@
     },
     {
       "id": "ORD-0804",
-      "address_id": "ADDR-03",
-      "apartment": "15",
+      "address_id": "ADDR-MNS-110",
       "customer": "Абонент Ж. (тест)",
       "tariff": "GPON 100",
       "status": "issued",
-      "box": "ORK-02",
+      "box": "ORKSPN-MNS-1-4",
       "port": 4,
       "ont": "DAL-ONT-009",
       "installer_id": "INST-02",
@@ -713,31 +296,28 @@
     },
     {
       "id": "ORD-0805",
-      "address_id": "ADDR-03",
-      "apartment": "18",
+      "address_id": "ADDR-MNS-111",
       "customer": "Абонент З. (тест)",
       "tariff": "GPON 300",
       "status": "port_reserved",
-      "box": "ORK-02",
+      "box": "ORKSPN-MNS-1-4",
       "port": 5,
       "at": "2026-11-30T07:20:00.000Z"
     },
     {
       "id": "ORD-0806",
-      "address_id": "ADDR-03",
-      "apartment": "19",
+      "address_id": "ADDR-MNS-112",
       "customer": "Абонент И. (тест)",
       "tariff": "GPON 100",
       "status": "new"
     },
     {
       "id": "ORD-0807",
-      "address_id": "ADDR-03",
-      "apartment": "9",
+      "address_id": "ADDR-MNS-117",
       "customer": "Абонент К. (тест)",
       "tariff": "GPON 300",
       "status": "cancelled",
-      "box": "ORK-02",
+      "box": "ORKSPN-MNS-1-4",
       "port": 6,
       "ont": "DAL-ONT-010",
       "installer_id": "INST-01",
@@ -745,12 +325,11 @@
     },
     {
       "id": "ORD-0701",
-      "address_id": "ADDR-04",
-      "apartment": "43",
+      "address_id": "ADDR-MNS-019",
       "customer": "Абонент М. (тест)",
       "tariff": "GPON 300",
       "status": "installed",
-      "box": "ORK-03",
+      "box": "ORKSPN-MNS-2-1",
       "port": 1,
       "ont": "DAL-ONT-011",
       "installer_id": "INST-01",
@@ -759,12 +338,11 @@
     },
     {
       "id": "ORD-0702",
-      "address_id": "ADDR-04",
-      "apartment": "48",
+      "address_id": "ADDR-MNS-020",
       "customer": "Абонент Н. (тест)",
       "tariff": "GPON 100",
       "status": "installed",
-      "box": "ORK-03",
+      "box": "ORKSPN-MNS-2-1",
       "port": 2,
       "ont": "DAL-ONT-012",
       "installer_id": "INST-02",
@@ -773,12 +351,11 @@
     },
     {
       "id": "ORD-0703",
-      "address_id": "ADDR-04",
-      "apartment": "55",
+      "address_id": "ADDR-MNS-022",
       "customer": "Абонент О. (тест)",
       "tariff": "GPON 500",
       "status": "installed",
-      "box": "ORK-03",
+      "box": "ORKSPN-MNS-2-1",
       "port": 3,
       "ont": "DAL-ONT-013",
       "installer_id": "INST-01",
@@ -787,15 +364,14 @@
     },
     {
       "id": "ORD-0704",
-      "address_id": "ADDR-04",
-      "apartment": "60",
+      "address_id": "ADDR-MNS-023",
       "customer": "Абонент П. (тест)",
       "tariff": "GPON 300",
       "status": "new"
     },
     {
       "id": "ORD-2101",
-      "address_id": "ADDR-05",
+      "address_id": "ADDR-MNS-FLAT16-1",
       "apartment": "3",
       "customer": "Абонент Р. (тест)",
       "tariff": "Prepaid 300",
@@ -807,7 +383,7 @@
     },
     {
       "id": "ORD-2102",
-      "address_id": "ADDR-05",
+      "address_id": "ADDR-MNS-FLAT16-2",
       "apartment": "8",
       "customer": "Абонент С. (тест)",
       "tariff": "Prepaid 100",
@@ -820,8 +396,8 @@
     },
     {
       "id": "ORD-2103",
-      "address_id": "ADDR-06",
-      "apartment": "21",
+      "address_id": "ADDR-MNS-FLAT16-3",
+      "apartment": "17",
       "customer": "Абонент Т. (тест)",
       "tariff": "Postpaid 500 + рассрочка ONT 12 мес.",
       "status": "installed",
@@ -959,21 +535,10 @@
       "spec": "CPE-MESH-AX1800"
     }
   ],
-  "developer_lines": {
-    "building": "LOC-B-BEREKE",
-    "handover_at": "2026-11-10T06:00:00.000Z",
-    "ont_prefix": "DAL-ONT-B",
-    "model": "GPON ONT AX3000 (демо)",
-    "spec": "ONT-AX3000",
-    "warehouse": "WH-AST-01",
-    "installer": "INST-01",
-    "document_ref": "Акт приёма-передачи сетей застройщика № АП-2026/114 (демо)",
-    "boxes": {
-      "1": "ORK-04",
-      "2": "ORK-05"
-    },
+  "preinstalled": {
+    "building": "LOC-B-MNS-FLAT16",
     "exceptions": {
-      "20": {
+      "10": {
         "service": "activation_failed",
         "reason": "ONT не в сети: в квартире отключено электропитание (симуляция)"
       }
@@ -1005,81 +570,6 @@
       "topics": [
         "dalacom.resource.alarm"
       ]
-    }
-  ],
-  "geo": {
-    "olt": {
-      "OLT-01": {
-        "lat": 51.1678,
-        "lon": 71.443,
-        "source": "survey",
-        "accuracy_m": 3,
-        "measured_at": "2026-09-30"
-      }
-    },
-    "switch": {
-      "SW-01": {
-        "lat": 51.16782,
-        "lon": 71.4437,
-        "source": "survey",
-        "accuracy_m": 3,
-        "measured_at": "2026-09-30"
-      }
-    },
-    "box": {
-      "ORK-02": {
-        "lat": 51.16165,
-        "lon": 71.4443,
-        "source": "survey",
-        "accuracy_m": 4,
-        "measured_at": "2026-10-14"
-      },
-      "ORK-01": {
-        "lat": 51.16165,
-        "lon": 71.445,
-        "source": "survey",
-        "accuracy_m": 4,
-        "measured_at": "2026-10-14"
-      },
-      "ORK-03": {
-        "lat": 51.16165,
-        "lon": 71.4457,
-        "source": "survey",
-        "accuracy_m": 4,
-        "measured_at": "2026-10-14"
-      },
-      "ORK-04": {
-        "lat": 51.16515,
-        "lon": 71.452,
-        "source": "2GIS",
-        "accuracy_m": 8,
-        "measured_at": "2026-11-02"
-      },
-      "ORK-05": {
-        "lat": 51.16515,
-        "lon": 71.453,
-        "source": "2GIS",
-        "accuracy_m": 8,
-        "measured_at": "2026-11-02"
-      }
-    }
-  },
-  "switches": [
-    {
-      "id": "SW-01",
-      "name": "Коммутатор агрегации SW-01",
-      "spec": "SW-AGG-24",
-      "model": "Коммутатор агрегации 24×10G (демо)",
-      "serial": "DAL-SW-0001",
-      "site": "Демо-узел связи (вместе с OLT-01)",
-      "cabinet": "Телеком-шкаф ТШ-1, 42U",
-      "locks": 2,
-      "ports": {
-        "1": "OLT-01 · uplink 1",
-        "2": "OLT-01 · uplink 2 (резерв)",
-        "23": "Ядро сети · BNG (Beeline)",
-        "24": "Ядро сети · резервный канал"
-      }
     }
   ]
 }

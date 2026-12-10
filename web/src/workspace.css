@@ -352,3 +352,7 @@ body { background: var(--w-bg); }
 .header__status .live.is-on i { background: var(--w-ok-c); }
 .header__status .live:not(.is-on) { color: var(--w-bad); }
 .header__status .mode { border-left: 1px solid var(--w-line); }
+
+/* Встроен в портал DALACOM: шапку и меню даёт портал */
+.app.is-embed .w-shell { display: block; min-height: 100vh; }
+.app.is-embed .w-page { max-width: none; padding: 8px 24px 40px; }

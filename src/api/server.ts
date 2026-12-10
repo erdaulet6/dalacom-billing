@@ -14,7 +14,7 @@ import { openDb, isEmpty, stateVersion, ROOT, dbPath } from '../core/db.ts';
 import { resetDemo } from '../core/seed.ts';
 import { createService, type Ctx } from '../core/service.ts';
 import { DomainError, fail } from '../core/errors.ts';
-import { SCENARIOS, unitOptions, buildCtx, type RunCtx } from '../core/demo-steps.ts';
+import { SCENARIOS, unitOptions, buildCtx, CLASSIC, SURVEY, TR, type RunCtx } from '../core/demo-steps.ts';
 import { connectMcp } from '../scripts/mcp-client.ts';
 import { ROLES, READ_TOOLS, stepRoles, roleForCall, type RoleId } from '../core/roles.ts';
 import * as acc from '../core/access.ts';
@@ -106,6 +106,22 @@ app.post('/api/auth/login', (req, res) => {
   res.setHeader('Set-Cookie', `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_HOURS * 3600}`);
   res.json({ ok: true, user: userOf(s) });
 });
+/** Единый вход портала DALACOM (биллинг :8787 проксирует /api и /oss сюда).
+ * Биллинг уже проверил пароль у себя; он предъявляет свой системный токен (тот же реестр TOKENS, что и у интеграций)
+ * и логин сотрудника техучёта. Пароли между системами не передаются; права — обычные TMF672 этого сотрудника. */
+app.post('/api/auth/sso', (req, res, next) => {
+  try {
+    systemOf(req, 'billing');
+    const login = String((req.body ?? {}).login ?? '');
+    const emp = acc.employeeByLogin(login) ?? fail('UNAUTHORIZED', `Сотрудник «${login}» не найден в техучёте.`);
+    const token = randomUUID();
+    const now = new Date();
+    const s: Session = { login: emp.login, since: now.toISOString(), until: new Date(now.getTime() + SESSION_HOURS * 3_600_000).toISOString() };
+    db.prepare('INSERT INTO meta(key, value) VALUES(?, ?)').run(sessionKey(token), JSON.stringify(s));
+    res.setHeader('Set-Cookie', `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_HOURS * 3600}`);
+    res.json({ ok: true, user: userOf(s) });
+  } catch (e) { next(e); }
+});
 app.get('/api/auth/me', (req, res) => {
   const s = sessionOf(req);
   if (!s || !employeeOf(s)) { res.status(401).json({ ok: false, error: { code: 'UNAUTHORIZED', message: 'Нужно войти.' } }); return; }
@@ -185,8 +201,9 @@ const summarize = (tool: string, r: { ok: boolean; data: Record<string, any> }) 
 };
 /** Данные готовы для сценария? Для квартиры — она ещё не подключена; год жизни сети повторяется всегда. */
 const demoFresh = (): Record<string, boolean> => Object.fromEntries(SCENARIOS.map((sc) => {
-  if (sc.id === 'survey') return [sc.id, !!db.prepare(`SELECT 1 FROM addresses WHERE id = 'ADDR-02' AND feasibility = 'unverified'`).get()];
-  if (sc.id === 'tr069') return [sc.id, !!db.prepare(`SELECT 1 FROM device_mgmt WHERE serial = 'DAL-ONT-B020' AND online = 0`).get()];
+  if (sc.id === 'survey') return [sc.id, !!db.prepare(`SELECT 1 FROM addresses WHERE id = ? AND feasibility = 'unverified'`).get(SURVEY.address)];
+  if (sc.id === 'tr069') return [sc.id, !!db.prepare(`SELECT 1 FROM device_mgmt WHERE serial = ? AND online = 0`).get(TR.ont)];
+  if (sc.id === 'classic') return [sc.id, !!db.prepare(`SELECT 1 FROM orders WHERE id = ? AND status = 'new'`).get(CLASSIC.order)];
   if (!sc.pickable) return [sc.id, true];
   const r = runOf(sc.id);
   return [sc.id, unitOptions(db, sc.id).find((o) => o.unit === r.ctx.unit)?.ok ?? false];
@@ -207,9 +224,9 @@ const demoState = () => ({
   read_tools: READ_TOOLS,
 });
 const TOOLS: Record<string, string[][]> = {
-  classic: [['register_order', 'check_address'], ['reserve_port'], ['issue_terminal'], ['confirm_installation'], ['simulate_activation'], ['get_order_status', 'get_terminal']],
+  classic: [['get_order_status', 'check_address'], ['reserve_port'], ['issue_terminal'], ['confirm_installation'], ['simulate_activation'], ['get_order_status', 'get_terminal']],
   developer: [['check_address'], ['resolve_qr'], ['register_order'], ['submit_service_event'], ['get_event_feed']],
-  survey: [['check_address', 'get_order_status'], ['set_geo_location'], ['confirm_survey'], ['reserve_port'], ['issue_terminal', 'confirm_installation'], ['simulate_activation']],
+  survey: [['check_address', 'get_order_status'], ['confirm_survey'], ['reserve_port'], ['issue_terminal', 'confirm_installation'], ['simulate_activation']],
   year: [['simulate_network_incident'], ['simulate_network_incident'], ['submit_service_event'], ['submit_service_event'], ['replace_terminal', 'confirm_terminal_return'], ['simulate_activation']],
   tr069: [['get_device_status'], ['run_ping'], ['simulate_device_inform'], ['run_ping'], ['simulate_activation']],
 };

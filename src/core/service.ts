@@ -170,11 +170,14 @@ const EVENT_MAP: Record<string, { type: string; topic: string; api: string; enti
 const up = (s: string) => String(s ?? '').trim().toUpperCase();
 const CYR: Record<string, string> = { 'О': 'O', 'Р': 'R', 'К': 'K', 'А': 'A', 'Е': 'E', 'Т': 'T', 'Н': 'H', 'С': 'C', 'М': 'M', 'В': 'B', 'Д': 'D' };
 
-/** Принимает ORK-01-P03, ОРК-01-P03, ОРК-01:3, ORK-01/3 → ORK-01-P03 */
+/** Принимает ORK-01-P03, ОРК-01:3, ORK-01/3 → ORK-01-P03; ORKSPN-MNS-1-3:3 → ORKSPN-MNS-1-3-P03 */
 export function normalizePortId(raw: string): string {
   const s = up(raw).replace(/[ОРКАЕТНСМВД]/g, (c) => CYR[c] ?? c);
   const m = s.match(/^ORK-?(\d+)\s*[-:/ ]\s*(?:P|PORT|ПОРТ)?\s*0*(\d+)$/);
   if (m) return `ORK-${m[1].padStart(2, '0')}-P${m[2].padStart(2, '0')}`;
+  // Любой шкаф: ORKSPN-MNS-1-3:3, ORKSPN-MNS-1-3/3, ORKSPN-MNS-1-3-P3 → ORKSPN-MNS-1-3-P03
+  const g = s.match(/^([A-Z][A-Z0-9-]*[A-Z0-9])\s*(?:[:/]\s*(?:P|PORT)?|-P)\s*0*(\d+)$/);
+  if (g) return `${g[1]}-P${g[2].padStart(2, '0')}`;
   return s;
 }
 
@@ -449,7 +452,7 @@ export function createService(db: Db) {
 
   /* ───────────── check_address (TMF645 Service Qualification) ───────────── */
 
-  /** Принимает ID точки обслуживания (ADDR-01), ID из справочника (LOC-…) или код РКА. */
+  /** Принимает ID точки обслуживания (ADDR-MNS-…), ID из справочника (LOC-…) или код РКА. */
   function resolveAddressInput(raw: string): { a: AddressRow; unit: LocationRow | null } {
     const s = String(raw ?? '').trim();
     const direct = q.address(s);
@@ -1004,6 +1007,11 @@ export function createService(db: Db) {
 
   /* ───────────── Заказ (интеграция с модулем заказов) ───────────── */
 
+  /** Помещение, в котором стоит ONT: квартира МКД или частный дом (дом без подъездов в справочнике). */
+  function isDwelling(l: LocationRow) {
+    return l.level === 'unit' || (l.level === 'building' && !db.prepare(`SELECT 1 FROM locations WHERE parent_id = ? AND level = 'entrance' LIMIT 1`).get(l.id));
+  }
+
   function registerOrder(ctx: Ctx, input: {
     order_id: string; address_id?: string | null; unit_id?: string | null; rka_id?: string | null;
     customer?: string | null; apartment?: string | null; tariff?: string | null;
@@ -1016,7 +1024,7 @@ export function createService(db: Db) {
       let unit: LocationRow | undefined;
       if (input.unit_id) unit = q.loc(up(input.unit_id)) ?? fail('ADDRESS_NOT_FOUND', `Квартира ${input.unit_id} не найдена в адресном справочнике.`, { unit_id: input.unit_id });
       else if (input.rka_id) unit = q.locByRka(input.rka_id) ?? fail('ADDRESS_NOT_FOUND', `Код РКА ${input.rka_id} не найден в адресном справочнике.`, { rka_id: input.rka_id });
-      if (unit && unit.level !== 'unit') fail('VALIDATION_ERROR', `${unit.id} — это не квартира (${unit.level}).`, { location_id: unit.id });
+      if (unit && !isDwelling(unit)) fail('VALIDATION_ERROR', `${unit.id} — это не квартира и не частный дом (${unit.level}).`, { location_id: unit.id });
       let a: AddressRow | undefined;
       if (input.address_id) a = q.address(input.address_id) ?? fail('ADDRESS_NOT_FOUND', `Адрес ${input.address_id} не найден.`, { address_id: input.address_id });
       if (unit) {
@@ -1029,6 +1037,8 @@ export function createService(db: Db) {
       if (!unit && apartment && a!.location_id) {
         unit = db.prepare(`SELECT * FROM locations WHERE parent_id = ? AND level = 'unit' AND number = ?`).get(a!.location_id, String(apartment)) as LocationRow | undefined;
       }
+      // Частный дом — одно помещение: линия и ONT закрепляются за домом целиком.
+      if (!unit && a!.location_id) { const l = q.loc(a!.location_id); if (l && isDwelling(l) && l.level === 'building') unit = l; }
       const ex = q.order(id);
       if (ex) {
         if (ex.address_id === a!.id) return { idempotent: true, order_id: id, address_id: a!.id, unit_id: ex.unit_id, status: ex.status, message: `Заказ ${id} уже зарегистрирован.` };
@@ -1328,7 +1338,9 @@ export function createService(db: Db) {
   function simulateNetworkIncident(ctx: Ctx, elementIdRaw: string, action: 'start' | 'clear', note?: string) {
     return tx(db, () => {
       let elementId = up(elementIdRaw).replace(/^ОРК/, 'ORK').replace(/^ОРШ/, 'ORSH');
-      if (/^PON-\d+$/.test(elementId)) elementId = `OLT-01/${elementId}`;
+      // «PON-1» → PON-порт единственного OLT узла (OLT-MNS/PON-1)
+      const pon = elementId.match(/^PON-0*(\d+)$/);
+      if (pon) elementId = (db.prepare('SELECT id FROM olt_ports WHERE number = ? ORDER BY olt_id LIMIT 1').get(Number(pon[1])) as { id: string } | undefined)?.id ?? elementId;
       if (!knownElement(elementId)) fail('ELEMENT_NOT_FOUND', `Элемент сети ${elementIdRaw} не найден.`, { element_id: elementIdRaw });
       const active = db.prepare(`SELECT * FROM incidents WHERE element_id = ? AND status = 'active'`).get(elementId) as { id: string } | undefined;
       const affected = affectedByElement(elementId);
@@ -2042,7 +2054,7 @@ export function createService(db: Db) {
         status: b.lat == null ? 'none' : (b.origin === 'manual' ? 'warn' : 'ok'),
         geo: geo({ lat: b.lat, lon: b.lon, source: b.geo_source, accuracy_m: b.geo_accuracy_m, measured_at: b.geo_measured_at }),
         facts: [['Код РКА', b.rka_id ?? 'нет в РКА'], ...(units ? [['Квартир', String(units)]] : []), ['Заказов', String(orders.n)],
-          ['Модель', b.build_model === 'preinstalled' ? 'ONT в каждой квартире' : 'ONT по заявке'],
+          ['Модель', b.build_model === 'preinstalled' ? 'ONT в каждой квартире' : 'ONT ставит инсталлятор при подключении'],
           ...(firstBox ? [['Шкаф (ОРК)', q.box(firstBox.serving_box_id)?.name ?? firstBox.serving_box_id]] : [])],
         link: firstBox ? `#/port/${firstBox.serving_box_id}-P01` : '#/network' });
     }
@@ -2411,6 +2423,33 @@ export function createService(db: Db) {
         return { idempotent: true, address_id: a.id, box_id: box.id, box_name: box.name, feasibility: 'available',
           message: `Адрес ${a.id} уже обследован: обслуживает ${box.name}. Повторное обследование ничего не создало.` };
       }
+      // Шкаф известен по исполнительной схеме: обследование подтверждает его, новая сеть не создаётся.
+      if (a.serving_box_id) {
+        const box = q.box(a.serving_box_id)!;
+        const lit = boxCounts(q.ports(box.id)).lit;
+        if (!lit) fail('VALIDATION_ERROR', `${box.name}: по схеме нет портов, заведённых в линию, — подтвердить подключение нельзя.`, { address_id: a.id, box_id: box.id });
+        if (input.lat != null && (input.lat < 40.5 || input.lat > 55.5 || input.lon == null || input.lon < 46 || input.lon > 87.5)) {
+          fail('VALIDATION_ERROR', `Координаты ${input.lat}, ${input.lon} вне Казахстана.`, { lat: input.lat, lon: input.lon });
+        }
+        const at = nowIso();
+        const bld = buildingOf(a.location_id);
+        if (bld && input.lat != null) {
+          db.prepare(`UPDATE locations SET lat = ?, lon = ?, geo_source = 'gps', geo_accuracy_m = ?, geo_measured_at = ?, geo_status = 'confirmed', updated_at = ? WHERE id = ?`)
+            .run(input.lat, input.lon!, input.accuracy_m ?? null, at.slice(0, 10), at, bld.id);
+          db.prepare(`INSERT INTO geo_history(object_type, object_id, lat, lon, prev_lat, prev_lon, source, accuracy_m, at, actor) VALUES('building',?,?,?,?,?, 'gps', ?,?,?)`)
+            .run(bld.id, input.lat, input.lon!, bld.lat, bld.lon, input.accuracy_m ?? null, at, ctx.actor ?? null);
+        }
+        db.prepare(`UPDATE addresses SET feasibility = 'confirmed', lat = coalesce(?, lat), lon = coalesce(?, lon), note = ? WHERE id = ?`)
+          .run(input.lat ?? null, input.lon ?? null, input.note ?? `Обследован ${at.slice(0, 10)}: подключение от ${box.name} (по исполнительной схеме) подтверждено`, a.id);
+        const orders = db.prepare(`SELECT id FROM orders WHERE address_id = ?`).all(a.id) as Array<{ id: string }>;
+        logEvent(ctx, { action: 'survey_confirmed',
+          summary: `Адрес обследован: ${bld?.full_name ?? a.name}. Подключение от ${box.name} по исполнительной схеме подтверждено, в линии ${lit} портов. Техническая возможность подтверждена.`,
+          data: { address: a.id, box: box.id, lit, from_scheme: true, orders: orders.map((o) => o.id) },
+          entity: { resource: { id: box.id, '@type': 'Equipment', resourceSpecification: { id: box.spec_id } } } });
+        wfm.hooks.surveyed(ctx, a.id);
+        return { idempotent: false, address_id: a.id, box_id: box.id, box_name: box.name, lit_ports: lit, from_scheme: true, orders_linked: orders.map((o) => o.id), feasibility: 'available',
+          message: `Обследование подтверждено: ${a.name} — подключение от ${box.name} (по исполнительной схеме). Заказы адреса можно подключать.` };
+      }
       const ratio = input.splitter_ratio ?? '1x8';
       const outputs = Number(ratio.split('x')[1]);
       const lit = input.lit_ports ?? outputs;
@@ -2423,7 +2462,7 @@ export function createService(db: Db) {
       }
       const bld = buildingOf(a.location_id) ?? fail('ADDRESS_NOT_FOUND', `У адреса ${a.id} нет дома в адресном справочнике.`, { address_id: a.id });
       const at = nowIso();
-      // Сеть: следующий свободный PON-порт OLT-01, новый сплиттер и ОРК
+      // Шкафа нет и на схеме: следующий свободный PON-порт OLT, новый сплиттер и ОРК
       const olt = db.prepare('SELECT * FROM olts ORDER BY id LIMIT 1').get() as { id: string; name: string };
       const ponNo = ((db.prepare('SELECT max(number) n FROM olt_ports WHERE olt_id = ?').get(olt.id) as { n: number | null }).n ?? 0) + 1;
       const ponId = `${olt.id}/PON-${String(ponNo).padStart(2, '0')}`;

@@ -1,11 +1,11 @@
 /** Фирменная эмблема DALACOM — буква D из изумрудного стекла (официальный рисунок, фон убран). */
 export function Emblem({ className }: { className?: string }) {
-  return <img className={className} src="/brand/d-emblem.webp" alt="" aria-hidden="true" width={706} height={457} decoding="async" draggable={false} />;
+  return <img className={className} src="brand/d-emblem.webp" alt="" aria-hidden="true" width={706} height={457} decoding="async" draggable={false} />;
 }
 
 /** Полное название DALACOM: стеклянная D + буквы ALACOM (официальный логотип). */
 export function Wordmark({ className, alt = 'DALACOM' }: { className?: string; alt?: string }) {
-  return <img className={className} src="/brand/wordmark.webp" alt={alt} width={815} height={133} decoding="async" draggable={false} />;
+  return <img className={className} src="brand/wordmark.webp" alt={alt} width={815} height={133} decoding="async" draggable={false} />;
 }
 
 const P: Record<string, string> = {

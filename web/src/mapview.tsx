@@ -59,7 +59,7 @@ export function MapView({ snap }: { snap: Snap }) {
   // Карта создаётся один раз
   useEffect(() => {
     if (!el.current || map.current) return;
-    // Старт — с. Маншук (Целиноградский р-н); демо-объекты Астаны доступны кнопками сверху
+    // Старт — с. Маншук (Целиноградский р-н)
     const m = L.map(el.current, { zoomControl: true, attributionControl: true }).setView([50.7424, 70.8451], 16);
     const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© участники OpenStreetMap' });
     let ok = 0, bad = 0;
@@ -194,8 +194,6 @@ export function MapView({ snap }: { snap: Snap }) {
           <span className="mp-sep" />
           <button type="button" className="mp-chip" onClick={() => fly(['olt', 'switch', 'building', 'box'], isManshuk)} data-testid="map-manshuk">с. Маншук</button>
           <button type="button" className="mp-chip" onClick={() => fly(['olt', 'switch'], isManshuk)}>АТС50 (OLT)</button>
-          <button type="button" className="mp-chip" title="Демо-данные" onClick={() => fly(['building', 'box'], (o) => /Алтын|ALTYN|ORK-0[123]/.test(o.name + o.id))}>Демо: ЖК «Алтын Дала»</button>
-          <button type="button" className="mp-chip" title="Демо-данные" onClick={() => fly(['building', 'box'], (o) => /Береке|BEREKE|ORK-0[45]/.test(o.name + o.id))}>Демо: ЖК «Береке»</button>
         </div>
         {pick && <div className="mp-hint" role="status"><Icon name="info" />Кликните на карте, где стоит «{cur?.name}». <button type="button" onClick={() => setPick(false)}>Отмена</button></div>}
         {tilesFailed && <div className="mp-offline" role="status" data-testid="map-offline"><Icon name="alert" />Подложка карты не загрузилась — нет интернета. Точки и координаты показаны, но без улиц.</div>}

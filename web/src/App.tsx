@@ -18,6 +18,8 @@ import { canSee, homeOf, navOf, navLabel, MORE_LABEL, NO_ACCESS } from './screen
 const LANG_KEY = 'dalacom-lang';
 function useLang() {
   const [lang, setLangState] = useState<Lang>(() => {
+    const q = /[?&]lang=(ru|kk)/.exec(location.search)?.[1]; // портал задаёт язык своих страниц (?embed=1&lang=ru)
+    if (q === 'ru' || q === 'kk') return q;
     try { const v = localStorage.getItem(LANG_KEY); if (v === 'ru' || v === 'kk') return v; } catch { /* noop */ }
     return 'kk'; // казахский по умолчанию
   });
@@ -291,6 +293,9 @@ const Crumbs = ({ items }: { items: Array<{ label: string; to?: Route }> }) => (
 
 /* ═══════════════ Приложение ═══════════════ */
 
+/** Встроен в портал DALACOM (биллинг :8787 → /oss/?embed=1): без своей шапки и меню — их даёт портал. */
+const EMBED = typeof window !== 'undefined' && (/[?&]embed=1/.test(location.search) || window.top !== window);
+
 export function App() {
   const { lang, setLang, t } = useLang();
   const [user, setUser] = useState<User | null>(null);
@@ -301,7 +306,7 @@ export function App() {
   const [flash, setFlash] = useState<Set<string>>(new Set());
   const lastEventId = useRef<number | null>(null);
   const prevPorts = useRef<Map<string, string>>(new Map());
-  const [site, setSite] = useState<string>('ADDR-01');
+  const [site, setSite] = useState<string>('ADDR-MNS-FLAT16-1');   // атлас открывается на 18-квартирном доме ул. Восточная, 11
   // Вход в систему: сессия в HttpOnly-cookie, проверяется сервером (/api/auth/me)
   useEffect(() => {
     fetch('/api/auth/me').then((r) => r.json()).then((j) => { if (j.ok) setUser(j.user); }).catch(() => {}).finally(() => setAuthReady(true));
@@ -348,17 +353,22 @@ export function App() {
     };
   }, [snap]);
 
+  // Портал показывает раздел в своём меню: сообщаем ему текущую страницу техучёта
+  useEffect(() => {
+    if (EMBED && window.parent !== window) window.parent.postMessage({ type: 'dalacom-oss-route', hash: location.hash, page: route.page, id: route.id ?? null, user: user?.login ?? null }, location.origin);
+  }, [route.page, route.id, user]);
+
   const hdr = (title: string, sub: ReactNode, right?: ReactNode) => <Hero title={title} sub={sub} right={right} compact />;
   if (!authReady) return <div className="lg-boot" aria-busy="true"><Emblem className="lg-boot__globe" /></div>;
   setPerms(user);
   if (!user) return <LoginScreen kk={lang === 'kk'} setLang={setLang} onLogin={(u) => { setUser(u); if (route.page === 'login' || !canSee(u.role_id, route.page)) go({ page: homeOf(u.role_id) }); }} />;
 
   return (
-    <div className="app">
-      <Header t={t} lang={lang} setLang={setLang} live={live} snap={snap}
-        onPick={(r) => { if (r.kind === 'address') { setSite(r.id); go({ page: 'network' }); } else go(r.route!); }} />
+    <div className={`app${EMBED ? ' is-embed' : ''}`}>
+      {!EMBED && <Header t={t} lang={lang} setLang={setLang} live={live} snap={snap}
+        onPick={(r) => { if (r.kind === 'address') { setSite(r.id); go({ page: 'network' }); } else go(r.route!); }} />}
       <div className="w-shell">
-        <SideNav t={t} lang={lang} page={route.page} counts={counts} user={user} />
+        {!EMBED && <SideNav t={t} lang={lang} page={route.page} counts={counts} user={user} />}
         <main className="w-page" aria-busy={!snap} data-page={route.page}>
           {!snap ? <div className="w-loading">{t('loading')}</div> : (
             <>
@@ -814,7 +824,14 @@ function Atlas({ t, lang, snap, portId, site, setSite, go, flash }: { t: T; lang
   useEffect(() => { setChain(null); }, [portId]);
   useEffect(() => { if (portId) setSelUnit(null); }, [portId]);
   const portBox = portId ? snap.boxes.find((b: any) => b.ports.some((p: any) => p.id === portId)) : null;
-  const addrId = portBox ? (snap.addresses.find((a: any) => a.serving_box_id === portBox.id)?.address.id ?? site) : site;
+  // Шкаф улицы обслуживает много домов: адрес порта — по заказу на порту или по помещению линии, иначе обследованный дом этого шкафа
+  const portRow = portBox ? portBox.ports.find((p: any) => p.id === portId) : null;
+  const portUnit = portRow?.unit_id ? snap.units.find((u: any) => u.id === portRow.unit_id) : null;
+  const portAddr = (portRow?.order_id ? snap.orders.find((o: any) => o.order_id === portRow.order_id)?.address?.id : null)
+    ?? (portUnit ? snap.addresses.find((a: any) => a.address.location_id === portUnit.parent_id)?.address.id : null)
+    ?? (portRow?.unit_id ? snap.addresses.find((a: any) => a.address.location_id === portRow.unit_id)?.address.id : null);
+  const addrId = portBox ? (portAddr ?? snap.addresses.find((a: any) => a.serving_box_id === portBox.id && a.feasibility !== 'requires_check')?.address.id
+    ?? snap.addresses.find((a: any) => a.serving_box_id === portBox.id)?.address.id ?? site) : site;
   useEffect(() => { if (addrId !== site) setSite(addrId); }, [addrId]); // eslint-disable-line
   const a = snap.addresses.find((x: any) => x.address.id === addrId) ?? snap.addresses[0];
   const house = houses.find((h: any) => h.ents.some((e: any) => e.addr?.address.id === a.address.id) || h.self?.address.id === a.address.id) ?? houses[0];
@@ -830,16 +847,17 @@ function Atlas({ t, lang, snap, portId, site, setSite, go, flash }: { t: T; lang
     setSelUnit(null);
     const h = houses.find((x: any) => x.b.id === v);
     if (!h) return;
-    const first = h.ents.find((e: any) => e.addr?.address.id === 'ADDR-01') ?? h.ents[0];
+    const first = h.ents[0];
     setSite(first?.addr?.address.id ?? h.self?.address.id ?? site); go({ page: 'network' });
   };
-  // Многоквартирные дома — вкладками; частные дома с. Маншук (их сотни) — выпадающим списком, чтобы не ломать вёрстку
-  const village = houses.filter((h: any) => String(h.b.id).includes('-MNS-'));
-  const blocks = houses.filter((h: any) => !String(h.b.id).includes('-MNS-'));
+  // Многоквартирные дома (с подъездами) — вкладками; частные дома с. Маншук — выпадающим списком, чтобы не ломать вёрстку
+  const village = houses.filter((h: any) => !h.ents.length);
+  const blocks = houses.filter((h: any) => h.ents.length > 0);
+  const mduTitle = (h: any) => `${h.street?.name}, ${h.b.number}${h.b.name && !String(h.b.name).startsWith('д.') ? ` — ${h.b.name}` : ''}`;
   const switcher = (
     <div className="a-house-switch">
       <Seg<string> label={t('houses_l')} value={house.b.id} onChange={pickHouse}
-        items={blocks.map((h: any) => ({ v: h.b.id, label: h.b.full_name.startsWith('ЖК') ? h.b.full_name.split(',')[0] : `${h.street?.name}, ${h.b.number}` }))} />
+        items={blocks.map((h: any) => ({ v: h.b.id, label: mduTitle(h) }))} />
       {village.length > 0 && (
         <select className="a-house-select" aria-label={kk ? 'Мәншүк ауылының үйлері' : 'Дома с. Маншук'} data-testid="house-select-manshuk"
           value={village.some((h: any) => h.b.id === house.b.id) ? house.b.id : ''} onChange={(e) => e.target.value && pickHouse(e.target.value)}>
@@ -860,7 +878,8 @@ function Atlas({ t, lang, snap, portId, site, setSite, go, flash }: { t: T; lang
 
   // Смена дома или подъезда сбрасывает подсветку и открытое звено
   useEffect(() => { setHlApt(null); setHlPort(null); setChain(null); }, [house.b.id, a.serving_box_id]);
-  if (!house.ents.length) {
+  const box0 = snap.boxes.find((b: any) => b.id === a.serving_box_id);
+  if (!house.ents.length && (a.feasibility === 'requires_check' || !box0)) {
     const waiting = snap.orders.filter((o: any) => o.address.id === a.address.id);
     return (
       <>
@@ -881,7 +900,7 @@ function Atlas({ t, lang, snap, portId, site, setSite, go, flash }: { t: T; lang
           </>)}
           <div className="a-survey">
             <div><b>Как снять «Требуется проверка»</b><span>Техник выезжает на адрес, ставит точку GPS и подтверждает обследование: какая ОРК и сколько портов. После этого заказ подключается обычным путём.</span></div>
-            {a.address.id === 'ADDR-02' && canDo('demoConsole') && <button type="button" className="a-btn a-btn--primary a-btn--sm a-pultbtn" onClick={() => openPultFor('survey')} data-testid="survey-pult"><Icon name="mcp" />Провести обследование через пульт</button>}
+            {a.address.id === 'ADDR-MNS-001' && canDo('demoConsole') && <button type="button" className="a-btn a-btn--primary a-btn--sm a-pultbtn" onClick={() => openPultFor('survey')} data-testid="survey-pult"><Icon name="mcp" />Провести обследование через пульт</button>}
           </div>
         </section>
       </>
@@ -912,9 +931,9 @@ function Atlas({ t, lang, snap, portId, site, setSite, go, flash }: { t: T; lang
 
   return (
     <>
-      <Hero title={house.b.full_name.startsWith('ЖК') ? house.b.full_name.split(',')[0] : `${house.street?.name}, ${house.b.number}`} sub={<span>{house.street?.name}, {house.b.number} · {kk ? `${house.ents.length} кіреберіс · ${house.units} пәтер` : `${house.ents.length} ${house.ents.length === 1 ? 'подъезд' : 'подъезда'} · ${house.units} квартир`} · {t(`building_${house.b.build_model}`)}</span>} right={switcher} />
+      <Hero title={house.ents.length ? mduTitle(house) : (house.street ? `${house.street.name}, ${house.b.number ?? 'б/н'}` : house.b.full_name)} sub={<span>{house.ents.length ? <>{house.street?.name}, {house.b.number} · {kk ? `${house.ents.length} кіреберіс · ${house.units} пәтер` : `${house.ents.length} ${house.ents.length === 1 ? 'подъезд' : 'подъезда'} · ${house.units} квартир`} · </> : <>{kk ? 'Жеке үй' : 'Частный дом'} · </>}{t(`building_${house.b.build_model}`)}</span>} right={switcher} />
 
-      <section className="a-card a-house a-rise" aria-label={house.b.full_name} data-testid="house" data-model={house.b.build_model}>
+      {house.ents.length > 0 && <section className="a-card a-house a-rise" aria-label={house.b.full_name} data-testid="house" data-model={house.b.build_model}>
         {meta}
         <div className="a-house__sum" role="group" aria-label="Показать квартиры по состоянию">
           {(pre ? ['on', 'work', 'bad', 'free1'] : ['on', 'work', 'bad', 'req', 'none'] as AptState[]).map((k) => (
@@ -958,19 +977,19 @@ function Atlas({ t, lang, snap, portId, site, setSite, go, flash }: { t: T; lang
             );
           })}
         </div>
-      </section>
+      </section>}
 
       <div className="w-atlas">
         <section className="a-card a-rise" aria-label={t('faceplate')}>
           <div className="a-card__bar a-card__bar--flat">
-            <h3 className="a-h3">{kk ? `${a.address.entrance}-кіреберіс` : `Подъезд ${a.address.entrance}`} · {box.name}</h3>
+            <h3 className="a-h3">{a.address.entrance ? <>{kk ? `${a.address.entrance}-кіреберіс` : `Подъезд ${a.address.entrance}`} · </> : null}{box.name}</h3>
             <span className="w-muted">{t('free_n', { n: box.counts.available })} · {box.counts.lit}/{box.counts.physical} {t('kpi_lit').toLowerCase()} · {box.spec_id}</span>
           </div>
           <ol className="a-path a-path--click" data-testid="scheme">
             {([
               // Формат «ёмкость / номер»: сколько всего портов у звена / через какой идёт эта ветка
               ['olt', down(p.olt.id) || down(p.olt_port.id), false, p.olt.name, `PON ${p.olt.capacity ?? '—'}/${pad2(p.olt_port.number)}`, `${ports(p.olt.capacity, 'PON-')} на OLT, ветка идёт через PON-${pad2(p.olt_port.number)}`],
-              ['odf', down(p.odf.id), false, p.odf.name, `${p.odf.capacity ?? '—'}/${p.odf.port ? pad2(p.odf.port) : '—'}`, `Шкаф на ${ports(p.odf.capacity)}, ветка в порту ${p.odf.port ?? '—'}`],
+              ...(p.odf.id ? [['odf', down(p.odf.id), false, p.odf.name, `${p.odf.capacity ?? '—'}/${p.odf.port ? pad2(p.odf.port) : '—'}`, `Шкаф на ${ports(p.odf.capacity)}, ветка в порту ${p.odf.port ?? '—'}`]] : []),
               ['splitter', down(p.splitter.id), !!port?.splitter_output, p.splitter.name, `${String(p.splitter.ratio).replace('x', '×')}${port?.splitter_output ? `/${pad2(port.splitter_output)}` : ''}`, `Делит сигнал на ${p.splitter.outputs}${port?.splitter_output ? `, этот порт — выход ${port.splitter_output}` : ''}`],
               ['box', down(p.box.id), true, box.name, `${box.counts.physical}/${port ? pad2(port.number) : '—'}`, `Коробка на ${ports(box.counts.physical)}${port ? `, выбран порт ${port.number}` : ''}`],
               ['ont', false, !!term, 'ONT', term?.serial ?? '—', term ? `Роутер ${term.serial}` : 'Выберите порт с роутером'],

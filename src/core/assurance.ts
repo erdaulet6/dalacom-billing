@@ -77,6 +77,11 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
     if (n) deps.logEvent(ctx, { action: 'alarm_cleared', summary: `${pid}: сняты алармы (${n}) — ${why}.`, data: { problem: pid, cleared: n } });
   }
 
+  /** OLT узла (в демо он один — OLT АТС50 с. Маншук): источник алармов. */
+  const olt = () => db.prepare('SELECT id, name FROM olts ORDER BY id LIMIT 1').get() as { id: string; name: string } | undefined;
+  const oltId = () => olt()?.id ?? 'OLT';
+  const oltName = () => olt()?.name ?? 'OLT';
+
   /** Сеть сообщила об аварии на элементе → алармы (TMF642) и одна массовая проблема услуги (TMF656), корреляция по элементу. */
   function incidentStarted(ctx: Ctx, incidentId: string, elementId: string) {
     const affected = deps.affectedByElement(elementId);
@@ -92,10 +97,10 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
         JSON.stringify(affected.map((x) => ({ id: x.order_id ? `SVC-${x.order_id}` : x.unit_id, order_id: x.order_id, ont: x.ont_serial }))),
         JSON.stringify([elementId, ...affected.map((x) => x.port_id)]), addr?.name ?? null, elementId, `${name} (${elementId}): потеря сигнала на ветке, ONT пропали одновременно`, incidentId);
     raiseAlarm({ alarm_type: 'communicationsAlarm', perceived_severity: 'critical', probable_cause: 'lossOfSignal', specific_problem: 'LOS', alarmed_object: elementId,
-      alarmed_object_type: objType(elementId), source_system_id: 'OLT-01', raised_time: at, service_affecting: 1, is_root_cause: 1, problem_id: id, crossed_threshold: null, external_alarm_id: incidentId });
+      alarmed_object_type: objType(elementId), source_system_id: oltId(), raised_time: at, service_affecting: 1, is_root_cause: 1, problem_id: id, crossed_threshold: null, external_alarm_id: incidentId });
     if (affected.length) {
       raiseAlarm({ alarm_type: 'equipmentAlarm', perceived_severity: 'major', probable_cause: 'powerProblem', specific_problem: `Dying gasp ×${affected.length}`, alarmed_object: name,
-        alarmed_object_type: 'Equipment:ONT', source_system_id: 'OLT-01', raised_time: at, service_affecting: 1, is_root_cause: 0, problem_id: id, crossed_threshold: null });
+        alarmed_object_type: 'Equipment:ONT', source_system_id: oltId(), raised_time: at, service_affecting: 1, is_root_cause: 0, problem_id: id, crossed_threshold: null });
     }
     deps.logEvent(ctx, { action: 'problem_created', summary: `${id}: массовая авария на ${name} — затронуто услуг ${affected.length}. Принять до ${hm(addMin(at, SLA.acceptMin))}, решить до ${hm(addMin(at, SLA.massMin))}.`,
       data: { problem: id, element: elementId, affected: affected.length }, entity: { serviceProblem: { id, status: 'acknowledged', priority: 1, affectedNumberOfServices: affected.length } } });
@@ -287,8 +292,8 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
   /** Шаблоны CSV первой версии (разделитель «;», первая строка — заголовки). */
   const TEMPLATES: Record<string, { columns: string[]; example: string[]; about: string }> = {
     invoice: { columns: ['serial', 'spec_id'], example: ['DAL-ONT-301;ONT-HG8145', 'DAL-ONT-302;ONT-HG8145'], about: 'Накладная на ONT: серийные номера приходуются на склад' },
-    olt_export: { columns: ['ont_serial', 'box_id', 'port'], example: ['DAL-ONT-001;ORK-01;1'], about: 'Выгрузка с OLT: на каком порту ОРК виден каждый ONT' },
-    asbuilt: { columns: ['box_id', 'port', 'in_line'], example: ['ORK-01;17;1', 'ORK-01;18;0'], about: 'Исполнительная схема: какие порты ОРК заведены в линию (1/0)' },
+    olt_export: { columns: ['ont_serial', 'box_id', 'port'], example: ['DAL-ONT-001;ORKSPN-MNS-1-3;1'], about: 'Выгрузка с OLT: на каком порту ОРК виден каждый ONT' },
+    asbuilt: { columns: ['box_id', 'port', 'in_line'], example: ['ORKSPN-MNS-1-3;1;1', 'ORK-MNS-0-01;1;0'], about: 'Исполнительная схема: какие порты ОРК заведены в линию (1/0)' },
   };
   function parseCsv(text: string) {
     const lines = String(text ?? '').replace(/^﻿/, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
@@ -494,7 +499,7 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
         (db.prepare('SELECT a.name FROM orders o JOIN addresses a ON a.id = o.address_id WHERE o.id = ?').get('ORD-0701') as { name: string } | undefined)?.name ?? null,
         null, 'Неисправен блок питания ONT — заменён', 'Т. Сапаров');
     const a2 = raiseAlarm({ alarm_type: 'equipmentAlarm', perceived_severity: 'major', probable_cause: 'powerProblem', specific_problem: 'Dying gasp', alarmed_object: 'ORD-0701',
-      alarmed_object_type: 'PhysicalResource:ONT', source_system_id: 'OLT-01', raised_time: iso(t2 - 5 * 60_000), service_affecting: 1, is_root_cause: 1, problem_id: 'SP-0002', crossed_threshold: null });
+      alarmed_object_type: 'PhysicalResource:ONT', source_system_id: oltId(), raised_time: iso(t2 - 5 * 60_000), service_affecting: 1, is_root_cause: 1, problem_id: 'SP-0002', crossed_threshold: null });
     db.prepare(`UPDATE alarms SET state = 'cleared', perceived_severity = 'cleared', cleared_time = ?, ack_state = 'acknowledged', ack_user_id = ? WHERE id = ?`).run(iso(t2 + 19 * H), actor, a2);
 
     // Загрузки (история) и расхождения из них — по реальным объектам учёта
@@ -502,16 +507,14 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
       db.prepare('INSERT INTO doc_uploads VALUES(?,?,?,?,?,?,?,?)').run(id, title, type, file, state, JSON.stringify(res), author, iso(at));
     up('UPL-0017', 'Импорт адресов из РКА', 'rka', 'rka_demo.csv', 'done', { created: 0, updated: 0, errors: [], discrepancies: [], summary: 'Адреса до квартиры с координатами (импорт при запуске)' }, 'Инженер сети Нұрлан Ахметов (engineer)', now - 30 * 24 * H);
     up('UPL-0018', 'Накладная на ONT № НК-118', 'invoice', 'nk118.csv', 'done', { created: 20, updated: 0, errors: [], discrepancies: [], summary: 'Оприходовано 20 ONT' }, 'Инженер сети Нұрлан Ахметов (engineer)', now - 12 * 24 * H);
-    // Исполнительная: на ORK-01 последний порт, по схеме, заведён в линию, а в учёте — нет (если такой порт есть)
-    const unlit = db.prepare(`SELECT id FROM box_ports WHERE splitter_output IS NULL AND state = 'free' ORDER BY id LIMIT 1`).get() as { id: string } | undefined;
-    const dsc1 = unlit ? { kind: 'port_line', resource_id: unlit.id, in_account: 'Порт не заведён в линию', in_source: 'Порт заведён в линию', payload: { in_line: true } } : null;
-    up('UPL-0019', 'Исполнительная схема: ЖК «Алтын Дала»', 'asbuilt', 'altyn_dala_asbuilt.csv', dsc1 ? 'done_with_discrepancies' : 'done',
-      { created: 0, updated: 17, errors: [], discrepancies: dsc1 ? ['DSC-0001'] : [], summary: 'Сверено 17 портов' }, 'Инженер сети Нұрлан Ахметов (engineer)', now - 2 * 24 * H);
-    if (dsc1) addDiscrepancy({ ...dsc1, source: 'Исполнительная UPL-0019', upload_id: 'UPL-0019', at: iso(now - 2 * 24 * H) });
+    // Исполнительная схема с. Маншук загружена при запуске (db/seed-manshuk.json): учёт построен по ней, расхождений нет.
+    const lit = (db.prepare('SELECT count(*) n FROM box_ports WHERE splitter_output IS NOT NULL').get() as { n: number }).n;
+    up('UPL-0019', 'Исполнительная схема: с. Маншук («ВПТС итог.»)', 'asbuilt', 'manshuk_asbuilt.csv', 'done',
+      { created: 0, updated: lit, errors: [], discrepancies: [], summary: `Сверено ${lit} портов в линии` }, 'Инженер сети Нұрлан Ахметов (engineer)', now - 2 * 24 * H);
     // Выгрузка OLT: установленный ONT виден на соседнем порту
     const inst = db.prepare(`SELECT t.serial, t.port_id, bp.box_id, bp.number FROM terminals t JOIN box_ports bp ON bp.id = t.port_id WHERE t.status = 'installed' ORDER BY t.serial LIMIT 1`).get() as { serial: string; port_id: string; box_id: string; number: number } | undefined;
     const other = inst ? db.prepare(`SELECT id FROM box_ports WHERE box_id = ? AND id <> ? AND state = 'free' ORDER BY number LIMIT 1`).get(inst.box_id, inst.port_id) as { id: string } | undefined : undefined;
-    up('UPL-0020', 'Выгрузка с OLT-01', 'olt_export', 'olt01_ont_list.csv', inst && other ? 'done_with_discrepancies' : 'done',
+    up('UPL-0020', `Выгрузка с ${oltName()} (симуляция)`, 'olt_export', 'olt_ont_list.csv', inst && other ? 'done_with_discrepancies' : 'done',
       { created: 0, updated: 11, errors: [], discrepancies: inst && other ? ['DSC-0002'] : [], summary: 'Сверено 11 ONT' }, 'Инженер сети Нұрлан Ахметов (engineer)', now - 26 * H);
     if (inst && other) addDiscrepancy({ kind: 'ont_port', resource_id: inst.serial, source: 'Выгрузка OLT UPL-0020', upload_id: 'UPL-0020', in_account: `ONT на порту ${inst.port_id}`,
       in_source: `ONT виден на порту ${other.id}`, payload: { port_id: other.id, account_port: inst.port_id }, at: iso(now - 26 * H) });

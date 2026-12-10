@@ -72,7 +72,7 @@ export function seedWfm(db: Db, ins: Ins, actor: string) {
 
   // Точка выезда в начале смены (профиль инсталлятора): склад или дом — от неё считается близость к первой работе дня.
   const pts = db.prepare('SELECT lat, lon FROM addresses WHERE lat IS NOT NULL').all() as Array<{ lat: number; lon: number }>;
-  const c0 = pts.length ? { lat: pts.reduce((a, p) => a + p.lat, 0) / pts.length, lon: pts.reduce((a, p) => a + p.lon, 0) / pts.length } : { lat: 51.16, lon: 71.44 };
+  const c0 = pts.length ? { lat: pts.reduce((a, p) => a + p.lat, 0) / pts.length, lon: pts.reduce((a, p) => a + p.lon, 0) / pts.length } : { lat: 50.743, lon: 70.845 };
   const bases: Array<[string, string, number, number]> = [
     ['INST-01', 'Склад DALACOM', 0.004, -0.006], ['INST-02', 'Склад DALACOM', 0.004, -0.006], ['INST-03', 'Дом', -0.012, 0.018],
     ['INST-04', 'Дом', 0.02, 0.01], ['INST-05', 'Дом', -0.03, -0.04], ['INST-06', 'Дом', 0.05, 0.06],
@@ -103,28 +103,28 @@ export function seedWfm(db: Db, ins: Ins, actor: string) {
   type W = { id: string; spec: string; state: string; order?: string; addr: string; customer: string; apt?: string; inst?: string; start?: number; created: number;
     ch?: object; reason?: string; aptStatus?: string; asgState?: string; method?: 'auto' | 'manual'; done?: number; cancel?: string };
   const list: W[] = [
-    { id: 'WO-0401', spec: 'WS-REPAIR', state: 'completed', addr: 'ADDR-01', customer: 'Абонент Д. (тест)', apt: '12', inst: 'INST-01', start: T0 - 4 * H, created: T0 - 26 * H, done: T0 - 3 * H,
+    { id: 'WO-0401', spec: 'WS-REPAIR', state: 'completed', addr: 'ADDR-MNS-027', customer: 'Абонент А. (тест)', inst: 'INST-01', start: T0 - 4 * H, created: T0 - 26 * H, done: T0 - 3 * H,
       ch: { stages: { accepted: { at: iso(T0 - 5 * H) }, enroute: { at: iso(T0 - 4.5 * H) }, onsite: { at: iso(T0 - 4 * H), distance_m: 18, in_zone: true }, started: { at: iso(T0 - 4 * H) }, finished: { at: iso(T0 - 3 * H) } },
         note: { text: 'Перебит патч-корд в квартире, заменён. Сигнал −21 дБм.', at: iso(T0 - 3.2 * H) } }, aptStatus: 'completed', asgState: 'completed' },
-    { id: 'WO-0402', spec: 'WS-INSTALL-ONT', state: 'cancelled', order: 'ORD-0807', addr: 'ADDR-03', customer: 'Абонент К. (тест)', apt: '9', inst: 'INST-02', start: at(1, 10), created: T0 - 50 * H,
+    { id: 'WO-0402', spec: 'WS-INSTALL-ONT', state: 'cancelled', order: 'ORD-0807', addr: 'ADDR-MNS-117', customer: 'Абонент К. (тест)', inst: 'INST-02', start: at(1, 10), created: T0 - 50 * H,
       cancel: 'Заказ отменён до монтажа: абонент отказался', aptStatus: 'cancelled', asgState: 'cancelled' },
-    { id: 'WO-0403', spec: 'WS-REPAIR', state: 'completed', addr: 'ADDR-05', customer: 'Абонент Е. (тест)', apt: '41', inst: 'INST-03', start: T0 - 3 * H, created: T0 - 20 * H, done: T0 - 2 * H,
+    { id: 'WO-0403', spec: 'WS-REPAIR', state: 'completed', addr: 'ADDR-MNS-FLAT16-1', customer: 'Абонент Р. (тест)', apt: '3', inst: 'INST-03', start: T0 - 3 * H, created: T0 - 20 * H, done: T0 - 2 * H,
       ch: { stages: { accepted: { at: iso(T0 - 3.6 * H) }, enroute: { at: iso(T0 - 3.4 * H) }, onsite: { at: iso(T0 - 3 * H), distance_m: 26, in_zone: true }, started: { at: iso(T0 - 3 * H) }, finished: { at: iso(T0 - 2 * H) } },
         note: { text: 'Грязный коннектор в ОРК, почищен.', at: iso(T0 - 2.1 * H) }, materials: { items: { 'MAT-CONN': 6 }, at: iso(T0 - 2.1 * H), overuse: ['MAT-CONN'] } }, aptStatus: 'completed', asgState: 'completed' },
-    { id: 'WO-0404', spec: 'WS-INSTALL-ONT', state: 'inProgress', order: 'ORD-0804', addr: 'ADDR-03', customer: 'Абонент Ж. (тест)', apt: '15', inst: 'INST-02', start: T0 - 60 * M, created: T0 - 30 * H,
+    { id: 'WO-0404', spec: 'WS-INSTALL-ONT', state: 'inProgress', order: 'ORD-0804', addr: 'ADDR-MNS-110', customer: 'Абонент Ж. (тест)', inst: 'INST-02', start: T0 - 60 * M, created: T0 - 30 * H,
       ch: { stages: { accepted: { at: iso(T0 - 100 * M) }, enroute: { at: iso(T0 - 80 * M) }, onsite: { at: iso(T0 - 55 * M), distance_m: 34, in_zone: true }, started: { at: iso(T0 - 50 * M) } },
         scan_port: { value: '', at: iso(T0 - 40 * M) }, photo_before: [{ url: DEMO_PHOTO, at: iso(T0 - 45 * M) }] }, aptStatus: 'confirmed', asgState: 'inProgress' },
-    { id: 'WO-0405', spec: 'WS-INSTALL-ONT', state: 'acknowledged', order: 'ORD-0805', addr: 'ADDR-03', customer: 'Абонент З. (тест)', apt: '18', inst: 'INST-01', start: T0 + 2 * H, created: T0 - 22 * H,
+    { id: 'WO-0405', spec: 'WS-INSTALL-ONT', state: 'acknowledged', order: 'ORD-0805', addr: 'ADDR-MNS-111', customer: 'Абонент З. (тест)', inst: 'INST-01', start: T0 + 2 * H, created: T0 - 22 * H,
       ch: { needs_pickup: true }, aptStatus: 'confirmed', asgState: 'acknowledged' },
-    { id: 'WO-0406', spec: 'WS-REPAIR', state: 'acknowledged', addr: 'ADDR-06', customer: 'Абонент М. (тест)', apt: '7', inst: 'INST-03', start: T0 + 20 * M, created: T0 - 5 * H,
+    { id: 'WO-0406', spec: 'WS-REPAIR', state: 'acknowledged', addr: 'ADDR-MNS-FLAT16-3', customer: 'Абонент Т. (тест)', apt: '17', inst: 'INST-03', start: T0 + 20 * M, created: T0 - 5 * H,
       ch: { stages: { accepted: { at: iso(T0 - 2 * H) } } }, aptStatus: 'confirmed', asgState: 'acknowledged' },
-    { id: 'WO-0407', spec: 'WS-SURVEY', state: 'pending', order: 'ORD-1004', addr: 'ADDR-02', customer: 'Абонент Л. (тест)', apt: '5', created: T0 - 28 * H,
+    { id: 'WO-0407', spec: 'WS-SURVEY', state: 'pending', order: 'ORD-1004', addr: 'ADDR-MNS-001', customer: 'Абонент Л. (тест)', created: T0 - 28 * H,
       reason: 'Назначить некого: инсталлятор с навыком «survey» в отпуске' },
-    { id: 'WO-0409', spec: 'WS-REPLACE-ONT', state: 'acknowledged', addr: 'ADDR-04', customer: 'Абонент П. (тест)', apt: '30', inst: 'INST-06', start: T0 + 3 * H, created: T0 - 20 * H,
+    { id: 'WO-0409', spec: 'WS-REPLACE-ONT', state: 'acknowledged', addr: 'ADDR-MNS-019', customer: 'Абонент М. (тест)', inst: 'INST-06', start: T0 + 3 * H, created: T0 - 20 * H,
       aptStatus: 'confirmed', asgState: 'acknowledged' },
-    { id: 'WO-0410', spec: 'WS-INSTALL-ONT', state: 'acknowledged', addr: 'ADDR-06', customer: 'Абонент Р. (тест)', apt: '11', inst: 'INST-06', start: T0 + 5 * H, created: T0 - 18 * H,
+    { id: 'WO-0410', spec: 'WS-INSTALL-ONT', state: 'acknowledged', addr: 'ADDR-MNS-023', customer: 'Абонент П. (тест)', inst: 'INST-06', start: T0 + 5 * H, created: T0 - 18 * H,
       ch: { needs_pickup: true }, aptStatus: 'confirmed', asgState: 'acknowledged' },
-    { id: 'WO-0408', spec: 'WS-REPAIR', state: 'held', addr: 'ADDR-04', customer: 'Абонент Н. (тест)', apt: '22', inst: 'INST-03', start: T0 - 6 * H, created: T0 - 24 * H,
+    { id: 'WO-0408', spec: 'WS-REPAIR', state: 'held', addr: 'ADDR-MNS-020', customer: 'Абонент Н. (тест)', inst: 'INST-03', start: T0 - 6 * H, created: T0 - 24 * H,
       reason: 'Абонента нет дома, телефон не отвечает', ch: { stages: { accepted: { at: iso(T0 - 6.5 * H) }, enroute: { at: iso(T0 - 6.3 * H) }, onsite: { at: iso(T0 - 6 * H), distance_m: 22, in_zone: true } } },
       aptStatus: 'failed', asgState: 'held' },
   ];
@@ -144,7 +144,7 @@ export function seedWfm(db: Db, ins: Ins, actor: string) {
     ins(`INSERT INTO wfm_work_orders(id, category, description, state, priority, order_date, requested_start_date, requested_completion_date, expected_completion_date, start_date,
         completion_date, state_change_date, cancellation_date, cancellation_reason, address_id, order_id, related_entity, customer, contact, note, state_reason)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      w.id, s[1], `${s[1]}, кв. ${w.apt}`, w.state, s[6], iso(w.created), w.start != null ? iso(w.start) : null, s[7] ? iso(w.created + s[7] * H) : null,
+      w.id, s[1], w.apt ? `${s[1]}, кв. ${w.apt}` : s[1], w.state, s[6], iso(w.created), w.start != null ? iso(w.start) : null, s[7] ? iso(w.created + s[7] * H) : null,
       end != null ? iso(end) : null, ch.stages?.accepted ? ch.stages.accepted.at : null, w.done ? iso(w.done) : null,
       iso(w.done ?? (w.state === 'cancelled' ? w.created + 20 * H : w.state === 'held' ? T0 - 5.8 * H : w.created)), w.cancel ? iso(w.created + 20 * H) : null, w.cancel ?? null,
       w.addr, w.order ?? null, JSON.stringify(w.order ? [{ id: w.order, '@referredType': 'ServiceOrder', role: 'origin' }] : []), w.customer, '+7 700 000 10 ' + w.id.slice(-2), '[]',

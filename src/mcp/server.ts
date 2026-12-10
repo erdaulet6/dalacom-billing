@@ -61,7 +61,7 @@ function run(tool: string, fn: (ctx: Ctx) => Json) {
 }
 
 const orderId = z.string().min(1).describe('ID заказа из модуля заказов, например ORD-1001');
-const addressId = z.string().min(1).describe('ID точки обслуживания (ADDR-01), ID из адресного справочника (LOC-…) или код РКА');
+const addressId = z.string().min(1).describe('ID точки обслуживания (ADDR-MNS-027), ID из адресного справочника (LOC-…) или код РКА');
 const ontSerial = z.string().min(1).describe('Серийный номер ONT, например DAL-ONT-003');
 const installerId = z.string().min(1).describe('ID инсталлятора, например INST-01');
 
@@ -86,7 +86,7 @@ server.registerTool('reserve_port', {
     + 'Повтор по тому же заказу возвращает тот же порт (idempotent=true). При гонке за последний порт резерв получает только один заказ. '
     + 'Резерв со сроком (reserved_until); выдача ONT снимает срок. '
     + 'Отказы: ORDER_NOT_FOUND, ADDRESS_NOT_FOUND, ORDER_ADDRESS_MISMATCH, ORDER_CANCELLED, REQUIRES_CHECK, NO_FREE_PORTS, LINE_ALREADY_INSTALLED.',
-  inputSchema: { order_id: orderId, address_id: z.string().min(1).describe('ID точки обслуживания, например ADDR-01'),
+  inputSchema: { order_id: orderId, address_id: z.string().min(1).describe('ID точки обслуживания, например ADDR-MNS-029'),
     ttl_minutes: z.number().int().min(1).max(43200).optional().describe('Срок резерва в минутах, по умолчанию 4320 (72 ч). По истечении порт освобождается, если ONT не выдан.') },
   annotations: RW,
 }, ({ order_id, address_id, ttl_minutes }) => run('reserve_port', (ctx) => svc.reservePort(ctx, order_id, address_id, ttl_minutes)));
@@ -112,9 +112,9 @@ server.registerTool('confirm_installation', {
   title: 'Подтвердить монтаж',
   description: 'Подтверждает монтаж одной транзакцией: порт → «Занят», ONT → «Установлен», запись в историю, услуга → «Ожидает активации». '
     + 'Проверяет: порт зарезервирован за этим заказом, ONT выдан под этот же заказ, серийный номер есть в реестре. '
-    + 'port_id: ORK-01-P03 (также принимается «ОРК-01:3»). Повтор не создаёт вторую запись монтажа. '
+    + 'port_id: ORKSPN-MNS-1-3-P03 (также принимается «ORKSPN-MNS-1-3:3»). Повтор не создаёт вторую запись монтажа. '
     + 'Отказы: PORT_NOT_FOUND, PORT_NOT_RESERVED_FOR_ORDER, TERMINAL_NOT_FOUND, TERMINAL_ORDER_MISMATCH, INSTALLATION_CONFLICT, ORDER_CANCELLED.',
-  inputSchema: { order_id: orderId, port_id: z.string().min(1).describe('ID порта ОРК, например ORK-01-P03'), ont_serial: ontSerial,
+  inputSchema: { order_id: orderId, port_id: z.string().min(1).describe('ID порта шкафа, например ORKSPN-MNS-1-3-P03'), ont_serial: ontSerial,
     document_ref: z.string().optional().describe('Основание: номер акта монтажа') },
   annotations: RW,
 }, ({ order_id, port_id, ont_serial, document_ref }) => run('confirm_installation', (ctx) => svc.confirmInstallation(ctx, order_id, port_id, ont_serial, document_ref)));
@@ -173,11 +173,11 @@ server.registerTool('simulate_activation', {
 
 server.registerTool('register_order', {
   title: 'Принять заказ из модуля заказов',
-  description: 'Адаптер интеграции: регистрирует в техучёте заказ модуля заказов. Адрес: address_id (+ apartment) или квартира из справочника unit_id / rka_id. '
-    + 'Если в квартире уже стоит ONT застройщика, заказ сразу закрепляется за готовой линией (status=installed, no_truck_roll=true, профиль Free 1 Мбит/с до оплаты). '
+  description: 'Адаптер интеграции: регистрирует в техучёте заказ модуля заказов. Адрес: address_id (+ apartment) или помещение из справочника unit_id / rka_id; частный дом — одно помещение. '
+    + 'Если в помещении уже стоит ONT, заказ сразу закрепляется за готовой линией (status=installed, no_truck_roll=true, профиль Free 1 Мбит/с до оплаты). '
     + 'Идемпотентно; тот же order_id на другой адрес → ORDER_ALREADY_EXISTS; линия уже за другим заказом → UNIT_OCCUPIED.',
-  inputSchema: { order_id: orderId, address_id: z.string().optional().describe('ID точки обслуживания, например ADDR-01'),
-    unit_id: z.string().optional().describe('ID квартиры из справочника, например LOC-U-BEREKE-012'), rka_id: z.string().optional().describe('Код РКА квартиры'),
+  inputSchema: { order_id: orderId, address_id: z.string().optional().describe('ID точки обслуживания, например ADDR-MNS-029'),
+    unit_id: z.string().optional().describe('ID помещения из справочника: квартира LOC-U-MNS-FLAT16-012 или частный дом LOC-B-MNS-…'), rka_id: z.string().optional().describe('Код РКА квартиры'),
     apartment: z.string().optional().describe('Номер квартиры'), customer: z.string().optional(), tariff: z.string().optional() },
   annotations: RW,
 }, (a) => run('register_order', (ctx) => svc.registerOrder(ctx, a)));
@@ -204,7 +204,7 @@ server.registerTool('replace_terminal', {
 
 server.registerTool('simulate_network_incident', {
   title: 'Имитация сетевой аварии',
-  description: 'P1 / Simulate a year. Начинает (start) или устраняет (clear) имитацию аварии на элементе: OLT-01, OLT-01/PON-01, SPL-01, ORSH-01, ORK-01. '
+  description: 'P1 / Simulate a year. Начинает (start) или устраняет (clear) имитацию аварии на элементе: OLT-MNS, OLT-MNS/PON-1 (или PON-1), SPL-MNS-1-3, ORKSPN-MNS-1-3. '
     + 'Возвращает затронутые подключения. Физическая привязка портов и ONT НЕ меняется.',
   inputSchema: { element_id: z.string().min(1), action: z.enum(['start', 'clear']), note: z.string().optional() },
   annotations: RW,
@@ -275,12 +275,13 @@ server.registerTool('set_geo_location', {
 
 server.registerTool('confirm_survey', {
   title: 'Подтвердить обследование адреса',
-  description: 'Для адреса со статусом «Требуется проверка»: техник был на месте и подтверждает координаты (lat/lon, accuracy_m — с GPS), число квартир (apartments), '
-    + 'этажность (floors), тип сплиттера (splitter_ratio 1x4 | 1x8 | 1x16) и сколько портов ОРК заводится в линию (lit_ports). '
-    + 'Система создаёт цепочку учёта: свободный PON-порт OLT → сплиттер → ОРК дома → 18 портов; подъезд и квартиры в адресном справочнике (источник: обследование); '
+  description: 'Для адреса со статусом «Требуется проверка»: техник был на месте и подтверждает подключение. Если шкаф адреса известен по исполнительной схеме, '
+    + 'обследование подтверждает его (новая сеть не создаётся; можно передать координаты lat/lon, accuracy_m с GPS). '
+    + 'Если шкафа нет и на схеме — указываются число квартир (apartments), этажность (floors), тип сплиттера (splitter_ratio 1x4 | 1x8 | 1x16) и сколько портов ОРК заводится в линию (lit_ports); '
+    + 'система создаёт цепочку учёта: свободный PON-порт OLT → сплиттер → ОРК дома → 18 портов; подъезд и квартиры в адресном справочнике (источник: обследование); '
     + 'привязывает заказы адреса к квартирам. После этого check_address возвращает «Техническая возможность есть», и заказ подключается обычным путём (reserve_port …). '
     + 'Повтор для уже обследованного адреса ничего не создаёт (idempotent). Отказы: ADDRESS_NOT_FOUND, VALIDATION_ERROR.',
-  inputSchema: { address_id: z.string().min(1).describe('Точка обслуживания, например ADDR-02'), apartments: z.number().int().min(1).max(200).optional(),
+  inputSchema: { address_id: z.string().min(1).describe('Точка обслуживания, например ADDR-MNS-001'), apartments: z.number().int().min(1).max(200).optional(),
     floors: z.number().int().min(1).max(40).optional(), splitter_ratio: z.enum(['1x4', '1x8', '1x16']).optional(), lit_ports: z.number().int().min(1).max(18).optional(),
     lat: z.number().optional(), lon: z.number().optional(), accuracy_m: z.number().nonnegative().optional(), rka_id: z.string().optional(), note: z.string().optional() },
   annotations: RW,

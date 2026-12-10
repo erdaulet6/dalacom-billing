@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS meta (
 -- ───────────── Location: эталонный адресный справочник ─────────────
 -- Внутренний id неизменяем. rka_id — внешний идентификатор государственного адресного регистра (может отсутствовать: подъезд, свой объект).
 CREATE TABLE IF NOT EXISTS locations (
-  id               TEXT PRIMARY KEY,                 -- LOC-B-ALTYN, LOC-U-ALTYN-034
+  id               TEXT PRIMARY KEY,                 -- LOC-B-MNS-FLAT16, LOC-U-MNS-FLAT16-012
   parent_id        TEXT REFERENCES locations(id),
   level            TEXT NOT NULL CHECK (level IN ('region','locality','street','building','entrance','unit')),
   name             TEXT NOT NULL,                    -- «ул. Абая», «25», «Подъезд 2», «кв. 34»
@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS locations (
   geo_measured_at  TEXT,
   geo_status       TEXT CHECK (geo_status IN ('confirmed','unconfirmed')),
   developer        TEXT,                             -- застройщик (для дома)
-  build_model      TEXT CHECK (build_model IN ('classic','preinstalled')), -- classic: ONT по заявке; preinstalled: ONT в каждой квартире при сдаче дома
+  build_model      TEXT CHECK (build_model IN ('classic','preinstalled')), -- classic: ONT ставит инсталлятор при подключении; preinstalled: ONT уже в каждой квартире
   updated_at       TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_locations_parent ON locations(parent_id);
@@ -110,12 +110,12 @@ CREATE TABLE IF NOT EXISTS switch_ports (
   switch_id     TEXT NOT NULL REFERENCES switches(id),
   number        INTEGER NOT NULL,
   state         TEXT NOT NULL DEFAULT 'free' CHECK (state IN ('free','occupied','faulty')),
-  connected_to  TEXT,                              -- что подключено: OLT-01 uplink, ядро сети …
+  connected_to  TEXT,                              -- что подключено: OLT, аплинк …
   PRIMARY KEY (switch_id, number)
 );
 
 CREATE TABLE IF NOT EXISTS olt_ports (
-  id      TEXT PRIMARY KEY,                          -- OLT-01/PON-01
+  id      TEXT PRIMARY KEY,                          -- OLT-MNS/PON-1
   olt_id  TEXT NOT NULL REFERENCES olts(id),
   name    TEXT NOT NULL,                             -- PON-01
   slot    INTEGER NOT NULL DEFAULT 1,                -- для line-id: frame/slot/port
@@ -186,7 +186,7 @@ CREATE TABLE IF NOT EXISTS boxes (                   -- ОРК — оптиче�
 );
 
 CREATE TABLE IF NOT EXISTS box_ports (
-  id               TEXT PRIMARY KEY,                 -- ORK-01-P03
+  id               TEXT PRIMARY KEY,                 -- ORKSPN-MNS-1-3-P03
   box_id           TEXT NOT NULL REFERENCES boxes(id),
   number           INTEGER NOT NULL,
   splitter_output  INTEGER,                          -- NULL → порт не заведён в линию
@@ -205,7 +205,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_box_ports_unit  ON box_ports(unit_id) WHERE
 
 -- Точка обслуживания (подъезд/дом), к которой оформляются заказы. Ссылается на эталонный справочник.
 CREATE TABLE IF NOT EXISTS addresses (
-  id                TEXT PRIMARY KEY,                -- ADDR-01
+  id                TEXT PRIMARY KEY,                -- ADDR-MNS-027
   location_id       TEXT REFERENCES locations(id),
   name              TEXT NOT NULL,
   house             TEXT,
@@ -287,7 +287,7 @@ CREATE INDEX IF NOT EXISTS ix_terminal_history_serial ON terminal_history(serial
 
 -- ───────────── Service Inventory ─────────────
 CREATE TABLE IF NOT EXISTS services (
-  id                  TEXT PRIMARY KEY,              -- SVC-ORD-1001, SVC-LINE-B-07
+  id                  TEXT PRIMARY KEY,              -- SVC-ORD-1001, SVC-LINE-MNS-FLAT16-007
   order_id            TEXT UNIQUE REFERENCES orders(id),  -- NULL: линия застройщика без абонента (Free 1 Мбит)
   unit_id             TEXT REFERENCES locations(id),
   port_id             TEXT REFERENCES box_ports(id),
