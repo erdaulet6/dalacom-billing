@@ -165,9 +165,9 @@ export function endHold(accountId: string, by: "subscriber" | "auto" = "subscrib
   const stayMin = modeOf(acc) !== "FULL" || minPending(accountId);
   const reason = by === "auto" ? `Hold закончился ${dm(today)} — интернет возвращается` : `Абонент вернул интернет: ${dm(today)}${today < h.end_date ? ` вместо ${dm(h.end_date)}` : ""}`;
   const order = statusOrder(accountId, "active", reason);
-  const ev = enqueue(acc, "unhold", { command: "profile_change", profile: stayMin ? OSS.welcomeProfile : tariffProfile(accountId), code: "hold_end", reason, products: live(accountId), orderId: order });
+  const ev = enqueue(acc, "unhold", { command: "profile_change", profile: tariffProfile(accountId), code: "hold_end", reason, products: live(accountId), orderId: order });
   run("UPDATE service_hold SET unblock_event=?, ended_by=? WHERE id=?", ev, by, h.id);
-  journal(accountId, "ORDER", `${reason}. Заказ ${order} (TMF622 modify, status=active) → OSS ${ev}: профиль ${stayMin ? `${OSS.welcomeProfile} (минимальный доступ — есть долг)` : "тарифа"}`, { refType: "ProductOrder", refId: order });
+  journal(accountId, "ORDER", `${reason}. Заказ ${order} (TMF622 modify, status=active) → OSS ${ev}: профиль тарифа${stayMin ? " (ограничение за долг — 1 Мбит/с + белый список — остаётся в OSS)" : ""}`, { refType: "ProductOrder", refId: order });
   return holdView(accountId);
 }
 

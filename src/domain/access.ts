@@ -82,8 +82,8 @@ export function syncToTech(): string[] {
     if (!products.length) continue;
     const acc = getAccount(a.id)!;
     const restricted = acc.access_state === "restricted";
-    const command = "profile_change";
-    const profile = restricted ? OSS.welcomeProfile : charOf(products[0], "bandwidthProfile");
+    const command = restricted ? "commercial_block" : "commercial_unblock";
+    const profile = restricted ? OSS.limitedProfile : charOf(products[0], "bandwidthProfile");
     ids.push(enqueue(acc, restricted ? "restrict" : "restore", { command, profile, code: restricted ? (acc.access_reason ?? "overdue") : "sync", reason: `Синхронизация состояния с техучётом DALACOM: ${restricted ? "доступ ограничен" : "доступ открыт"}`, products }));
   }
   if (ids.length) journal(null, "OSS_ERROR", `Синхронизация с техучётом: отправлено команд ${ids.length} (${ids.join(", ")})`, { refType: "OssEvent", refId: ids[0] });
@@ -172,7 +172,7 @@ function sendModeOrder(accountId: string, target: Mode, reason: ModeReason, note
   const order = accessModeOrder(accountId, mode, note);
   const code = codeOf(reason, acc);
   const id = enqueue(getAccount(accountId)!, target === "MIN" ? "restrict" : "restore", {
-    command: "profile_change", profile: target === "MIN" ? OSS.welcomeProfile : tariffProfileOf(accountId), code: reason === "SYNC" ? "sync" : code, reason: note, refs, orderId: order,
+    command: target === "MIN" ? "commercial_block" : "commercial_unblock", profile: target === "MIN" ? OSS.limitedProfile : tariffProfileOf(accountId), code: reason === "SYNC" ? "sync" : code, reason: note, refs, orderId: order,
   });
   const amc = queuedId ?? seqId("AMC");
   if (queuedId) run("UPDATE access_mode_change SET status='REQUESTED', series=?, product_order_id=?, oss_event_id=?, requested_at=?, from_mode=? WHERE id=?", series, order, id, clock.nowIso(), modeOf(acc), amc);
@@ -388,8 +388,8 @@ function simulateAttempt(e: any): Outcome {
   if (simulator.failNext > 0) { simulator.failNext--; return { ok: false, retry: true, error: simulator.lastError }; }
   const prods = JSON.parse(e.products) as string[];
   const text: Record<string, string> = {
-    commercial_block: `СИМУЛЯТОР OSS: commercial_block принят — порт и ONT без изменений, абоненту показывается уведомление о задолженности (${prods.join(", ")})`,
-    commercial_unblock: `СИМУЛЯТОР OSS: commercial_unblock — уведомление снято, доступ полный (${prods.join(", ")})`,
+    commercial_block: `СИМУЛЯТОР OSS: ограничение за неуплату — услуга active, operatingStatus limited: 1 Мбит/с + белый список (приложение DALACOM, Kaspi, банки, eGov); порт и ONT без изменений (${prods.join(", ")})`,
+    commercial_unblock: `СИМУЛЯТОР OSS: ограничение снято — скорость тарифа, белый список больше не нужен (${prods.join(", ")})`,
     terminate: `СИМУЛЯТОР OSS: услуга снята, порт освобождён и вернулся в свободные; ONT ждёт возврата (${prods.join(", ")})`,
     service_terminate: `СИМУЛЯТОР OSS: договор снят с ONT (${e.reason_code ?? "CUSTOMER_REQUEST"}) — профиль ${OSS.welcomeProfile} 1 Мбит/с, Wi-Fi сброшен на пароль с наклейки (TR-069), ONT свободен для нового жильца; порт и ONT остаются на адресе (${prods.join(", ")})`,
     profile_change: e.action === "hold" ? `СИМУЛЯТОР OSS: Hold — профиль ${e.profile}: 1 Мбит/с без обрыва сессии (CoA), ONT и Wi-Fi абонента без изменений (${prods.join(", ")})`

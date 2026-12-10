@@ -244,7 +244,7 @@ describe("B · постоплата (месяц от дня подключени
     assert.equal(o.productOrderItem[0].action, "modify");
     assert.equal(o.state, "completed");
     const cmd = a.ossEvents.find((e: any) => e.action === "restrict");
-    assert.equal(cmd.profile, "WELCOME-1M");
+    assert.equal(cmd.command, "commercial_block", "ограничение за неуплату — коммерческая блокировка (пакет OSS), не WELCOME-1M");
     assert.match(cmd.ossResponse, /1 Мбит\/с \+ белый список/);
     const cab = (await s.get(`${D}/app/accounts/${tc13}`)).body;
     assert.match(cab.access.verdict, /Минимальный доступ/);

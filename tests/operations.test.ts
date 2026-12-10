@@ -73,8 +73,8 @@ test("решение биллинга и факт OSS раздельно: сбо
   a = await s.acc360(acc);
   const cmd = a.ossEvents.find((e: any) => e.action === "restrict");
   assert.equal(cmd.attempts, 3, "две ошибки + успешная попытка");
-  assert.equal(cmd.command, "profile_change");
-  assert.equal(cmd.profile, "WELCOME-1M");
+  assert.equal(cmd.command, "commercial_block");
+  assert.equal(cmd.profile, "limited");
   assert.equal(a.products[0].status, "active", "минимальный доступ — режим активной подписки");
   assert.equal(a.products[0].productCharacteristic.find((c: any) => c.name === "accessMode").value, "minimal");
   assert.ok(a.journal.filter((j: any) => j.entry === "OSS_ERROR").length >= 2);
@@ -161,16 +161,16 @@ test("льготный период POSTPAID_GRACE_DAYS=3 (открытый во
   } finally { await g.dispose(); }
 });
 
-test("предоплата: при нехватке денег — профиль WELCOME-1M (связь не обрывается), после пополнения — профиль тарифа", async () => {
+test("предоплата: при нехватке денег — ограничение 1 Мбит/с + белый список (связь не обрывается), после пополнения — профиль тарифа", async () => {
   await s.setDate("2027-08-01");
   const pre = await s.account("Тест Профиль", "prepaid", "PO-HOME-300", "2027-08-01");
   await s.settle(400);
   await s.setDate("2027-08-02");                       // спец. 1.2.1 §6.2: не хватило в 23:59 → минимальный доступ со следующего дня
   let a = await s.acc360(pre);
   const r = a.ossEvents.find((e: any) => e.action === "restrict");
-  assert.equal(r.command, "profile_change");
-  assert.equal(r.profile, "WELCOME-1M");
-  assert.equal(a.products[0].productCharacteristic.find((c: any) => c.name === "accessProfile").value, "WELCOME-1M");
+  assert.equal(r.command, "commercial_block");
+  assert.equal(r.profile, "limited");
+  assert.equal(a.products[0].productCharacteristic.find((c: any) => c.name === "accessProfile").value, "limited");
   await s.topup(pre, 10000);
   await s.settle(400);
   a = await s.acc360(pre);

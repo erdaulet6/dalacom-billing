@@ -1330,7 +1330,7 @@ function OssControls({ tick }: { tick: number }) {
         {st.mode === "tech" ? (
           <div className="stack small">
             <div><Pill tone={st.tech.online ? "ok" : "bad"}>{st.tech.online ? "Техучёт DALACOM на связи" : "Техучёт недоступен"}</Pill> <span className="mono muted">{st.tech.url}</span></div>
-            <div className="muted">Команды profile_change (WELCOME-1M ↔ тарифный профиль) уходят в техучёт (POST /api/integration/service-events, токен биллинга). Активация читается из его шины dalacom.service.inventory (группа billing). Получено событий: {st.tech.received}, применено активаций: {st.tech.applied}.</div>
+            <div className="muted">Команды ограничения за неуплату (commercial_block ↔ commercial_unblock: 1 Мбит/с + белый список) и смены профиля (тариф, Hold — WELCOME-1M) уходят в техучёт (POST /api/integration/service-events, токен биллинга). Активация читается из его шины dalacom.service.inventory (группа billing). Получено событий: {st.tech.received}, применено активаций: {st.tech.applied}.</div>
             {st.tech.lastError && <div className="bad-t">{st.tech.lastError}</div>}
           </div>
         ) : (

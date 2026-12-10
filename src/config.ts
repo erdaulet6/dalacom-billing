@@ -111,6 +111,10 @@ export const OSS = {
   pollMs: Number(env.TECH_POLL_MS ?? 2000),
   /** prepaid without money: speed is lowered to this profile, the line is not cut (agreed in the tech module contract) */
   welcomeProfile: env.WELCOME_PROFILE ?? "WELCOME-1M",
+  /** restriction for non-payment (handoff2, OSS brief «Профили»): the service stays active, operatingStatus = limited —
+   *  1 Мбит/с + the always-open whitelist; NOT the WELCOME-1M profile (that one is a flat without a contract / after disconnection).
+   *  Sent to OSS as commercial_block / commercial_unblock. */
+  limitedProfile: "limited",
 };
 
 /**

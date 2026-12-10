@@ -152,7 +152,7 @@ const SPEC_CHARS: [string, string, string][] = [
   ["activationState", "string", "awaitingActivation | active — по факту подтверждения OSS"],
   ["activationDate", "date", "Дата активации, подтверждённая OSS (с неё начисление, TMFS005)"],
   ["techOrderId", "string", "Номер заказа в модуле техучёта DALACOM (ORD-…)"],
-  ["accessProfile", "string", "Применённый OSS профиль: профиль тарифа (BB-100/300/500) | WELCOME-1M"],
+  ["accessProfile", "string", "Применённый OSS профиль: профиль тарифа (BB-100/300/500) | limited — ограничение за неуплату (1 Мбит/с + белый список) | WELCOME-1M — Hold"],
   ["installationType", "string", "selfInstall — «Быстрое подключение»: ONT уже установлен в доме, абонент подключает по QR-коду | без значения — визит инсталлятора"],
   ["geoLocation", "string", "Геопозиция телефона абонента при оформлении заказа: «широта,долгота» (WGS 84) — инсталлятор открывает её в навигаторе"],
   ["geoAccuracyM", "number", "Точность геопозиции, м"],

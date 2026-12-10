@@ -337,7 +337,15 @@ export function testView(w: any) {
   const speed = Number(/^BB-(\d+)$/.exec(String(p?.productCharacteristic?.find((c: any) => c.name === "bandwidthProfile")?.value ?? ""))?.[1] ?? NaN);
   const norm = `${String(TEST_NORMS.rxMinDbm).replace("-", "−")}…${String(TEST_NORMS.rxMaxDbm).replace("-", "−")} дБм`;
   const base = { round: t.round, channel: t.channel, maxAttempts: MAX_ATTEMPTS, norms: TEST_NORMS };
-  if (t.outcome === "oss") return { ...base, state: "passed", attempts: 0, oss: true, title: "Линию проверит OSS (техучёт DALACOM) при закрытии наряда", checks: [] };
+  // tech / TMF channel (handoff2, WFM brief §1 «Подтверждение системы перед уходом»): «Выполнено» opens only after the OSS event
+  // «услуга работает» — the activation command of the product confirmed; a failure of OSS is shown as it came
+  if (t.outcome === "oss") {
+    const e = pid ? one<any>("SELECT status, attempts, last_error, oss_response FROM oss_event WHERE product_id=? AND action='activate' AND command='activate' ORDER BY created DESC, id DESC LIMIT 1", pid) : null;
+    if (e?.status === "confirmed") return { ...base, state: "passed", attempts: Number(e.attempts ?? 1), oss: true, title: "Услуга работает — можно уходить", checks: [{ name: "OSS", value: String(e.oss_response ?? "услуга работает"), norm: "услуга active", ok: true }] };
+    if (e?.status === "failed") return { ...base, state: "failed", attempts: Number(e.attempts ?? 0), failedAttempts: Number(e.attempts ?? 0), oss: true, title: `Услуга не работает: ${e.attempts ?? 0} попытки не прошли`,
+      diagnosis: { broken: String(e.last_error ?? "OSS не подтвердила услугу"), cause: "по ответу OSS", check: "по диагностике OSS" }, checks: [] };
+    return { ...base, state: "running", attempts: Math.max(1, Number(e?.attempts ?? 0) + 1), failedAttempts: Number(e?.attempts ?? 0), oss: true, title: "Система проверяет услугу (OSS)" };
+  }
   const el = Date.now() - Date.parse(t.startedAt);
   if (t.outcome === "fail") {
     const n = Math.min(MAX_ATTEMPTS, Math.floor(el / ATTEMPT_MS) + 1);

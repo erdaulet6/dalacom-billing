@@ -55,8 +55,8 @@ test("после срока — просрочка, но полный досту
   assert.equal(a.accessState, "restricted");
   assert.equal(a.accessReason, "overdue");
   const ev = a.ossEvents.find((e: any) => e.action === "restrict");
-  assert.equal(ev.command, "profile_change");
-  assert.equal(ev.profile, "WELCOME-1M");
+  assert.equal(ev.command, "commercial_block");
+  assert.equal(ev.profile, "limited");
   assert.equal(ev.status, "confirmed");
   assert.match(ev.reason, /минимальный доступ с 2027-01-25/);
   const p = (await s.get(`${PROD}/${productId}`)).body;

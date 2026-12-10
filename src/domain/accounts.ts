@@ -218,7 +218,7 @@ export function syncProductStatuses(accountId?: string) {
     if (!acc) continue;
     const s = desiredStatus(p, acc);
     const restricted = confirmedRestricted(acc.id);
-    const profile = !restricted ? (charOf(p, "bandwidthProfile") ?? "full") : OSS.welcomeProfile;
+    const profile = !restricted ? (charOf(p, "bandwidthProfile") ?? "full") : OSS.limitedProfile;
     const chars = p.productCharacteristic?.some((c: any) => c.name === "accessProfile") ? setChars(p.productCharacteristic, { accessProfile: profile, accessMode: restricted ? "minimal" : "full" }) : p.productCharacteristic;
     if (s !== p.status || JSON.stringify(chars) !== JSON.stringify(p.productCharacteristic ?? [])) repo.upsert(C.product[0], C.product[1], { ...p, status: s, productCharacteristic: chars });
   }

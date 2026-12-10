@@ -33,7 +33,7 @@ function startStub() {
           if (req.headers.authorization !== "Bearer demo-billing-token") return json(401, { ok: false, error: { code: "UNAUTHORIZED", message: "Токен не распознан." } });
           const ev = JSON.parse(body);
           received.push(ev);
-          if (failProfile && ev.type === "profile_change") return json(409, { ok: false, error: { code: "PROFILE_EXCEEDS_ONT", message: `Профиль ${ev.profile_id} превышает возможности ONT` } });
+          if (failProfile && ["profile_change", "commercial_unblock"].includes(ev.type)) return json(409, { ok: false, error: { code: "PROFILE_EXCEEDS_ONT", message: `Профиль ${ev.profile_id} превышает возможности ONT` } });
           return json(200, { ok: true, applied: true, order_id: ev.order_id, message: `${ev.type} принят техучётом` });
         }
         json(404, { ok: false, error: { code: "NOT_FOUND", message: req.url } });
@@ -75,25 +75,25 @@ test("активация приходит из шины техучёта: нач
   assert.ok(a.journal.some((j: any) => j.entry === "ACTIVATION" && /техучёт DALACOM/.test(j.text)));
 });
 
-test("просрочка → минимальный доступ: profile_change WELCOME-1M в техучёт с токеном биллинга; оплата → профиль тарифа", async () => {
+test("просрочка → ограничение: commercial_block в техучёт с токеном биллинга; оплата → commercial_unblock", async () => {
   // месяц постоплаты от дня активации из события техучёта (решение пользователя 10.12.2026): 05.01–04.02, счёт 05.02, срок 14.02
   await s.setDate("2027-02-05");
   const bill = (await s.acc360(acc)).bills.find((b: any) => b.period_start === "2027-01-05");   // выставлен задачей 00:00 05.02
   assert.equal(bill.amount_minor, 600000, "полный месяц 05.01–04.02 = 6 000,00 ₸");
   assert.equal(bill.due_date, "2027-02-14");
   await s.setDate("2027-03-01");                    // срок 14.02 + 15 дней
-  assert.ok(await waitFor(async () => received.some((e) => e.type === "profile_change" && e.profile_id === "WELCOME-1M" && e.order_id === "ORD-7001")));
-  const blk = received.find((e) => e.type === "profile_change" && e.order_id === "ORD-7001");
+  assert.ok(await waitFor(async () => received.some((e) => e.type === "commercial_block" && e.order_id === "ORD-7001")));
+  const blk = received.find((e) => e.type === "commercial_block" && e.order_id === "ORD-7001");
   assert.match(blk.event_id, /^OSS-\d+-PRD-\d+$/, "event_id = команда OSS: повтор не задвоит событие в техучёте");
   assert.ok(await waitFor(async () => (await s.acc360(acc)).accessFact === "restricted"));
   const why = (await s.get(`/dalacom/v1/accounts/${acc}/access`)).body;
   assert.match(why.steps[2].text, /техучёт DALACOM/);
   await s.pay(acc, 6000);
-  assert.ok(await waitFor(async () => received.some((e) => e.type === "profile_change" && e.order_id === "ORD-7001" && e.profile_id === "BB-100")));
+  assert.ok(await waitFor(async () => received.some((e) => e.type === "commercial_unblock" && e.order_id === "ORD-7001")));
   assert.ok(await waitFor(async () => (await s.acc360(acc)).accessFact === "active"));
 });
 
-test("предоплата: profile_change WELCOME-1M; отказ техучёта (409) — без повторов, с причиной", async () => {
+test("предоплата: commercial_block; отказ техучёта (409) на снятие — без повторов, с причиной", async () => {
   await s.setDate("2027-03-01");
   const r = await s.post("/dalacom/v1/accounts", { customer: { name: "Предоплата техучёт" }, paymentType: "prepaid", offeringId: "PO-HOME-300", startDate: "2027-03-01", techOrderId: "ORD-7002" });
   const pre = r.body.id;
@@ -101,7 +101,7 @@ test("предоплата: profile_change WELCOME-1M; отказ техучёт
   assert.ok(await waitFor(async () => !!(await s.acc360(pre)).products[0].startDate));
   // баланс 0 в день активации (расчётный день): ждём до 23:59 → минимальный доступ со следующего дня (спец. 1.2.1 §6.2)
   await s.setDate("2027-03-02");
-  assert.ok(await waitFor(async () => received.some((e) => e.type === "profile_change" && e.profile_id === "WELCOME-1M" && e.order_id === "ORD-7002")));
+  assert.ok(await waitFor(async () => received.some((e) => e.type === "commercial_block" && e.order_id === "ORD-7002")));
   failProfile = true;
   await s.topup(pre, 10000);
   assert.ok(await waitFor(async () => (await s.acc360(pre)).ossEvents.some((e: any) => e.action === "restore" && e.status === "failed")));
@@ -118,5 +118,5 @@ test("предоплата: profile_change WELCOME-1M; отказ техучёт
   const retry = await s.post(`/dalacom/v1/oss-commands/${f.id}/retry`);
   assert.equal(retry.status, 200);
   assert.ok(await waitFor(async () => (await s.acc360(pre)).accessFact === "active"));
-  assert.ok(received.some((e) => e.type === "profile_change" && e.profile_id === "BB-300"));
+  assert.ok(received.some((e) => e.type === "commercial_unblock" && e.order_id === "ORD-7002"));
 });
