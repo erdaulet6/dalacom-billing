@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="kk">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#06452F" />
+  <title>DALACOM · Техучёт GPON и УТО</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="/brand/icon-32.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/brand/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/brand/icon-180.png" />
+  <link rel="preload" href="/fonts/geologica-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin />
+
+  <!-- ═══ Интро DALACOM: фон применяется ДО первой отрисовки, поэтому нет мигания ═══ -->
+  <style>
+    html.dl-intro, html.dl-intro body { background: #FCF2E3; overflow: hidden; }
+    html.dl-intro::before {
+      content: ''; position: fixed; inset: 0; z-index: 2147483640;
+      background: radial-gradient(ellipse at 50% 45%, #FFFBF4 0%, #FCF2E3 45%, #F8DDBB 100%);
+    }
+    #dl-intro { display: none; }
+    html.dl-intro #dl-intro {
+      display: flex; position: fixed; inset: 0; z-index: 2147483646;
+      background: radial-gradient(ellipse at 50% 45%, #FFFBF4 0%, #FCF2E3 45%, #F8DDBB 100%);
+      cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none;
+    }
+    #dl-intro .dl-gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    /* логотип: эмблема по центру, потом встаёт в слово DALACOM */
+    #dl-intro .dl-d { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); opacity: 0; pointer-events: none; visibility: hidden; }
+    #dl-intro.is-lockup .dl-d { visibility: visible; }
+    #dl-intro .dl-brand { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(80vw, 640px); aspect-ratio: 815 / 133; visibility: hidden; pointer-events: none; }
+    #dl-intro .dl-brand > img, #dl-intro .dl-glint { position: absolute; inset: 0; width: 100%; height: 100%; }
+    #dl-intro .dl-letters, #dl-intro .dl-full { opacity: 0; }
+    /* блик идёт только по пикселям логотипа: маска — сам рисунок */
+    #dl-intro .dl-glint { overflow: hidden; -webkit-mask: url(/brand/wordmark.webp?v=2) center / 100% 100% no-repeat; mask: url(/brand/wordmark.webp?v=2) center / 100% 100% no-repeat; }
+    #dl-intro .dl-sheen { position: absolute; inset: -10% -30%; transform: translateX(-120%); mix-blend-mode: soft-light;
+      background: linear-gradient(105deg, rgba(255,255,255,0) 36%, rgba(255,255,255,.95) 48%, rgba(255,250,235,.95) 52%, rgba(255,255,255,0) 64%); }
+    #dl-intro .dl-sheen + .dl-sheen { mix-blend-mode: overlay; }
+    #dl-intro .dl-skip { position: absolute; right: max(20px, env(safe-area-inset-right)); bottom: max(20px, env(safe-area-inset-bottom)); z-index: 2;
+      min-height: 44px; padding: 0 18px; border-radius: 999px; border: 1px solid rgba(6, 69, 47, .18); background: rgba(255, 251, 244, .72);
+      font: 500 14px/1 'Golos Text', system-ui, sans-serif; color: #06452F; cursor: pointer; backdrop-filter: blur(8px);
+      opacity: 0; transition: opacity .4s ease .5s, background-color .2s, transform .15s; }
+    html.dl-intro #dl-intro .dl-skip { opacity: 1; }
+    #dl-intro .dl-skip:hover { background: #fff; } #dl-intro .dl-skip:active { transform: scale(.97); }
+    #dl-intro .dl-skip:focus-visible { outline: 3px solid #40C84B; outline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) { html.dl-intro::before, html.dl-intro #dl-intro { display: none !important; } }
+  </style>
+  <script>
+    /* Показывать ли интро — решается синхронно в <head>, до первой отрисовки. Один раз за сессию вкладки. */
+    (function () {
+      var KEY = 'dalacom-intro-v2';
+      var show = true;
+      try { show = sessionStorage.getItem(KEY) !== '1'; } catch (e) {}
+      var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      var h = location.hash.replace(/^#\/?/, '');
+      var mainRoute = h === '';                       // интро только при входе на главную, не на внутренних ссылках
+      var gl = false;
+      try { var c = document.createElement('canvas'); gl = !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) {}
+      if (reduce || !mainRoute || !gl) { try { sessionStorage.setItem(KEY, '1'); } catch (e) {} }
+      if (!show || reduce || !mainRoute || !gl || !Element.prototype.animate) return;
+      document.documentElement.classList.add('dl-intro');
+      window.__dlIntro = { key: KEY, started: false };
+      // Страховка: сцена не стартовала за 3 с (медленная сеть) — открыть систему; и жёсткий предел 9 с.
+      setTimeout(function () { var I = window.__dlIntro; if (I && !I.started && I.skip) I.skip(); }, 3000);
+      setTimeout(function () { var I = window.__dlIntro; if (I && I.skip) I.skip(); }, 9000);
+    })();
+  </script>
+</head>
+<body>
+  <!-- ═══ Интро: 3D-село → сигнал вышки → стеклянная лента → буква D → DALACOM ═══ -->
+  <div id="dl-intro">
+    <canvas class="dl-gl" aria-hidden="true"></canvas>
+    <img class="dl-d" src="/brand/d-emblem.webp?v=2" alt="" aria-hidden="true" />
+    <div class="dl-brand" aria-hidden="true">
+      <img class="dl-letters" src="/brand/wordmark-letters.webp?v=2" alt="" />
+      <img class="dl-full" src="/brand/wordmark.webp?v=2" alt="" />
+      <div class="dl-glint"><i class="dl-sheen"></i><i class="dl-sheen"></i></div>
+    </div>
+    <button type="button" class="dl-skip">Өткізу · Пропустить</button>
+  </div>
+
+  <div id="root"></div>
+
+  <script>
+    /* Управление интро: пропуск, финал (логотип улетает в шапку), уборка. Работает и до загрузки 3D-сцены. */
+    (function () {
+      var I = window.__dlIntro, root = document.documentElement, ov = document.getElementById('dl-intro');
+      if (!I || !ov) { if (ov) ov.remove(); return; }
+      var done = false;
+      function cleanup() {
+        if (I.onSkip) { try { I.onSkip(); } catch (e) {} }
+        root.classList.remove('dl-intro');
+        if (ov && ov.parentNode) ov.parentNode.removeChild(ov);
+        var hb = document.getElementById('brand-mark'); if (hb) hb.style.visibility = '';
+        document.removeEventListener('keydown', onKey, true);
+        try { sessionStorage.setItem(I.key, '1'); } catch (e) {}
+        window.dispatchEvent(new CustomEvent('dalacom:intro-done'));
+      }
+      function focusTitle() {
+        var t = document.getElementById('module-title');
+        if (t) { try { t.focus({ preventScroll: true }); } catch (e) { t.focus(); } }
+        else window.__dlFocusTitle = true;      // React сфокусирует заголовок после монтирования
+      }
+      // Пропуск: кнопка, клик/тап в любом месте, Esc / Enter / пробел
+      I.skip = function () {
+        if (done) return; done = true; I.skipped = true;
+        var f = ov.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: 'forwards' });
+        f.onfinish = cleanup; setTimeout(cleanup, 400);
+        focusTitle();
+      };
+      function onKey(e) { if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); I.skip(); } }
+      ov.addEventListener('pointerdown', function (e) { e.preventDefault(); I.skip(); });
+      document.addEventListener('keydown', onKey, true);
+      // Финал: логотип DALACOM летит точно на место логотипа в шапке, фон растворяется, под ним — готовая система
+      I.finish = function () {
+        if (done) return;
+        var brand = ov.querySelector('.dl-brand'), target = document.getElementById('brand-mark');
+        var img = target && (target.querySelector('img') || target);
+        if (!img || !img.getBoundingClientRect().width) {
+          done = true; var f0 = ov.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 450, fill: 'forwards' }); f0.onfinish = cleanup; setTimeout(cleanup, 700); return;
+        }
+        var a = brand.getBoundingClientRect(), b = img.getBoundingClientRect();
+        var k = b.width / a.width;
+        var dx = (b.left + b.width / 2) - (a.left + a.width / 2), dy = (b.top + b.height / 2) - (a.top + a.height / 2);
+        target.style.visibility = 'hidden';
+        root.classList.remove('dl-intro');
+        ov.style.background = 'transparent'; ov.style.pointerEvents = 'none';
+        var gl = ov.querySelector('.dl-gl'), skipBtn = ov.querySelector('.dl-skip');
+        gl.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 480, easing: 'ease-out', fill: 'forwards' });
+        if (skipBtn) skipBtn.style.opacity = '0';
+        var m = brand.animate([{ transform: 'translate(-50%,-50%)' }, { transform: 'translate(calc(-50% + ' + dx + 'px), calc(-50% + ' + dy + 'px)) scale(' + k + ')' }],
+          { duration: 520, easing: 'cubic-bezier(.22,.75,.2,1)', fill: 'forwards' });
+        var fin = function () { if (done) return; done = true; cleanup(); };
+        m.onfinish = fin; setTimeout(fin, 900);
+      };
+    })();
+  </script>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+</html>

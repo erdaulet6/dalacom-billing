@@ -1,0 +1,11 @@
+{
+  "_comment": "Пример для Claude Desktop / любого MCP-клиента со stdio. Замените путь на абсолютный путь к репозиторию.",
+  "mcpServers": {
+    "dalacom-tech-accounting": {
+      "command": "node",
+      "args": ["--import", "tsx", "C:/path/to/dalacom-tech-accounting/src/mcp/server.ts"],
+      "cwd": "C:/path/to/dalacom-tech-accounting",
+      "env": { "DALACOM_DB": "C:/path/to/dalacom-tech-accounting/data/dalacom.db", "NODE_NO_WARNINGS": "1" }
+    }
+  }
+}

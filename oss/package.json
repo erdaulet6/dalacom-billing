@@ -1,0 +1,54 @@
+{
+  "name": "dalacom-tech-accounting",
+  "version": "2.0.0",
+  "private": true,
+  "description": "TELCO IN A DAY — технический учёт сети GPON и терминального оборудования (УТО) DALACOM. MCP-first, dashboard-only.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "reset": "tsx src/scripts/reset.ts",
+    "mcp": "tsx src/mcp/server.ts",
+    "api": "tsx src/api/server.ts",
+    "build": "vite build",
+    "start": "npm run build && tsx src/api/server.ts",
+    "dev": "concurrently -n api,web -c blue,green \"tsx watch src/api/server.ts\" \"vite\"",
+    "demo": "tsx src/scripts/demo.ts --scenario main",
+    "demo:step": "tsx src/scripts/demo.ts --scenario main --step",
+    "demo:failure": "tsx src/scripts/demo.ts --scenario failure",
+    "demo:year": "tsx src/scripts/demo.ts --scenario year",
+    "demo:developer": "tsx src/scripts/demo.ts --scenario developer",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "check": "tsx src/scripts/check.ts",
+    "check:ui": "tsx src/scripts/ui-check.ts",
+    "verify": "npm run typecheck && npm run build && npm run check && npm run check:ui"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "express": "5.3.0",
+    "three": "0.187.0",
+    "tsx": "4.23.15",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@fontsource/geologica": "5.3.0",
+    "@fontsource/golos-text": "5.3.0",
+    "@fontsource/ibm-plex-mono": "5.3.0",
+    "@types/express": "5.0.6",
+    "@types/leaflet": "1.9.12",
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@types/three": "0.187.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "concurrently": "10.0.7",
+    "leaflet": "1.9.4",
+    "playwright-core": "1.65.1",
+    "qrcode-generator": "1.4.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.0"
+  }
+}

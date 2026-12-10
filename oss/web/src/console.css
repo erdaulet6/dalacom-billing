@@ -1,0 +1,199 @@
+/* ═══════════════════════════════════════════════════════════════════════════════════════════════════════
+   Техучёт внутри консоли DALACOM (режим ?embed=1): тот же язык, что у «Дашборда руководителя» биллинга.
+   Кремовая бумага, белые карточки с тонкой тёплой линией (радиус 16, без теней), заголовки Geologica,
+   цвет — только смысл: изумрудный — действие и «в порядке», охра — «в работе / ждёт», красный — авария,
+   ошибка, просрочка. Без цветных полосок у заголовков, без голубого, без цветных рамок у плиток.
+   Подключается последним и действует только в консоли; отдельное приложение модуля (:4000) не меняется.
+   ═══════════════════════════════════════════════════════════════════════════════════════════════════════ */
+.is-embed {
+  --c-paper: #FAF8F3; --c-surface: #fff; --c-ink: #18221F; --c-text: #26322E; --c-muted: #5E6B66; --c-muted-2: #8A958F;
+  --c-line: #E6E2D8; --c-line-soft: #EFECE4; --c-hover: #F6F4EE;
+  --c-emerald: #0F7A43; --c-emerald-hi: #12904F; --c-emerald-soft: #EAF4EC; --c-select: #F1F8EC;
+  --c-ochre: #A0650F; --c-ochre-c: #C98A1B; --c-ochre-soft: #FBF1DC;
+  --c-red: #C42B2B; --c-red-c: #D3262E; --c-red-soft: #FDECEC;
+  --c-display: 'Geologica', 'Golos Text', system-ui, sans-serif;
+  /* the module's own tokens, pointed at the console palette, so every older rule follows */
+  --a-brand: var(--c-emerald); --a-brand-2: var(--c-emerald-hi); --a-dark: #0B5A33; --a-ink: var(--c-ink); --a-text: var(--c-text);
+  --a-muted: var(--c-muted); --a-muted-2: var(--c-muted-2); --a-line: var(--c-line); --a-line-2: var(--c-line-soft);
+  --a-soft: var(--c-paper); --a-tint: var(--c-emerald-soft); --a-shadow: none; --a-grad: var(--c-emerald);
+  --w-link: var(--c-emerald); --w-line: var(--c-line); --w-line-2: var(--c-line-soft); --w-bg: var(--c-paper);
+  --w-ink: var(--c-ink); --w-text: var(--c-text); --w-muted: var(--c-muted); --w-faint: var(--c-muted-2);
+  background: var(--c-paper); color: var(--c-text);
+}
+html:has(.is-embed), body:has(.is-embed) { background: #FAF8F3; }
+.is-embed .w-page { padding: 28px 32px 56px !important; color: var(--c-text); font-size: 14.5px; }
+
+/* ── заголовок раздела: как «Дашборд руководителя» ── */
+.is-embed .a-hero { padding: 0 !important; }
+.is-embed .a-hero__in { flex-wrap: wrap; gap: 12px 24px; align-items: flex-start; }
+.is-embed .a-hero__l { flex: 1 1 360px; min-width: 0; }
+@media (max-width: 760px) { .is-embed .a-hero__l, .is-embed .a-hero__r { flex: none; } }   /* there the header is a column: a basis would become a height */
+.is-embed .a-hero__r { flex: 0 1 auto; min-width: 0; }
+.is-embed .a-hero__r .u-actions { flex-wrap: wrap; justify-content: flex-end; }
+.is-embed .a-hero__title, .is-embed .a-hero--compact .a-hero__title { font: 800 32px/1.1 var(--c-display); letter-spacing: -.015em; color: var(--c-ink); text-wrap: balance; }
+.is-embed .a-hero__sub, .is-embed .a-hero__kicker { color: var(--c-muted); font-size: 14px; margin-top: 6px; }
+.is-embed .a-hero__stats { margin-top: 22px; }
+
+/* ── плитки-счётчики: белые, тонкая линия, цвет только у цифры ── */
+.is-embed .a-stats { gap: 10px; }
+.is-embed .a-stats > div, .is-embed .a-stats > button, .is-embed .wf-stat {
+  min-width: 140px; padding: 16px 18px !important; background: var(--c-surface); border: 1px solid var(--c-line) !important;
+  border-radius: 14px; box-shadow: none !important; color: var(--c-ink); }
+.is-embed .a-stats b, .is-embed .wf-stat b { font: 700 28px/1.1 var(--c-display); letter-spacing: -.01em; color: var(--c-ink); font-variant-numeric: tabular-nums; }
+.is-embed .a-stats span, .is-embed .wf-stat span { font-size: 14px; color: var(--c-muted); margin-top: 4px; }
+.is-embed .a-stats .tone-bad b, .is-embed .wf-stat.is-bad b { color: var(--c-red-c); }
+.is-embed .a-stats .tone-warn b, .is-embed .wf-stat.is-warn b { color: var(--c-ochre-c); }
+.is-embed .wf-stat.is-ok b { color: var(--c-emerald); }
+.is-embed .a-stats .tone-bad span::before { background: var(--c-red-c); }
+.is-embed .a-stats .tone-warn span::before { background: var(--c-ochre-c); }
+.is-embed .a-stats--tabs button { transition: border-color .18s ease, background-color .18s ease; }
+.is-embed .a-stats--tabs button:hover { border-color: #C9D3CC !important; transform: none; }
+.is-embed .a-stats--tabs button.is-on { background: var(--c-select); border-color: var(--c-emerald) !important; box-shadow: inset 0 0 0 1px var(--c-emerald) !important; }
+.is-embed .a-stats--tabs button.is-on::after { display: none; }
+.is-embed .a-stats--tabs button:focus-visible { outline: 2px solid var(--c-emerald); outline-offset: 2px; }
+.is-embed .a-flow__arrow { color: #B9C0BB; width: 18px; }
+
+/* ── карточки и заголовки секций ── */
+.is-embed .a-card { background: var(--c-surface); border: 1px solid var(--c-line); border-radius: 16px; box-shadow: none; padding: 20px 22px; margin-top: 18px; }
+.is-embed .a-h3 { font: 600 20px/1.25 var(--c-display); letter-spacing: -.01em; color: var(--c-ink); gap: 10px; }
+.is-embed .a-h3::before, .is-embed .a-card--warn .a-h3::before { display: none !important; }
+.is-embed .a-h4 { font-family: var(--c-display); color: var(--c-ink); }
+.is-embed .a-count { background: var(--c-emerald-soft); color: var(--c-emerald); font: 600 13px var(--c-display); }
+.is-embed .a-count--bad { background: var(--c-red-soft) !important; color: var(--c-red) !important; }
+.is-embed .a-card__bar { border-bottom-color: var(--c-line-soft); }
+.is-embed .a-note { background: var(--c-paper); border: 1px solid var(--c-line-soft); color: var(--c-muted); border-radius: 12px; }
+.is-embed .os-tmf, .is-embed .wf-tmf, .is-embed p.w-src { color: var(--c-muted-2); font-size: 12px; }
+
+/* «Что требует внимания»: без красной полосы во всю высоту — красный остаётся у значка и у самой проблемы */
+.is-embed .a-att { border-left: 1px solid var(--c-line); }
+.is-embed .a-att .a-h3 .ico { color: var(--c-red-c); }
+.is-embed .a-att__row:hover { background: var(--c-hover); }
+.is-embed .a-att__row.is-bad .a-att__what b { color: var(--c-red); }
+.is-embed .a-att__row.is-warn .a-att__what b { color: var(--c-ochre); }
+.is-embed .a-att__who em, .is-embed .a-att__go { color: var(--c-emerald); }
+
+/* ── таблицы: как «События сети» — тонкие линии, без заливки строк ── */
+.is-embed .w-table thead th { background: transparent; color: var(--c-muted); font: 500 13px var(--font); text-transform: none; letter-spacing: 0; border-bottom: 1px solid var(--c-line); }
+.is-embed .w-table tbody td { border-top: 1px solid var(--c-line-soft); }
+.is-embed .w-table tbody tr:hover td { background: var(--c-hover); }
+.is-embed .w-table--orders.a-table tr.is-bad td { background: transparent; }
+.is-embed .w-table--orders.a-table tr.is-bad:hover td { background: var(--c-hover); }
+.is-embed .w-table--orders.a-table tr.is-bad td:first-child { box-shadow: inset 3px 0 0 var(--c-red-c); }
+.is-embed .w-table--orders.a-table tr.is-warn td:first-child { box-shadow: inset 3px 0 0 var(--c-ochre-c); }
+.is-embed .w-reason--bad { color: var(--c-red); }
+.is-embed .w-reason--warn { color: var(--c-ochre); }
+.is-embed .w-table .w-num.w-muted, .is-embed .w-table td.w-num { font-family: var(--font); font-variant-numeric: tabular-nums; font-size: 13.5px; color: var(--c-muted); }
+.is-embed .w-mono { letter-spacing: 0; }
+.is-embed .a-idlink { color: var(--c-emerald); font-weight: 500; }
+.is-embed .a-idlink:hover { color: var(--c-emerald-hi); text-decoration: underline; text-underline-offset: 3px; }
+
+/* статусы — цветной текст; ответственный — спокойная метка */
+.is-embed .w-tag--ok { color: var(--c-emerald); }
+.is-embed .w-tag--warn { color: var(--c-ochre); }
+.is-embed .w-tag--bad { color: var(--c-red); }
+.is-embed .w-tag--info { color: var(--c-text); }
+.is-embed .a-owner { background: var(--c-paper) !important; border: 1px solid var(--c-line); color: var(--c-text) !important; font-weight: 500 !important; }
+
+/* ── кнопки: одна главная (изумрудная), остальные белые; «опасные» — без красной заливки ── */
+.is-embed .a-btn--primary { background: var(--c-emerald); box-shadow: none; }
+.is-embed .a-btn--primary:hover { background: var(--c-emerald-hi); transform: none; filter: none; box-shadow: none; }
+.is-embed .a-btn--ghost { border: 1px solid var(--c-line); background: #fff; }
+.is-embed .a-btn--ghost:hover { border-color: #C9D3CC; background: var(--c-hover); }
+.is-embed .a-btn--danger { background: #fff; color: var(--c-red) !important; border: 1px solid #E8B9B9; box-shadow: none; }
+.is-embed .a-btn--danger:hover { background: var(--c-red-soft); border-color: var(--c-red-c); }
+.is-embed .a-btn:focus-visible { outline: 2px solid var(--c-emerald); outline-offset: 2px; }
+.is-embed .a-btn:active:not(:disabled) { transform: scale(.98); }
+
+/* переключатели (Загрузки · Расхождения и т. п.) */
+.is-embed .w-seg { background: #EFECE4; }
+.is-embed .w-seg button.is-on { color: var(--c-ink); box-shadow: 0 1px 2px rgba(24, 34, 31, .12); }
+.is-embed .w-seg button:focus-visible { outline-color: var(--c-emerald); }
+
+/* поиск, выбор участка, листалка */
+.is-embed .a-search, .is-embed .a-pick__btn, .is-embed .a-pager { border-color: var(--c-line); }
+.is-embed .a-pick__btn:hover { border-color: #C9D3CC; }
+.is-embed .a-pick.is-open .a-pick__btn, .is-embed .a-pick__btn:focus-visible { border-color: var(--c-emerald); box-shadow: 0 0 0 3px rgba(15, 122, 67, .14); }
+
+/* ── Наряды: подсказка системы — не голубая, а бумажная ── */
+.is-embed .wf-prop { background: var(--c-paper); border: 1px solid var(--c-line); color: var(--c-ink); }
+.is-embed .wf-prop svg { color: var(--c-emerald); }
+.is-embed .wf-prop small { color: var(--c-muted); }
+.is-embed .wf-exc li.is-bad { box-shadow: inset 3px 0 0 var(--c-red-c); }
+
+/* ── УТО: шаги без зелёных обводок ── */
+.is-embed .u-step { background: var(--c-surface); border: 1px solid var(--c-line); }
+.is-embed .u-step.is-mine { background: var(--c-surface); border-color: var(--c-line); box-shadow: none; }   /* «Это делаете вы» уже сказано внизу шага */
+
+/* ── Сеть: квартиры и порты в палитре консоли (без голубого) ── */
+.is-embed .a-ent { background: var(--c-surface); border-color: var(--c-line); }
+.is-embed .a-ent.is-on { border-color: var(--c-emerald); box-shadow: inset 0 0 0 1px var(--c-emerald); }
+.is-embed .ap-on { background: var(--c-emerald-soft); border: 1px solid #A9D3B5; color: var(--c-emerald); }
+.is-embed .ap-work { background: var(--c-ochre-soft); border: 1px solid #E6C98C; color: #7A4E08; }
+.is-embed .ap-bad { background: var(--c-red-soft); border: 1px solid #EDB1B1; color: var(--c-red); }
+.is-embed .ap-req { background: #fff; border: 1.5px dashed #9DB3A6; color: var(--c-ink); }
+.is-embed .ap-none { background: #F3F0E9; border: 1px solid transparent; color: #9AA39E; }
+.is-embed .a-apt.is-sel { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--c-emerald); }
+.is-embed .a-path { border-color: var(--c-line-soft); }
+.is-embed .a-path li.is-hot { background: var(--c-select); }
+
+/* порты ОРК: занят — как «подключена», свободен — белый с зелёной цифрой, резерв — охра, не заведён — серый пунктир */
+.is-embed .a-ports .w-jack { border-color: var(--c-line); }
+.is-embed .a-ports .w-jack.st-occupied { background: var(--c-emerald-soft); border: 1px solid #A9D3B5; color: var(--c-emerald); }
+.is-embed .a-ports .w-jack.st-free { background: #fff; border: 1px solid #A9D3B5; color: var(--c-emerald); }
+.is-embed .a-ports .w-jack.st-reserved { background: var(--c-ochre-soft); border: 1px solid #E6C98C; color: #7A4E08; }
+.is-embed .a-ports .w-jack.st-not_lit { background: #F6F3EC; border: 1px dashed #CFC9BC; color: #9AA39E; }
+.is-embed .a-ports .w-jack.st-faulty { background: var(--c-red-soft); border: 1px solid #EDB1B1; color: var(--c-red); }
+.is-embed .a-ports .w-jack:hover { border-color: var(--c-emerald); }
+.is-embed .a-ports .w-jack.is-sel { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--c-emerald); }
+.is-embed .w-legend .w-key.st-occupied { background: var(--c-emerald-soft); border: 1px solid #A9D3B5; }
+.is-embed .w-legend .w-key.st-free { background: #fff; border: 1px solid #A9D3B5; }
+.is-embed .w-legend .w-key.st-reserved { background: var(--c-ochre-soft); border: 1px solid #E6C98C; }
+.is-embed .w-legend .w-key.st-not_lit { background: #F6F3EC; border: 1px dashed #CFC9BC; }
+.is-embed .w-legend .w-key.st-faulty { background: var(--c-red-soft); border: 1px solid #EDB1B1; }
+.is-embed .w-key.st-line { background: #F3F0E9; border: 1px solid #CFC9BC; }
+/* Мой день: проверка данных — тоже без голубого */
+.is-embed .wf-sys.is-checking { background: var(--c-paper); border-color: var(--c-line); color: var(--c-ink); }
+.is-embed .wf-prog { background: linear-gradient(90deg, var(--c-emerald) 0 30%, var(--c-emerald-soft) 30%) 0 0 / 200% 100%; }
+
+/* в консоли баннера нет: его картинка и плашка не должны занимать место (на телефоне давали пустую полосу) */
+.is-embed .a-hero__fx, .is-embed .a-hero__logo { display: none !important; }
+
+/* Наряды: виды работ — в палитре консоли (без синего, фиолетового и бирюзового) */
+.is-embed .wf-blk--install, .is-embed .wf-blk.wf-blk--install { background: #0F7A43; }
+.is-embed .wf-blk--replace, .is-embed .wf-blk.wf-blk--replace { background: #6FAE7E; }
+.is-embed .wf-blk--survey, .is-embed .wf-blk.wf-blk--survey { background: #C98A1B; }
+.is-embed .wf-blk--repair, .is-embed .wf-blk.wf-blk--repair { background: #7C6A55; }
+.is-embed .wf-blk--outage, .is-embed .wf-blk.wf-blk--outage { background: #D3262E; }
+
+.is-embed .wf-dot.is-ok { background: #0F7A43; } .is-embed .wf-dot.is-free { background: #6FAE7E; }
+
+/* Карточка заказа: причина — ровная бледно-красная плашка, «кому передать» — бумага, без синевы */
+.is-embed .a-decide__reason.is-bad { background: #FCF1F0; }
+.is-embed .a-decide__reason.is-warn { background: #FBF4E4; }
+.is-embed .a-decide__owner { background: var(--c-paper); border-left-color: var(--c-line-soft); }
+.is-embed .a-res { box-shadow: none; }
+.is-embed .a-res__ico, .is-embed .os-ico { background: var(--c-emerald-soft); color: var(--c-emerald); }
+.is-embed .a-tl__i.is-last .a-tl__dot::before { animation: none; }
+
+/* ── «Пульт демо» в консоли не показывается (pult.tsx), поэтому и кнопки «через пульт» в атласе здесь не нужны ── */
+.is-embed .a-pultbtn { display: none !important; }
+
+html:has(.is-embed), .is-embed .w-page * { scrollbar-color: #D6D1C5 transparent; }
+
+@media (max-width: 760px) {
+  .is-embed .w-page { padding: 18px 16px 40px !important; }
+  .is-embed .a-hero__title, .is-embed .a-hero--compact .a-hero__title { font-size: 26px; }
+  .is-embed .a-stats b, .is-embed .wf-stat b { font-size: 24px; }
+  .is-embed .a-card { padding: 16px; }
+  .is-embed .a-hero__r .u-actions { justify-content: flex-start; }
+}
+@media (prefers-reduced-motion: reduce) { .is-embed .a-stats--tabs button, .is-embed .a-btn { transition: none; } }
+
+/* ── entrance: the same as the console dashboard (pageIn 240 ms, 6 px up), each block a beat after the one above ──
+   backwards (not both): a held transform would trap position:fixed children (menus, dialogs) inside the block */
+@keyframes cPageIn { from { opacity: 0; transform: translateY(6px); } }
+.is-embed .w-page > * { animation: cPageIn .24s cubic-bezier(.23, 1, .32, 1) backwards; }
+.is-embed .w-page > :nth-child(2) { animation-delay: 30ms; }
+.is-embed .w-page > :nth-child(3) { animation-delay: 60ms; }
+.is-embed .w-page > :nth-child(n+4) { animation-delay: 90ms; }
+@media (prefers-reduced-motion: reduce) { .is-embed .w-page > * { animation: none; } }
