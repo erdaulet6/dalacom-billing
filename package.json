@@ -26,7 +26,10 @@
     "check:integration": "tsx scripts/integration-check.ts",
     "map:import": "tsx scripts/import-map.ts",
     "package": "tsx scripts/package.ts",
-    "verify": "npm run typecheck && npm run specs:verify && npm run build && npm test && npm run conformance"
+    "verify": "npm run typecheck && npm run specs:verify && npm run build && npm test && npm run conformance",
+    "start:all": "vite build && tsx scripts/start-all.ts",
+    "oss:setup": "npm --prefix oss ci && npm --prefix oss run reset && npm --prefix oss run build",
+    "oss:check": "npm --prefix oss run verify"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
