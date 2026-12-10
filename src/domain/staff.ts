@@ -1,0 +1,297 @@
+/**
+ * Billing staff and system users, strictly as TM Forum models them:
+ *   TMF632 Individual (v4)            — the person (IND-kassir)
+ *   TMF669 PartyRole (v4)             — the person's job in DALACOM billing (PR-kassir, name "Кассир", engagedParty → IND-kassir)
+ *   TMF672 PermissionSpecification    — one action on one function (PSP-payment-write: function "payment", action "write")
+ *   TMF672 PermissionSpecificationSet — what a job may do (PSS-cashier, involvementRole "Кассир")
+ *   TMF672 PermissionSet              — the rights given to a user (PS-kassir: user.securityPrincipal → PR-kassir, granter → PR-admin)
+ *   TMF672 CheckPermission            — "may this user do that?" (answer in characteristic permissionGranted)
+ * Systems (OSS, subscriber app, bank, MCP agent) are TMF672 users with a ResourceRef security principal (SYS-oss …).
+ * The rights are read from the PermissionSet documents on every request, so a change through TMF672 applies at once.
+ * TM Forum does not define passwords or sessions: they are kept here as salted hashes (table credential / session).
+ * Call the seed inside tx().
+ */
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { ACCESS, OSS } from "../config.ts";
+import { clock } from "../clock.ts";
+import { one, run } from "../db.ts";
+import { repo, TmfError } from "../engine/repo.ts";
+import type { Operator } from "../actor.ts";
+import { ref } from "./common.ts";
+import { createParty, P, partyRef } from "./parties.ts";
+
+const T672 = "TMF672";
+export const R = {
+  psp: [T672, "/permissionSpecification"] as const,
+  pss: [T672, "/permissionSpecificationSet"] as const,
+  ps: [T672, "/permissionSet"] as const,
+  check: [T672, "/checkPermission"] as const,
+};
+
+/** the functions a billing user can be allowed to change (TMF672 PermissionSpecification.function, action "write") */
+export const FUNCTIONS: Record<string, string> = {
+  account: "Лицевые счета, подписки, смена тарифа, способы оплаты",
+  customer: "Клиенты, обращения и договоры (TMF629 / TMF632 / TMF621 / TMF651)",
+  order: "Заказы, адреса, визиты и наряды на монтаж",
+  payment: "Регистрация и сторно платежей",
+  unidentifiedPayment: "Разбор неопознанных платежей",
+  prepayBalance: "Пополнение предоплатного баланса",
+  billingRun: "Запуск расчётного цикла",
+  bill: "Счета и начисления (TMF678)",
+  reconciliation: "Сверка с банковской выпиской",
+  periodClose: "Закрытие расчётного периода",
+  catalog: "Тарифы и цены",
+  notification: "Уведомления абонентам",
+  installerPayout: "Отчёты о выплатах инсталляторам",
+  installerPayoutApprove: "Согласование выплат инсталляторам",
+  ossCommand: "Повтор и синхронизация команд OSS",
+  ossEvent: "Приём событий OSS (TMF641 / TMF638)",
+  appLogin: "Вход абонента в приложение",
+  simulation: "Бизнес-дата, демо-данные, сброс",
+  access: "Сотрудники и права (TMF669 / TMF672)",
+  integration: "Подписки на события (hub)",
+};
+
+/**
+ * What a billing user can be allowed to SEE (TMF672 PermissionSpecification.function, action "read") — one per console
+ * section, plus personalData: full IIN, phone and e-mail (without it they are masked in every answer).
+ */
+export const READS: Record<string, string> = {
+  dashboard: "Обзор, журнал, отчёты",
+  account: "Лицевые счета и подписки",
+  catalog: "Тарифы и цены",
+  bill: "Счета, начисления, расчётные циклы, периоды",
+  payment: "Платежи и сверка с банком",
+  prepayBalance: "Предоплатный баланс",
+  order: "Заказы, монтаж, выплаты инсталляторам",
+  notification: "Уведомления абонентам",
+  ossCommand: "Команды и события OSS",
+  integration: "TMF API и подписки на события",
+  access: "Сотрудники и права",
+  personalData: "Персональные данные полностью (ИИН, телефон, e-mail)",
+  // OSS · техучёт и УТО (модуль dalacom-tech-accounting, в портале — тем же меню; изменения там проверяет сам модуль по своим TMF672)
+  techWork: "OSS · Диспетчерская и заказы монтажа",
+  techNetwork: "OSS · Атлас сети GPON и карта",
+  techEquipment: "УТО · Терминальное оборудование (ONT, роутеры)",
+  techLog: "OSS · Журнал техучёта и интеграции",
+};
+/** the tech-accounting sections (portal pages that open the OSS module) */
+export const TECH_READS = ["techWork", "techNetwork", "techEquipment", "techLog"];
+
+/** jobs (TMF669 PartyRole name = TMF672 PermissionSpecificationSet.involvementRole): what they may see (reads) and change (functions) */
+const ALL_READS = Object.keys(READS);
+const SYSTEM_READS = ALL_READS.filter((r) => r !== "access");
+export const JOBS: Record<string, { name: string; description: string; reads: string[]; functions: string[] }> = {
+  demo: { name: "Демо-доступ", description: "Показ портала: видит и меняет всё — биллинг, OSS и УТО (как администратор)", reads: ALL_READS, functions: Object.keys(FUNCTIONS) },
+  admin: { name: "Администратор", description: "Всё, включая сотрудников и права, бизнес-дату и демо-данные", reads: ALL_READS, functions: Object.keys(FUNCTIONS) },
+  cashier: { name: "Кассир", description: "Принимает платежи и пополнения, разбирает неопознанные платежи; ИИН скрыт", reads: ["account", "catalog", "bill", "payment", "prepayBalance"], functions: ["payment", "unidentifiedPayment", "prepayBalance"] },
+  accountant: { name: "Бухгалтер", description: "Расчётный цикл, счета, сверка с банком, отчёты о выплатах инсталляторам", reads: ["dashboard", "account", "catalog", "bill", "payment", "prepayBalance", "order", "personalData"], functions: ["billingRun", "bill", "reconciliation", "unidentifiedPayment", "installerPayout"] },
+  subscriberDesk: { name: "Оператор абонотдела", description: "Лицевые счета, клиенты, заказы, пополнение, уведомления, повтор команд OSS", reads: ["account", "catalog", "bill", "payment", "prepayBalance", "order", "notification", "ossCommand", "personalData", "techWork", "techNetwork"], functions: ["account", "customer", "order", "prepayBalance", "notification", "ossCommand"] },
+  head: { name: "Руководитель расчётов", description: "Сводка и отчёты; закрывает период и согласует выплаты инсталляторам (не свои); полные ПДн скрыты", reads: ["dashboard", "account", "catalog", "bill", "payment", "prepayBalance", "order", "ossCommand", ...TECH_READS], functions: ["periodClose", "installerPayoutApprove"] },
+  techEngineer: { name: "Инженер техучёта", description: "OSS: сеть GPON, порты, заказы монтажа, ONT; в биллинге видит заказы и команды OSS", reads: ["order", "ossCommand", ...TECH_READS], functions: [] },
+  noc: { name: "Дежурный инженер ЦУС", description: "OSS: аварии и состояние сети, журнал; в биллинге — команды OSS", reads: ["ossCommand", "techWork", "techNetwork", "techEquipment", "techLog"], functions: ["ossCommand"] },
+  storekeeper: { name: "Кладовщик", description: "УТО: приём, выдача и возврат ONT и роутеров", reads: ["techEquipment"], functions: [] },
+  fieldLead: { name: "Руководитель полевой службы", description: "OSS: доска нарядов — назначает и перераспределяет инсталляторов", reads: ["techWork"], functions: [] },
+  installer: { name: "Инсталлятор", description: "OSS: свои наряды на монтаж и выданное оборудование", reads: ["techWork", "techEquipment"], functions: [] },
+  sysOss: { name: "OSS DALACOM", description: "Сообщает факты сети: состояние заказов TMF641 и услуг TMF638", reads: SYSTEM_READS, functions: ["ossEvent"] },
+  sysApp: { name: "Приложение абонента", description: "Заказ подключения, вход абонента, оплата и пополнение из приложения", reads: SYSTEM_READS, functions: ["customer", "order", "account", "prepayBalance", "payment", "appLogin"] },
+  sysBank: { name: "Банк / Kaspi", description: "Проводит платежи абонентов (TMF676)", reads: SYSTEM_READS, functions: ["payment"] },
+  sysMcp: { name: "AI-агент (MCP)", description: "Помогает оператору: платежи, пополнения, расчётный цикл, сверка, бизнес-дата", reads: SYSTEM_READS, functions: ["payment", "prepayBalance", "billingRun", "unidentifiedPayment", "reconciliation", "simulation"] },
+};
+
+/** demo staff: login, password, person, job; tech = the employee's login in the tech-accounting module (portal sign-in) */
+export const STAFF: { login: string; password: string; givenName: string; familyName: string; job: string; tech?: string }[] = [
+  { login: "demo", password: "demo", givenName: "Демо", familyName: "Портал", job: "demo", tech: "admin" },
+  { login: "admin", password: "admin", givenName: "Admin", familyName: "DALACOM", job: "admin", tech: "admin" },   // TMF632 Individual: familyName is mandatory
+  { login: "kassir", password: "demo", givenName: "Гульмира", familyName: "Есенова", job: "cashier" },
+  { login: "buh", password: "demo", givenName: "Алия", familyName: "Нурова", job: "accountant" },
+  { login: "abon", password: "demo", givenName: "Дана", familyName: "Ибраева", job: "subscriberDesk", tech: "boss" },
+  { login: "boss-bill", password: "demo", givenName: "Руслан", familyName: "Ахметов", job: "head", tech: "boss" },
+  { login: "engineer", password: "demo", givenName: "Нұрлан", familyName: "Ахметов", job: "techEngineer", tech: "engineer" },
+  { login: "noc", password: "demo", givenName: "Асель", familyName: "Жұмабекова", job: "noc", tech: "noc" },
+  { login: "sklad", password: "demo", givenName: "Гүлнара", familyName: "Қасымова", job: "storekeeper", tech: "sklad" },
+  { login: "montazh", password: "demo", givenName: "Тимур", familyName: "Сапаров", job: "installer", tech: "montazh" },
+  { login: "brigadir", password: "demo", givenName: "Бауыржан", familyName: "Тлеуов", job: "fieldLead", tech: "brigadir" },
+  { login: "montazh2", password: "demo", givenName: "Данияр", familyName: "Ахметов", job: "installer", tech: "montazh2" },
+  { login: "montazh3", password: "demo", givenName: "Арман", familyName: "Нурланов", job: "installer", tech: "montazh3" },
+  { login: "montazh4", password: "demo", givenName: "Ержан", familyName: "Жумабеков", job: "installer", tech: "montazh4" },
+  { login: "montazh5", password: "demo", givenName: "Мади", familyName: "Оспанов", job: "installer", tech: "montazh5" },
+  { login: "montazh6", password: "demo", givenName: "Санжар", familyName: "Касенов", job: "installer", tech: "montazh6" },
+];
+/** the tech-accounting login of a billing employee who may see any OSS / УТО section */
+export const techLoginOf = (p: { login: string; reads: string[] }) => (p.reads.some((r) => TECH_READS.includes(r)) ? STAFF.find((s) => s.login === p.login)?.tech : undefined);
+export const SYSTEMS = [
+  { id: "SYS-oss", name: "OSS DALACOM (техучёт)", job: "sysOss", token: () => OSS.eventToken },
+  { id: "SYS-app", name: "Приложение абонента DALACOM", job: "sysApp", token: () => ACCESS.tokens["SYS-app"] },
+  { id: "SYS-bank", name: "Банк / Kaspi", job: "sysBank", token: () => ACCESS.tokens["SYS-bank"] },
+  { id: "SYS-mcp", name: "AI-агент (MCP)", job: "sysMcp", token: () => ACCESS.tokens["SYS-mcp"] },
+];
+
+const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+const scrypt = (secret: string, salt: string) => scryptSync(secret, salt, 32).toString("hex");
+const pspId = (fn: string, action = "write") => `PSP-${fn}-${action}`;
+
+function upsertCredential(login: string, principalId: string, kind: "staff" | "system", secret: string) {
+  const salt = randomBytes(16).toString("hex");
+  run(`INSERT INTO credential (login, principal_id, kind, secret_hash, salt, token_lookup) VALUES (?,?,?,?,?,?)
+       ON CONFLICT(login) DO UPDATE SET principal_id=excluded.principal_id, kind=excluded.kind, secret_hash=excluded.secret_hash, salt=excluded.salt, token_lookup=excluded.token_lookup`,
+    login, principalId, kind, scrypt(secret, salt), salt, kind === "system" ? sha(secret) : null);
+}
+
+/** TMF672 documents of the billing roles, the demo staff (TMF632 + TMF669) and the system users; idempotent */
+export function seedStaff() {
+  if (repo.get(...R.psp, pspId("techWork", "read")) && repo.get(...R.ps, "PS-demo") && one("SELECT 1 FROM credential WHERE login='montazh6'") && repo.get(...P.individual, "IND-admin")?.givenName === "Admin") return false;
+  const now = clock.nowUtc();
+  const since = { startDateTime: "2026-01-01T00:00:00.000Z" };   // fixed: the simulated business date may go back to the demo months
+  const opts = { silent: true };
+  for (const [fn, name] of Object.entries(READS))
+    repo.upsert(...R.psp, { id: pspId(fn, "read"), name: `Просмотр: ${name}`, description: fn === "personalData" ? `Видеть ${name.toLowerCase()} — без этого права они маскируются` : `Видеть раздел «${name}»`, function: fn, action: "read", "@type": "PermissionSpecification" }, opts);
+  for (const [fn, name] of Object.entries(FUNCTIONS))
+    repo.upsert(...R.psp, { id: pspId(fn), name, description: `Изменения: ${name}`, function: fn, action: "write", "@type": "PermissionSpecification" }, opts);
+  for (const [key, j] of Object.entries(JOBS))
+    repo.upsert(...R.pss, {
+      id: `PSS-${key}`, name: j.name, description: j.description, involvementRole: j.name,
+      permissionSpecification: [...j.reads.map((f) => pspId(f, "read")), ...j.functions.map((f) => pspId(f))].map((id) => ({ ...ref(R.psp, id, repo.get(...R.psp, id)?.name), "@type": "PermissionSpecificationRef", "@referredType": "PermissionSpecification" })),
+      "@type": "PermissionSpecificationSet",
+    }, opts);
+  const permissions = (key: string) => [...JOBS[key].reads.map((f) => pspId(f, "read")), ...JOBS[key].functions.map((f) => pspId(f))]
+    .map((id) => ({ permissionSpecification: { ...ref(R.psp, id, repo.get(...R.psp, id)?.name), "@type": "PermissionSpecificationRef", "@referredType": "PermissionSpecification" }, "@type": "Permission" }));
+  const granter = { role: JOBS.admin.name, partyOrPartyRole: { id: "PR-admin", href: ref(P.partyRole, "PR-admin").href, name: JOBS.admin.name, partyId: "IND-admin", partyName: "Admin", "@type": "PartyRoleRef", "@referredType": "PartyRole" }, "@type": "RelatedPartyRefOrPartyRoleRef" };
+  const setRef = (key: string) => ({ ...ref(R.pss, `PSS-${key}`, JOBS[key].name), "@type": "PermissionSpecificationSetRef", "@referredType": "PermissionSpecificationSet" });
+  for (const s of STAFF) {
+    const name = `${s.givenName} ${s.familyName}`.trim();
+    const party = createParty({ name }, { ...opts, id: `IND-${s.login}` });
+    repo.upsert(...P.individual, { ...repo.get(...P.individual, party.id), givenName: s.givenName, familyName: s.familyName || undefined }, opts);
+    repo.upsert(...P.partyRole, {
+      id: `PR-${s.login}`, name: JOBS[s.job].name, roleType: { name: "Employee" }, status: "active", engagedParty: partyRef("Individual", party.id, name),
+      characteristic: [{ name: "login", value: s.login, valueType: "string" }], validFor: since, "@type": "PartyRole",
+    }, opts);
+    repo.upsert(...R.ps, {
+      id: `PS-${s.login}`, creationDate: now, description: `Права: ${JOBS[s.job].name} — ${name}`, validFor: since,
+      user: { role: JOBS[s.job].name, securityPrincipal: { id: `PR-${s.login}`, href: ref(P.partyRole, `PR-${s.login}`).href, name: JOBS[s.job].name, partyId: party.id, partyName: name, "@type": "PartyRoleRef", "@referredType": "PartyRole" }, "@type": "RelatedSecurityPrincipal" },
+      granter, permissionSetSpecification: setRef(s.job), permission: permissions(s.job), "@type": "PermissionSet",
+    }, opts);
+    upsertCredential(s.login, `PR-${s.login}`, "staff", s.password);
+  }
+  for (const s of SYSTEMS) {
+    repo.upsert(...R.ps, {
+      id: `PS-${s.id}`, creationDate: now, description: `Права системы: ${s.name}`, validFor: since,
+      user: { role: JOBS[s.job].name, securityPrincipal: { id: s.id, name: s.name, "@type": "ResourceRef", "@referredType": "Resource" }, "@type": "RelatedSecurityPrincipal" },
+      granter, permissionSetSpecification: setRef(s.job), permission: permissions(s.job), "@type": "PermissionSet",
+    }, opts);
+    upsertCredential(s.id, s.id, "system", s.token());
+  }
+  return true;
+}
+
+/* ───────────── who is it, and what may they do ───────────── */
+
+export interface Principal extends Operator { login: string; kind: "staff" | "system"; roleName: string; principalId: string; permissionSet: string; functions: string[]; reads: string[] }
+
+const activeNow = (v: any) => { const now = clock.nowUtc(); return (!v?.startDateTime || v.startDateTime <= now) && (!v?.endDateTime || v.endDateTime > now); };
+
+/** the functions of a TMF672 PermissionSet for one action (references are resolved through the PermissionSpecification documents) */
+export function functionsOfSet(ps: any, action: "write" | "read" = "write"): string[] {
+  if (!ps || !activeNow(ps.validFor)) return [];
+  const out = new Set<string>();
+  for (const p of ps.permission ?? []) {
+    if (p.validFor && !activeNow(p.validFor)) continue;
+    const s = p.permissionSpecification;
+    const spec = s?.function ? s : s?.id ? repo.get(...R.psp, s.id) : undefined;
+    if (spec?.action === action && spec.function) out.add(spec.function);
+  }
+  return [...out];
+}
+
+export function principalByLogin(login: string): Principal | undefined {
+  const c = one<any>("SELECT * FROM credential WHERE login=? OR principal_id=?", login, login);
+  if (!c) return undefined;
+  const ps = repo.get(...R.ps, `PS-${c.login}`);
+  const pr = c.kind === "staff" ? repo.get(...P.partyRole, c.principal_id) : undefined;
+  const name = c.kind === "staff" ? (pr?.engagedParty?.name ?? c.login) : (ps?.user?.securityPrincipal?.name ?? c.login);
+  return {
+    id: c.login, name, role: "operator", login: c.login, kind: c.kind, roleName: ps?.user?.role ?? pr?.name ?? "",
+    principalId: c.principal_id, permissionSet: ps?.id ?? "", functions: functionsOfSet(ps), reads: functionsOfSet(ps, "read"),
+  };
+}
+
+/** Authorization: Bearer <console session token | system token> */
+export function principalByToken(token: string): Principal | undefined {
+  const h = sha(token);
+  const s = one<any>("SELECT * FROM session WHERE token_hash=? AND expires > ?", h, new Date().toISOString());
+  if (s) return principalByLogin(s.login);
+  const c = one<any>("SELECT * FROM credential WHERE token_lookup=? AND kind='system'", h);
+  if (c && timingSafeEqual(Buffer.from(scrypt(token, c.salt), "hex"), Buffer.from(c.secret_hash, "hex"))) return principalByLogin(c.login);
+  return undefined;
+}
+
+export function login(loginName: unknown, password: unknown) {
+  const l = String(loginName ?? "").trim().toLowerCase();
+  const c = one<any>("SELECT * FROM credential WHERE login=? AND kind='staff'", l);
+  const ok = !!c && timingSafeEqual(Buffer.from(scrypt(String(password ?? ""), c.salt), "hex"), Buffer.from(c.secret_hash, "hex"));
+  if (!ok) throw new TmfError(401, "Неверный логин или пароль", "Unauthorized", "BAD_CREDENTIALS");
+  const p = principalByLogin(l)!;
+  if (!p.permissionSet) throw new TmfError(403, `У пользователя ${l} нет действующих прав (TMF672 PermissionSet)`, "Forbidden", "NO_PERMISSION_SET");
+  const token = randomBytes(32).toString("base64url");
+  const now = new Date();
+  run("INSERT INTO session (token_hash, login, created, expires) VALUES (?,?,?,?)", sha(token), l, now.toISOString(), new Date(now.getTime() + ACCESS.sessionHours * 3600_000).toISOString());
+  run("DELETE FROM session WHERE expires <= ?", now.toISOString());
+  return { token, user: me(p) };
+}
+export const logout = (token: string) => { run("DELETE FROM session WHERE token_hash=?", sha(token)); return { ok: true }; };
+
+/** the signed-in user as the console shows it ("мои права") */
+export function me(p: Principal) {
+  return {
+    login: p.login, name: p.name, kind: p.kind, role: p.roleName, principal: p.principalId, permissionSet: p.permissionSet,
+    can: p.functions, reads: p.reads, oss: techLoginOf(p) ?? null,
+    permissions: p.functions.map((f) => ({ function: f, action: "write", name: FUNCTIONS[f] ?? f, permissionSpecification: pspId(f) })),
+    readPermissions: p.reads.map((f) => ({ function: f, action: "read", name: READS[f] ?? f, permissionSpecification: pspId(f, "read") })),
+  };
+}
+
+/** the rights matrix of the billing jobs (staff only): per function — "write" (changes), "read" (view only) or none */
+export function rightsMatrix() {
+  const jobs = Object.entries(JOBS).filter(([k]) => !k.startsWith("sys") && k !== "demo").map(([k, j]) => ({ id: k, name: j.name, description: j.description, permissionSpecificationSet: `PSS-${k}` }));
+  const rows = [
+    ...Object.entries(READS).map(([fn, name]) => ({ function: fn, name, kind: "section" as const })),
+    ...Object.entries(FUNCTIONS).filter(([fn]) => !["ossEvent", "appLogin", "integration"].includes(fn)).map(([fn, name]) => ({ function: fn, name, kind: "change" as const })),
+  ];
+  return {
+    jobs,
+    rows: rows.map((r) => ({ ...r, permissionSpecification: pspId(r.function, r.kind === "section" ? "read" : "write"),
+      access: Object.fromEntries(jobs.map((j) => [j.id, r.kind === "section" ? (JOBS[j.id].reads.includes(r.function) ? "read" : "none") : (JOBS[j.id].functions.includes(r.function) ? "write" : "none")])) })),
+  };
+}
+
+/** who may do a function (for the 403 hint): the job names whose set holds it */
+export const whoCan = (fn: string, action: "write" | "read" = "write") => Object.values(JOBS).filter((j) => (action === "read" ? j.reads : j.functions).includes(fn) && !/^(OSS|Приложение|Банк|AI|Демо)/.test(j.name)).map((j) => j.name);
+
+export function demoAccounts() {
+  if (!ACCESS.demoLogins) return [];
+  return STAFF.map((s) => ({ login: s.login, password: s.password, name: `${s.givenName} ${s.familyName}`.trim(), role: JOBS[s.job].name, description: JOBS[s.job].description }));
+}
+
+/** TMF672 CheckPermission: the answer goes into characteristic permissionGranted (the schema has no field for it) */
+export function checkPermission(doc: any, current?: Principal) {
+  const pid = doc.user?.securityPrincipal?.id;
+  const who = pid ? principalByLogin(String(pid).replace(/^PR-/, "")) ?? principalByLogin(String(pid)) : current;
+  const s = doc.permissionSpecification;
+  const spec = s?.function ? s : s?.id ? repo.get(...R.psp, s.id) : undefined;
+  if (!spec) throw new TmfError(422, "Укажите permissionSpecification (id из TMF672 /permissionSpecification или function + action)", "Unprocessable Entity", "PERMISSION_SPECIFICATION_REQUIRED");
+  const granted = !!who && (spec.action === "read" ? who.reads.includes(spec.function) : who.functions.includes(spec.function));
+  doc.state = "done";
+  doc.user ??= who ? { role: who.roleName, securityPrincipal: who.kind === "staff" ? { id: who.principalId, name: who.roleName, partyName: who.name, "@type": "PartyRoleRef" } : { id: who.principalId, name: who.name, "@type": "ResourceRef" }, "@type": "RelatedSecurityPrincipal" } : doc.user;
+  doc.characteristic = [
+    ...(doc.characteristic ?? []).filter((c: any) => c.name !== "permissionGranted"),
+    { name: "permissionGranted", valueType: "boolean", value: granted, "@type": "BooleanCharacteristic" },
+  ];
+  return doc;
+}
+
+/** the console's staff page: every employee and system user with its job and rights (read from TMF669 / TMF672) */
+export function staffList() {
+  return [...STAFF.map((s) => s.login), ...SYSTEMS.map((s) => s.id)].map((l) => principalByLogin(l)).filter(Boolean).map((p) => ({
+    ...me(p!), partyRole: p!.kind === "staff" ? p!.principalId : null, individual: p!.kind === "staff" ? `IND-${p!.login}` : null,
+  }));
+}

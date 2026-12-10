@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 500" width="520" height="500" role="img" aria-label="Метка на карте">
+  <defs>
+    <clipPath id="land"><path d="M104 246 H416 L476 458 H44 Z"/></clipPath>
+  </defs>
+  <!-- the map: a sheet in perspective -->
+  <path d="M104 246 H416 L476 458 H44 Z" fill="#f5f7fa"/>
+  <g clip-path="url(#land)">
+    <path d="M20 412 L500 318 L500 360 L20 456 Z" fill="#e6e9ee"/>
+    <path d="M196 230 L238 230 L304 480 L258 480 Z" fill="#e6e9ee"/>
+    <path d="M330 240 L372 240 L330 330 L300 320 Z" fill="#e6e9ee"/>
+    <path d="M122 272 L178 266 L172 300 L118 306 Z" fill="#5fb49a"/>
+    <path d="M352 262 L408 256 L426 318 L366 330 Z" fill="#5fb49a"/>
+    <path d="M40 470 L56 438 Q110 412 156 420 L174 480 Z" fill="#5fb49a"/>
+    <path d="M98 322 L178 316 L184 356 L92 366 Z" fill="#e6e9ee"/>
+    <path d="M326 402 Q380 382 432 388 L470 480 L340 480 Q352 440 326 402 Z" fill="#79b4cf"/>
+  </g>
+  <path d="M104 246 H416 L476 458 H44 Z" fill="none" stroke="#7b8494" stroke-width="20" stroke-linejoin="round"/>
+  <!-- the pin -->
+  <ellipse cx="260" cy="338" rx="34" ry="9" fill="#0F2629" opacity=".12"/>
+  <path d="M260 334 C220 276 150 220 150 148 A110 110 0 1 1 370 148 C370 220 300 276 260 334 Z" fill="#0A5C3D"/>
+  <circle cx="260" cy="146" r="46" fill="#f5f7fa"/>
+</svg>

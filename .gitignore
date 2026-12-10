@@ -1,0 +1,16 @@
+node_modules/
+dist/
+data/
+*.zip
+ctk/*/ctk/node_modules/
+ctk/*/ctk/pmtest.json
+ctk/*/ctk/TMFENV.json
+ctk/*/htmlResults.html
+ctk/*/jsonResults.json
+# local only: copies made before edits, audit screenshots, scratch probes
+backup-*/
+docs/evidence/
+*.tmp.*
+.env
+.env.*
+.claude/settings.local.json

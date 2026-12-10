@@ -1,0 +1,58 @@
+{
+  "name": "dalacom-bss-oss-billing",
+  "version": "1.0.0",
+  "private": true,
+  "description": "DALACOM BSS/OSS Billing — лицевые счета, тарифы, начисления, счета, платежи, предоплата и события OSS на контрактах TM Forum Open API (TMF666, TMF678, TMF676, TMF654, TMF620, TMF637, TMF622, TMF670, TMF681), приложение абонента и вознаграждение монтажникам.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "setup": "tsx scripts/setup.ts",
+    "migrate": "tsx scripts/migrate.ts",
+    "seed": "tsx scripts/seed.ts",
+    "build": "vite build",
+    "start": "vite build && tsx src/server.ts",
+    "serve": "tsx src/server.ts",
+    "dev": "tsx watch src/server.ts",
+    "test": "node --import tsx --test --test-concurrency=1 tests/*.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "specs:verify": "tsx scripts/specs-verify.ts",
+    "specs:fetch": "tsx scripts/specs-verify.ts --fetch",
+    "conformance": "tsx scripts/conformance.ts",
+    "ctk": "tsx scripts/ctk.ts",
+    "check:ui": "tsx scripts/ui-check.ts",
+    "mcp": "tsx src/mcp/server.ts",
+    "check:integration": "tsx scripts/integration-check.ts",
+    "map:import": "tsx scripts/import-map.ts",
+    "package": "tsx scripts/package.ts",
+    "verify": "npm run typecheck && npm run specs:verify && npm run build && npm test && npm run conformance"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "express": "5.3.0",
+    "swagger-ui-dist": "5.36.0",
+    "tsx": "4.23.15",
+    "yaml": "2.8.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@fontsource/geologica": "5.3.0",
+    "@fontsource/golos-text": "5.3.0",
+    "@fontsource/ibm-plex-mono": "5.3.0",
+    "@types/express": "5.0.6",
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@types/three": "0.187.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "playwright-core": "1.65.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "three": "0.187.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.0"
+  }
+}

@@ -1,0 +1,15 @@
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+
+const api = `http://localhost:${process.env.PORT ?? 8787}`;
+export default defineConfig({
+  root: "web",
+  publicDir: "../public",
+  plugins: [react()],
+  build: { outDir: "../dist", emptyOutDir: true, chunkSizeWarningLimit: 700 /* the intro carries three.js; it loads only when the intro plays */, rollupOptions: {
+    input: { main: "web/index.html", app: "web/app/index.html", intro: "web/intro/intro.ts" },
+    // the brand intro keeps a stable address: the static site (/site/) loads it too, via /brand/intro-boot.js
+    output: { entryFileNames: (c) => (c.name === "intro" ? "brand/intro.js" : "assets/[name]-[hash].js") },
+  } },
+  server: { port: 5173, proxy: { "/tmf-api": api, "/dalacom": api, "/swagger-ui": api } },
+});

@@ -1,0 +1,55 @@
+
+1440x900  lines x 80 and 1360, nav 72px, one screen 900px
+  hero 900 tall; h1 80px/1.02, 4 lines, 532x326 at 128,220; lead 20/30, 3 lines, 470 wide; buttons 2 x 44; visual -
+  stress: photo h1 at 32 of 32 characters takes 4 lines, hero 900 tall
+  section section.hero.hero--photo section.hero.hero--photo "Домашний  y     0  h   900  content 900
+  section #tariffs section.section "Тарифы GPON. Цена с НДС, без пла"  y   900  h   900  content 606
+  section #how section.section.is-live "Подключение в четыре шага Пров y  1800  h  1800  content 1800
+  section #map section.section "Карта сети МаншукаКаждый шкаф, о"      y  3600  h   900  content 692
+  section #access section.section.ground-surface "Минимальный доступ в y  4500  h   900  content 600
+  section #faq section.section "Вопросы о подключении Где можно "      y  5400  h   900  content 624
+  hero-lines       section.hero h1: the check fills the h1 to 32 characters (this hero's maxChars in heroes.json), not the page's own: it takes 4 lines at 1440, 3 at most
+
+1024x768  lines x 80 and 944, nav 72px, one screen 768px
+  hero 768 tall; h1 65.743px/1.02, 4 lines, 324x268 at 128,143; lead 18.8186/28.228, 4 lines, 324 wide; buttons 2 x 44; visual -
+  stress: photo h1 at 32 of 32 characters takes 4 lines, hero 768 tall
+  section section.hero.hero--photo section.hero.hero--photo "Домашний  y     0  h   768  content 768
+  section #tariffs section.section "Тарифы GPON. Цена с НДС, без пла"  y   768  h   768  content 580
+  section #how section.section.is-live "Подключение в четыре шага Пров y  1536  h  1536  content 1536
+  section #map section.section "Карта сети МаншукаКаждый шкаф, о"      y  3072  h   985  content 777
+  section #access section.section.ground-surface "Минимальный доступ в y  4057  h   768  content 459
+  section #faq section.section "Вопросы о подключении Где можно "      y  4825  h   919  content 702
+  no findings
+
+820x1180  lines x 48 and 772, nav 72px, one screen 1180px
+  hero 1180 tall; h1 58.7478px/1.02, 3 lines, 461x180 at 48,579; lead 18.2352/27.3528, 3 lines, 429 wide; buttons 2 x 44; visual -
+  stress: photo h1 at 32 of 32 characters takes 3 lines, hero 1180 tall
+  section section.hero.hero--photo section.hero.hero--photo "Домашний  y     0  h  1180  content 869
+  section #tariffs section.section "Тарифы GPON. Цена с НДС, без пла"  y  1180  h  1180  content 850
+  section #how section.section "Подключение в четыре шага Провер"      y  2360  h  2360  content 1906
+  section #map section.section "Карта сети МаншукаКаждый шкаф, о"      y  4720  h  1180  content 654
+  section #access section.section.ground-surface "Минимальный доступ в y  5900  h  1180  content 871
+  section #faq section.section "Вопросы о подключении Где можно "      y  7080  h  1180  content 642
+  no findings
+
+768x1024  lines x 48 and 720, nav 72px, one screen 1024px
+  hero 1024 tall; h1 56.9647px/1.02, 3 lines, 447x174 at 48,550; lead 18.0865/27.1297, 3 lines, 425 wide; buttons 2 x 44; visual -
+  stress: photo h1 at 32 of 32 characters takes 3 lines, hero 1024 tall
+  section section.hero.hero--photo section.hero.hero--photo "Домашний  y     0  h  1024  content 834
+  section #tariffs section.section "Тарифы GPON. Цена с НДС, без пла"  y  1024  h  1024  content 801
+  section #how section.section "Подключение в четыре шага Провер"      y  2048  h  2048  content 1693
+  section #map section.section "Карта сети МаншукаКаждый шкаф, о"      y  4096  h  1024  content 653
+  section #access section.section.ground-surface "Минимальный доступ в y  5120  h  1024  content 810
+  section #faq section.section "Вопросы о подключении Где можно "      y  6144  h  1024  content 706
+  no findings
+
+390x844  lines x 24 and 366, nav 56px, one screen 844px
+  hero 844 tall; h1 44.0031px/1.02, 3 lines, 342x135 at 24,450; lead 17.0054/25.5081, 3 lines, 342 wide; buttons 2 x 44; visual -
+  stress: photo h1 at 32 of 32 characters takes 3 lines, hero 844 tall
+  section section.hero.hero--photo section.hero.hero--photo "Домашний  y     0  h   844  content 762
+  section #tariffs section.section "Тарифы GPON. Цена с НДС, без пла"  y   844  h  1688  content 1427
+  section #how section.section "Подключение в четыре шага Провер"      y  2532  h  1688  content 1466
+  section #map section.section "Карта сети МаншукаКаждый шкаф, о"      y  4220  h   844  content 608
+  section #access section.section.ground-surface "Минимальный доступ в y  5064  h  1688  content 1480
+  section #faq section.section "Вопросы о подключении Где можно "      y  6752  h  1688  content 1420
+  no findings

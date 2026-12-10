@@ -1,0 +1,325 @@
+/**
+ * Tariffs = TMF620 ProductOffering with recurring ProductOfferingPrice (POP) versions.
+ * A POP carries `version` and `validFor`; the price applicable on a day is the POP whose validFor covers it.
+ * Charges freeze the POP id, version and amount, so a later price change never alters issued bills.
+ */
+import { BILLING } from "../config.ts";
+import { addDays, clock, localDate, localDateTime } from "../clock.ts";
+import { hrefOf, repo, TmfError } from "../engine/repo.ts";
+import { one } from "../db.ts";
+import { includedTax, money, toMinor, fmt, withVat } from "../money.ts";
+import { C, journal, ref } from "./common.ts";
+
+/** speed profile in the DALACOM tech-accounting catalog (service_profiles) for each tariff */
+export const OFFERING_PROFILE: Record<string, string> = {
+  // сетка «2026 BSS v1»: профиль по скорости; BB-200 — новый профиль для 200 Мбит/с (завести в каталоге OSS / техучёта)
+  "NET-1": "WELCOME-1M", "NET-WIFI100": "BB-100", "NET-100": "BB-100", "NET-200": "BB-200", "NET-500": "BB-500",
+  "TV-100": "BB-100", "TV-200": "BB-200", "TV-500": "BB-500", "ALL-100": "BB-100", "ALL-200": "BB-200", "ALL-500": "BB-500",
+  "PO-PILOT-TEST": "BB-100", "PO-GPON-100": "BB-100", "PO-GPON-300": "BB-300", "PO-GPON-500": "BB-500", "PO-HOME-100": "BB-100", "PO-HOME-300": "BB-300", "PO-HOME-500TV": "BB-500", "PO-START-500": "BB-500", "PO-BIZ-1000": "BB-500", "PO-HOME-50": "BB-100",
+};
+
+/** amountMinor = the monthly sum the customer pays (net + VAT); netMinor = the catalog price without VAT */
+export interface PriceVersion { popId: string; version: string; amountMinor: number; netMinor: number; from: string; to?: string /* inclusive local date */ }
+
+const dateOf = (dt?: string) => (dt ? localDate(new Date(dt)) : undefined);
+
+export function offering(id: string) { return repo.get(C.offering[0], C.offering[1], id); }
+export function mustOffering(id: string | undefined) {
+  const o = id ? offering(id) : undefined;
+  if (!o) throw new TmfError(422, `Тариф (ProductOffering) '${id}' не найден`, "Unprocessable Entity", "OFFERING_NOT_FOUND");
+  return o;
+}
+export function isSellable(o: any) {
+  // TMF620 validFor.endDateTime: the end of sale (exclusive); running subscriptions stay on the offering
+  const end = o.validFor?.endDateTime ? dateOf(o.validFor.endDateTime) : undefined;
+  return o.isSellable !== false && /^(launched|active)$/i.test(String(o.lifecycleStatus ?? "Launched")) && !(end && end <= clock.today());
+}
+/** OSS speed profile: the fixed map, else from the offering's downloadSpeed (prodSpecCharValueUse) — BB-<Mbps> */
+export function profileOf(o: any): string | undefined {
+  if (!o) return undefined;
+  if (OFFERING_PROFILE[o.id]) return OFFERING_PROFILE[o.id];
+  const v = speedOf(o);
+  return v ? `BB-${v}` : undefined;
+}
+/** download speed, Mbit/s, of an offering (TMF620 prodSpecCharValueUse downloadSpeed) */
+export const speedOf = (o: any): number | undefined => {
+  const u = (o?.prodSpecCharValueUse ?? []).find((x: any) => x.name === "downloadSpeed");
+  const v = u?.productSpecCharacteristicValue?.find((x: any) => x.isDefault)?.value ?? u?.productSpecCharacteristicValue?.[0]?.value;
+  return v == null ? undefined : Number(v);
+};
+/** contract months of an offering (TMF620 productOfferingTerm.duration in months); undefined when the offering has no term */
+export const termOf = (o: any): number | undefined => {
+  const t = (o?.productOfferingTerm ?? []).find((x: any) => x.duration?.units === "month");
+  return t ? Number(t.duration.amount) : undefined;
+};
+/** options of the grid («Опции вне пакета») are added to a running tariff, never ordered on their own */
+export const isOption = (o: any) => o?.category?.[0]?.name === "Опции";
+
+/** a recurring POP that applies WITHOUT a fixed-term contract (TMF620 POP.productOfferingTerm, duration 0) — «цена без договора» */
+const noContractPop = (p: any) => (p.productOfferingTerm ?? []).some((t: any) => t.duration?.amount === 0);
+/** the contract term chosen by the subscriber (product characteristic contractTermMonths: 0 | 12 | 24 | 36); none = contract price */
+export const contractOf = (p: any): number | undefined => {
+  const v = p?.productCharacteristic?.find((c: any) => c.name === "contractTermMonths")?.value;
+  return v == null || v === "" ? undefined : Number(v);
+};
+/** recurring monthly price versions of an offering, sorted by start date. contractMonths = 0 → the «без договора» versions
+ *  (when the offering has them); otherwise the contract price */
+export function priceVersions(offeringId: string, contractMonths?: number): PriceVersion[] {
+  const o = offering(offeringId);
+  if (!o) return [];
+  const all = (o.productOfferingPrice ?? []).map((r: any) => repo.get(C.pop[0], C.pop[1], r.id)).filter((p: any) => p && p.priceType === "recurring" && p.price && p.chargeable !== false);
+  const nc = all.filter(noContractPop);
+  const use = contractMonths === 0 && nc.length ? nc : all.filter((p: any) => !noContractPop(p));
+  const out: PriceVersion[] = [];
+  for (const p of use) {
+    const from = dateOf(p.validFor?.startDateTime) ?? "1970-01-01";
+    // validFor.endDateTime is exclusive (00:00 of the next version's first day)
+    const endEx = dateOf(p.validFor?.endDateTime);
+    const net = toMinor(p.price.value, "price");
+    out.push({ popId: p.id, version: String(p.version ?? "1"), amountMinor: withVat(net), netMinor: net, from, to: endEx ? addDays(endEx, -1) : undefined });
+  }
+  return out.sort((a, b) => a.from.localeCompare(b.from));
+}
+
+function pops(offeringId: string): any[] {
+  const o = offering(offeringId);
+  return (o?.productOfferingPrice ?? []).map((r: any) => repo.get(C.pop[0], C.pop[1], r.id)).filter(Boolean);
+}
+/** one-time fees (TMFS005: e.g. activation fee, charged with the activation period) */
+export function oneTimePrices(offeringId: string) {
+  return pops(offeringId).filter((p) => p.priceType === "oneTime" && p.price).map((p) => ({ popId: p.id, name: p.name, amountMinor: withVat(toMinor(p.price.value, "price")) }));
+}
+/** promotional discounts: percentage of the recurring charge for the first N months after activation */
+export function discountPrices(offeringId: string) {
+  return pops(offeringId).filter((p) => p.priceType === "discount" && typeof p.percentage === "number" && p.recurringChargePeriodType !== "day")
+    .map((p) => ({ popId: p.id, name: p.name, percentage: p.percentage as number, months: Number(p.recurringChargePeriodLength ?? 1) }));
+}
+
+/* ───── TMF671 promotions («Dalacom_Тарифы_TMForum с учетам акции.xlsx», лист «АКЦИИ», 10.12.2026) ─────
+ * Promotion.pattern = criteria (segment, offerings, minimal contract term) + action (actionType discount, actionValue %,
+ * actionEntityRef = the discount ProductOfferingPrice of the catalog). A new connection made while the promotion is active
+ * gets it on its TMF637 product (productPrice.productPriceAlteration); billing discounts only such products. */
+export interface PromoTerms { id: string; name: string; percentage: number; months: number; from: string; to?: string; segment: string; offerings: string[]; minTermMonths: number; popIds: string[] }
+const crit = (pat: any, param: string) => (pat?.criteriaGroup ?? []).flatMap((g: any) => g.criteria ?? []).filter((c: any) => c.criteriaParameter === param).map((c: any) => String(c.criteriaValue));
+export function promoTerms(x: any): PromoTerms {
+  const pat = x.pattern?.[0] ?? {};
+  const act = (pat.action ?? []).filter((a: any) => a.actionType === "discount");
+  return {
+    // how long the discount lasts is the discount POP's own period (recurringChargePeriodType month × length), as in the catalog sheet
+    id: x.id, name: x.name, percentage: Number(act[0]?.actionValue ?? 0), months: Number(repo.get(C.pop[0], C.pop[1], act[0]?.actionEntityRef?.id ?? "")?.recurringChargePeriodLength ?? 0),
+    from: dateOf(x.validFor?.startDateTime) ?? "1970-01-01", to: dateOf(x.validFor?.endDateTime), segment: crit(pat, "customerSegment")[0] ?? "",
+    offerings: crit(pat, "productOffering.id"), minTermMonths: Number(crit(pat, "productOfferingTerm.months.min")[0] ?? 0),
+    popIds: act.map((a: any) => a.actionEntityRef?.id).filter(Boolean),
+  };
+}
+/** promotions running on a date (validFor covers it; endDateTime exclusive), retired / in-design ones excluded */
+export function activePromotions(date = clock.today()): PromoTerms[] {
+  return repo.list(C.promotion[0], C.promotion[1]).filter((x) => !/retired|in design|inDesign/i.test(String(x.lifecycleStatus ?? ""))).map(promoTerms)
+    .filter((t) => t.from <= date && (!t.to || date < t.to) && t.percentage > 0 && t.months > 0);
+}
+/** the promotion a NEW connection of this offering gets on this date (the first match), with its discount POP of this offering */
+export function promotionFor(offeringId: string, date: string, termMonths = 0) {
+  const own = new Set((offering(offeringId)?.productOfferingPrice ?? []).map((r: any) => r.id));
+  for (const t of activePromotions(date)) {
+    if (t.offerings.length && !t.offerings.includes(offeringId)) continue;
+    if (termMonths < t.minTermMonths) continue;
+    const popId = t.popIds.find((id) => own.has(id));
+    if (popId) return { ...t, popId };
+  }
+  return null;
+}
+/** the promotion (TMF671) a discount POP belongs to, if any */
+export const promotionOfPop = (popId: string) => repo.list(C.promotion[0], C.promotion[1]).map(promoTerms).find((t) => t.popIds.includes(popId));
+/** TMF637: the promotional discounts written on a product (productPrice[].productPriceAlteration) */
+export function productAlterations(p: any): { popId: string; percentage: number; months: number; name: string; promotionId?: string }[] {
+  return (p?.productPrice ?? []).flatMap((pp: any) => pp.productPriceAlteration ?? []).filter((a: any) => a.priceType === "discount" && a.productOfferingPrice?.id)
+    .map((a: any) => ({ popId: a.productOfferingPrice.id, percentage: Number(a.price?.percentage ?? 0), months: Number(a.applicationDuration ?? 0), name: a.name, promotionId: promotionOfPop(a.productOfferingPrice.id)?.id }));
+}
+/** discounts billing applies to a product: catalog discounts that are not tied to a promotion (all products of the offering)
+ *  + promotional ones only when the product carries them (new connections made during the promotion) */
+export function productDiscounts(p: any, offeringId = p?.productOffering?.id) {
+  const own = productAlterations(p);
+  const plain = discountPrices(offeringId).filter((d) => !promotionOfPop(d.popId));
+  return [...plain.map((d) => ({ ...d, promotionId: undefined as string | undefined })),
+    ...own.filter((a) => a.percentage > 0 && a.months > 0).map((a) => ({ popId: a.popId, name: a.name, percentage: a.percentage, months: a.months, promotionId: a.promotionId }))];
+}
+
+/** free trial of an option in days (100 % discount POP with a day period, e.g. ТВ+ 30 days); 0 = none */
+export function trialDaysOf(offeringId: string): number {
+  const p = pops(offeringId).find((x) => x.priceType === "discount" && x.percentage === 100 && x.recurringChargePeriodType === "day");
+  return p ? Number(p.recurringChargePeriodLength ?? 0) : 0;
+}
+/** advertising (reference) price with VAT on a date — TMF620 ReferenceProductOfferingPrice, chargeable = false; never billed */
+export function refPriceOn(offeringId: string, date: string): number | undefined {
+  const p = pops(offeringId).find((x) => x.chargeable === false && x.price && (dateOf(x.validFor?.startDateTime) ?? "") <= date && (!x.validFor?.endDateTime || date < dateOf(x.validFor.endDateTime)!));
+  return p ? withVat(toMinor(p.price.value, "price")) : undefined;
+}
+
+export function priceOn(offeringId: string, date: string, contractMonths?: number): PriceVersion | undefined {
+  return priceVersions(offeringId, contractMonths).find((v) => v.from <= date && (!v.to || date <= v.to));
+}
+/** the price versions a product is charged by. A fixed-term contract keeps the price version valid on its activation day for the
+ *  whole term (a later catalog price applies only after the term); without a contract the current catalog version applies. */
+export function versionsFor(p: any, offeringId: string): PriceVersion[] {
+  const vs = priceVersions(offeringId, contractOf(p));
+  const months = contractOf(p) ?? 0, start = p?.startDate ? dateOf(p.startDate) : undefined;
+  if (!months || !start || offeringId !== p.productOffering?.id) return vs;
+  const lock = vs.find((v) => v.from <= start && (!v.to || start <= v.to));
+  if (!lock) return vs;
+  const d = new Date(`${start}T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + months);
+  const end = addDays(d.toISOString().slice(0, 10), -1);
+  const after = vs.filter((v) => !v.to || v.to > end).map((v) => (v.from <= end ? { ...v, from: addDays(end, 1) } : v)).filter((v) => v.popId !== lock.popId || v.from > end);
+  return [{ ...lock, to: end }, ...after].sort((a, b) => a.from.localeCompare(b.from));
+}
+/** the price of a running product: its offering, its contract term and the price fixed for the term */
+export const productPriceOn = (p: any, offeringId: string, date: string) => versionsFor(p, offeringId).find((v) => v.from <= date && (!v.to || date <= v.to));
+
+/** TMF620 POP document for a recurring monthly price: price = WITHOUT VAT, tax = VAT on top (blueprint №1, №26) */
+export function popDoc(id: string, name: string, netMinor: number, version: string, from: string, to?: string) {
+  const gross = withVat(netMinor);
+  return {
+    id, name, description: `Абонентская плата ${fmt(netMinor)} без НДС; к оплате ${fmt(gross)} в месяц, в т. ч. НДС ${BILLING.vatRateBp / 100}% ${fmt(gross - netMinor)}`, isBundle: false, lifecycleStatus: "Launched",
+    priceType: "recurring", recurringChargePeriodType: "month", recurringChargePeriodLength: 1, version,
+    price: money(netMinor),
+    tax: [{ taxCategory: "VAT", taxRate: BILLING.vatRateBp / 100, taxAmount: money(gross - netMinor) }],
+    validFor: { startDateTime: localDateTime(from), ...(to ? { endDateTime: localDateTime(addDays(to, 1)) } : {}) },
+    lastUpdate: clock.nowUtc(),
+  };
+}
+
+/** new price version from a date: closes the current version the day before */
+export function addPriceVersion(offeringId: string, amount: unknown, validFrom: string) {
+  const o = mustOffering(offeringId);
+  const amountMinor = toMinor(amount, "amount");                      // catalog price WITHOUT VAT (blueprint №1)
+  if (amountMinor <= 0) throw new TmfError(422, "Цена должна быть больше нуля", "Unprocessable Entity", "INVALID_AMOUNT");
+  // a closed period is not recalculated: no price may start inside it (blueprint №30)
+  if (one("SELECT 1 FROM period_close WHERE period=?", validFrom.slice(0, 7))) throw new TmfError(409, `Период ${validFrom.slice(0, 7)} закрыт: цена с ${validFrom} изменила бы начисления закрытого месяца`, "Conflict", "PERIOD_CLOSED");
+  const versions = priceVersions(offeringId);
+  const last = versions[versions.length - 1];
+  if (last && validFrom <= last.from) throw new TmfError(422, `Новая версия должна начинаться после ${last.from} (начало действующей версии ${last.version})`, "Unprocessable Entity", "INVALID_DATE");
+  if (last) {
+    const p = repo.get(C.pop[0], C.pop[1], last.popId);
+    repo.upsert(C.pop[0], C.pop[1], { ...p, validFor: { ...p.validFor, endDateTime: localDateTime(validFrom) }, lastUpdate: clock.nowUtc() });
+  }
+  const version = String(Number(last?.version ?? 0) + 1);
+  // one price shared by several offerings (Speed Boost: the same price for every contract term) changes on all of them
+  const sharers = last ? repo.list(C.offering[0], C.offering[1], (x) => (x.productOfferingPrice ?? []).some((r: any) => r.id === last.popId)) : [o];
+  const id = sharers.length > 1 ? `${last!.popId}-V${version}` : `POP-${offeringId.replace(/^PO-/, "")}-V${version}`;
+  repo.upsert(C.pop[0], C.pop[1], popDoc(id, `${o.name} — абонплата v${version}`, amountMinor, version, validFrom));
+  for (const x of sharers.length ? sharers : [o])
+    repo.upsert(C.offering[0], C.offering[1], { ...x, productOfferingPrice: [...(x.productOfferingPrice ?? []), ref(C.pop, id, `${o.name} — абонплата v${version}`)], lastUpdate: clock.nowUtc() });
+  journal(null, "PRICE_VERSION", `Тариф «${o.name}»: версия цены ${version} — ${fmt(amountMinor)} без НДС (${fmt(withVat(amountMinor))} с НДС) с ${validFrom}${last ? ` (v${last.version} ${fmt(last.amountMinor)} с НДС действует по ${addDays(validFrom, -1)})` : ""}`, { refType: "ProductOffering", refId: offeringId });
+  const bundles = syncBundles(offeringId, validFrom);
+  return { offeringId, popId: id, version, netMinor: amountMinor, amountMinor: withVat(amountMinor), validFrom, ...(bundles.length ? { bundles } : {}) };
+}
+
+/** the tariffs are linked: a bundle (TMF620 bundledProductOffering, e.g. «Всё в одном» = интернет + ТВ + SIM) costs the sum of
+ *  its parts. A new price of a part gives every bundle that contains it a new price version from the same date. */
+function syncBundles(partId: string, validFrom: string) {
+  const out: { offeringId: string; amountMinor: number }[] = [];
+  // a configurable bundle (bundledProductOfferingOption: the subscriber picks the parts) has no own price — it is the sum of what is ordered
+  for (const b of repo.list(C.offering[0], C.offering[1], (o) => (o.bundledProductOffering ?? []).some((x: any) => x.id === partId) && !(o.bundledProductOffering ?? []).some((x: any) => x.bundledProductOfferingOption))) {
+    // the sum is taken with VAT, as in the price list (3 989,99 + 1 500 + 2 890 = 8 380 ₸); the net price is the largest one whose
+    // price with VAT does not exceed that sum (some sums are not representable in tiyn at 16 % VAT)
+    const grosses = (b.bundledProductOffering as any[]).map((x) => priceOn(x.id, validFrom)?.amountMinor);
+    if (grosses.some((n) => n == null)) continue;
+    const gross = (grosses as number[]).reduce((a, n) => a + n, 0);
+    const cur = priceOn(b.id, validFrom);
+    if (cur && cur.amountMinor === gross) continue;
+    let net = Math.round(gross / (1 + BILLING.vatRateBp / 10000));
+    while (withVat(net) > gross) net--;
+    const last = priceVersions(b.id).at(-1);
+    if (last && validFrom <= last.from) continue;
+    const r = addPriceVersion(b.id, (net / 100).toFixed(2), validFrom);
+    out.push({ offeringId: b.id, amountMinor: r.amountMinor });
+  }
+  return out;
+}
+
+export function tariffsView() {
+  return repo.list(C.offering[0], C.offering[1]).map((o) => ({
+    id: o.id, name: o.name, description: o.description, lifecycleStatus: o.lifecycleStatus, isSellable: isSellable(o),
+    category: o.category?.[0]?.name, validFor: o.validFor,
+    versions: priceVersions(o.id).map((v) => ({ ...v, current: v.from <= clock.today() && (!v.to || clock.today() <= v.to) })),
+    /** «без договора» (contract term 0): the price after / without a fixed-term contract */
+    noContract: (() => { const v = priceVersions(o.id, 0).find((x) => x.from <= clock.today() && (!x.to || clock.today() <= x.to)); return v && priceVersions(o.id, 0)[0]?.popId !== priceVersions(o.id)[0]?.popId ? v : null; })(),
+    oneTime: oneTimePrices(o.id), discounts: discountPrices(o.id), profile: profileOf(o) ?? null,
+    /** TMF671: the promotion a new connection of this offering gets today (the storefront shows the price during it) */
+    promotion: (() => { const t = promotionFor(o.id, clock.today(), termOf(o) ?? 0); return t ? { id: t.id, name: t.name, percentage: t.percentage, months: t.months, popId: t.popId, segment: t.segment, until: t.to ?? null } : null; })(),
+    isBundle: !!o.isBundle, bundle: (o.bundledProductOffering ?? []).map((b: any) => ({ id: b.id, name: b.name, ...(b.bundledProductOfferingOption ? {
+      min: b.bundledProductOfferingOption.numberRelOfferLowerLimit, max: b.bundledProductOfferingOption.numberRelOfferUpperLimit, default: b.bundledProductOfferingOption.numberRelOfferDefault } : {}) })),
+    /** Speed Boost line: download speed (prodSpecCharValueUse), contract term (productOfferingTerm), the storefront price (not charged), free trial days */
+    speed: speedOf(o) ?? null, termMonths: termOf(o) ?? null, trialDays: trialDaysOf(o.id) || null,
+    refPriceMinor: refPriceOn(o.id, (() => { const f = dateOf(o.validFor?.startDateTime); return f && f > clock.today() ? f : clock.today(); })()) ?? null,
+    availableFrom: dateOf(o.validFor?.startDateTime) ?? null, saleEnds: dateOf(o.validFor?.endDateTime) ?? null,
+    terms: (o.productOfferingTerm ?? []).map((t: any) => ({ name: t.name, description: t.description })),
+  }));
+}
+
+/* ───── a new internet plan from the console (TMF620 POST productOffering + productOfferingPrice) ─────
+ * The operator enters every value: name, monthly price with VAT, start of sale, the contract terms on offer and the speed of each.
+ * Stored the same way as the Speed Boost line: one offering per term (PO-DAL<code>-NONE | 12M | 24M | 36M, productOfferingTerm +
+ * prodSpecCharValueUse downloadSpeed), one shared recurring POP (POP-DAL<code>-RC, price without VAT + VAT on top), spec PS-INET-GPON.
+ * The speed must be one the network already has a profile for (BB-<Mbit/s> of the offerings on file). */
+export const PLAN_TERMS: [number, string, string][] = [[0, "NONE", "Без контракта"], [12, "12M", "Контракт 12 мес"], [24, "24M", "Контракт 24 мес"], [36, "36M", "Контракт 36 мес"]];
+
+/** OSS speed profiles the catalog already uses (WELCOME-1M aside) — the choices for a new plan */
+export function speedProfiles(): { id: string; speed: number }[] {
+  const ids = new Set<string>(Object.values(OFFERING_PROFILE));
+  for (const o of repo.list(C.offering[0], C.offering[1])) { const p = profileOf(o); if (p) ids.add(p); }
+  return [...ids].map((id) => ({ id, speed: Number(/^BB-(\d+)$/.exec(id)?.[1] ?? NaN) })).filter((x) => Number.isFinite(x.speed)).sort((a, b) => a.speed - b.speed);
+}
+
+export function createPlan(input: any) {
+  const bad = (msg: string, code = "INVALID_PLAN") => new TmfError(422, msg, "Unprocessable Entity", code);
+  const code = String(input?.code ?? "").trim().toUpperCase();
+  if (!/^[A-Z0-9]{2,10}$/.test(code)) throw bad("Код тарифа: 2–10 латинских букв или цифр, например 300 или HOME300", "INVALID_CODE");
+  const name = String(input?.name ?? "").trim();
+  if (name.length < 3 || name.length > 60) throw bad("Название тарифа: от 3 до 60 символов", "INVALID_NAME");
+  const description = String(input?.description ?? "").trim().slice(0, 300);
+  const gross = toMinor(typeof input?.priceWithVat === "string" ? input.priceWithVat.replace(",", ".").replace(/\s/g, "") : input?.priceWithVat, "priceWithVat");
+  if (gross <= 0) throw bad("Абонплата должна быть больше нуля", "INVALID_AMOUNT");
+  const from = String(input?.validFrom ?? "").trim() || clock.today();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) throw bad("Дата начала продаж: ГГГГ-ММ-ДД", "INVALID_DATE");
+  if (from < clock.today()) throw bad(`Продажи можно начать не раньше сегодняшнего дня (${clock.today()})`, "INVALID_DATE");
+  const profiles = speedProfiles();
+  const terms = (Array.isArray(input?.terms) ? input.terms : []).map((t: any) => ({ months: Number(t?.months), speed: Number(t?.speed) }));
+  if (!terms.length) throw bad("Выберите хотя бы один срок договора", "NO_TERMS");
+  const seen = new Set<number>();
+  for (const t of terms) {
+    if (!PLAN_TERMS.some(([m]) => m === t.months)) throw bad(`Срок договора ${t.months} мес. не из списка: без контракта, 12, 24 или 36 мес`, "INVALID_TERM");
+    if (seen.has(t.months)) throw bad(`Срок ${t.months} мес. указан дважды`, "INVALID_TERM");
+    seen.add(t.months);
+    if (!profiles.some((p) => p.speed === t.speed)) throw bad(`Скорость ${t.speed} Мбит/с: для неё в сети нет профиля. Доступно: ${profiles.map((p) => p.speed).join(", ")}`, "INVALID_SPEED");
+  }
+  const popId = `POP-DAL${code}-RC`;
+  const ids = terms.map((t: any) => `PO-DAL${code}-${PLAN_TERMS.find(([m]) => m === t.months)![1]}`);
+  for (const id of [popId, ...ids]) if (repo.get(C.offering[0], C.offering[1], id) || repo.get(C.pop[0], C.pop[1], id)) throw new TmfError(409, `Тариф с кодом ${code} уже есть в каталоге (${id})`, "Conflict", "PLAN_EXISTS");
+  if (repo.list(C.offering[0], C.offering[1], (o) => o.name === name && isSellable(o)).length) throw new TmfError(409, `Тариф «${name}» уже продаётся — выберите другое название`, "Conflict", "PLAN_EXISTS");
+  // the price list gives the sum WITH VAT; the catalog stores the price WITHOUT VAT, never above the announced sum (as the seed does)
+  let net = Math.round(gross / (1 + BILLING.vatRateBp / 10000));
+  while (withVat(net) > gross) net--;
+  repo.upsert(C.pop[0], C.pop[1], { ...popDoc(popId, `${name} — абонплата v1`, net, "1", from), "@type": "ProductOfferingPrice" });
+  const spec = { id: "PS-INET-GPON", href: hrefOf("TMF620", "/productSpecification", "PS-INET-GPON"), name: "Интернет GPON", version: "1", "@referredType": "ProductSpecification" };
+  const out: any[] = [];
+  terms.forEach((t: any, k: number) => {
+    const label = PLAN_TERMS.find(([m]) => m === t.months)![2];
+    const doc = {
+      id: ids[k], name, description: description || `Интернет GPON ${t.speed} Мбит/с, ${label.toLowerCase()}; роутер Wi-Fi (ONT) в комплекте`,
+      version: "1", isBundle: false, isSellable: true, lifecycleStatus: "Launched", category: [{ id: "Интернет", name: "Интернет" }],
+      productOfferingTerm: [{ name: label, duration: { amount: t.months, units: "month" },
+        description: t.months ? "Абонплата фиксирована в тенге на весь срок; досрочное расторжение — без неустойки" : "Без срочного контракта", "@type": "ProductOfferingTerm" }],
+      prodSpecCharValueUse: [{ name: "downloadSpeed", valueType: "integer", minCardinality: 1, maxCardinality: 1,
+        productSpecCharacteristicValue: [{ value: t.speed, unitOfMeasure: "Mbps", isDefault: true, valueType: "integer" }], productSpecification: { id: spec.id, href: spec.href, "@referredType": "ProductSpecification" } }],
+      productSpecification: spec, validFor: { startDateTime: localDateTime(from) }, productOfferingPrice: [ref(C.pop, popId, `${name} — абонплата v1`)],
+      lastUpdate: clock.nowUtc(), "@type": "ProductOffering",
+    };
+    out.push(repo.upsert(C.offering[0], C.offering[1], doc));
+  });
+  // the convergent bundle (internet + SIM + ТВ+) lists every internet offering the subscriber may pick
+  const bundle = offering("PO-BNDL-CONV");
+  if (bundle) repo.upsert(C.offering[0], C.offering[1], { ...bundle, bundledProductOffering: [...(bundle.bundledProductOffering ?? []), ...ids.map((id: string) => ({ id, href: hrefOf("TMF620", "/productOffering", id), name,
+    bundledProductOfferingOption: { numberRelOfferLowerLimit: 0, numberRelOfferUpperLimit: 1, numberRelOfferDefault: 0 }, "@referredType": "ProductOffering" }))], lastUpdate: clock.nowUtc() });
+  journal(null, "PRICE_VERSION", `Новый тариф «${name}» (TMF620): ${fmt(gross)} в месяц с НДС (${fmt(net)} без НДС) с ${from}; ${terms.map((t: any) => `${PLAN_TERMS.find(([m]) => m === t.months)![2].toLowerCase()} — ${t.speed} Мбит/с`).join(", ")}`, { refType: "ProductOffering", refId: ids[0] });
+  return { code, name, popId, priceWithVatMinor: withVat(net), netMinor: net, validFrom: from, offerings: out.map((o) => ({ id: o.id, termMonths: termOf(o), speed: speedOf(o), profile: profileOf(o) })) };
+}

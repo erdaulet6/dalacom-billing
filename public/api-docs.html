@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DALACOM · TMF Open API (Swagger)</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="stylesheet" href="/swagger-ui/swagger-ui.css" />
+  <style>body{margin:0;font-family:system-ui,sans-serif;background:#fff}header{display:flex;gap:12px;align-items:center;padding:12px 20px;border-bottom:2px solid #0B6BDB;flex-wrap:wrap}header b{color:#0B6BDB;font-size:18px}select{height:36px;border-radius:10px;border:1px solid #E3E9F2;padding:0 10px;font-size:14px}a{color:#0B6BDB}</style>
+</head>
+<body>
+  <header><b>DALACOM</b><span>Официальные спецификации TM Forum v4 (без изменений; basePath — путь сервиса)</span>
+    <select id="api" aria-label="API"></select><a href="/">← В приложение</a></header>
+  <div id="ui"></div>
+  <script src="/swagger-ui/swagger-ui-bundle.js"></script>
+  <script>
+    fetch('/dalacom/v1/apis').then(function (r) { return r.json(); }).then(function (j) {
+      var sel = document.getElementById('api');
+      var want = new URLSearchParams(location.search).get('api') || 'TMF678';
+      j.apis.forEach(function (a) { var o = document.createElement('option'); o.value = a.id; o.textContent = a.id + ' ' + a.title + ' v' + a.version; if (a.id === want) o.selected = true; sel.appendChild(o); });
+      function show(id) {
+        SwaggerUIBundle({ url: '/dalacom/v1/apis/' + id + '/swagger.json', dom_id: '#ui', deepLinking: true,
+          requestInterceptor: function (r) { if (r.method === 'POST') r.headers['Idempotency-Key'] = crypto.randomUUID(); return r; } });
+      }
+      sel.onchange = function () { history.replaceState(null, '', '?api=' + sel.value); show(sel.value); };
+      show(sel.value);
+    });
+  </script>
+</body>
+</html>

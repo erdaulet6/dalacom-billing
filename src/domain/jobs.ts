@@ -1,0 +1,176 @@
+/**
+ * Daily jobs — billing specification v1.2.1 §5. Local time UTC+5, the day starts at 00:00.
+ *
+ *  00:00 (MODE_RECHECK_TIME), in this order:
+ *    1. payments with paid_at before 00:00 — already posted when they arrived;
+ *    2. postpaid, the day after a postpaid month (the month runs from the connection day — user, 10.12.2026): the bill for
+ *       that month, payable within BILLING.dueAfterDays (a 0 ₸ invoice is not issued — D-11);
+ *    3. prepaid, next_charge_date = today: debit attempt; short → "wait until 23:59", the mode is untouched;
+ *    4. postpaid: minimal access when an invoice is unpaid on due_date + POSTPAID_GRACE_DAYS; after
+ *       POSTPAID_CLOSE_AFTER_MIN_DAYS (45) on minimal access with the debt unpaid — the contract is closed (NON_PAYMENT),
+ *       warnings 7, 3 and 1 day before (Hold doc F-09 / FR-X-01, user 10.12.2026);
+ *    5. recheck of modes (both models): where the last series failed — check the condition again, a new series;
+ *    6. reminders (REMINDER_DAYS_BEFORE);
+ *    7. dashboard figures.
+ *  23:59 (PREPAID_RECHECK_TIME): prepaid accounts waiting since 00:00 — still short → ask for MIN from the next day.
+ *
+ * The jobs run day by day for every 00:00 and 23:59 between the last run and the business time, with the business time
+ * pinned to the job moment; the OSS simulator answers inside the same moment (so the simulated history equals a
+ * continuously running billing). The last moment done is kept in settings.jobs_mark ("YYYY-MM-DD HH:MM").
+ */
+import { SPEC } from "../config.ts";
+import { addDays, clock, diffDays, isoWithOffset } from "../clock.ts";
+import { all, getSetting, one, run, setSetting, tx } from "../db.ts";
+import { fmt } from "../money.ts";
+import { balances, getAccount, syncAccount, syncProductStatuses, productsOf, dateOf } from "./accounts.ts";
+import { activeModeOrder, drainOss, ossPause, modeOf, pastDueBills, postpaidDunning, requestMode, restrictableOverdue, restrictionDateOf } from "./access.ts";
+import { resolveAttention } from "./attention.ts";
+import { billPostpaid, cycleAt, postAnchorDate } from "./billing.ts";
+import { journal } from "./common.ts";
+import { prepaidMidnight, prepaidNeededMode, prepaidRecheck } from "./cycle.ts";
+import { notify } from "./notify.ts";
+import { disconnect, holdMidnight } from "./hold.ts";
+
+const MARK = "jobs_mark";
+/** business time at which the simulated network answers the orders of the night (00:00 + 3 min) */
+const NET_ANSWER = "00:03";
+const keyNow = () => `${clock.today()} ${isoWithOffset(clock.now()).slice(11, 16)}`;
+const MIDNIGHT = SPEC.modeRecheckTime, RECHECK = SPEC.prepaidRecheckTime;
+function nextMoment(k: string): string {
+  const [d, t] = k.split(" ");
+  return t < RECHECK ? `${d} ${RECHECK}` : `${addDays(d, 1)} ${MIDNIGHT}`;
+}
+/** the latest job moment at or before k */
+function lastMomentAt(k: string): string {
+  const [d, t] = k.split(" ");
+  return t >= RECHECK ? `${d} ${RECHECK}` : `${d} ${MIDNIGHT}`;
+}
+
+let running: Promise<number> | null = null;
+/** run every due job moment up to the business time now; returns the number of moments run */
+export function runDailyJobs(maxMoments = 1600): Promise<number> {
+  if (!SPEC.jobs) return Promise.resolve(0);
+  if (running) return running.then(() => runDailyJobs(maxMoments));
+  let job!: Promise<number>;
+  job = (async () => {
+    await Promise.resolve();   // let `running` be assigned before the body (an early return must not leave it set)
+    let n = 0;
+    try {
+      const now = keyNow();
+      let mark = getSetting(MARK);
+      if (!mark || mark > now) { setSetting(MARK, lastMomentAt(now)); return 0; }
+      ossPause.on = true;
+      for (let m = nextMoment(mark); m <= now && n < maxMoments; m = nextMoment(m), n++) {
+        const [d, t] = m.split(" ");
+        await clock.at(d, t, async () => {
+          await tx(() => { t === RECHECK ? job2359() : job0000(); setSetting(MARK, m); });
+        });
+        // the network answers a few minutes later (reference model: 3 min): the orders of 00:00 — at 00:03 of the same day;
+        // the orders of 23:59 — after the next day's 00:00 job (at 00:03), exactly as in a continuously running billing
+        if (t === MIDNIGHT) await clock.at(d, NET_ANSWER, () => drainOss());
+      }
+    } finally { if (running === job) running = null; ossPause.on = false; }
+    return n;
+  })();
+  running = job;
+  return job;
+}
+/** the jobs start from the business time now (after a reset or a clock jump backwards) */
+export function resetJobsMark() { setSetting(MARK, lastMomentAt(keyNow())); }
+export const jobsMark = () => getSetting(MARK) ?? null;
+
+const openAccounts = () => all<any>("SELECT id, payment_type FROM account WHERE status='OPEN' ORDER BY id");
+const activated = (accountId: string) => productsOf(accountId).some((p) => p.startDate && dateOf(p.startDate)! <= clock.today());
+
+/** postpaid mode by the rules now (for the nightly recheck) */
+function postpaidNeededMode(accountId: string): "FULL" | "MIN" {
+  if (restrictableOverdue(accountId).amount > 0) return "MIN";
+  return pastDueBills(accountId).length ? modeOf(getAccount(accountId)!) : "FULL";
+}
+
+function job0000() {
+  const today = clock.today();
+  let bills = 0, debits = 0, mins = 0, rechecks = 0, closed = 0;
+  for (const a of openAccounts()) {
+    if (!activated(a.id)) continue;
+    holdMidnight(a.id);                                   // Hold: ends by itself on its date (and the reminder the day before)
+    if (a.payment_type === "postpaid") {
+      // step 2: the bill on the day after the postpaid month (from the connection day: 13.12–12.01 → bill 13.01)
+      const anchor = postAnchorDate(a.id), yesterday = addDays(today, -1);
+      if (anchor && yesterday >= anchor && cycleAt(anchor, yesterday).end === yesterday) {
+        const acc = getAccount(a.id)!;
+        if (acc.switch_request) {
+          journal(a.id, "MODEL_CHANGE", "Заявка на переход на аванс не оплачена до конца расчётного месяца — снята (вопрос №30), выставляется обычный счёт");
+          run("UPDATE account SET switch_request=NULL WHERE id=?", a.id);
+        }
+        const r = billPostpaid(a.id);
+        if (r.outcome === "billed") bills++;
+      }
+      // step 4b: 45 days on minimal access with the debt unpaid → the contract is closed (warnings 7, 3, 1 day before)
+      if (nonPaymentClosure(a.id)) { closed++; continue; }
+      // step 4: minimal access on due_date + GRACE
+      const before = activeModeOrder(a.id);
+      postpaidDunning(a.id);
+      if (!before && activeModeOrder(a.id)) mins++;
+      // step 6: reminders — 3 days before the due date and 3 days before minimal access
+      for (const b of all<any>(`SELECT b.id, b.due_date, b.amount_minor - COALESCE((SELECT SUM(amount_minor) FROM allocation x WHERE x.bill_id=b.id AND x.reversed_at IS NULL),0) AS rest FROM bill b WHERE b.account_id=?`, a.id)) {
+        if (b.rest <= 0) continue;
+        if (addDays(b.due_date, -SPEC.reminderDaysBefore) === today)
+          notify(a.id, "due_reminder", `due:${b.id}`, `Напоминание: до ${b.due_date.slice(8, 10)}.${b.due_date.slice(5, 7)} оплатите ${fmt(b.rest)} по счёту ${b.id}`);
+        if (addDays(restrictionDateOf(b.due_date), -SPEC.reminderDaysBefore) === today && modeOf(getAccount(a.id)!) === "FULL")
+          notify(a.id, "due_reminder", `premin:${b.id}`, `Счёт ${b.id} не оплачен: через ${SPEC.reminderDaysBefore} дня — минимальный доступ (${SPEC.minAccessSpeedMbps} Мбит/с). Оплатите ${fmt(b.rest)}`);
+      }
+    } else {
+      // step 3: prepaid debit attempt (+ its reminder)
+      debits += prepaidMidnight(a.id).filter((x) => x.outcome === "debited").length;
+    }
+    // step 5: nightly recheck of modes, both models (decided 07.12)
+    const acc = getAccount(a.id)!;
+    if (acc.retry_target && !activeModeOrder(a.id)) {
+      const need = acc.payment_type === "prepaid" ? prepaidNeededMode(a.id) : postpaidNeededMode(a.id);
+      if (need !== modeOf(acc)) {
+        journal(a.id, "ACCESS_MODE", `${MIDNIGHT}: режим ${modeOf(acc)}, по правилам нужен ${need} — новая серия заказов`);
+        requestMode(a.id, need, "RETRY", `ночная перепроверка режимов: нужен ${need}`);
+        rechecks++;
+      } else {
+        run("UPDATE account SET retry_target=NULL WHERE id=?", a.id);
+        resolveAttention({ accountId: a.id, type: "MODE_ORDER_FAILED" }, "system", "условие перестало действовать");
+      }
+    }
+    syncProductStatuses(a.id);
+    syncAccount(a.id);
+  }
+  // step 7: dashboard figures of the day
+  const minAccounts = Number(one<any>("SELECT COUNT(*) n FROM account WHERE status='OPEN' AND access_state='restricted'")?.n ?? 0);
+  journal(null, "DAILY_JOB", `Задача ${MIDNIGHT} ${today}: счетов ${bills}, списаний ${debits}, заказов на мин. доступ ${mins}, новых серий ${rechecks}, договоров закрыто за неуплату ${closed}; ЛС на минимальном доступе ${minAccounts}`);
+}
+
+/** postpaid on minimal access since min_start (day 1) with an unpaid overdue bill: closed at 00:00 of day 46 (NON_PAYMENT);
+ *  a payment that clears the overdue bills returns full access (postpaidReturn) and min_start is reset, so the count stops */
+function nonPaymentClosure(accountId: string): boolean {
+  const acc = getAccount(accountId)!;
+  if (acc.status !== "OPEN" || acc.payment_type !== "postpaid" || modeOf(acc) !== "MIN" || !acc.min_start) return false;
+  const debt = restrictableOverdue(accountId).amount;
+  if (debt <= 0) return false;
+  const today = clock.today();
+  const closeOn = addDays(acc.min_start, SPEC.postpaidCloseAfterMinDays);
+  if (today < closeOn) {
+    const left = diffDays(today, closeOn);
+    if ([7, 3, 1].includes(left))
+      notify(accountId, "disconnected", `nonpay-warn:${acc.min_start}:${left}`, `Долг ${fmt(debt)} не оплачен ${SPEC.postpaidCloseAfterMinDays - left} дн. — через ${left} дн. (${closeOn.slice(8, 10)}.${closeOn.slice(5, 7)}) договор будет закрыт. Оплатите долг в приложении DALACOM, чтобы сохранить договор и вернуть скорость тарифа`);
+    return false;
+  }
+  journal(accountId, "TERMINATION", `${SPEC.postpaidCloseAfterMinDays} дн. минимального доступа (с ${acc.min_start}) без оплаты долга ${fmt(debt)} — договор закрывается автоматически (NON_PAYMENT); долг остаётся на лицевом счёте и передаётся во взыскание`);
+  disconnect(accountId, { reason: "NON_PAYMENT", by: "system" });
+  const left = balances(accountId).outstanding;
+  if (left > 0) journal(accountId, "COLLECTION", `Долг ${fmt(left)} передан во взыскание (договор закрыт за неуплату)`, { book: "AR", amount: 0 });
+  notify(accountId, "disconnected", `nonpay-closed:${accountId}`, `Договор закрыт: ${SPEC.postpaidCloseAfterMinDays} дней без оплаты долга. Долг ${fmt(left)} остаётся к оплате — счета и оплата доступны в приложении DALACOM`);
+  return true;
+}
+
+function job2359() {
+  let n = 0;
+  for (const a of openAccounts()) if (a.payment_type === "prepaid") n += prepaidRecheck(a.id).filter((x) => x.outcome === "rejected").length;
+  if (n) journal(null, "DAILY_JOB", `Задача ${RECHECK} ${clock.today()}: заказов на минимальный доступ ${n}`);
+}
+

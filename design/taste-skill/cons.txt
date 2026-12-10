@@ -1,0 +1,227 @@
+consistency  C:\Users\erdad\DALACOM_BSS_OSS_Billing\dist\site\index.html
+
+1440x900  10 screens, 1 held section  0 FAIL  16 WARN
+  WARN assets          (the page)
+       the data file http://127.0.0.1:5200/dalacom/v1/tariffs did not load (404)
+       fix: fix the path, or remove the reference
+  WARN empty-visual    section#how > div.wrap.mo-pc__grid > div.mo-pc__visuals.frame > figure.mo-pc__visual:nth-of-type(3)  "photo-f178832172-960.jpg"
+       the picture photo-f178832172-960.jpg has loaded but stays at opacity 0.00 once the page is scrolled through, still 1.1 s after it is brought to the middle of the screen: its frame shows only its ground (a reveal that never fires) (caught mid-way through a scroll-linked animation)  [1440-10-empty-visual.jpg]
+       fix: show the picture at rest: reveal it with a threshold the frame can reach (0.1-0.2), or not at all
+  WARN scroll-linked   section#how > div.wrap.mo-pc__grid  "Подключение в четыре шага Проверяете адр"
+       held on screen for 1 screen of scroll (position: sticky), and 8 parts inside change as the page scrolls through it (colour, opacity, moves): h3, h3, figure.mo-pc__visual.mo-pc__visual--lit:nth-of-type(1), figure.mo-pc__visual.mo-pc__visual--lit:nth-of-type(2), ... (inside a dealt moment's section, [data-moment]: expected on every kind, two moments at most, house rule; its still is judged under reduced motion)  [1440-11-scroll-linked.jpg]
+       fix: remove the scroll-driven motion; motion lives inside a visual as a small loop
+  WARN scroll-reveal   section#tariffs > div.wrap.grid > figure.develop.span-6
+       animates in when scrolled into view (shrinks from 1.06, unblurs) (inside a dealt moment's section, [data-moment]: an enter moment is expected on every kind; its still is judged under reduced motion)  [1440-04-scroll-reveal.jpg]
+       fix: show it at rest: no fade, rise or unmask when it is scrolled into view
+  WARN scroll-reveal   section#how  "Подключение в четыре шага Проверяете адр"
+       starts "border-left-color" (0.3 s) the moment it is scrolled into view (an IntersectionObserver) on li.mo-pc__step:nth-of-type(1) (inside a dealt moment's section, [data-moment]: an enter moment is expected on every kind; its still is judged under reduced motion)  [1440-08-scroll-reveal.jpg]
+       fix: show it at rest: no fade, rise or unmask when it is scrolled into view
+  WARN cta             section#how  "Подключение в четыре шага"
+       a section over 1.5 screens long with no link or button in it  [1440-09-cta.jpg]
+       fix: add the action: a button in the hero, one on every priced item, one in the closing section
+  WARN copy-headline   h1#hero-h  "Домашний интернет GPON в Маншуке"
+       the h1 has 1 word (2 to 8 read at a glance)  [1440-01-copy-headline.jpg]
+       fix: put the category noun in the h1 (and who it is for, or where), in 2 to 8 words
+  WARN section-gaps    main#top > section.hero.hero--photo / section#tariffs
+       114px between these sections, -53% against the median 242px  [1440-05-section-gaps.jpg]
+       fix: use one gap between sections (all within 25% of each other)
+  WARN photo-set       section#tariffs > div.wrap.grid > figure.develop.span-6 > img  "photo-f104663425-960.jpg"
+       8 photographs in more than one look: lightness from 0.08 to 0.93; saturation from 0.25 to 0.61; the odd one out is photo-f104663425-960.jpg  [1440-06-photo-set.jpg]
+       fix: grade the photographs to one look (light, colour, warmth), or replace the odd one out
+  WARN photo-credit    (the page text)
+       1 library source (wikimedia): the page credits wikimedia; confirm each shows the client's own product, place or people
+       fix: confirm the library photograph shows the client's own product, place or people; otherwise replace it
+  WARN nav-labels      header.nav.nav--split > div.wrap.nav__bar > a.nav__logo  "DALACOM"
+       "DALACOM" opens a section headed "Домашний интернет GPON в Маншуке"  [1440-02-nav-labels.jpg]
+       fix: name each nav link after the heading of the section it opens
+  WARN label-centre    header.nav.nav--split > div.wrap.nav__bar > div.nav__actions > a.btn.btn--primary  "Заказать подключение"
+       its label sits 18px off-centre (25px of room at the left, 43px at the right)  [1440-03-label-centre.jpg]
+       fix: centre the label in its button, or fill the empty side with an icon
+  WARN nav-current     header.nav.nav--split
+       the nav stays on screen with 4 links to the page's sections, but never marks the one you are in (no link changes as the page scrolls)  [1440-07-nav-current.jpg]
+       fix: mark the link of the section on screen (a colour, a weight or a line under it) as the visitor scrolls
+  WARN skip-link       header.nav.nav--split > div.wrap.nav__bar > a.skip-link:nth-of-type(1)  "К содержанию"
+       the first Tab stop is "К содержанию", not a skip link: a keyboard user tabs through the whole nav on every visit
+       fix: add the starter's skip link as the header's first child: <a class="skip-link" href="#top">Skip to content</a>
+  WARN action-repeat   header.nav.nav--split > div.wrap.nav__bar > div.nav__actions > a.btn.btn--primary:nth-of-type(2)  "заказать подключение"
+       "заказать подключение" shows 2 times on the first screen at 1440px (nav, hero): the nav's button and the hero's; nothing else on the screen may repeat it  [1440-12-action-repeat.jpg]
+       fix: show the action once a screen besides the nav's button: the hero's, the close's or the phone bar's, never all at once
+  WARN container-edges div.wrap.mo-pc__grid > div.mo-pc__text > ol.mo-pc__steps > li.mo-pc__step:nth-of-type(1)  "Проверяете адрес Пишете улицу и дом. При"
+       4 text blocks start on a left line at x 106, 26px from the container's left: text starts on the container's left, or on one split line (x 623, 732, 841) (also "Выбираете тариф и время визита Т", "Монтажник заводит оптику в дом К", "Интернет работает с этого дня Аб") (it is in a scroll scene: told as a WARN) (SR-6)  [1440-rhythm-01-container-edges.jpg]
+       fix: start the text on the container's left, or on the one split line every split shares
+
+1024x768  10 screens, 1 held section  0 FAIL  11 WARN
+  WARN empty-visual    section#how > div.wrap.mo-pc__grid > div.mo-pc__visuals.frame > figure.mo-pc__visual:nth-of-type(3)  "photo-f178832172-960.jpg"
+       the picture photo-f178832172-960.jpg has loaded but stays at opacity 0.00 once the page is scrolled through, still 1.1 s after it is brought to the middle of the screen: its frame shows only its ground (a reveal that never fires) (caught mid-way through a scroll-linked animation)  [1024-08-empty-visual.jpg]
+       fix: show the picture at rest: reveal it with a threshold the frame can reach (0.1-0.2), or not at all
+  WARN scroll-linked   section#how > div.wrap.mo-pc__grid  "Подключение в четыре шага Проверяете адр"
+       held on screen for 1 screen of scroll (position: sticky), and 8 parts inside change as the page scrolls through it (colour, opacity, moves): h3, h3, figure.mo-pc__visual.mo-pc__visual--lit:nth-of-type(1), figure.mo-pc__visual.mo-pc__visual--lit:nth-of-type(2), ... (inside a dealt moment's section, [data-moment]: expected on every kind, two moments at most, house rule; its still is judged under reduced motion)  [1024-10-scroll-linked.jpg]
+       fix: remove the scroll-driven motion; motion lives inside a visual as a small loop
+  WARN scroll-reveal   section#tariffs > div.wrap.grid > figure.develop.span-6
+       animates in when scrolled into view (shrinks from 1.06, unblurs) (inside a dealt moment's section, [data-moment]: an enter moment is expected on every kind; its still is judged under reduced motion)  [1024-02-scroll-reveal.jpg]
+       fix: show it at rest: no fade, rise or unmask when it is scrolled into view
+  WARN scroll-reveal   section#how  "Подключение в четыре шага Проверяете адр"
+       starts "border-left-color" (0.3 s) the moment it is scrolled into view (an IntersectionObserver) on li.mo-pc__step:nth-of-type(1) (inside a dealt moment's section, [data-moment]: an enter moment is expected on every kind; its still is judged under reduced motion)  [1024-05-scroll-reveal.jpg]
+       fix: show it at rest: no fade, rise or unmask when it is scrolled into view
+  WARN cta             section#how  "Подключение в четыре шага"
+       a section over 1.5 screens long with no link or button in it  [1024-06-cta.jpg]
+       fix: add the action: a button in the hero, one on every priced item, one in the closing section
+  WARN section-gaps    main#top > section.hero.hero--photo / section#tariffs
+       116px between these sections, -45% against the median 210px  [1024-03-section-gaps.jpg]
+       fix: use one gap between sections (all within 25% of each other)
+  WARN section-gaps    section#access / section#faq
+       325px between these sections, +55% against the median 210px  [1024-09-section-gaps.jpg]
+       fix: use one gap between sections (all within 25% of each other)
+  WARN photo-set       div.wrap.mo-pc__grid > div.mo-pc__visuals.frame > figure.mo-pc__visual:nth-of-type(3) > img  "photo-f178832172-960.jpg"
+       5 photographs in more than one look: lightness from 0.56 to 0.94; saturation from 0.24 to 0.63; the odd one out is photo-f178832172-960.jpg  [1024-07-photo-set.jpg]
+       fix: grade the photographs to one look (light, colour, warmth), or replace the odd one out
+  WARN label-centre    header.nav.nav--split > div.wrap.nav__bar > div.nav__actions > a.btn.btn--primary  "Заказать подключение"
+       its label sits 18px off-centre (25px of room at the left, 43px at the right)  [1024-01-label-centre.jpg]
+       fix: centre the label in its button, or fill the empty side with an icon
+  WARN nav-current     header.nav.nav--split
+       the nav stays on screen with 4 links to the page's sections, but never marks the one you are in (no link changes as the page scrolls)  [1024-04-nav-current.jpg]
+       fix: mark the link of the section on screen (a colour, a weight or a line under it) as the visitor scrolls
+  WARN action-repeat   header.nav.nav--split > div.wrap.nav__bar > div.nav__actions > a.btn.btn--primary:nth-of-type(2)  "заказать подключение"
+       "заказать подключение" shows 2 times on the first screen at 1024px (nav, hero): the nav's button and the hero's; nothing else on the screen may repeat it  [1024-11-action-repeat.jpg]
+       fix: show the action once a screen besides the nav's button: the hero's, the close's or the phone bar's, never all at once
+
+820x1180  10 screens  0 FAIL  8 WARN
+  WARN scroll-reveal   section#tariffs > div.wrap.grid > figure.develop.span-6
+       starts an animation (1.6 s) the moment it is scrolled into view (an IntersectionObserver) on img (inside a dealt moment's section, [data-moment]: an enter moment is expected on every kind; its still is judged under reduced motion)  [820-02-scroll-reveal.jpg]
+       fix: show it at rest: no fade, rise or unmask when it is scrolled into view
+  WARN no-visual       section#access  "Минимальный доступ вместо отключения"
+       pictures, effects and mocks cover 20% of this section; a feature section needs a visual (about 25% or more)  [820-06-no-visual.jpg]
+       fix: give the section a visual: a UI fragment on a ground, real icons, or a photograph that fits
+  WARN cta             section#how  "Подключение в четыре шага"
+       a section over 1.5 screens long with no link or button in it  [820-04-cta.jpg]
+       fix: add the action: a button in the hero, one on every priced item, one in the closing section
+  WARN section-gaps    section#map / section#access
+       525px between these sections, +30% against the median 403px  [820-05-section-gaps.jpg]
+       fix: use one gap between sections (all within 25% of each other)
+  WARN section-gaps    section#faq / footer#contact
+       537px between these sections, +33% against the median 403px  [820-08-section-gaps.jpg]
+       fix: use one gap between sections (all within 25% of each other)
+  WARN photo-set       section#tariffs > div.wrap.grid > figure.develop.span-6 > img  "photo-f104663425-960.jpg"
+       10 photographs in more than one look: lightness from 0.07 to 0.93; saturation from 0.25 to 0.66; the odd one out is photo-f104663425-960.jpg  [820-03-photo-set.jpg]
+       fix: grade the photographs to one look (light, colour, warmth), or replace the odd one out
+  WARN label-centre    header.nav.nav--split > div.wrap.nav__bar > div.nav__actions > a.btn.btn--primary  "Заказать подключение"
+       its label sits 18px off-centre (25px of room at the left, 43px at the right)  [820-01-label-centre.jpg]
+       fix: centre the label in its button, or fill the empty side with an icon
+  WARN empty-area      footer#contact  "Заказать подключение"
+       46% of the section is empty: 400px of empty rows between its content, 6% beside content that covers under half the container, in its 988px of rows (WARN over 35%, FAIL over 50%)  [820-07-empty-area.jpg]
+       fix: fill the section: a picture or a second column beside the words, or more of its own content; the section stays one or two screens tall (T-height)
+
+768x1024  10 screens  0 FAIL  8 WARN
+  WARN scroll-reveal   section#tariffs > div.wrap.grid > figure.develop.span-6
+       starts an animation (1.6 s) the moment it is scrolled into view (an IntersectionObserver) on img (inside a dealt moment's section, [data-moment]: an enter moment is expected on every kind; its still is judged under reduced motion)  [768-02-scroll-reveal.jpg]
+       fix: show it at rest: no fade, rise or unmask when it is scrolled into view
+  WARN no-visual       section#access  "Минимальный доступ вместо отключения"
+       pictures, effects and mocks cover 17% of this section; a feature section needs a visual (about 25% or more)  [768-07-no-visual.jpg]
+       fix: give the section a visual: a UI fragment on a ground, real icons, or a photograph that fits
+  WARN cta             section#how  "Подключение в четыре шага"
+       a section over 1.5 screens long with no link or button in it  [768-03-cta.jpg]
+       fix: add the action: a button in the hero, one on every priced item, one in the closing section
+  WARN section-gaps    section#how / section#map
+       351px between these sections, +27% against the median 276px  [768-05-section-gaps.jpg]
+       fix: use one gap between sections (all within 25% of each other)
+  WARN section-gaps    section#map / section#access
+       370px between these sections, +34% against the median 276px  [768-06-section-gaps.jpg]
+       fix: use one gap between sections (all within 25% of each other)
+  WARN photo-set       ol.mo-pc__steps > li.mo-pc__step:nth-of-type(3) > figure.mo-pc__visual > img  "photo-f178832172-960.jpg"
+       6 photographs in more than one look: lightness from 0.54 to 0.94; saturation from 0.23 to 0.65; the odd one out is photo-f178832172-960.jpg  [768-04-photo-set.jpg]
+       fix: grade the photographs to one look (light, colour, warmth), or replace the odd one out
+  WARN label-centre    header.nav.nav--split > div.wrap.nav__bar > div.nav__actions > a.btn.btn--primary  "Заказать подключение"
+       its label sits 18px off-centre (25px of room at the left, 43px at the right)  [768-01-label-centre.jpg]
+       fix: centre the label in its button, or fill the empty side with an icon
+  WARN empty-area      footer#contact  "Заказать подключение"
+       36% of the section is empty: 256px of empty rows between its content, 5% beside content that covers under half the container, in its 832px of rows (WARN over 35%, FAIL over 50%)  [768-08-empty-area.jpg]
+       fix: fill the section: a picture or a second column beside the words, or more of its own content; the section stays one or two screens tall (T-height)
+
+390x844  13 screens  0 FAIL  10 WARN
+  WARN scroll-reveal   section#tariffs > div.wrap.grid > figure.develop.span-6
+       starts an animation (1.6 s) the moment it is scrolled into view (an IntersectionObserver) on img (inside a dealt moment's section, [data-moment]: an enter moment is expected on every kind; its still is judged under reduced motion)  [390-03-scroll-reveal.jpg]
+       fix: show it at rest: no fade, rise or unmask when it is scrolled into view
+  WARN cta             section#tariffs  "Тарифы GPON. Цена с НДС, без платы за по"
+       a section over 1.5 screens long with no link or button in it  [390-04-cta.jpg]
+       fix: add the action: a button in the hero, one on every priced item, one in the closing section
+  WARN cta             section#how  "Подключение в четыре шага"
+       a section over 1.5 screens long with no link or button in it  [390-05-cta.jpg]
+       fix: add the action: a button in the hero, one on every priced item, one in the closing section
+  WARN cta             section#access  "Минимальный доступ вместо отключения"
+       a section over 1.5 screens long with no link or button in it  [390-07-cta.jpg]
+       fix: add the action: a button in the hero, one on every priced item, one in the closing section
+  WARN section-gaps    main#top > section.hero.hero--photo / section#tariffs
+       131px between these sections, -45% against the median 237px  [390-02-section-gaps.jpg]
+       fix: use one gap between sections (all within 25% of each other)
+  WARN photo-set       main#top > section.hero.hero--photo > img.hero__bg  "photo-f159898948-960.jpg"
+       2 photographs in more than one look: lightness from 0.58 to 0.93; the odd one out is photo-f159898948-960.jpg  [390-01-photo-set.jpg]
+       fix: grade the photographs to one look (light, colour, warmth), or replace the odd one out
+  WARN orphan          div.wrap.grid > div.span-6 > ul.rows > li:nth-of-type(4)  "Автоплатёж Kaspi пополняет сам"
+       its last line holds only "сам"  [390-06-orphan.jpg]
+       fix: rebalance the text (text-wrap: pretty, or a shorter line) so the last line holds more than one short word
+  WARN container-edges div.wrap.mo-pc__grid > div.mo-pc__text > ol.mo-pc__steps > li.mo-pc__step:nth-of-type(1)  "Проверяете адрес Пишете улицу и дом. При"
+       16 text blocks start on a left line at x 50, 26px from the container's left: text starts on the container's left, or on one split line (x 177, 207, 238) (also "Проверяете адрес", "Пишете улицу и дом. Приложение с", "Пишете улицу и дом. Приложение с") (it is in a scroll scene: told as a WARN) (SR-6)  [390-rhythm-01-container-edges.jpg]
+       fix: start the text on the container's left, or on the one split line every split shares
+  WARN empty-visual    img (screen-inbox.jpg)  "screen-inbox.jpg"
+       on a phone over a slow mobile line (1.6 Mbit/s) the frame of screen-inbox.jpg is still empty 1 s after a tap on "Вопросы" in the menu brings it on screen: the file is 160 KB, 780px wide for a 321px frame  [390-slow-01-empty-visual.jpg]
+       fix: serve the photograph at the size it is drawn (srcset and sizes: an 800px file for the phone), load it before it is reached (no loading=lazy on the next screen), or give the frame a blurred still of it
+  WARN empty-visual    img (photo-f178832172-960.jpg)  "photo-f178832172-960.jpg"
+       on a phone over a slow mobile line (1.6 Mbit/s) the frame of photo-f178832172-960.jpg is still empty 1 s after a tap on "Подключение" in the menu brings it on screen: the file is 152 KB, 389px wide for a 316px frame  [390-slow-02-empty-visual.jpg]
+       fix: serve the photograph at the size it is drawn (srcset and sizes: an 800px file for the phone), load it before it is reached (no loading=lazy on the next screen), or give the frame a blurred still of it
+
+first screen at 1280, 1152, 896  0 FAIL  0 WARN
+
+the page at 320x640, walked for what runs past the screen's edge  0 FAIL
+
+checks
+  WARN assets                 PASS shader-lint            PASS gl-fallback            
+  WARN empty-visual           PASS hero-fill              PASS flush                  
+  PASS placeholder            PASS sample-label           PASS caption                
+  PASS credit-wall            PASS nav                    PASS nav-covers             
+  PASS spill                  PASS off-viewport           PASS fold-card              
+  PASS hover-spill            PASS overlap-text           PASS collide                
+  PASS tap-size               PASS row-gap                PASS cut-text               
+  PASS fold-cut               PASS marquee                WARN scroll-linked          
+  WARN scroll-reveal          PASS pinned                 PASS loop-pause             
+  PASS reduced-motion         PASS hidden-content         PASS webgl                  
+  WARN no-visual              PASS text-only              PASS card-visual            
+  PASS hidden-visual          PASS card-family            PASS card-layout            
+  PASS nesting                PASS effect-repeat          PASS ui-fit                 
+  PASS ui-centre              PASS dark-ground            PASS button-styles          
+  PASS button-shape           PASS same-action            PASS button-picture         
+  WARN cta                    PASS pricing-tiers          WARN copy-headline          
+  PASS copy-fact              PASS copy-headings          PASS copy-buttons           
+  PASS copy-actions           PASS heading-scale          PASS stagger                
+  PASS top-stagger            PASS off-grid               PASS col-edge               
+  PASS right-edge             PASS centre-axis            PASS tilt                   
+  PASS contrast               PASS text-contrast          PASS body-size              
+  PASS busy-ground            WARN section-gaps           PASS proximity              
+  PASS hole                   PASS links                  PASS forms                  
+  PASS photo-upscale          WARN photo-set              WARN photo-credit           
+  PASS nav-family             WARN nav-labels             PASS link-styles            
+  PASS heading-align          WARN label-centre           PASS fake-button            
+  PASS stranded-action        WARN orphan                 PASS unit-break             
+  PASS tab-wrap               PASS effects-fit            PASS fade-cut               
+  PASS photo-weight           PASS copy-length            WARN nav-current            
+  PASS progress-bar           PASS photo-repeat           PASS button-contrast        
+  PASS photo-print            PASS grounds                PASS split-align            
+  PASS fact-agree             PASS fold-action            PASS action-count           
+  PASS one-screen             PASS hover                  PASS hover-move             
+  PASS product-shown          PASS same-object            PASS font-load              
+  PASS visual-caption         PASS visual-empty           PASS effect-kind            
+  PASS hero-enter             PASS moment-none            PASS street-number          
+  PASS postcode               PASS coordinates            PASS company-number         
+  PASS phone-number           PASS hero-screen            PASS section-height         
+  PASS section-air            PASS one-section            PASS one-heading            
+  WARN container-edges        PASS row-lines              PASS split-pair             
+  PASS motion-layer           PASS count-text             PASS loop-cycle             
+  PASS section-tile           WARN empty-area             PASS a11y-name              
+  PASS img-alt                PASS field-label            PASS heading-order          
+  PASS tabindex               PASS focus-ring             PASS focus-visible          
+  PASS focus-hidden           WARN skip-link              PASS menu-toggle            
+  PASS lang                   PASS page-meta              PASS share-meta             
+  WARN action-repeat          PASS map-link               PASS open-now               
+  PASS assumed                PASS run-on                 PASS form-fields            
+  PASS form-send              
+
+total  0 FAIL  53 WARN  (crops and report.json in C:\Users\erdad\DALACOM_BSS_OSS_Billing\dist\site\.taste-skill\consistency)

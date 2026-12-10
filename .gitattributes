@@ -1,0 +1,3 @@
+specs/** -text
+ctk/** -text
+*.sh text eol=lf

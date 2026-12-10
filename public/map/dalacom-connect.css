@@ -1,0 +1,83 @@
+/* DALACOM layer on the Manshuk map «map11» (uses the map's own theme variables: --line, --ink2, --acc; light and dark) */
+#dc-badge { pointer-events: auto; flex: none; display: inline-flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-radius: 999px; text-decoration: none; white-space: nowrap;
+  background: linear-gradient(120deg, #16B262, #0E6B78 45%, #0A5C3D); color: #fff; font-size: 13px; box-shadow: 0 6px 16px -8px rgba(10, 92, 61, .7); }
+#dc-badge b { letter-spacing: .04em; }
+#dc-badge span { opacity: .92; }
+#dc-badge em { font-style: normal; font-weight: 600; background: #fff; color: #0A5C3D; border-radius: 999px; padding: 4px 10px; }
+@media (max-width: 900px) { #dc-badge span { display: none; } #dc-badge { padding: 4px 4px 4px 10px; } #dc-badge em { padding: 3px 8px; } }
+
+.dc-box { margin-top: 14px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: light-dark(#F4FBF8, rgba(18, 184, 154, .08)); }
+.dc-h { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13px; letter-spacing: .02em; }
+.dc-logo { width: 16px; height: 16px; border-radius: 50%; border: 2.5px solid #0E6B78; box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 4px #0A5C3D; }
+.dc-v { margin: 8px 0 4px; font-weight: 600; }
+.dc-ok { color: #11A35A; } .dc-bad { color: #DC2626; } .dc-info { color: var(--acc); } .dc-warn { color: #C2410C; }
+.dc-addr { margin: 0 0 10px; color: var(--ink2); font-size: 12.5px; }
+.dc-btn { display: block; text-align: center; padding: 11px 14px; border-radius: 10px; background: #0A5C3D; color: #fff !important; font-weight: 600; text-decoration: none; }
+.dc-btn:hover { background: #06452F; }
+.dc-btn--ghost { background: transparent; color: #0A5C3D !important; box-shadow: inset 0 0 0 1.5px #0A5C3D; }
+.dc-hint { margin: 8px 0 0; color: var(--ink2); font-size: 12px; }
+
+/* houses with DALACOM subscribers */
+rect.house.dc-active { stroke: #11A35A !important; stroke-width: 3px !important; fill: rgba(17, 163, 90, .45) !important; }
+rect.house.dc-pending { stroke: #0A5C3D !important; stroke-width: 3px !important; stroke-dasharray: 4 3; fill: rgba(10, 92, 61, .25) !important; }
+rect.house.dc-restricted { stroke: #D92D33 !important; stroke-width: 3px !important; fill: rgba(217, 45, 51, .3) !important; }
+
+/* the map inside the phone of the app (?embed=1), like a mobile map app: search on top, «Слои» + zoom + 2D/3D on the right,
+   the house card slides up from the bottom; no logo, counters, legend, mini-map or extra buttons (the 3D map itself is unchanged) */
+body.dc-embed #top .brand, body.dc-embed #stats, body.dc-embed #legend, body.dc-embed #mini, body.dc-embed #scale, body.dc-embed #hint,
+body.dc-embed #dc-badge, body.dc-embed #fit, body.dc-embed #nightBtn, body.dc-embed #orbitBtn, body.dc-embed #toGlobe { display: none !important; }
+body.dc-embed #top { left: 12px; right: 12px; top: 12px; }
+body.dc-embed #searchBox { flex: 1 1 auto; max-width: none; margin: 0; }
+body.dc-embed #searchBox input { font-size: 15px; }
+body.dc-embed #layers { display: none; }
+body.dc-embed.dc-lay #layers { display: flex; flex-direction: column; align-items: stretch; gap: 6px; position: absolute; left: auto; right: 64px; top: 50%; transform: translateY(-50%);
+  max-width: 190px; padding: 10px; border-radius: 16px; background: rgba(255, 255, 255, .97); box-shadow: 0 12px 32px -12px rgba(15, 38, 41, .45); z-index: 7; }
+body.dc-embed.dc-lay #layers .lay { justify-content: flex-start; }
+body.dc-embed #ctl { right: 10px; gap: 6px; }
+body.dc-embed #ctl button { width: 42px; height: 42px; font-size: 18px; }
+body.dc-embed #dc-lay[aria-expanded="true"] { color: #06452F; background: #E6F4E4; }
+@media (max-width: 700px) { body.dc-embed #panel { left: 0; right: 0; bottom: 0; border-radius: 20px 20px 0 0; height: 56vh; } }
+
+/* DALACOM brand on the map: the house card's main button is emerald, not the author's blue */
+.cta { background: #06452F !important; color: #fff !important; box-shadow: 0 8px 20px -10px rgba(6, 69, 47, .7) !important; }
+.cta:hover { background: #0A5C3D !important; }
+
+/* embed: no dark globe intro while the map loads — a light screen with a short text (html.dc-early is set first thing in <head>) */
+html.dc-early #intro { display: none !important; }
+html.dc-early, html.dc-early body { background: #F4EEE2; }
+html.dc-early body:not(.dc-embed)::before { content: "Загружаем карту…"; position: fixed; inset: 0; display: grid; place-items: center; z-index: 30;
+  font: 500 15px/1.4 system-ui, sans-serif; color: #5B6B63; background: #F4EEE2; }
+html.dc-early canvas { -webkit-tap-highlight-color: transparent; outline: none; }
+html.dc-early * { -webkit-tap-highlight-color: transparent; }
+
+/* embed (the app's map tab): the selected house as one compact card — address, settlement, one status, one action */
+body.dc-embed #pbody.dc-compact > :not(.dc-card) { display: none !important; }
+.dc-card { display: flex; flex-direction: column; gap: 6px; padding: 2px 2px 4px; }
+.dc-card__t { margin: 0; font: 800 26px/1.1 Geologica, Manrope, system-ui, sans-serif; color: #18221F; letter-spacing: -.015em; }
+.dc-card__s { margin: 0 0 6px; color: #5E6B66; font-size: 15px; }
+.dc-card__st { display: flex; align-items: center; gap: 10px; margin: 2px 0 8px; font: 600 16px/1.3 system-ui, sans-serif; }
+.dc-card__st i { width: 12px; height: 12px; border-radius: 50%; flex: none; background: currentColor; }
+.dc-st--ok { color: #0F7A43; } .dc-st--warn { color: #A86A10; } .dc-st--bad { color: #C8252C; } .dc-st--info { color: #0B3A2A; }
+.dc-card__go { display: flex; align-items: center; justify-content: center; gap: 10px; height: 54px; border-radius: 14px; background: #0F7A43; color: #fff !important;
+  font: 700 17px system-ui, sans-serif; text-decoration: none !important; }
+.dc-card__go:hover { background: #12904F; }
+.dc-card__go--ghost { background: #fff; color: #0F7A43 !important; border: 2px solid #0F7A43; }
+body.dc-embed #panel:has(#pbody.dc-compact) { height: auto !important; max-height: 60vh; }
+@media (min-width: 701px) { body.dc-embed #panel:has(#pbody.dc-compact) { top: auto !important; bottom: 16px; } }
+.dc-card__why { margin: -4px 0 8px 22px; color: #5E6B66; font-size: 14px; line-height: 1.4; }
+
+/* ?sub=1 — the subscriber's map tab: a calm village map. Houses, roads and places stay; the network (cabinet numbers, outage
+   banner, cables), the map's own search and house card are hidden — the app shows its own search and house sheet */
+body.dc-sub #top, body.dc-sub #panel, body.dc-sub #alarmChip, body.dc-sub #layers, body.dc-sub #dc-lay, body.dc-sub #modeBtn { display: none !important; }
+body.dc-sub .l3:not(.poi), body.dc-sub .l3.olt { display: none !important; }
+body.dc-sub .l3.poi { font-size: 12px; font-weight: 600; padding: 2px 9px 2px 2px; background: rgba(255, 255, 255, .94); border-color: rgba(24, 34, 31, .08);
+  box-shadow: 0 2px 8px -4px rgba(24, 34, 31, .35); backdrop-filter: none; }
+body.dc-sub #ctl { top: 186px; transform: none; right: 12px; }
+body.dc-sub #ctl .glass { background: rgba(255, 255, 255, .96); border: 0; box-shadow: 0 4px 14px -6px rgba(24, 34, 31, .35); border-radius: 14px; }
+body.dc-sub #ctl button { width: 44px; height: 44px; color: #18221F; transition: background-color .15s ease, transform .12s cubic-bezier(.23, 1, .32, 1); }
+body.dc-sub #ctl button:active { transform: scale(.94); }
+@media (hover: hover) and (pointer: fine) { body.dc-sub #ctl button:hover { background: #EEF6EF; } }
+/* village places on the subscriber's map: a quiet white tag with the name, no coloured letter badges */
+body.dc-sub .l3.poi { padding: 4px 11px; gap: 0; font: 600 12.5px/1.2 "Golos Text", system-ui, sans-serif; color: #18221F; border-radius: 10px;
+  box-shadow: 0 1px 2px rgba(24, 34, 31, .12), 0 6px 16px -8px rgba(24, 34, 31, .35); }
+body.dc-sub .l3.poi i { display: none; }

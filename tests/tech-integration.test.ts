@@ -1,0 +1,122 @@
+/**
+ * OSS_MODE=tech: billing ↔ DALACOM tech-accounting module, by the contract in its docs/INTEGRATION.md:
+ *  - activation result comes from its bus (topic dalacom.service.inventory, group "billing") → charging starts on that date
+ *  - overdue → minimal access: POST /api/integration/service-events {type: profile_change, profile_id: WELCOME-1M} with Authorization: Bearer <billing token>
+ *  - prepaid without money → profile_change WELCOME-1M; after top-up → the tariff profile
+ *  - business refusal (409 PROFILE_EXCEEDS_ONT) is final, network failure is retried
+ * A stub with the same HTTP contract stands in for the module.
+ */
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { createServer, type Server } from "node:http";
+import { TestServer } from "./helpers.ts";
+
+const received: any[] = [];
+const bus: any[] = [];
+let failProfile = false;
+let stub: Server;
+let stubPort = 0;
+
+function startStub() {
+  return new Promise<void>((res) => {
+    stub = createServer((req, rsp) => {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        const json = (code: number, o: any) => { rsp.writeHead(code, { "content-type": "application/json" }); rsp.end(JSON.stringify(o)); };
+        if (req.url === "/api/health") return json(200, { ok: true, mode: "stub" });
+        if (req.url?.startsWith("/api/bus/dalacom.service.inventory")) {
+          const out = bus.splice(0, bus.length);
+          return json(200, { ok: true, topic: "dalacom.service.inventory", count: out.length, messages: out.map((e, i) => ({ topic: "dalacom.service.inventory", offset: i + 1, key: e.event.service.order_id, event: e })) });
+        }
+        if (req.url === "/api/integration/service-events" && req.method === "POST") {
+          if (req.headers.authorization !== "Bearer demo-billing-token") return json(401, { ok: false, error: { code: "UNAUTHORIZED", message: "Токен не распознан." } });
+          const ev = JSON.parse(body);
+          received.push(ev);
+          if (failProfile && ev.type === "profile_change") return json(409, { ok: false, error: { code: "PROFILE_EXCEEDS_ONT", message: `Профиль ${ev.profile_id} превышает возможности ONT` } });
+          return json(200, { ok: true, applied: true, order_id: ev.order_id, message: `${ev.type} принят техучётом` });
+        }
+        json(404, { ok: false, error: { code: "NOT_FOUND", message: req.url } });
+      });
+    }).listen(0, () => { stubPort = (stub.address() as any).port; res(); });
+  });
+}
+
+let s: TestServer;
+before(async () => {
+  await startStub();
+  s = new TestServer({ OSS_MODE: "tech", TECH_URL: `http://127.0.0.1:${stubPort}`, TECH_POLL_MS: "150", OSS_MAX_ATTEMPTS: "3" });
+  await s.start(); await s.reset(); await s.setDate("2027-01-01");
+});
+after(async () => { await s.dispose(); stub.close(); });
+
+const waitFor = async (fn: () => Promise<boolean>, ms = 6000) => {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 80)); }
+  return false;
+};
+let acc = "";
+
+test("активация приходит из шины техучёта: начисление с даты события, а не с даты заказа", async () => {
+  const r = await s.post("/dalacom/v1/accounts", { customer: { name: "Абонент из техучёта" }, paymentType: "postpaid", offeringId: "PO-HOME-100", startDate: "2027-01-02", techOrderId: "ORD-7001" });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  acc = r.body.id;
+  await s.settle(400);
+  let a = await s.acc360(acc);
+  assert.equal(a.products[0].status, "pendingActive", "ждём событие активации от техучёта");
+  const cmd = a.ossEvents.find((e: any) => e.action === "activate");
+  assert.equal(cmd.channel, "tech");
+  assert.equal(cmd.techOrderId, "ORD-7001");
+  bus.push({ eventId: "EVT-1", eventTime: "2027-01-05T07:30:00.000Z", eventType: "ServiceStateChangeEvent", title: "activation_succeeded",
+    description: "Услуга по ORD-7001 активирована на OLT-01", event: { service: { order_id: "ORD-7001", state: "active" } } });
+  assert.ok(await waitFor(async () => !!(await s.acc360(acc)).products[0].startDate));
+  a = await s.acc360(acc);
+  assert.match(a.products[0].startDate, /^2027-01-05T/, "дата активации из события техучёта (12:30 по Алматы)");
+  assert.ok(a.journal.some((j: any) => j.entry === "ACTIVATION" && /техучёт DALACOM/.test(j.text)));
+});
+
+test("просрочка → минимальный доступ: profile_change WELCOME-1M в техучёт с токеном биллинга; оплата → профиль тарифа", async () => {
+  // месяц постоплаты от дня активации из события техучёта (решение пользователя 10.12.2026): 05.01–04.02, счёт 05.02, срок 14.02
+  await s.setDate("2027-02-05");
+  const bill = (await s.acc360(acc)).bills.find((b: any) => b.period_start === "2027-01-05");   // выставлен задачей 00:00 05.02
+  assert.equal(bill.amount_minor, 600000, "полный месяц 05.01–04.02 = 6 000,00 ₸");
+  assert.equal(bill.due_date, "2027-02-14");
+  await s.setDate("2027-03-01");                    // срок 14.02 + 15 дней
+  assert.ok(await waitFor(async () => received.some((e) => e.type === "profile_change" && e.profile_id === "WELCOME-1M" && e.order_id === "ORD-7001")));
+  const blk = received.find((e) => e.type === "profile_change" && e.order_id === "ORD-7001");
+  assert.match(blk.event_id, /^OSS-\d+-PRD-\d+$/, "event_id = команда OSS: повтор не задвоит событие в техучёте");
+  assert.ok(await waitFor(async () => (await s.acc360(acc)).accessFact === "restricted"));
+  const why = (await s.get(`/dalacom/v1/accounts/${acc}/access`)).body;
+  assert.match(why.steps[2].text, /техучёт DALACOM/);
+  await s.pay(acc, 6000);
+  assert.ok(await waitFor(async () => received.some((e) => e.type === "profile_change" && e.order_id === "ORD-7001" && e.profile_id === "BB-100")));
+  assert.ok(await waitFor(async () => (await s.acc360(acc)).accessFact === "active"));
+});
+
+test("предоплата: profile_change WELCOME-1M; отказ техучёта (409) — без повторов, с причиной", async () => {
+  await s.setDate("2027-03-01");
+  const r = await s.post("/dalacom/v1/accounts", { customer: { name: "Предоплата техучёт" }, paymentType: "prepaid", offeringId: "PO-HOME-300", startDate: "2027-03-01", techOrderId: "ORD-7002" });
+  const pre = r.body.id;
+  bus.push({ eventId: "EVT-2", eventTime: "2027-03-01T05:00:00.000Z", title: "activation_succeeded", description: "ORD-7002 активирован", event: { service: { order_id: "ORD-7002" } } });
+  assert.ok(await waitFor(async () => !!(await s.acc360(pre)).products[0].startDate));
+  // баланс 0 в день активации (расчётный день): ждём до 23:59 → минимальный доступ со следующего дня (спец. 1.2.1 §6.2)
+  await s.setDate("2027-03-02");
+  assert.ok(await waitFor(async () => received.some((e) => e.type === "profile_change" && e.profile_id === "WELCOME-1M" && e.order_id === "ORD-7002")));
+  failProfile = true;
+  await s.topup(pre, 10000);
+  assert.ok(await waitFor(async () => (await s.acc360(pre)).ossEvents.some((e: any) => e.action === "restore" && e.status === "failed")));
+  const a = await s.acc360(pre);
+  const f = a.ossEvents.find((e: any) => e.action === "restore");
+  assert.equal(f.attempts, 1, "бизнес-отказ не повторяется");
+  assert.match(f.lastError, /PROFILE_EXCEEDS_ONT/);
+  // спец. 1.2.1: режим меняется только по подтверждению — серия FAILED, режим остаётся MIN, запись «Требует внимания»
+  assert.equal(a.accessState, "restricted", "режим MIN: OSS не применила тарифный профиль");
+  assert.equal(a.accessFact, "restricted", "факт: OSS не применила тарифный профиль");
+  const att = (await s.get("/dalacom/v1/attention?open=1")).body.filter((i: any) => i.account === pre && i.type === "MODE_ORDER_FAILED");
+  assert.equal(att.length, 1, "«Требует внимания»: заказ на смену режима не выполнен");
+  failProfile = false;
+  const retry = await s.post(`/dalacom/v1/oss-commands/${f.id}/retry`);
+  assert.equal(retry.status, 200);
+  assert.ok(await waitFor(async () => (await s.acc360(pre)).accessFact === "active"));
+  assert.ok(received.some((e) => e.type === "profile_change" && e.profile_id === "BB-300"));
+});

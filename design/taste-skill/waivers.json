@@ -1,0 +1,12 @@
+[
+ {
+  "check": "hero-lines",
+  "target": "section.hero h1",
+  "reason": "The h1 is final: «Домашний интернет DALACOM», 25 characters, 3 lines at every width. The 32-character stress fill exceeds it, and the other two dealt pairings have no Cyrillic, so the type cannot change."
+ },
+ {
+  "check": "copy-headline",
+  "target": "h1#hero-h",
+  "reason": "The h1 «Домашний интернет DALACOM» names what is sold — home internet — and the brand; GPON is the access technology, stated in the line under it and in the title. The headline is the client's existing copy and is outside this brand restyle."
+ }
+]

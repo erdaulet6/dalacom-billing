@@ -1,0 +1,116 @@
+/** Test harness: an isolated server (own temporary SQLite file and port) driven only over HTTP. */
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createServer } from "node:net";
+import { randomUUID } from "node:crypto";
+
+const ROOT = join(import.meta.dirname, "..");
+
+async function freePort(): Promise<number> {
+  return new Promise((res) => { const s = createServer(); s.listen(0, () => { const p = (s.address() as any).port; s.close(() => res(p)); }); });
+}
+
+export interface Res { status: number; body: any; headers: Headers }
+
+export class TestServer {
+  proc?: ChildProcess;
+  port = 0;
+  dir = mkdtempSync(join(tmpdir(), "dalacom-test-"));
+  db = join(this.dir, "test.db");
+  log = "";
+  constructor(public extraEnv: Record<string, string> = {}) {}
+  get base() { return `http://127.0.0.1:${this.port}`; }
+
+  async start() {
+    if (!this.port) this.port = await freePort();
+    this.proc = spawn(process.execPath, ["--import", "tsx", join(ROOT, "src", "server.ts")], {
+      cwd: ROOT, env: { ...process.env, PORT: String(this.port), PUBLIC_URL: `http://127.0.0.1:${this.port}`, DB_FILE: this.db, TICK_MS: "0", OSS_SIM_DELAY_MS: "30", ACCESS_CONTROL: "off", OSS_RETRY_BASE_MS: "200", NODE_NO_WARNINGS: "1", ...this.extraEnv },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    this.proc.stdout!.on("data", (d) => (this.log += d));
+    this.proc.stderr!.on("data", (d) => (this.log += d));
+    const me = this.proc;
+    me.once("exit", (code) => { if (this.proc === me) console.error(`[TestServer] server exited unexpectedly (code ${code}):\n${this.log.slice(-4000)}`); });
+    const t0 = Date.now();
+    while (Date.now() - t0 < 30000) {
+      try { const r = await fetch(`${this.base}/dalacom/v1/health`); if (r.ok) return this; } catch { /* not yet */ }
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    throw new Error(`server did not start:\n${this.log}`);
+  }
+
+  async stop() {
+    if (!this.proc) return;
+    const p = this.proc;
+    this.proc = undefined;
+    await new Promise<void>((res) => { p.once("exit", () => res()); p.kill(); });
+  }
+
+  async restart() { await this.stop(); await this.start(); }
+  async dispose() { await this.stop(); try { rmSync(this.dir, { recursive: true, force: true }); } catch { /* windows file lock */ } }
+
+  async call(method: string, path: string, body?: any, headers: Record<string, string> = {}): Promise<Res> {
+    const go = () => fetch(this.base + path, { method, headers: { "content-type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
+    // a reused keep-alive socket can be reset while the server is busy with a long synchronous job (Windows); GET is safe to repeat
+    const r = await go().catch((e) => { if (method === "GET" && /ECONNRESET|socket/i.test(String(e?.cause?.code ?? e?.cause?.message ?? e))) return go(); throw e; });
+    const text = await r.text();
+    let json: any = text;
+    try { json = text ? JSON.parse(text) : undefined; } catch { /* html */ }
+    return { status: r.status, body: json, headers: r.headers };
+  }
+  get = (p: string, h?: Record<string, string>) => this.call("GET", p, undefined, h);
+  post = (p: string, b?: any, h?: Record<string, string>) => this.call("POST", p, b, h);
+  patch = (p: string, b?: any, h?: Record<string, string>) => this.call("PATCH", p, b, { "content-type": "application/merge-patch+json", ...h });
+
+  /* domain shortcuts */
+  async reset() { const r = await this.post("/dalacom/v1/reset"); if (r.status !== 200) throw new Error(JSON.stringify(r.body)); }
+  /** the demo starts with no Manshuk subscribers: a test that needs app orders places them like the app does (TMF632/629/645/646/622) */
+  async appOrder(name: string, phone: string, offering: string, houseId: string, slot = 0) {
+    const place = { id: houseId, role: "installationAddress", "@referredType": "GeographicAddress" };
+    const contactMedium = [{ mediumType: "mobile", characteristic: { phoneNumber: phone } }];
+    const must = (r: any) => { if (r.status >= 300) throw new Error(JSON.stringify(r.body)); return r.body; };
+    const ind = must(await this.post("/tmf-api/party/v4/individual", { givenName: name.split(" ")[0], familyName: name.split(" ").slice(1).join(" "), contactMedium }));
+    const cust = must(await this.post("/tmf-api/customerManagement/v4/customer", { name, engagedParty: { id: ind.id, name, "@referredType": "Individual" }, contactMedium }));
+    must(await this.post("/tmf-api/serviceQualificationManagement/v4/checkServiceQualification", { serviceQualificationItem: [{ id: "1", service: { place: [place] } }] }));
+    const slots = must(await this.post("/tmf-api/appointment/v4/searchTimeSlot", { relatedPlace: place }));
+    const apt = must(await this.post("/tmf-api/appointment/v4/appointment", { validFor: slots.availableTimeSlot[slot].validFor, relatedPlace: place, relatedParty: [{ id: cust.id, role: "Customer", "@referredType": "Customer" }] }));
+    return must(await this.post("/tmf-api/productOrderingManagement/v4/productOrder", { notificationContact: phone, relatedParty: [{ id: cust.id, name, role: "Customer", "@referredType": "Customer" }],
+      productOrderItem: [{ id: "1", action: "add", productOffering: { id: offering }, appointment: { id: apt.id }, product: { place: [place], productCharacteristic: [{ name: "paymentType", value: "prepaid" }] } }] }));
+  }
+  async setDate(date: string) { const r = await this.post("/dalacom/v1/clock", { date, allowPast: true }); if (r.status !== 200) throw new Error(JSON.stringify(r.body)); await this.settle(); }
+  async account(name: string, paymentType: "postpaid" | "prepaid", offeringId: string, startDate: string) {
+    const r = await this.post("/dalacom/v1/accounts", { customer: { name, phone: "+7 700 000 00 00" }, paymentType, offeringId, startDate });
+    if (r.status !== 200) throw new Error(JSON.stringify(r.body));
+    await this.waitActivated(r.body.id);
+    return r.body.id as string;
+  }
+  /** OSS confirms activation asynchronously; charging starts on the confirmed date */
+  async waitActivated(accountId: string, ms = 4000) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      const a = (await this.get(`/dalacom/v1/accounts/${accountId}`)).body;
+      if (a.products?.length && a.products.every((p: any) => p.startDate || p.status !== "pendingActive" || (p.productCharacteristic ?? []).find((c: any) => c.name === "requestedStartDate")?.value > a.today)) return a;
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    throw new Error(`activation of ${accountId} not confirmed`);
+  }
+  async run(accountId: string, extra: any = {}) { return this.post("/dalacom/v1/billing-runs", { accountId, ...extra }); }
+  async acc360(id: string) { return (await this.get(`/dalacom/v1/accounts/${id}`)).body; }
+  async pay(accountId: string, value: number, key = randomUUID(), extra: any = {}) {
+    return this.post("/tmf-api/paymentManagement/v4/payment", {
+      account: { id: accountId }, totalAmount: { unit: "KZT", value },
+      paymentMethod: { id: "PM-TEST", name: "Тестовый платёж", "@referredType": "PaymentMethod" }, ...extra,
+    }, { "Idempotency-Key": key });
+  }
+  async topup(accountId: string, amount: number, key = randomUUID()) {
+    return this.post("/tmf-api/prepayBalanceManagement/v4/topupBalance", {
+      amount: { amount, units: "KZT" }, usageType: "monetary", bucket: { id: `BKT-${accountId}` }, partyAccount: { id: accountId },
+    }, { "Idempotency-Key": key });
+  }
+  /** wait for the OSS simulator (async confirmations) */
+  async settle(ms = 250) { await new Promise((r) => setTimeout(r, ms)); }
+}
+
+export const KZT = (minor: number) => minor / 100;
