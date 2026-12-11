@@ -185,7 +185,7 @@
   "surveyed": {
     "addresses": [
       "ADDR-MNS-027",
-      "ADDR-MNS-028",
+      "ADDR-MNS-031",
       "ADDR-MNS-029",
       "ADDR-MNS-107",
       "ADDR-MNS-108",
@@ -217,7 +217,7 @@
     },
     {
       "id": "ORD-0902",
-      "address_id": "ADDR-MNS-028",
+      "address_id": "ADDR-MNS-031",
       "customer": "Абонент Б. (тест)",
       "tariff": "GPON 300",
       "status": "installed",
@@ -371,7 +371,7 @@
     },
     {
       "id": "ORD-2101",
-      "address_id": "ADDR-MNS-FLAT16-1",
+      "address_id": "ADDR-MNS-146-1",
       "apartment": "3",
       "customer": "Абонент Р. (тест)",
       "tariff": "Prepaid 300",
@@ -383,7 +383,7 @@
     },
     {
       "id": "ORD-2102",
-      "address_id": "ADDR-MNS-FLAT16-2",
+      "address_id": "ADDR-MNS-146-2",
       "apartment": "8",
       "customer": "Абонент С. (тест)",
       "tariff": "Prepaid 100",
@@ -396,7 +396,7 @@
     },
     {
       "id": "ORD-2103",
-      "address_id": "ADDR-MNS-FLAT16-3",
+      "address_id": "ADDR-MNS-146-3",
       "apartment": "17",
       "customer": "Абонент Т. (тест)",
       "tariff": "Postpaid 500 + рассрочка ONT 12 мес.",
@@ -536,7 +536,7 @@
     }
   ],
   "preinstalled": {
-    "building": "LOC-B-MNS-FLAT16",
+    "building": "LOC-B-MNS-146",
     "exceptions": {
       "10": {
         "service": "activation_failed",

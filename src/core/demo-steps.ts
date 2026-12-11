@@ -19,10 +19,10 @@ export type DemoStep = {
 export type DemoScenario = { id: string; title: string; pickable: boolean; place: (c: RunCtx) => string; goal: (c: RunCtx) => string; steps: DemoStep[] };
 export type UnitOption = { unit: string; apt: string; entrance: string; ok: boolean; why?: string };
 
-/** Объекты сценариев — в сети с. Маншук: частные дома с тестовыми заказами и 18-квартирный дом ул. Восточная, 11. */
+/** Объекты сценариев — в сети с. Маншук: частные дома с тестовыми заказами и ЖК ул. Целинная, 2 (18 квартир). */
 export const CLASSIC = { order: 'ORD-1001' };
 export const SURVEY = { order: 'ORD-1004', address: 'ADDR-MNS-001' };
-export const TR = { unit: 'LOC-U-MNS-FLAT16-010', address: 'ADDR-MNS-FLAT16-2', box: 'MNS-FLAT16-LINES', port: 'MNS-FLAT16-LINES-P10', ont: 'DLCM1110' };
+export const TR = { unit: 'LOC-U-MNS146-010', address: 'ADDR-MNS-146-2', box: 'ORKSPN-MNS-ZHK2-2', port: 'ORKSPN-MNS-ZHK2-2-P04', ont: 'DLCM0210' };
 
 const firstInStock = (db: Db) => (db.prepare(`SELECT serial FROM terminals WHERE kind = 'ONT' AND status = 'in_stock' ORDER BY serial LIMIT 1`).get() as { serial: string } | undefined)?.serial ?? 'DAL-ONT-003';
 
@@ -59,7 +59,7 @@ export const SCENARIOS: DemoScenario[] = [
     goal: (c) => `В 18-квартирном доме роутер уже стоит в каждой квартире. Новый жилец кв. ${c.apt} подключается сам по QR — без инсталлятора. Заказ ${c.order}.`,
     steps: [
       { title: 'Роутер уже в квартире', hint: 'В каждой квартире уже стоит роутер. Без договора работает бесплатный 1 Мбит/с.',
-        see: 'Атлас: ул. Восточная, 11, бирюзовые квартиры — «Free 1 Мбит».', view: (c) => `#/port/${c.port}`,
+        see: 'Атлас: ЖК ул. Целинная, 2, бирюзовые квартиры — «Free 1 Мбит».', view: (c) => `#/port/${c.port}`,
         calls: (c) => [{ tool: 'check_address', args: { address_id: c.address } }] },
       { title: 'Жилец сканирует QR', hint: 'По наклейке на роутере система находит квартиру, линию и порт.',
         see: 'Карточка порта: роутер квартиры, линия для BNG.', view: (c) => `#/port/${c.port}`,
@@ -130,7 +130,7 @@ export const SCENARIOS: DemoScenario[] = [
   },
   {
     id: 'tr069', title: 'Нет интернета (TR‑069)', pickable: false,
-    place: () => `ул. Восточная, 11 · подъезд 2 · кв. 10 · роутер ${TR.ont}`,
+    place: () => `ЖК ул. Целинная, 2 · подъезд 2 · кв. 10 · роутер ${TR.ont}`,
     goal: () => 'В атласе кв. 10 красная: интернета нет. Вместо выезда инсталлятора — удалённая проверка через ACS по TR‑069: выходит ли роутер на связь, отвечает ли пинг.',
     steps: [
       { title: 'Что видит ACS', hint: 'Смотрим последний Inform роутера. Был на связи 5 дней назад и пропал — значит, роутер жив, но обесточен. Если бы не выходил на связь ни разу — проблема в регистрации на OLT.',
@@ -155,7 +155,7 @@ export const SCENARIOS: DemoScenario[] = [
 /* ───────── Квартиры: выбор, контекст сценария ───────── */
 
 type UnitRow = { id: string; number: string; parent_id: string };
-const HOUSE: Record<string, string> = { developer: 'LOC-B-MNS-FLAT16' };
+const HOUSE: Record<string, string> = { developer: 'LOC-B-MNS-146' };
 export const DEFAULT_APT: Record<string, string> = { developer: '12' };
 
 /** Квартиры дома с признаком «можно провести сценарий». */
@@ -194,7 +194,7 @@ export function buildCtx(db: Db, scenario: string, unitId?: string): RunCtx {
     return { unit: '', apt: '', entrance: '', house: a?.name ?? '', address: a?.id ?? '', box: a?.serving_box_id ?? '', order, stamp };
   }
   if (scenario === 'tr069') {
-    return { unit: TR.unit, apt: '10', entrance: '2', house: 'с. Маншук, ул. Восточная, 11', address: TR.address, box: TR.box,
+    return { unit: TR.unit, apt: '10', entrance: '2', house: 'с. Маншук, ул. Целинная, 2', address: TR.address, box: TR.box,
       order: '', port: TR.port, ont: TR.ont, serial: TR.ont, stamp };
   }
   const opts = unitOptions(db, scenario);

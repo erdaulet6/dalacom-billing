@@ -308,7 +308,7 @@ export function App() {
   const [flash, setFlash] = useState<Set<string>>(new Set());
   const lastEventId = useRef<number | null>(null);
   const prevPorts = useRef<Map<string, string>>(new Map());
-  const [site, setSite] = useState<string>('ADDR-MNS-FLAT16-1');   // атлас открывается на 18-квартирном доме ул. Восточная, 11
+  const [site, setSite] = useState<string>('ADDR-MNS-146-1');   // атлас открывается на ЖК ул. Целинная, 2 (18 квартир)
   // Вход в систему: сессия в HttpOnly-cookie, проверяется сервером (/api/auth/me)
   useEffect(() => {
     fetch('/api/auth/me').then((r) => r.json()).then((j) => { if (j.ok) setUser(j.user); }).catch(() => {}).finally(() => setAuthReady(true));
@@ -855,8 +855,10 @@ function Atlas({ t, lang, snap, portId, site, setSite, go, flash }: { t: T; lang
   };
   // Многоквартирные дома (с подъездами) — вкладками; частные дома с. Маншук — выпадающим списком, чтобы не ломать вёрстку
   const village = houses.filter((h: any) => !h.ents.length);
-  const blocks = houses.filter((h: any) => h.ents.length > 0);
-  const mduTitle = (h: any) => `${h.street?.name}, ${h.b.number}${h.b.name && !String(h.b.name).startsWith('д.') ? ` — ${h.b.name}` : ''}`;
+  const blocks = houses.filter((h: any) => h.ents.length > 0).sort((x: any, y: any) => y.units - x.units);   // крупный ЖК первым
+  // ЖК: «ул. Целинная, д. 2 — 18-квартирный дом» (каз.: «ул. Целинная, 2 — 18 пәтерлі үй»)
+  const mduName = (h: any) => (kk ? String(h.b.name).replace(/^(\d+)-квартирный дом$/, '$1 пәтерлі үй') : h.b.name);
+  const mduTitle = (h: any) => `${h.street?.name}, ${kk ? '' : 'д. '}${h.b.number}${h.b.name && !String(h.b.name).startsWith('д.') ? ` — ${mduName(h)}` : ''}`;
   const switcher = (
     <div className="a-house-switch">
       <Seg<string> label={t('houses_l')} value={house.b.id} onChange={pickHouse}

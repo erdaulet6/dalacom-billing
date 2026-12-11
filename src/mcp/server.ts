@@ -177,7 +177,7 @@ server.registerTool('register_order', {
     + 'Если в помещении уже стоит ONT, заказ сразу закрепляется за готовой линией (status=installed, no_truck_roll=true, профиль Free 1 Мбит/с до оплаты). '
     + 'Идемпотентно; тот же order_id на другой адрес → ORDER_ALREADY_EXISTS; линия уже за другим заказом → UNIT_OCCUPIED.',
   inputSchema: { order_id: orderId, address_id: z.string().optional().describe('ID точки обслуживания, например ADDR-MNS-029'),
-    unit_id: z.string().optional().describe('ID помещения из справочника: квартира LOC-U-MNS-FLAT16-012 или частный дом LOC-B-MNS-…'), rka_id: z.string().optional().describe('Код РКА квартиры'),
+    unit_id: z.string().optional().describe('ID помещения из справочника: квартира LOC-U-MNS146-012 или частный дом LOC-B-MNS-…'), rka_id: z.string().optional().describe('Код РКА квартиры'),
     apartment: z.string().optional().describe('Номер квартиры'), customer: z.string().optional(), tariff: z.string().optional() },
   annotations: RW,
 }, (a) => run('register_order', (ctx) => svc.registerOrder(ctx, a)));

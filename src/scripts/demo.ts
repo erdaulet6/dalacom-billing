@@ -141,13 +141,13 @@ async function yearScenario() {
 }
 
 async function developerScenario() {
-  await step('18-квартирный дом, ул. Восточная, 11: ONT стоит в каждой квартире');
-  const a = await call('check_address', { address_id: 'ADDR-MNS-FLAT16-2' });
+  await step('ЖК ул. Целинная, 2 (18 квартир): ONT стоит в каждой квартире');
+  const a = await call('check_address', { address_id: 'ADDR-MNS-146-2' });
   ok(`${a.label}: ${a.reason}`);
   if (a.coverage) info(`Квартир в подъезде ${a.coverage.apartments}, линий в ОРК ${a.coverage.lit_ports}`);
 
   await step('Житель кв. 12 сканирует QR на роутере');
-  const qr = await call('resolve_qr', { qr: 'DALACOM:ONT:DLCM1112' });
+  const qr = await call('resolve_qr', { qr: 'DALACOM:ONT:DLCM0212' });
   ok(`${qr.ont_serial} · ${qr.spec?.name} · ${qr.unit.full_name}`);
   info(`${qr.line.box_name}, порт ${qr.line.port_number} · line-id для BNG: ${c.teal(qr.line.line_id ?? 'не указан (выход сплиттера не известен)')}`);
   info(`Сейчас: ${c.amber(qr.line.profile.name)} — интернет работает до оплаты`);
