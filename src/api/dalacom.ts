@@ -45,7 +45,7 @@ import { createAccount } from "../domain/service.ts";
 import { seedDemo, seedEmpty } from "../domain/seed.ts";
 import { linkedProducts, orderTracker, ordersOf, WO_STAGES } from "../domain/orders.ts";
 import { algorithmsView, installersSummary, MODEL_ID, RS, sharesView } from "../domain/revshare.ts";
-import { attachOnt, cantFixWO, CHECKLIST, checklistOf, declineWO, installerOfWO, markChecklist, productOfWO, rejectedOf, setFieldStage, setTestFailsFirst, stageOf, startServiceTest, SYSTEM_CHECK, testFailsFirst, testView, workOrderOfProduct, workOrders } from "../domain/workorders.ts";
+import { attachOnt, cantFixWO, CHECKLIST, checklistOf, declineWO, installerOfWO, isTechMirror, markChecklist, productOfWO, rejectedOf, setFieldStage, setTestFailsFirst, stageOf, startServiceTest, SYSTEM_CHECK, testFailsFirst, testView, workOrderOfProduct, workOrders } from "../domain/workorders.ts";
 import { notify } from "../domain/notify.ts";
 import { AVAILABILITY, customerView, installers, installerView, setAvailability, worksOn } from "../domain/parties.ts";
 import { flatsOf, ontBySerial } from "../domain/coverage.ts";
@@ -53,6 +53,7 @@ import { AP, slotLabel } from "../domain/appointments.ts";
 import { messagesOf } from "../domain/notify.ts";
 import { autopayMethod, methodsOf } from "../domain/paymethods.ts";
 import { insideView } from "../domain/inside.ts";
+import { bookFixVisit, fileDir, installerAct, installerDay, installerMaterials, installerShift, saveFile, visitRequestOfAccount, wfmInfo, wfmTech, wfmView } from "../domain/wfmTech.ts";
 import { charOf, setChars } from "../domain/accounts.ts";
 
 const h = (fn: (req: Request, res: Response) => any) => async (req: Request, res: Response, next: any) => {
@@ -561,6 +562,8 @@ export function dalacomRouter() {
       takeover: acc.status === "CLOSED" ? null : takeoverForOld(acc.id),
       /** postpaid → prepaid requested: the sum to pay today (D-06); prepaid → postpaid is immediate */
       switchRequest: acc.payment_type === "postpaid" && acc.switch_request ? switchQuote(acc.id) : null,
+      /** WFM_MODE=tech: OSS asked for a visit after 3 failed autotests (no truck roll) — the subscriber picks the time (TMF646) */
+      visitRequest: wfmTech() ? visitRequestOfAccount(acc.id) : null,
       status: acc.status,
     };
   }));
@@ -591,6 +594,7 @@ export function dalacomRouter() {
     return { ssid, passwordSet: true };
   })));
   /* payment model in the app: prepaid ↔ postpaid (D-06, only at zero debt) */
+  r.post("/app/accounts/:id/visit", h((req) => { mustAccount(req.params.id as string, 404); return bookFixVisit(String(req.params.id), req.body ?? {}); }));
   r.post("/app/accounts/:id/payment-model", h((req) => tx(() => changePaymentModel(String(req.params.id), String(req.body?.model ?? "") as any))));
   /* Hold 7–90 days (now or from a date ≤ 30 days ahead), its extension and end; disconnection now or at the end of the paid period */
   r.post("/app/accounts/:id/hold", h((req) => tx(() => startHold(String(req.params.id), { days: req.body?.days, start: req.body?.start, reason: req.body?.reason, type: req.body?.type }))));
@@ -646,6 +650,7 @@ export function dalacomRouter() {
   r.get("/app/installers/:id", h((req) => {
     const i = installerView(String(req.params.id));
     if (!i) throw new TmfError(404, `Инсталлятор ${req.params.id} не найден`, "Not Found", "NOT_FOUND");
+    if (wfmTech()) return wfmInstallerView(i);
     const jobs = workOrders((w) => installerOfWO(w) === i.id && w.state !== "cancelled").map((w) => {
       const p = productOfWO(w) ? repo.get(C.product[0], C.product[1], productOfWO(w)!) : undefined;
       const cust = customerView(w.relatedParty?.find((x: any) => x.role === "Customer")?.id ?? "");
@@ -673,6 +678,17 @@ export function dalacomRouter() {
   /* the installer reports a step (TMF697 Work.workCharacteristic fieldStage); "done" closes the work order → OSS activation */
   r.post("/app/installers/:id/jobs/:wo/stage", h(async (req) => {
     const stage = String(req.body?.stage ?? ""), wo = String(req.params.wo), me = String(req.params.id);
+    if (wfmTech()) {
+      // the same buttons, the steps of WFM: Принять → Выехал → На месте (geo) → … → «Выполнено» only after «услуга работает»
+      if (stage === "done") {
+        const v = await wfmView(wo);
+        if (!v?.characteristic?.service_ok) throw new TmfError(409, "«Выполнено» — после того как система подтвердит, что интернет работает: «Монтаж готов — проверить услугу»", "Conflict", "SERVICE_NOT_CONFIRMED");
+        return installerAct(me, wo, { action: "complete" });
+      }
+      const action = ({ accepted: "accept", enRoute: "enroute", onSite: "onsite" } as Record<string, string>)[stage];
+      if (!action) throw new TmfError(422, `Шаг ${stage}: accepted | enRoute | onSite | done`, "Unprocessable Entity", "INVALID_STAGE");
+      return installerAct(me, wo, { action, lat: req.body?.lat ?? null, lon: req.body?.lon ?? null, accuracy_m: req.body?.accuracyM ?? null });
+    }
     if (stage !== "done") return tx(() => setFieldStage(wo, me, stage));
     const w = repo.get("TMF697", "/workOrder", wo);
     if (!w || installerOfWO(w) !== me) throw new TmfError(409, `Наряд ${wo} назначен другому инсталлятору`, "Conflict", "NOT_YOUR_JOB");
@@ -684,15 +700,44 @@ export function dalacomRouter() {
   }));
 
   /* the visit on site: the checklist marks and the service test (TMF653-like, up to 3 attempts with a diagnosis) */
-  r.post("/app/installers/:id/jobs/:wo/checklist", h((req) => tx(() => markChecklist(String(req.params.wo), String(req.params.id), String(req.body?.item ?? ""), req.body?.done !== false))));
-  r.post("/app/installers/:id/jobs/:wo/cantfix", h((req) => tx(() => cantFixWO(String(req.params.wo), String(req.params.id), String(req.body?.reason ?? "")))));
-  r.post("/app/installers/:id/jobs/:wo/test", h((req) => tx(() => startServiceTest(String(req.params.wo), String(req.params.id)))));
+  r.post("/app/installers/:id/jobs/:wo/checklist", h((req) => {
+    if (wfmTech()) throw new TmfError(409, "В WFM техучёта данные для закрытия собираются действиями наряда: скан, фото, подпись, материалы", "Conflict", "USE_WFM_ACT");
+    return tx(() => markChecklist(String(req.params.wo), String(req.params.id), String(req.body?.item ?? ""), req.body?.done !== false));
+  }));
+  r.post("/app/installers/:id/jobs/:wo/cantfix", h((req) => wfmTech() ? installerAct(String(req.params.id), String(req.params.wo), { action: "cant_fix", reason: String(req.body?.reason ?? "") })
+    : tx(() => cantFixWO(String(req.params.wo), String(req.params.id), String(req.body?.reason ?? "")))));
+  r.post("/app/installers/:id/jobs/:wo/test", h(async (req) => {
+    if (!wfmTech()) return tx(() => startServiceTest(String(req.params.wo), String(req.params.id)));
+    // «Монтаж готов» → OSS включает и проверяет услугу (до 3 попыток); после диагностики — «Исправил — повторить тест»
+    const v = await wfmView(String(req.params.wo));
+    return installerAct(String(req.params.id), String(req.params.wo), { action: v?.characteristic?.service_check?.state === "fail" ? "retest" : "install_ready" });
+  }));
+  /* WFM_MODE=tech — the mobile workplace of the WFM brief through the tech module (installer session, his own jobs only):
+     every step of the work (scan, photo, signature, materials, «Не выполнено», «Абонента нет», «Нужна информация»), the shift
+     («Начать смену», «Не выйду», «Не могу продолжить») and the materials on hand (получил / сдал на склад) */
+  const needWfm = () => { if (!wfmTech()) throw new TmfError(404, "WFM техучёта не подключён (WFM_MODE=own)", "Not Found", "WFM_OFF"); };
+  r.post("/app/installers/:id/jobs/:wo/act", h((req) => { needWfm(); const { installer_id: _x, ...b } = req.body ?? {}; return installerAct(String(req.params.id), String(req.params.wo), b); }));
+  r.post("/app/installers/:id/jobs/:wo/file", h((req) => {
+    needWfm();
+    const w = repo.get("TMF697", "/workOrder", String(req.params.wo));
+    if (!w || installerOfWO(w) !== String(req.params.id)) throw new TmfError(409, `Наряд ${req.params.wo} назначен другому инсталлятору`, "Conflict", "NOT_YOUR_JOB");
+    return saveFile(w.id, String(req.body?.kind ?? ""), String(req.body?.dataUrl ?? ""));
+  }));
+  r.post("/app/installers/:id/shift", h((req) => { needWfm(); return installerShift(String(req.params.id), req.body); }));
+  r.post("/app/installers/:id/materials/:kind", h((req) => { needWfm(); const k = String(req.params.kind); if (k !== "receive" && k !== "return") throw new TmfError(404, "receive | return", "Not Found", "NOT_FOUND"); return installerMaterials(String(req.params.id), k, req.body?.items); }));
+  /* photos and signatures of WFM jobs (staff only) */
+  r.get("/wfm-files/:wo/:name", (req, res) => {
+    const wo = String(req.params.wo), name = String(req.params.name);
+    if (!/^WO-[A-Za-z0-9-]+$/.test(wo) || !/^[a-z_]+-\d+\.(png|jpg|webp)$/.test(name) || !existsSync(join(fileDir(wo), name))) { res.status(404).end(); return; }
+    res.sendFile(join(fileDir(wo), name));
+  });
+  r.get("/wfm", h(() => wfmInfo()));
   /* the presenter's switch «проверка не пройдёт» (simulator only; default on) */
   r.get("/oss/demo-test", h(() => ({ failsFirst: testFailsFirst() })));
   r.post("/oss/demo-test", h((req) => { setTestFailsFirst(!!req.body?.failsFirst); return { failsFirst: testFailsFirst() }; }));
 
   /* the installer cannot come (ill, car, …): WFM reassigns the job to another free installer, the subscriber gets a message */
-  r.post("/app/installers/:id/jobs/:wo/decline", h((req) => tx(() => {
+  r.post("/app/installers/:id/jobs/:wo/decline", h((req) => wfmTech() ? Promise.reject(new TmfError(409, "В WFM техучёта отказа от одной заявки нет: «Не могу продолжить» (снят с линии) или «Не выйду» — WFM переназначит работы", "Conflict", "USE_WFM_SHIFT")) : tx(() => {
     const out = declineWO(String(req.params.wo), String(req.params.id), String(req.body?.reason ?? "other"), req.body?.comment ? String(req.body.comment) : undefined);
     if (out.account) notify(out.account, "order_accepted", `reassign:${out.workOrder}:${out.to.id}`, `Инсталлятор сменился: ${out.from.name} не сможет приехать (${out.reason}). К вам приедет ${out.to.name} в то же время.`, { subject: "Инсталлятор сменился" });
     return out;
@@ -706,6 +751,29 @@ export function dalacomRouter() {
 }
 
 export { localDate };
+
+/** WFM_MODE=tech: the installer's day from WFM («Мой день»: today and upcoming, the shift, the materials on hand) + his finished
+ *  jobs from the billing mirrors; each job keeps the fields of the own mode and carries the WFM view (wfm) for the steps */
+async function wfmInstallerView(i: any) {
+  const d = await installerDay(i.id);
+  const views = [...(d.today ?? []), ...(d.upcoming ?? [])];
+  const jobOf = (w: any, v: any) => {
+    const p = w && productOfWO(w) ? repo.get(C.product[0], C.product[1], productOfWO(w)!) : undefined;
+    const cust = w ? customerView(w.relatedParty?.find((x: any) => x.role === "Customer")?.id ?? "") : undefined;
+    return { id: v?.id ?? w.id, state: v?.state ?? w.state, stage: w ? stageOf(w) : "assigned", created: v?.order_date ?? w?.stateChangeDate, slot: w?.workOrderItem?.[0]?.work?.deliveryTimeSlot ?? null,
+      requestedStartDate: w?.requestedStartDate ?? v?.requested_start_date ?? null, address: w?.place?.name ?? v?.address?.name ?? null, addressId: w?.place?.id ?? null,
+      customer: { name: cust?.name ?? v?.customer ?? null, phone: cust?.phone ?? v?.contact ?? null }, account: w?.billingAccount?.id ?? null, order: w?.order?.[0]?.id ?? null,
+      tariff: p?.name ?? null, profile: p ? profileOf(offering(p.productOffering?.id ?? "")) ?? null : null, productStatus: p?.status ?? null,
+      geo: p ? charOf(p, "geoLocation") ?? null : null, geoAccuracyM: p ? charOf(p, "geoAccuracyM") ?? null : null, activationDate: p ? charOf(p, "activationDate") ?? null : null,
+      completionDate: w?.completionDate ?? v?.completion_date ?? null, note: v?.state_reason ?? w?.note?.text ?? null, declinedBy: [], checklist: [], systemCheck: SYSTEM_CHECK, test: w ? testView(w) : null, wfm: v ?? null };
+  };
+  const seen = new Set(views.map((v: any) => v.id));
+  const jobs = [...views.map((v: any) => jobOf(repo.get("TMF697", "/workOrder", v.id), v)),
+    ...workOrders((w) => isTechMirror(w) && installerOfWO(w) === i.id && !seen.has(w.id) && w.state !== "cancelled").map((w) => jobOf(w, null))]
+    .sort((a, b) => Number(a.state === "completed") - Number(b.state === "completed") || String(a.requestedStartDate ?? "").localeCompare(String(b.requestedStartDate ?? "")));
+  return { wfm: "tech", installer: { id: i.id, name: i.name, phone: i.phone, rating: i.rating, kind: i.kind, availability: i.availability, availableFrom: i.availableFrom },
+    availabilities: AVAILABILITY, today: localDate(new Date()), jobs, shift: d.shift ?? null, materials: d.materials ?? null };
+}
 
 /** the next charge of an account for the cabinet, by the billing's own rules (nothing new is decided here):
  *  prepaid  — the next debit of the cycle (prepaid_cycle.next_date, spec §6.1): the price on that day vs the available balance;

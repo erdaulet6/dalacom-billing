@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { extname, join, resolve, sep } from "node:path";
 import { gzipSync } from "node:zlib";
-import { ACCESS, INTERNAL_BASE, PORT, PRODUCTION, PUBLIC_URL, ROOT, TICK_MS, BILLING, OSS } from "./config.ts";
+import { ACCESS, INTERNAL_BASE, PORT, PRODUCTION, PUBLIC_URL, ROOT, TICK_MS, BILLING, OSS, WFM } from "./config.ts";
 import { clock } from "./clock.ts";
 import { tx } from "./db.ts";
 import { tmfErrorHandler, tmfRouter } from "./engine/router.ts";
@@ -15,6 +15,7 @@ import { registerHooks } from "./domain/hooks.ts";
 import { confirm, processOss, tick } from "./domain/access.ts";
 import { handleTmfEvent, linkServices, onTmfFacts, subscribeHubs, tmfState } from "./domain/tmfoss.ts";
 import { pollTechBus, techHealth } from "./domain/tech.ts";
+import { pollWfm } from "./domain/wfmTech.ts";
 import { TmfError } from "./engine/errors.ts";
 import { techAssets, techProxy } from "./techProxy.ts";
 import { gate } from "./gate.ts";
@@ -113,6 +114,8 @@ void processOss();
 setInterval(() => { void processOss(); }, 1000).unref();
 if (TICK_MS > 0) setInterval(() => { runDailyJobs().then(() => tx(() => tick())).catch((e) => console.error("tick:", e)); }, TICK_MS).unref();
 if (OSS.mode === "tech") setInterval(() => { void pollTechBus().catch((e) => console.error("tech poll:", e)); }, OSS.pollMs).unref();
+// WFM_MODE=tech: WFM work orders and OSS «нужен визит» from the tech module (consumer group billing-wfm) → billing mirrors, TMF681 to the subscriber
+if (WFM.mode === "tech") setInterval(() => { void pollWfm().catch((e) => console.error("wfm poll:", e)); }, WFM.pollMs).unref();
 else if (OSS.mode === "tmf") {
   await tx(() => linkServices());
   onTmfFacts(() => { void processOss(); });

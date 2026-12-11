@@ -118,6 +118,27 @@ export const OSS = {
 };
 
 /**
+ * WFM (who and when does the field work). Business package «пакет OSS/WFM», WFM brief §«Связь с другими доменами»:
+ * CRM takes the visit time and the assignment from WFM over TMF646 and gets the work orders over TMF697.
+ *  own  — billing's own hourly slots and installer pick (appointments.ts, workorders.ts) — the demo without the tech module
+ *  tech — the WFM of the DALACOM tech module: searchTimeSlot / workOrder / appointment there; billing keeps TMF697 / TMF646
+ *         mirrors with the same ids; the installer app acts through /api/integration/wfm/… (src/domain/wfmTech.ts)
+ */
+export const WFM = {
+  mode: (env.WFM_MODE ?? (env.OSS_MODE === "tech" ? "tech" : "own")) as "own" | "tech",
+  /** the tech module accepts new service orders (ORD-…) from the order module only (its token «orders») */
+  ordersToken: env.TECH_ORDERS_TOKEN ?? "demo-orders-token",
+  /** the work specification of a connection with an ONT installation (TMF713 catalog of the tech module) */
+  installSpec: env.WFM_INSTALL_SPEC ?? "WS-INSTALL-ONT",
+  /** the visit after a failed remote autotest (OSS brief §10 «Без выезда») */
+  fixSpec: env.WFM_FIX_SPEC ?? "WS-CONNECT-FIX",
+  /** billing address (TMF673 of billing, MNS-…) → address of the tech module (LOC-… / ADDR-…), when its search does not find it:
+   *  "MNS-h65=LOC-B-MNS-029,…". The two directories are not reconciled yet: nothing is guessed, an unknown address is refused. */
+  addressMap: Object.fromEntries((env.TECH_ADDRESS_MAP ?? "").split(",").map((s) => s.trim().split("=").map((x) => x.trim())).filter((kv) => kv.length === 2 && kv[0] && kv[1])) as Record<string, string>,
+  pollMs: Number(env.WFM_POLL_MS ?? env.TECH_POLL_MS ?? 2000),
+};
+
+/**
  * Staff and system users (TMF632 Individual + TMF669 PartyRole + TMF672 PermissionSet, src/domain/staff.ts).
  *  ACCESS_CONTROL=on  — every change needs a signed-in employee (console session) or a system token; rights from TMF672.
  *  ACCESS_CONTROL=off — development and the automatic checks: a request without credentials acts as the system,

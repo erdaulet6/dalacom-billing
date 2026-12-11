@@ -26,6 +26,8 @@ export const workOrders = (pred?: (w: any) => boolean) => repo.list(WO[0], WO[1]
 export const productOfWO = (w: any) => w?.workOrderItem?.[0]?.relatedEntity?.find((e: any) => e["@referredType"] === "Product")?.id as string | undefined;
 export const installerOfWO = (w: any) => { const a = w?.workOrderItem?.[0]?.work?.workforceEmployeeAssignment ?? []; return (a.find((x: any) => x.state !== "rejected") ?? a[0])?.workforceEmployee?.id as string | undefined; };
 export const workOrderOfProduct = (productId: string) => workOrders((w) => productOfWO(w) === productId && w.state !== "cancelled")[0];
+/** a mirror of a work order of the WFM of the tech module (WFM_MODE=tech, wfmTech.ts): its state follows WFM, billing does not change it */
+export const isTechMirror = (w: any) => !!w?.workOrderItem?.[0]?.work?.workCharacteristic?.some((c: any) => c.name === "wfmSystem" && c.value === "tech");
 
 /** WFM (simplified, Uber-like): active installer with the fewest open jobs, then the best rating;
  *  `exclude` — installers who declined this job; `slotStart` — skip those already booked in the same window */
@@ -153,7 +155,7 @@ export function completeWO(w: any, when = clock.nowUtc()) {
 /** the installation of a product is confirmed by OSS activation: close its work order if still open (no truck-roll lines have none) */
 export function closeWOOnActivation(productId: string, activationDate: string) {
   const w = workOrderOfProduct(productId);
-  if (!w || !OPEN.includes(w.state)) return;
+  if (!w || !OPEN.includes(w.state) || isTechMirror(w)) return;   // a WFM work order is closed by the installer in WFM («Выполнено» after the test)
   const when = `${activationDate}T${clock.nowIso().slice(11)}`;
   repo.upsert(WO[0], WO[1], completeWO(w, when));
   journal(w.billingAccount?.id ?? null, "ORDER", `Наряд ${w.id} закрыт: активация подтверждена OSS ${activationDate}`, { refType: "WorkOrder", refId: w.id });
@@ -337,6 +339,19 @@ export function testView(w: any) {
   const speed = Number(/^BB-(\d+)$/.exec(String(p?.productCharacteristic?.find((c: any) => c.name === "bandwidthProfile")?.value ?? ""))?.[1] ?? NaN);
   const norm = `${String(TEST_NORMS.rxMinDbm).replace("-", "−")}…${String(TEST_NORMS.rxMaxDbm).replace("-", "−")} дБм`;
   const base = { round: t.round, channel: t.channel, maxAttempts: MAX_ATTEMPTS, norms: TEST_NORMS };
+  // WFM of the tech module (WFM_MODE=tech): the check runs in OSS after «Монтаж готов», WFM keeps its course in the work —
+  // attempt N of 3, «услуга работает» or the diagnosis (metric, value and norm, cause, what to check) — shown as it came
+  if (t.outcome === "wfm") {
+    const c = t.check ?? null, ok = t.ok ?? null;
+    if (ok) return { ...base, state: "passed", attempts: Number(c?.attempt ?? 1), wfm: true, title: "Услуга работает — можно уходить", checks: ok.measures ? [{ name: "OSS", value: String(ok.measures), norm: "услуга работает", ok: true }] : [] };
+    if (c?.state === "fail" || c?.state === "cant_fix") {
+      const d = c.diagnosis ?? {};
+      return { ...base, state: "failed", attempts: Number(c.attempt ?? MAX_ATTEMPTS), failedAttempts: Number(c.attempt ?? MAX_ATTEMPTS), wfm: true, title: `Услуга не работает: ${c.attempt ?? MAX_ATTEMPTS} попытки не прошли`,
+        diagnosis: { broken: d.metric ? `${d.metric}: ${d.value ?? "—"}, норма ${d.norm ?? "—"}` : "OSS не подтвердила услугу", cause: d.cause ?? "—", check: d.check ?? "—" }, checks: [] };
+    }
+    const n = Number(c?.attempt ?? 1);
+    return { ...base, state: "running", attempts: n, failedAttempts: n - 1, wfm: true, title: `Система проверяет услугу · попытка ${n} из ${MAX_ATTEMPTS}` };
+  }
   // tech / TMF channel (handoff2, WFM brief §1 «Подтверждение системы перед уходом»): «Выполнено» opens only after the OSS event
   // «услуга работает» — the activation command of the product confirmed; a failure of OSS is shown as it came
   if (t.outcome === "oss") {

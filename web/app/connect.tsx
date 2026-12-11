@@ -172,7 +172,8 @@ export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOn
     try {
       const cust = await party();
       const apt = await api("POST", TA.appointment, { validFor: slot.validFor, relatedPlace: placeRef(addr), category: "installation",
-        relatedParty: [{ id: cust.id, name: cust.name, role: "Customer", "@referredType": "Customer" }] }, `${key}-appointment`);
+        // WFM: the installer of that exact time (role performer) comes with the slot
+        relatedParty: [{ id: cust.id, name: cust.name, role: "Customer", "@referredType": "Customer" }, ...(slot.relatedParty ?? [])] }, `${key}-appointment`);
       const o = await order(cust, { appointment: { id: apt.id, "@referredType": "Appointment" } }, []);
       setAccount(o.billingAccount.id); setStep("booked");
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
@@ -573,16 +574,23 @@ function Scanner({ onCode, onClose }: { onCode: (text: string) => void; onClose:
 
 /** Month calendar for a year ahead (TMF646 searchTimeSlot, asked month by month) and the hourly visit times of the chosen day */
 const WDAY_FULL = ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"];
-function DateStep({ addr, slot, from = "", onSlot, onNext }: { addr: any; slot: any; from?: string; onSlot: (s: any) => void; onNext: () => void }) {
+export function DateStep({ addr, slot, from = "", onSlot, onNext, spec, next = "К оформлению" }: { addr: any; slot: any; from?: string; onSlot: (s: any) => void; onNext: () => void;
+  /** the kind of work (TMF713 WorkSpecification of WFM): its norm sets the length of the visit */
+  spec?: string; next?: string }) {
   // the offering is sold from its launch (TMF620 validFor.startDateTime): earlier visit days are not offered
   const sold = (s: any) => s.validFor.startDateTime.slice(0, 10) >= from;
   const [today, setToday] = useState<string>();
   const [ym, setYm] = useState<string>("");                              // the shown month, YYYY-MM
   const [slots, setSlots] = useState<Record<string, any[]>>({});          // month → free slots
   const [date, setDate] = useState<string>(slot?.validFor.startDateTime.slice(0, 10) ?? "");
-  const ask = (from: string, to: string) => api("POST", TA.slots, { relatedPlace: placeRef(addr), requestedTimeSlot: [{ validFor: { startDateTime: `${from}T00:00:00Z`, endDateTime: `${to}T23:59:59Z` } }] });
+  const work = spec ? { relatedEntity: [{ id: spec, role: "work", "@referredType": "WorkSpecification" }] } : {};
+  const ask = (from: string, to: string) => api("POST", TA.slots, { relatedPlace: placeRef(addr), ...work, requestedTimeSlot: [{ validFor: { startDateTime: `${from}T00:00:00Z`, endDateTime: `${to}T23:59:59Z` } }] });
+  /** WFM of the tech module answers exact times (start, end = start + the norm of the work, the installer of that time) */
+  const [exact, setExact] = useState(false);
+  const [dayExact, setDayExact] = useState<Record<string, any[]>>({});
   useEffect(() => {                                                        // first ask: today from the search date, the nearest free day
-    api("POST", TA.slots, { relatedPlace: placeRef(addr) }).then((r) => {
+    api("POST", TA.slots, { relatedPlace: placeRef(addr), ...work }).then((r) => {
+      setExact((r.relatedEntity ?? []).some((e: any) => e?.["@referredType"] === "WorkSpecification"));
       const first = (r.availableTimeSlot ?? []).find(sold)?.validFor.startDateTime as string | undefined;
       const off = first ? /([+-]\d\d):(\d\d)$/.exec(first) : null;
       const t = new Date(Date.parse(r.searchDate) + (off ? (Number(off[1]) * 60 + Math.sign(Number(off[1])) * Number(off[2])) * 60000 : 0)).toISOString().slice(0, 10);
@@ -594,6 +602,10 @@ function DateStep({ addr, slot, from = "", onSlot, onNext }: { addr: any; slot: 
     const end = addDays(`${nextYm(ym)}-01`, -1);
     ask(`${ym}-01`, end).then((r) => setSlots((m) => ({ ...m, [ym]: (r.availableTimeSlot ?? []).filter(sold) })));
   }, [ym]);
+  useEffect(() => {                                                        // exact times: the whole chosen day from WFM
+    if (!exact || !date || dayExact[date]) return;
+    ask(date, date).then((r) => setDayExact((m) => ({ ...m, [date]: (r.availableTimeSlot ?? []).filter(sold) })), () => setDayExact((m) => ({ ...m, [date]: [] })));
+  }, [exact, date]);
   if (!today || !ym) return <div className="muted cx__wait"><span className="spin" />Смотрим загрузку инсталляторов…</div>;
   const last = addDays(today, 365);
   const ms = slots[ym];
@@ -627,7 +639,15 @@ function DateStep({ addr, slot, from = "", onSlot, onNext }: { addr: any; slot: 
       </div>
       {date ? <>
         <h2 className="cx__h2"><DayMon iso={date} />{date.slice(0, 4) !== today.slice(0, 4) ? ` ${date.slice(0, 4)}` : ""}<span className="cx__h2s">{WDAY_FULL[wdOf(date)]}</span></h2>
-        <div className="slots" role="radiogroup" aria-label="Время визита">
+        {exact ? <div className="slots" role="radiogroup" aria-label="Время визита">
+          {!dayExact[date] && <div className="muted cx__wait"><span className="spin" />Смотрим свободное время…</div>}
+          {(dayExact[date] ?? []).map((s) => {
+            const on = slot?.validFor.startDateTime === s.validFor.startDateTime;
+            return <label key={s.validFor.startDateTime} className={`slot ${on ? "on" : ""}`}>
+              <input type="radio" name="slot" checked={on} onChange={() => onSlot(s)} /><i aria-hidden="true" />
+              <b>{s.validFor.startDateTime.slice(11, 16)} – {String(s.validFor.endDateTime ?? "").slice(11, 16)}</b>{s.relatedParty?.[0]?.name ? <span translate="no">{s.relatedParty[0].name}</span> : null}</label>;
+          })}
+        </div> : <div className="slots" role="radiogroup" aria-label="Время визита">
           {HOURS.map((h) => {
             const s = daySlots.find((x) => Number(x.validFor.startDateTime.slice(11, 13)) === h);
             const on = !!s && slot?.validFor.startDateTime === s.validFor.startDateTime;
@@ -635,11 +655,11 @@ function DateStep({ addr, slot, from = "", onSlot, onNext }: { addr: any; slot: 
               <input type="radio" name="slot" disabled={!s} checked={on} onChange={() => s && onSlot(s)} /><i aria-hidden="true" />
               <b>{hh(h)} – {hh(h + 1)}</b>{!s && <span>все инсталляторы заняты</span>}</label>;
           })}
-        </div>
-        {!daySlots.length && <div className="empty">На этот день всё занято — выберите другой</div>}
+        </div>}
+        {(exact ? dayExact[date]?.length === 0 : !daySlots.length) && <div className="empty">На этот день всё занято — выберите другой</div>}
       </> : <div className="hint">Выберите день визита в календаре</div>}
-      <div className="hint"><Icon name="users" /> Инсталлятора назначит система: свободного в это время и с лучшим рейтингом.</div>
-      <button type="button" className="b cx__go" disabled={!slot} onClick={onNext}>К оформлению</button>
+      <div className="hint"><Icon name="users" /> {exact ? "Точное время визита. Инсталлятора назначит система: свободного именно в это время, с лучшим баллом." : "Инсталлятора назначит система: свободного в это время и с лучшим рейтингом."}</div>
+      <button type="button" className="b cx__go" disabled={!slot} onClick={onNext}>{next}</button>
     </>
   );
 }

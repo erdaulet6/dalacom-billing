@@ -30,6 +30,7 @@ import { registerWorkOrderHooks } from "./workorders.ts";
 import { registerRevenueSharingHooks } from "./revshare.ts";
 import { checkServiceQualification, validateAddress } from "./places.ts";
 import { bookAppointment, searchTimeSlot } from "./appointments.ts";
+import { onWfmCompleted, techBookAppointment, techSearchTimeSlot, wfmTech } from "./wfmTech.ts";
 import { ensureCustomerLink, resolveCustomer } from "./parties.ts";
 import { registerPaymentMethodHooks } from "./paymethods.ts";
 import { checkPermission } from "./staff.ts";
@@ -108,8 +109,10 @@ export function registerHooks() {
   // TMF672: "may this user do that?" — the answer in characteristic permissionGranted, state done
   repo.on("TMF672", "/checkPermission", "beforeCreate", (doc) => { const a: any = actor(); checkPermission(doc, a.login ? a : undefined); });
   repo.on("TMF645", "/checkServiceQualification", "beforeCreate", (doc) => checkServiceQualification(doc));
-  repo.on("TMF646", "/searchTimeSlot", "beforeCreate", (doc) => searchTimeSlot(doc));
-  repo.on("TMF646", "/appointment", "beforeCreate", (doc) => bookAppointment(doc));
+  // the visit time: billing's own grid (WFM_MODE=own) or WFM of the tech module (WFM_MODE=tech, TMF646 there — wfmTech.ts)
+  repo.on("TMF646", "/searchTimeSlot", "beforeCreate", (doc) => (wfmTech() ? techSearchTimeSlot(doc) : searchTimeSlot(doc)));
+  repo.on("TMF646", "/appointment", "beforeCreate", (doc) => (wfmTech() ? techBookAppointment(doc) : bookAppointment(doc)));
+  onWfmCompleted(activateAfterInstallation);
   // a TMF629 Customer created through the API (CRM / subscriber app) gets its billing link
   repo.on("TMF629", "/customer", "afterCreate", (doc) => { ensureCustomerLink(doc.id); });
   // readable sequential ids for parties and roles created through the API

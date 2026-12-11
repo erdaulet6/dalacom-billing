@@ -70,7 +70,8 @@ export function checkApp(s: AppSession, method: string, path: string, body: any)
   // the presenter panel of the demo screen (prompt «демо-стенд», §2): open to any session, the route itself needs DEMO_LOGINS
   if (path === `${D}/app/demo/presenter`) return;
   if (s.kind === "installer") {
-    if ((x = path.match(/^\/dalacom\/v1\/app\/installers\/([^/]+)(\/jobs\/[^/]+\/(stage|decline|checklist|test|cantfix)|\/availability)?$/))) {
+    // WFM_MODE=tech adds the steps of WFM (act, a photo / signature file), the shift and the materials on hand — his own only
+    if ((x = path.match(/^\/dalacom\/v1\/app\/installers\/([^/]+)(\/jobs\/[^/]+\/(stage|decline|checklist|test|cantfix|act|file)|\/availability|\/shift|\/materials\/(?:receive|return))?$/))) {
       if (x[1] !== s.subject) throw deny("Инсталлятор видит и меняет только свои наряды");
       if (((!x[2] || x[3] === "inside") && m === "GET") || (x[2] && x[3] !== "inside" && m === "POST")) return;
     }
@@ -80,7 +81,7 @@ export function checkApp(s: AppSession, method: string, path: string, body: any)
 
   // subscriber ('phone')
   if (m === "GET" && path === `${D}/app/me`) return;                          // own profile: TMF629 Customer of the confirmed phone
-  if ((x = path.match(/^\/dalacom\/v1\/app\/accounts\/([^/]+)(\/(wifi|inside|upgrade|payment-model|hold|hold\/end|hold\/extend|disconnect|disconnect\/cancel|takeover\/[^/]+))?$/))) {
+  if ((x = path.match(/^\/dalacom\/v1\/app\/accounts\/([^/]+)(\/(wifi|inside|upgrade|payment-model|hold|hold\/end|hold\/extend|disconnect|disconnect\/cancel|visit|takeover\/[^/]+))?$/))) {
     if (!ownsAccount(s, x[1])) throw deny("Это не ваш лицевой счёт");
     if (((!x[2] || x[3] === "inside") && m === "GET") || (x[2] && x[3] !== "inside" && m === "POST")) return;
   }

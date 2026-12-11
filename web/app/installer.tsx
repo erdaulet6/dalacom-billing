@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Emblem, Icon } from "../icons.tsx";
 import { LangSwitch, useLang } from "./lang.tsx";
 import { api, appToken, D, dd, geoToMap, initials, mapGeo, MONTHS_FULL, speedOf, WD } from "./shared.tsx";
+import { WfmInstallerApp } from "./installer-wfm.tsx";
 
 /** two steps for the installer: accept the job → connected (the work order completes, OSS switches the line on) */
 const NEXT: Record<string, { to: string; label: string; icon: string; n: number }> = {
@@ -118,6 +119,9 @@ export function InstallerApp({ id: id0, fixed, onLogout }: { id: string; fixed?:
       </div>
     </div>
   );
+  // WFM_MODE=tech: the mobile workplace of the WFM brief («Мой день · Материалы · Профиль», the steps go to WFM of the tech module)
+  if (d.wfm === "tech") return <WfmInstallerApp d={d} id={id} onReload={load} onLogout={onLogout}
+    who={!fixed && all.length > 1 ? <label className="ins__who">Смотреть как<select value={id} onChange={(e) => setId(e.target.value)}>{all.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label> : null} />;
   const jobs = d.jobs as any[];
   const active = jobs.filter((j) => j.state !== "completed");
   const done = jobs.filter((j) => j.state === "completed");

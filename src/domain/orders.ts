@@ -12,7 +12,7 @@
  * Orders without a productOffering (e.g. the official CTK payloads) are stored as plain TMF622 resources.
  */
 import { clock, isDate, localDateTime } from "../clock.ts";
-import { all, run, seqId } from "../db.ts";
+import { afterCommit, all, run, seqId } from "../db.ts";
 import { hrefOf, repo, TmfError } from "../engine/repo.ts";
 import { fmt, money } from "../money.ts";
 import { balances, charOf, connectTariff, dateOf, getAccount, getCustomer, neverPaid, productDoc, syncAccount } from "./accounts.ts";
@@ -28,7 +28,8 @@ import { addressRef, qualify } from "./places.ts";
 import { ontBySerial } from "./coverage.ts";
 import { takeoverCompleted, takeoverGate } from "./takeover-gate.ts";
 import { AP, appointmentDate, patchAppointment, slotLabel } from "./appointments.ts";
-import { cancelWO, createInstallationWO, installerOfWO, rejectedOf, stageOf, testView, workOrderOfProduct, WO_STAGES } from "./workorders.ts";
+import { cancelWO, createInstallationWO, installerOfWO, isTechMirror, rejectedOf, stageOf, testView, workOrderOfProduct, WO_STAGES } from "./workorders.ts";
+import { techCancelWorkOrder, techCreateWorkOrder, techRegisterOrder, wfmTech } from "./wfmTech.ts";
 export { WO_STAGES };
 
 const unprocessable = (msg: string, code: string) => new TmfError(422, msg, "Unprocessable Entity", code);
@@ -117,9 +118,15 @@ export function registerOrderHooks() {
     doc.id = seqId("SO");
     const accRef = ref(C.account, acc.id, `${acc.id} · ${cust.name}`, "BillingAccount");
     let recurring = 0, oneTime = 0;
-    for (const { item: i, placeId, apt } of plan) {
+    for (const pl of plan) {
+      const { item: i, placeId } = pl;
+      let apt = pl.apt;
       const c = Object.fromEntries((i.product?.productCharacteristic ?? []).map((x: any) => [x.name, x.value]));
-      const product = connectTariff(acc.id, String(i.productOffering.id), date, c.techOrderId ? String(c.techOrderId) : undefined);
+      // WFM_MODE=tech: the visit goes to WFM of the tech module — first its service order (ORD-…) for the address (TMF641 chain of the
+      // package: CRM order → OSS service order → WFM work order), so the subscription is linked to it from the start (techOrderId)
+      const tw = wfmTech() && placeId && c.installationType !== "selfInstall"
+        ? await techRegisterOrder({ ord: String(c.techOrderId ?? `ORD-${doc.id}`), placeId, customer: cust.name, tariff: String(i.productOffering.id) }) : undefined;
+      const product = connectTariff(acc.id, String(i.productOffering.id), date, tw?.ord ?? (c.techOrderId ? String(c.techOrderId) : undefined));
       const q = placeId ? qualify(placeId) : undefined;
       const cabinet = q?.address?.route?.cabinet;
       // ONT preinstalled by the developer: the subscriber activates it by its QR code — no work order, no installer visit
@@ -154,7 +161,14 @@ export function registerOrderHooks() {
       if (term != null) (updated as any).productCharacteristic = [...((updated as any).productCharacteristic ?? []).filter((x: any) => x.name !== "contractTermMonths"), { name: "contractTermMonths", value: term, valueType: "number" }];
       repo.upsert(C.product[0], C.product[1], updated);
       if (self) takeoverCompleted(ont!.serial, doc.id);
-      const woId = self ? undefined : createInstallationWO({ product: updated, orderId: doc.id, orderItemId: String(i.id), accountId: acc.id, customerId: cust.id, addressId: placeId, appointmentId: apt?.id, techOrderId: c.techOrderId ? String(c.techOrderId) : undefined });
+      let woId: string | undefined;
+      if (tw && !self) {
+        // TMF697 in WFM (auto-assigned by its score) + TMF646 at the chosen time; billing keeps mirrors with the same ids
+        const r = await techCreateWorkOrder({ ord: tw.ord, addressId: tw.addressId, product: updated, orderId: doc.id, orderItemId: String(i.id), accountId: acc.id, customerId: cust.id, customerName: cust.name,
+          phone: doc.notificationContact ? String(doc.notificationContact) : cust.phone ?? undefined, placeId: placeId!, apt });
+        woId = r.workOrder;
+        if (r.appointment) apt = r.appointment;
+      } else if (!self) woId = createInstallationWO({ product: updated, orderId: doc.id, orderItemId: String(i.id), accountId: acc.id, customerId: cust.id, addressId: placeId, appointmentId: apt?.id, techOrderId: c.techOrderId ? String(c.techOrderId) : undefined });
       journal(acc.id, "ORDER", `Заказ ${doc.id}: «${product.name}» с ${date}${apt ? ` (${slotLabel(apt)})` : ""}${q?.address ? `, ${q.address.name}` : ""}${self ? `${ont!.flat ? `, кв. ${ont!.flat}` : ""}; ONT ${ont!.serial} установлен застройщиком — без выезда инсталлятора, активация после оплаты${c.wifiSsid ? `; Wi-Fi «${c.wifiSsid}»${c.wifiPasswordSet ? ", пароль абонента передан на ONT" : ""}` : ""}${otp ? "; телефон подтверждён SMS-кодом" : ""}` : `; наряд ${woId}${otp ? "; телефон подтверждён SMS-кодом" : ""}`}`, { refType: "ProductOrder", refId: doc.id });
       const price = priceOn(String(i.productOffering.id), date, term)?.amountMinor ?? 0;
       const ot = oneTimePrices(String(i.productOffering.id)).reduce((a, x) => a + x.amountMinor, 0);
@@ -246,6 +260,7 @@ export function registerOrderHooks() {
       run("UPDATE oss_event SET status='failed', last_error=?, next_attempt=NULL WHERE product_id=? AND action='activate' AND status='sent'", `Отменено: заказ ${order.id} — ${why}`, p.id);
       const w = workOrderOfProduct(p.id);
       cancelWO(w, `заказ ${order.id} отменён: ${why}`);
+      if (w && isTechMirror(w)) afterCommit(() => { void techCancelWorkOrder(w.id, `Заказ ${order.id} отменён в CRM: ${why}`); });
       journal(p.billingAccount.id, "ORDER", `Заказ ${order.id} отменён (${why}): подписка ${p.id} не активирована — начислений нет; наряд ${w?.id ?? "—"} и визит отменены`, { refType: "ProductOrder", refId: order.id });
       syncAccount(p.billingAccount.id);
     }

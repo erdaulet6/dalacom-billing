@@ -11,7 +11,7 @@ import { localDate } from "../clock.ts";
 import { getSetting, one, run, setSetting, tx } from "../db.ts";
 import { journal } from "./common.ts";
 import { confirm } from "./access.ts";
-import { assignInstaller, createInstallationWO, workOrderOfProduct } from "./workorders.ts";
+import { assignInstaller, createInstallationWO, isTechMirror, workOrderOfProduct } from "./workorders.ts";
 import { getAccount } from "./accounts.ts";
 import { installerView } from "./parties.ts";
 import { repo } from "../engine/repo.ts";
@@ -60,15 +60,17 @@ export async function pollTechBus() {
     const kind = ev.title as string;
     const order = ev.event?.service?.order_id ?? m.key;
     if (!order || !["activation_succeeded", "activation_failed"].includes(kind)) continue;
-    const cmd = one<any>("SELECT * FROM oss_event WHERE action='activate' AND command='activate' AND status='sent' AND upper(tech_order_id)=upper(?) ORDER BY created LIMIT 1", order);
-    if (!cmd) continue;
+    // a failed attempt of the acceptance test does not close the activation: OSS retries, the installer fixes and retests
+    // (handoff2: «до 3 попыток», «Исправил — повторить тест») — a later activation_succeeded still confirms it
+    const cmd = one<any>("SELECT * FROM oss_event WHERE action='activate' AND command='activate' AND status IN ('sent','failed') AND upper(tech_order_id)=upper(?) ORDER BY created LIMIT 1", order);
+    if (!cmd || (cmd.status === "failed" && ["cancelled", "terminated"].includes(repo.get(C.product[0], C.product[1], cmd.product_id ?? "")?.status))) continue;
     if (kind === "activation_succeeded") {
       // WFM fact from the tech module (terminal_issued: ONT issued to INST-xx): the installer of the TMF697 work order
       const inst = getSetting(`tech.installer.${String(order).toUpperCase()}`);
       const p = cmd.product_id ? repo.get(C.product[0], C.product[1], cmd.product_id) : undefined;
       if (inst && p && installerView(inst)) await tx(() => {
         const w = workOrderOfProduct(p.id);
-        if (w) assignInstaller(w, inst);
+        if (w) { if (!isTechMirror(w)) assignInstaller(w, inst); }   // a WFM work order already names its installer
         else createInstallationWO({ product: p, accountId: p.billingAccount.id, customerId: getAccount(p.billingAccount.id)!.customer_id, installerId: inst, techOrderId: String(order).toUpperCase() });
       });
       const date = localDate(new Date(ev.eventTime ?? Date.now()));

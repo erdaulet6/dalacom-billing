@@ -21,7 +21,7 @@ import "./redesign.css";
 import { Emblem, Icon, Wordmark } from "../icons.tsx";
 
 import { api, appToken, setAppRole, D, TA, TMF, EMBED, dd, extrasOf, fmtPhone, GRID, gridTariffs, initials, planName, priceOf, qs as query, speedOf, store, toTop, tg, tgm, tgp, uid } from "./shared.tsx";
-import { Connect, PasswordInput, qualify, whyNot } from "./connect.tsx";
+import { Connect, DateStep, PasswordInput, qualify, whyNot } from "./connect.tsx";
 import { InstallerApp } from "./installer.tsx";
 import { WifiPortal } from "./portal.tsx";
 import { Builder, type Sel } from "./builder.tsx";
@@ -598,6 +598,10 @@ function Cabinet({ account, onLogout, onInstaller, onSwitch, onAdd }: { account:
           </div>
         </div> : <div className="cc"><div className="cc__h"><span><b>Нет подключённых услуг</b></span></div></div>}
         {!closed && <Strip a={a} pre={pre} slow={slow} speed={sp} onPay={pay} />}
+        {a.visitRequest && <div className="cst cst--warn"><p>{a.visitRequest.state === "requested"
+            ? <><b>Нужен визит инсталлятора.</b> Подключение задерживается: автоматическая проверка линии не прошла{a.visitRequest.diagnosis?.metric ? <> ({String(a.visitRequest.diagnosis.metric).toLowerCase()})</> : null}. Выберите удобное время.</>
+            : <><b>Визит инсталлятора</b> {String(a.visitRequest.start ?? "").slice(8, 10)}.{String(a.visitRequest.start ?? "").slice(5, 7)} в {String(a.visitRequest.start ?? "").slice(11, 16)}: инсталлятор устранит неисправность на линии.</>}</p>
+          {a.visitRequest.state === "requested" && <button className="b cst__b" onClick={() => setSheet(<CabSheet title="Время визита" onClose={() => setSheet(null)}><VisitPick a={a} onDone={close} /></CabSheet>)}>Выбрать время</button>}</div>}
         {a.takeover && <div className="cst cst--warn"><p translate="no">{kz ? <><b>Жаңа тұрғын</b> сіздің мекенжайыңызда интернет қосқысы келеді. Жауап беріңіз.</> : <><b>Новый жилец</b> хочет подключить интернет по вашему адресу. Ответьте.</>}</p>
           <button className="b cst__b" onClick={() => setSheet(<TakeoverSheet a={a} t={a.takeover} onClose={close} />)}>{kz ? "Жауап беру" : "Ответить"}</button></div>}
         {a.disconnect && <div className="cst cst--warn"><p translate="no">{kz ? <>Интернет <b>{dmy(a.disconnect.date)}</b> ажыратылады — төленген кезеңнің соңында.</> : <>Интернет отключится <b>{dmy(a.disconnect.date)}</b> — в конце оплаченного периода.</>}</p>
@@ -671,6 +675,19 @@ function Cabinet({ account, onLogout, onInstaller, onSwitch, onAdd }: { account:
 }
 
 /** a plain bottom sheet of the cabinet (title, ✕, content) — inside the phone frame on desktop */
+/** OSS asked for a visit after 3 failed autotests (no truck roll, OSS brief §10): WFM's exact times → the agreed visit goes to OSS */
+function VisitPick({ a, onDone }: { a: any; onDone: () => void }) {
+  const vr = a.visitRequest;
+  const [slot, setSlot] = useState<any>();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string>();
+  const book = async () => { setBusy(true); setErr(undefined); try { await api("POST", `${D}/app/accounts/${a.id}/visit`, { validFor: slot.validFor }); onDone(); } catch (e: any) { setErr(e.message); } finally { setBusy(false); } };
+  return <>
+    {err && <div className="err">{err}</div>}
+    <DateStep addr={{ id: vr.place, name: vr.place }} spec={vr.spec} slot={slot} onSlot={setSlot} onNext={() => { if (!busy) void book(); }} next={busy ? "Записываем…" : "Записаться на визит"} />
+  </>;
+}
+
 function CabSheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   useEffect(() => { const k = (e: KeyboardEvent) => e.key === "Escape" && onClose(); addEventListener("keydown", k); return () => removeEventListener("keydown", k); }, [onClose]);
   return (

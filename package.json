@@ -24,6 +24,7 @@
     "check:ui": "tsx scripts/ui-check.ts",
     "mcp": "tsx src/mcp/server.ts",
     "check:integration": "tsx scripts/integration-check.ts",
+    "check:wfm": "tsx scripts/wfm-check.ts",
     "map:import": "tsx scripts/import-map.ts",
     "package": "tsx scripts/package.ts",
     "verify": "npm run typecheck && npm run specs:verify && npm run build && npm test && npm run conformance",
