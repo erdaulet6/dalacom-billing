@@ -18,7 +18,7 @@ const sources = JSON.parse(readFileSync(join(ROOT, "specs/sources.json"), "utf8"
 const s = new TestServer();
 before(async () => {
   await s.start(); await s.reset();
-  for (const [i, h] of ["MNS-h41", "MNS-h62", "MNS-h106"].entries()) await s.appOrder(`Схема Тест${i}`, `+7 700 900 00 0${i}`, "PO-DAL200-NONE", h, i);
+  for (const [i, h] of ["ADDR-MNS-031", "ADDR-MNS-043", "ADDR-MNS-051"].entries()) await s.appOrder(`Схема Тест${i}`, `+7 700 900 00 0${i}`, "PO-DAL200-NONE", h, i);
 });
 after(() => s.dispose());
 

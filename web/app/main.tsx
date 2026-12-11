@@ -8,7 +8,7 @@
  * Every step is a TM Forum call: TMF673 address validation, TMF645 qualification, TMF646 slots and appointment, TMF632/629 party and
  *   customer, TMF622 order, TMF697 work order (the installer closes it). Demo mode: test payments; "installer done" is a button.
  */
-import { StrictMode, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { StrictMode, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import "@fontsource/golos-text/400.css";
 import "@fontsource/golos-text/500.css";
@@ -27,6 +27,7 @@ import { WifiPortal } from "./portal.tsx";
 import { Builder, type Sel } from "./builder.tsx";
 import { ProfileMenu } from "./profile.tsx";
 import { Hero } from "./hero.tsx";
+import { VMap, VLegend, houseLabel, useSubs, useVpts, type VHouse } from "./vmap.tsx";
 import { startI18n } from "./i18n.ts";
 import { LangPick, LangSwitch, useLang } from "./lang.tsx";
 import { Splash, splashWanted } from "./splash.tsx";
@@ -74,11 +75,11 @@ const wide = () => matchMedia("(min-width: 1000px)").matches;
 
 function Subscriber({ onStaff }: { onStaff: (s: Staff) => void }) {
   const qs = query();
-  const preAddr = qs.get("addr");   // from the network map: /app/?addr=MNS-h48
+  const preAddr = qs.get("addr");   // from the village map: /app/?addr=ADDR-MNS-048
   const preOnt = qs.get("ont");     // QR code on a preinstalled ONT: /app/?ont=DLCM010
   const [account, setAccount] = useState<string | null>(appToken.get("sub") ? store.get(KEY) : null);
   const [me, setMe] = useState<Me | null>(appToken.get("sub") ? readMe() : null);
-  const [tab, setTab] = useState<Tab>(qs.has("login") ? "me" : "home");
+  const [tab, setTab] = useState<Tab>(qs.has("login") ? "me" : qs.get("tab") === "map" ? "map" : "home");
   const [flow, setFlow] = useState<{ qr?: boolean; addr?: string; tariff?: string; months?: number; sims?: number; tv?: boolean; me?: { customerId: string; name: string; phone: string } } | null>(preAddr || preOnt ? {} : null);
   const [tariffs, setTariffs] = useState<any[]>([]);
   const [allTariffs, setAllTariffs] = useState<any[]>([]);
@@ -131,49 +132,37 @@ function Subscriber({ onStaff }: { onStaff: (s: Staff) => void }) {
 }
 
 
-/** «Карта»: the village map for the subscriber (/map/manshuk/?embed=1&sub=1 — houses, roads and places, no network internals).
- *  The app draws the search and the house sheet: a tap on a house (the map's "map:building") or a found address asks TMF645
- *  whether it can be connected; «Подать заявку» opens the connection flow with that address already chosen. */
-type House = { id: string; street: string; number: string };
-const houseTitle = (h: House) => `${h.street}, ${h.number}`;
+/** «Карта»: the village map for the subscriber — the ВПТС scheme of Маншук (vmap.tsx): houses coloured by what DALACOM can do there.
+ *  The app draws the search and the house sheet: a tap on a house or a found address asks TMF645 whether it can be connected;
+ *  «Подать заявку» opens the connection flow with that address already chosen. */
 function MapScreen({ onConnect }: { onConnect: (addrId: string) => void }) {
-  const frame = useRef<HTMLIFrameElement>(null);
-  const [houses, setHouses] = useState<House[]>([]);
+  const data = useVpts();
+  const subs = useSubs();
   const [q, setQ] = useState("");
   const [focus, setFocus] = useState(false);
-  const [sel, setSel] = useState<{ id: string; title: string; v?: any; alarm?: any; err?: boolean } | null>(null);
+  const [sel, setSel] = useState<{ id: string; title: string; sub?: string; v?: any; err?: boolean } | null>(null);
   const ask = useRef(0);
-  const map = () => (frame.current?.contentWindow as any)?.ManshukMap;
-  const pick = useCallback(async (id: string, list: House[]) => {
-    const h = list.find((x) => x.id === id);
+  const pick = useCallback(async (h: VHouse) => {
     const n = ++ask.current;
-    setSel({ id, title: h ? houseTitle(h) : id });
+    const title = h.title ? `${h.title}${h.number ? `, ${h.number}` : ""}` : houseLabel(h);
+    setSel({ id: h.id, title });
     try {
-      const a = await api("GET", `${TA.address}/${encodeURIComponent(`MNS-${id}`)}`);
+      const a = await api("GET", `${TA.address}/${encodeURIComponent(h.id)}`);
       const v = await qualify(a);
-      const alarm = map()?.status?.(id) === "alarm" ? map()?.alarm?.() : null;
-      if (n === ask.current) setSel({ id, title: h ? houseTitle(h) : a.name, v, alarm });
+      if (n === ask.current) setSel({ id: h.id, title, v });
     } catch { if (n === ask.current) setSel((s) => s && { ...s, err: true }); }
   }, []);
-  const onLoad = () => {
-    const doc = frame.current?.contentDocument;
-    if (!doc) return;
-    let list: House[] = [];
-    try { list = JSON.parse(doc.getElementById("data")?.textContent ?? "{}").buildings.map((b: any) => ({ id: b.id, street: b.street, number: String(b.number) })); } catch { /* no data: search stays empty */ }
-    list.push({ id: "flat16", street: "Восточная", number: "11, 18-квартирный дом" });   // ЖК: one more address of the network (coverage.ts MDU)
-    setHouses(list);
-    doc.addEventListener("map:building", (e: any) => { if (e.detail?.id) pick(e.detail.id, list); });
-  };
-  const close = () => { ask.current++; setSel(null); map()?.close?.(); };
+  const close = () => { ask.current++; setSel(null); };
   const norm = (x: string) => x.toLowerCase().replace(/ё/g, "е").replace(/[.,]/g, " ").replace(/\s+/g, " ").trim();
-  const found = q.trim().length > 0 ? houses.filter((h) => norm(houseTitle(h)).includes(norm(q))).slice(0, 6) : [];
-  const choose = (h: House) => { setQ(houseTitle(h)); setFocus(false); (document.activeElement as HTMLElement)?.blur(); map()?.select?.(h.id); };
+  const dup = useMemo(() => { const m = new Map<string, number>(); for (const h of data?.houses ?? []) m.set(houseLabel(h), (m.get(houseLabel(h)) ?? 0) + 1); return m; }, [data]);
+  const found = q.trim().length > 0 && data ? data.houses.filter((h) => norm(`${houseLabel(h)} ${h.name} ${h.title ?? ""}`).includes(norm(q))).slice(0, 6) : [];
+  const choose = (h: VHouse) => { setQ(houseLabel(h)); setFocus(false); (document.activeElement as HTMLElement)?.blur(); pick(h); };
   const v = sel?.v, why = v && !v.available ? whyNot(v.verdict) : null;
-  const tone = sel?.alarm ? "bad" : !v ? "wait" : v.available ? "ok" : why && ["connected", "pending"].includes(why.kind) ? "info" : "warn";
+  const tone = !v ? "wait" : v.available ? "ok" : why && ["connected", "pending"].includes(why.kind) ? "info" : "warn";
   return (
     <div className="screen mapscr">
       <div className="mapscr__map">
-        <iframe ref={frame} title="Карта села Маншук Маметова" src="/map/manshuk/?embed=1&sub=1" onLoad={onLoad} />
+        {data ? <VMap data={data} subs={subs} selected={sel?.id} onHouse={pick} network="light" label="Карта подключения: дома села Маншук" /> : <div className="vm" aria-busy="true" />}
       </div>
       <header className="mtop">
         <div className="mtop__row"><Brand /><i className="mtop__div" aria-hidden="true" /><h1 className="mtop__t">Карта подключения</h1></div>
@@ -183,23 +172,24 @@ function MapScreen({ onConnect }: { onConnect: (addrId: string) => void }) {
           onKeyDown={(e) => { if (e.key === "Enter" && found[0]) choose(found[0]); if (e.key === "Escape") setQ(""); }} />
           {q && <button type="button" className="msearch__x" aria-label="Очистить" onClick={() => setQ("")}><Icon name="close" /></button>}</label>
         {focus && q.trim() && <ul className="msearch__l" aria-label="Найденные дома">
-          {found.length ? found.map((h) => <li key={h.id}><button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => choose(h)}><Icon name="pin" /><span><b>{houseTitle(h)}</b><small>с. Маншук</small></span></button></li>)
+          {found.length ? found.map((h) => <li key={h.id}><button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => choose(h)}><Icon name="pin" />
+            <span><b translate="no">{houseLabel(h)}</b><small>с. Маншук{(dup.get(houseLabel(h)) ?? 0) > 1 && h.code ? <> · <span translate="no">{h.code}</span></> : null}</small></span></button></li>)
             : <li className="msearch__none">Такого адреса на карте нет. Проверьте улицу и номер дома.</li>}
         </ul>}
       </div>
-        <ul className="mleg" aria-label="Цвет крыши"><li><i className="mleg--on" />Подключён</li><li><i className="mleg--can" />Можно подключить</li><li><i className="mleg--none" />Далеко от оптики</li></ul>
+        <VLegend />
       </header>
         <section className={`hsheet ${sel ? "hsheet--on" : ""}`} aria-live="polite" aria-label="Выбранный дом">
           <i className="hsheet__grip" aria-hidden="true" />
           {sel ? <>
             <button type="button" className="hsheet__x" aria-label="Закрыть" onClick={close}><Icon name="close" /></button>
-            <h2 className="hsheet__t">{sel.title}</h2>
+            <h2 className="hsheet__t" translate="no">{sel.title}</h2>
             <p className="hsheet__s">с. Маншук</p>
             <p className={`hsheet__st hsheet__st--${sel.err ? "warn" : tone}`}><i aria-hidden="true" />{sel.err ? "Не удалось проверить дом. Попробуйте ещё раз."
-              : sel.alarm ? `Авария ${sel.alarm.id} · восстановим ${sel.alarm.eta}` : !v ? "Проверяем подключение…" : v.available ? "Подключение доступно" : why!.title}</p>
-            {why && !sel.alarm && <p className="hsheet__why">{why.text}</p>}
-            {v?.available ? <button type="button" className="b hsheet__go" onClick={() => onConnect(`MNS-${sel.id}`)}>Подать заявку<Icon name="arrow" /></button>
-              : why && ["survey", "far", "ports"].includes(why.kind) ? <button type="button" className="b b--soft hsheet__go" onClick={() => onConnect(`MNS-${sel.id}`)}>Оставить заявку<Icon name="arrow" /></button>
+              : !v ? "Проверяем подключение…" : v.available ? (v.flats ? "ONT уже стоит в каждой квартире" : "Подключение доступно") : why!.title}</p>
+            {why && <p className="hsheet__why">{why.text}</p>}
+            {v?.available ? <button type="button" className="b hsheet__go" onClick={() => onConnect(sel.id)}>Подключить этот дом<Icon name="arrow" /></button>
+              : why && ["survey", "far", "ports"].includes(why.kind) ? <button type="button" className="b b--soft hsheet__go" onClick={() => onConnect(sel.id)}>Оставить заявку<Icon name="arrow" /></button>
               : !v && !sel.err ? <span className="hsheet__sk" aria-hidden="true" /> : null}
           </> : <>
             <h2 className="hsheet__t hsheet__t--idle">Выберите свой дом</h2>
@@ -633,7 +623,7 @@ function Cabinet({ account, onLogout, onInstaller, onSwitch, onAdd }: { account:
           <button className="cc__h" onClick={() => sub(<>
               {wifiOk ? <><div className="pmrow"><span>{p.wifiSsid ?? `DALACOM-${p.ontSerial.slice(-3)}`}<small className="muted"> · ONT {p.ontSerial}</small></span><span className="muted small">{p.wifiPasswordSet ? "свой пароль" : "пароль с наклейки"}</span></div>
                 <button className="b b--soft" onClick={() => setSheet(<WifiSheet a={a} p={p} create={!p.wifiPasswordSet} onSaved={load} onClose={close} />)}><Icon name="lock" />{p.wifiPasswordSet ? "Сменить имя и пароль Wi-Fi" : "Создать свою сеть Wi-Fi"}</button></> : <p className="muted">Роутер ещё не привязан к услуге — после подключения здесь можно будет сменить имя и пароль Wi-Fi.</p>}
-              <a className="b b--ghost2" href="/map/manshuk/" target="_blank" rel="noopener"><Icon name="map" />Карта сети</a>
+              <a className="b b--ghost2" href="/map/" target="_blank" rel="noopener"><Icon name="map" />Карта сети</a>
               {!closed && p.status !== "pendingActive" && <div className="svcact">
                 <button className="b b--soft" onClick={() => setSheet(<HoldSheet a={a} onClose={close} />)}><Icon name="clock" />{held ? "Пауза (Hold)" : "Поставить на паузу (Hold)"}</button>
                 {a.disconnect ? <button className="b b--ghost2" disabled={undoBusy} onClick={undoOff}>Отменить отключение</button>

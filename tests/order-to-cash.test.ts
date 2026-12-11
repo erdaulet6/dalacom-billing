@@ -71,7 +71,7 @@ test("сетка «2026 BSS v1» в TMF620: цены с НДС, пакеты —
     assert.equal(o.isSellable, false);
   }
   assert.equal(ok(await s.get(`${PO}/productOffering/MOB-PRO`), 200).lifecycleStatus, "In design");
-  const opt = await app("Тест Опция", "+7 700 111 22 99", "OPT-TV", "MNS-h100", { slot: 6 });
+  const opt = await app("Тест Опция", "+7 700 111 22 99", "OPT-TV", "ADDR-MNS-050", { slot: 6 });
   assert.equal(opt.order.status, 422);
   assert.equal(opt.order.body.code, "OPTION_NEEDS_TARIFF");
   const spec = ok(await s.get("/tmf-api/productCatalogManagement/v4/productSpecification/PS-GPON"), 200);
@@ -90,14 +90,14 @@ test("четыре тарифа связаны: Welcome; срок договор
   assert.equal(t("ALL-100").noContract, null);
   assert.equal(t("NET-1").noContract, null);
   // срок договора из приложения: 0 → подписка по той же цене, что и с договором
-  const r = await app("Без Договора", "+7 700 123 45 67", "PO-DAL100-NONE", "MNS-h16", { slot: 5, chars: [{ name: "contractTermMonths", value: 0 }] });
+  const r = await app("Без Договора", "+7 700 123 45 67", "PO-DAL100-NONE", "ADDR-MNS-016", { slot: 5, chars: [{ name: "contractTermMonths", value: 0 }] });
   const order = ok(r.order);
   const pid = order.productOrderItem[0].product.id;
   const prod = ok(await s.get(`${T.inv}/product/${pid}`), 200);
   assert.equal(prod.productCharacteristic.find((c: any) => c.name === "contractTermMonths")?.value, 0);
   const sub = ((await s.get(`${D}/subscriptions`)).body as any[]).find((p) => p.id === pid);
   assert.equal(sub.currentPrice.amountMinor, 579900, "Dalacom 100 без контракта — 5 799 ₸");
-  const bad = await app("Срок Неверный", "+7 700 123 45 68", "PO-DAL100-NONE", "MNS-h15", { slot: 5, chars: [{ name: "contractTermMonths", value: 7 }] });
+  const bad = await app("Срок Неверный", "+7 700 123 45 68", "PO-DAL100-NONE", "ADDR-MNS-022", { slot: 5, chars: [{ name: "contractTermMonths", value: 7 }] });
   assert.equal(bad.order.status, 422);
   assert.equal(bad.order.body.code, "CONTRACT_TERM");
   // новая цена опции ТВ с даты → новые версии цен всех пакетов с ней с той же даты (сумма частей с НДС)
@@ -113,11 +113,11 @@ test("четыре тарифа связаны: Welcome; срок договор
 
 test("TM Forum поток приложения: Party → Customer → SQ → визит → заказ; подписка, наряд TMF697 с инсталлятором-PartyRole, визит подтверждён", async () => {
   const key = randomUUID();
-  const r = await app("Тест Заказов", "+7 700 111 22 33", "PO-DAL200-NONE", "MNS-h48", { orderKey: key });
+  const r = await app("Тест Заказов", "+7 700 111 22 33", "PO-DAL200-NONE", "ADDR-MNS-077", { orderKey: key });
   assert.match(r.cust.id, /^CUST-/);
   assert.equal(r.sq.state, "done");
   assert.equal(r.sq.qualificationResult, "qualified");
-  assert.equal(r.sq.serviceQualificationItem[0].service.supportingResource[0].id, "1/4");
+  assert.deepEqual([r.sq.serviceQualificationItem[0].service.supportingResource[0].id, r.sq.serviceQualificationItem[0].service.supportingResource[0].name], ["ORKSPN-MNS-2-4", "ОРКСПн 50/001(2)/4"], "шкаф по схеме ВПТС");
   assert.equal(r.slots.status, "done");
   assert.equal(r.apt.status, "initialized");
   const o = ok(r.order);
@@ -132,14 +132,14 @@ test("TM Forum поток приложения: Party → Customer → SQ → в
   assert.equal(acc.relatedParty[0]["@referredType"], "Customer");
   const p = ok(await s.get(`${T.inv}/product/${o.productOrderItem[0].product.id}`), 200);
   assert.equal(p.status, "pendingActive");
-  assert.equal(p.place[0].id, "MNS-h48");
-  assert.equal(p.realizingResource[0].id, "1/4");
+  assert.equal(p.place[0].id, "ADDR-MNS-077");
+  assert.equal(p.realizingResource[0].id, "ORKSPN-MNS-2-4");
   assert.equal(p.productOrderItem[0].productOrderId, o.id);
   assert.ok(!p.productCharacteristic.some((c: any) => ["installerId", "slot", "addressId"].includes(c.name)), "инсталлятор/время/адрес — не характеристики подписки");
   const w = await woOf(o.id);
   assert.equal(w.state, "inProgress");
   assert.equal(w.appointment.id, r.apt.id);
-  assert.equal(w.place.id, "MNS-h48");
+  assert.equal(w.place.id, "ADDR-MNS-077");
   const inst = w.relatedParty.find((x: any) => x.role === "Installer");
   assert.equal(inst["@referredType"], "PartyRole");
   const role = ok(await s.get(`${T.role}/partyRole/${inst.id}`), 200);
@@ -155,9 +155,9 @@ test("TM Forum поток приложения: Party → Customer → SQ → в
 });
 
 test("клиент — TMF629 Customer: повторный заказ того же Customer не создаёт второго клиента; Individual без роли получает роль Customer один раз", async () => {
-  const first = await app("Тест Повтор", "+7 700 111 22 44", "PO-DAL100-NONE", "MNS-h64", { slot: 1 });
+  const first = await app("Тест Повтор", "+7 700 111 22 44", "PO-DAL100-NONE", "ADDR-MNS-044", { slot: 1 });
   const o1 = ok(first.order);
-  const second = await app("", "", "PO-DAL500-NONE", "MNS-h66", { customer: first.cust, slot: 1 });
+  const second = await app("", "", "PO-DAL500-NONE", "ADDR-MNS-045", { customer: first.cust, slot: 1 });
   const o2 = ok(second.order);
   const c1 = (await s.acc360(o1.billingAccount.id)).customer.id, c2 = (await s.acc360(o2.billingAccount.id)).customer.id;
   assert.equal(c1, c2);
@@ -169,7 +169,7 @@ test("клиент — TMF629 Customer: повторный заказ того �
 });
 
 test("TMF697: инсталлятор закрыл наряд → OSS активировала → заказ completed, визит completed, начисление с даты наряда, вознаграждение по TMF736", async () => {
-  const r = await app("Тест Монтаж", "+7 700 222 33 44", "PO-DAL200-NONE", "MNS-h67", { slot: 2 });
+  const r = await app("Тест Монтаж", "+7 700 222 33 44", "PO-DAL200-NONE", "ADDR-MNS-046", { slot: 2 });
   const o = ok(r.order);
   const w = await woOf(o.id);
   const done = ok(await s.patch(`${T.wo}/workOrder/${w.id}`, { state: "completed" }), 200);
@@ -192,7 +192,7 @@ test("TMF697: инсталлятор закрыл наряд → OSS актив�
 });
 
 test("TMF622 cancelProductOrder: до наряда — подписка, наряд и визит отменены, начислений нет; после активации — terminatedWithError", async () => {
-  const r = await app("Тест Отмена", "+7 700 333 44 55", "PO-DAL200-NONE", "MNS-h68", { slot: 3 });
+  const r = await app("Тест Отмена", "+7 700 333 44 55", "PO-DAL200-NONE", "ADDR-MNS-047", { slot: 3 });
   const o = ok(r.order);
   const c = ok(await s.post(`${T.order}/cancelProductOrder`, { productOrder: { id: o.id }, cancellationReason: "передумал" }));
   assert.equal(c.state, "done");
@@ -242,31 +242,35 @@ test("TMF670: номер карты и CVV не хранятся; автопла
   assert.equal((await s.post(`${T.pm}/paymentMethod`, { name: "x", "@type": "bankCard", account: [{ id: "LS-999999" }] })).status, 422);
 });
 
-test("карта сети Маншук: TMF673 адреса из карты, TMF645 — дом с абонентом не предлагается, вне зоны — отказ; один дом — одно подключение", async () => {
-  const page = await fetch(`${s.base}/map/manshuk/`);
-  const html = await page.text();
-  assert.ok(html.includes("/map/dalacom-connect.js") && html.includes("window.ManshukMap"));
-  const a = ok(await s.get(`${T.addr}/geographicAddress/MNS-h48`), 200);
+test("карта сети Маншук: TMF673 адреса из схемы ВПТС (id техучёта), TMF645 — дом с абонентом не предлагается, вне зоны — отказ; один дом — одно подключение", async () => {
+  const page = await fetch(`${s.base}/map/`);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /Карта сети с\. Маншук/);
+  const vpts = await (await fetch(`${s.base}/map/manshuk-vpts.json`)).json();
+  assert.equal(vpts.houses.length, 145, "все дома исполнительной схемы");
+  assert.ok(vpts.houses.every((h: any) => /^ADDR-MNS-\d{3}$/.test(h.id) && h.lat && h.lon), "id и координаты — из схемы техучёта");
+  assert.equal(vpts.houses.find((h: any) => h.id === "ADDR-MNS-077").box, "ORKSPN-MNS-2-4");
+  const a = ok(await s.get(`${T.addr}/geographicAddress/ADDR-MNS-077`), 200);
   assert.equal(a.streetName, "Победы");
   assert.equal(a.streetNr, "11");
-  const v = ok(await s.post(`${T.addr}/geographicAddressValidation`, { provideAlternative: true, submittedGeographicAddress: { streetName: "Победы", streetNr: "4", city: "Маншук" } }));
+  const v = ok(await s.post(`${T.addr}/geographicAddressValidation`, { provideAlternative: true, submittedGeographicAddress: { streetName: "Победы", streetNr: "9", city: "Маншук" } }));
   assert.equal(v.validationResult, "success");
-  assert.equal(v.validGeographicAddress.id, "MNS-h41");
-  const free = ok(await s.post(`${T.sq}/checkServiceQualification`, { serviceQualificationItem: [{ service: { place: [place("MNS-h41")] } }] }));
+  assert.equal(v.validGeographicAddress.id, "ADDR-MNS-032");
+  const free = ok(await s.post(`${T.sq}/checkServiceQualification`, { serviceQualificationItem: [{ service: { place: [place("ADDR-MNS-031")] } }] }));
   assert.equal(free.qualificationResult, "qualified", "демо-подключённых домов на карте нет: дом у шкафа можно подключить");
-  const busy = ok(await s.post(`${T.sq}/checkServiceQualification`, { serviceQualificationItem: [{ service: { place: [place("MNS-h48")] } }] }));
+  const busy = ok(await s.post(`${T.sq}/checkServiceQualification`, { serviceQualificationItem: [{ service: { place: [place("ADDR-MNS-077")] } }] }));
   assert.equal(busy.qualificationResult, "unqualified");
   assert.equal(busy.serviceQualificationItem[0].eligibilityUnavailabilityReason[0].code, "ALREADY_CONNECTED");
-  const out = ok(await s.post(`${T.sq}/checkServiceQualification`, { serviceQualificationItem: [{ service: { place: [place("MNS-h4")] } }] }));
+  const out = ok(await s.post(`${T.sq}/checkServiceQualification`, { serviceQualificationItem: [{ service: { place: [place("ADDR-MNS-025")] } }] }));
   assert.equal(out.serviceQualificationItem[0].eligibilityUnavailabilityReason[0].code, "OUT_OF_COVERAGE");
-  const r = await app("Сосед Тест", "+7 700 555 66 77", "PO-DAL200-NONE", "MNS-h48", { slot: 4 });
-  assert.equal(r.order.status, 409, "на h48 уже есть заказ из второго теста");
+  const r = await app("Сосед Тест", "+7 700 555 66 77", "PO-DAL200-NONE", "ADDR-MNS-077", { slot: 4 });
+  assert.equal(r.order.status, 409, "на Победы, 11 уже есть заказ из второго теста");
   const products = ok(await s.get(`${T.inv}/product?fields=status,place`), 200);
-  assert.ok(products.some((p: any) => String(p.place?.[0]?.id ?? "").startsWith("MNS-") && p.status === "active"), "слой карты строится по TMF637");
+  assert.ok(products.some((p: any) => String(p.place?.[0]?.id ?? "").startsWith("ADDR-MNS-") && p.status === "active"), "слой карты строится по TMF637");
 });
 
 test("автоплатёж: в расчётный день не хватает на абонплату — доплачивается ровно недостающее, минимального доступа нет", async () => {
-  const r = await app("Тест Автоплатёж", "+7 700 444 55 66", "PO-DAL200-NONE", "MNS-h72", { slot: 5 });
+  const r = await app("Тест Автоплатёж", "+7 700 444 55 66", "PO-DAL200-NONE", "ADDR-MNS-048", { slot: 5 });
   const o = ok(r.order);
   const acc = o.billingAccount.id;
   await s.topup(acc, 1000);                                   // первый платёж до визита — не на весь месяц
@@ -309,7 +313,7 @@ test("TMF681: счёт, напоминание за 3 дня до срока, м
 });
 
 test("приложение абонента: вход по телефону, кабинет с заказом, нарядом и визитом", async () => {
-  ok((await app("Нурлан Байжанов", "+7 776 000 99 09", "PO-DAL200-NONE", "MNS-h74", { slot: 7 })).order);
+  ok((await app("Нурлан Байжанов", "+7 776 000 99 09", "PO-DAL200-NONE", "ADDR-MNS-049", { slot: 7 })).order);
   const login = ok(await appLogin("8 (776) 000-99-09"), 200);
   const cab = ok(await s.get(`${D}/app/accounts/${login.account}`), 200);
   assert.equal(cab.customer.name, "Нурлан Байжанов");
@@ -324,20 +328,20 @@ test("приложение абонента: вход по телефону, к�
 });
 
 test("приложение: постоплата при быстром подключении, геопозиция в заказе, несколько ЛС в одной учётной записи", async () => {
-  const first = await app("Мульти Счёт", "+7 700 321 00 11", "PO-DAL200-NONE", "MNS-h20", { slot: 8, chars: [{ name: "geoLocation", value: "50.123456,72.654321" }, { name: "geoAccuracyM", value: 12 }] });
+  const first = await app("Мульти Счёт", "+7 700 321 00 11", "PO-DAL200-NONE", "ADDR-MNS-030", { slot: 8, chars: [{ name: "geoLocation", value: "50.123456,72.654321" }, { name: "geoAccuracyM", value: 12 }] });
   const o1 = ok(first.order);
   const p1 = ok(await s.get(`${T.inv}/product/${o1.productOrderItem[0].product.id}`), 200);
   assert.equal(p1.productCharacteristic.find((c: any) => c.name === "geoLocation").value, "50.123456,72.654321");
   const w = await woOf(o1.id);
   const inst = ok(await s.get(`${D}/app/installers/${w.workOrderItem[0].work.workforceEmployeeAssignment.find((x: any) => x.state !== "rejected").workforceEmployee.id}`), 200);
   assert.equal(inst.jobs.find((j: any) => j.id === w.id).geo, "50.123456,72.654321", "инсталлятор видит геопозицию");
-  const bad = await app("Гео Неверно", "+7 700 321 00 12", "PO-DAL200-NONE", "MNS-h18", { slot: 8, chars: [{ name: "geoLocation", value: "где-то тут" }] });
+  const bad = await app("Гео Неверно", "+7 700 321 00 12", "PO-DAL200-NONE", "ADDR-MNS-029", { slot: 8, chars: [{ name: "geoLocation", value: "где-то тут" }] });
   assert.equal(bad.order.status, 422);
   assert.equal(bad.order.body.code, "INVALID_GEO");
-  // the same customer, a second house: «Быстрое подключение» (ONT in the house) on postpaid — switched on at once, no payment first
-  const serial = "DLCM097";
+  // the same customer, a second address: «Быстрое подключение» (ONT in a flat of the ЖК Атамекен, 8а) on postpaid — switched on at once, no payment first
+  const serial = "DLCM2801";
   const o2 = ok(await s.post(`${T.order}/productOrder`, { notificationContact: "+7 700 321 00 11", relatedParty: [{ id: first.cust.id, name: "Мульти Счёт", role: "Customer", "@referredType": "Customer" }],
-    productOrderItem: [{ id: "1", action: "add", productOffering: { id: "PO-DAL100-12M" }, product: { place: [place("MNS-h97")], productCharacteristic: [{ name: "paymentType", value: "postpaid" }, { name: "installationType", value: "selfInstall" }, { name: "ontSerial", value: serial }, { name: "contractTermMonths", value: 12 }] } }] }));
+    productOrderItem: [{ id: "1", action: "add", productOffering: { id: "PO-DAL100-12M" }, product: { place: [place("ADDR-MNS-028")], productCharacteristic: [{ name: "paymentType", value: "postpaid" }, { name: "installationType", value: "selfInstall" }, { name: "ontSerial", value: serial }, { name: "contractTermMonths", value: 12 }] } }] }));
   assert.notEqual(o2.billingAccount.id, o1.billingAccount.id, "новый адрес — новый лицевой счёт");
   assert.equal(ok(await s.get(`${T.acc}/billingAccount/${o2.billingAccount.id}`), 200).accountType, "postpaid");
   await s.settle(800);
@@ -346,5 +350,5 @@ test("приложение: постоплата при быстром подк�
   assert.deepEqual(login.accounts.map((a: any) => a.id).sort(), [o1.billingAccount.id, o2.billingAccount.id].sort(), "одна учётная запись — оба ЛС");
   const cab = ok(await s.get(`${D}/app/accounts/${o1.billingAccount.id}`), 200);
   assert.equal(cab.accounts.length, 2);
-  assert.ok(cab.accounts.some((a: any) => a.paymentType === "postpaid" && /Дала/.test(a.address ?? "")));
+  assert.ok(cab.accounts.some((a: any) => a.paymentType === "postpaid" && /Атамекен/.test(a.address ?? "")));
 });

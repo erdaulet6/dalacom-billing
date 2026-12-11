@@ -1,0 +1,44 @@
+{
+  "_comment": "Многоквартирные дома (ЖК) с. Маншук — ЕДИНСТВЕННОЕ место, где они заданы (src/domain/coverage.ts, карта web/app/vmap.tsx). Решение пользователя 11.12.2026. В каждой квартире заранее стоит ONT: серийный номер DLCM + code + номер квартиры (2 цифры). box — шкаф, который обслуживает дом (если его ещё нет в схеме ВПТС, он описан здесь же в network.boxes). Нумерация: подъезд за подъездом, в подъезде — этаж за этажом.",
+  "blocks": [
+    {
+      "id": "ADDR-MNS-146",
+      "loc": "LOC-B-MNS-146",
+      "name": "с. Маншук, ул. Целинная, д. 2",
+      "street": "Целинная", "number": "2",
+      "kind": "жилой", "developer": "ТОО «Ен-дала»",
+      "lat": 50.74185, "lon": 70.84333,
+      "storeys": 3, "flats": 18, "entrances": 3, "floors": 3,
+      "code": "02",
+      "box": "ORKSPN-MNS-ZHK2-1",
+      "previous": ["MNS-flat16"],
+      "techAddressPerEntrance": true,
+      "_tech": "в техучёте адрес на подъезд: ADDR-MNS-146-1 (кв. 1–6), -2 (7–12), -3 (13–18); линии SVC-LINE-MNS146-001…018",
+      "network": {
+        "pon": "OLT-MNS/PON-3",
+        "cable": "ОК8 АТС50 → ЖК Целинная, 2 (~230 м, через опору 50/047)",
+        "splitter": "SPL-MNS-ZHK2 1×4 во вводном боксе (выход 4 — резерв)",
+        "boxes": [
+          { "id": "ORKSPN-MNS-ZHK2-1", "name": "ОРКСПн ЖК Целинная, 2 · подъезд 1", "capacity": 8, "flats": "1–6" },
+          { "id": "ORKSPN-MNS-ZHK2-2", "name": "ОРКСПн ЖК Целинная, 2 · подъезд 2", "capacity": 8, "flats": "7–12" },
+          { "id": "ORKSPN-MNS-ZHK2-3", "name": "ОРКСПн ЖК Целинная, 2 · подъезд 3", "capacity": 8, "flats": "13–18" }
+        ]
+      }
+    },
+    {
+      "id": "ADDR-MNS-028",
+      "name": "с. Маншук, ул. Атамекен, д. 8а",
+      "street": "Атамекен", "number": "8а",
+      "kind": "жилой",
+      "storeys": 2, "flats": 6, "entrances": 1, "floors": 2,
+      "code": "28",
+      "box": "ORKSPN-MNS-ZHK28",
+      "_tech": "в техучёте один адрес ADDR-MNS-028; линии SVC-LINE-MNS028-001…006",
+      "network": {
+        "pon": "OLT-MNS/PON-4",
+        "cable": "ОК4 АТС50 → ЖК Атамекен, 8а (~260 м)",
+        "boxes": [ { "id": "ORKSPN-MNS-ZHK28", "name": "ОРКСПн ЖК Атамекен, 8а", "capacity": 8, "flats": "1–6" } ]
+      }
+    }
+  ]
+}

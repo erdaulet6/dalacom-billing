@@ -11,7 +11,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Emblem, Icon } from "../icons.tsx";
 import { LangSwitch, useLang } from "./lang.tsx";
-import { api, appToken, D, dd, geoToMap, initials, mapGeo, MONTHS_FULL, speedOf, WD } from "./shared.tsx";
+import { api, appToken, D, dd, initials, MONTHS_FULL, speedOf, WD } from "./shared.tsx";
+import { VMap, houseLabel, toXY, useSubs, useVpts } from "./vmap.tsx";
 import { WfmInstallerApp } from "./installer-wfm.tsx";
 
 /** two steps for the installer: accept the job → connected (the work order completes, OSS switches the line on) */
@@ -199,7 +200,7 @@ export function InstallerApp({ id: id0, fixed, onLogout }: { id: string; fixed?:
 }
 
 /** the order's geoLocation «lat,lon» on the village map (the point the subscriber marked, or where his phone was) */
-const pointOf = (geo?: string | null) => { const m = /^\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)/.exec(geo ?? ""); return m ? geoToMap(Number(m[1]), Number(m[2])) : null; };
+const pointOf = (geo?: string | null) => { const m = /^\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)/.exec(geo ?? ""); return m ? { lat: Number(m[1]), lon: Number(m[2]) } : null; };
 /** a job (the mockup's right screen): title, status, the place on the plan, route, visit, subscriber, tariff, details, the next step */
 function JobCard({ j, busy, err, onBack, onStep, onDecline, onMark, onTest, onCantFix, onRefresh }: { j: any; busy: boolean; err?: string; onBack: () => void; onStep: () => void; onDecline: () => void;
   onMark: (item: string, done: boolean) => void; onTest: () => void; onCantFix: (reason: string) => void; onRefresh: () => void }) {
@@ -218,7 +219,7 @@ function JobCard({ j, busy, err, onBack, onStep, onDecline, onMark, onTest, onCa
   const day = dayOf(j);
   const phone = j.customer?.phone ? String(j.customer.phone).replace(/\s/g, "") : null;
   const route = j.geo ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(j.geo)}` : null;
-  const house = j.addressId?.startsWith("MNS-") ? j.addressId.slice(4) : null;
+  const house = j.addressId ?? null;
   return (
     <div className="ins__body jd">
       <button type="button" className="ins__back" onClick={onBack}><Icon name="back" />Мои наряды</button>
@@ -243,7 +244,7 @@ function JobCard({ j, busy, err, onBack, onStep, onDecline, onMark, onTest, onCa
           <div><dt>Лицевой счёт</dt><dd translate="no">{j.account ?? "—"}</dd></div>
           <div><dt>Работа</dt><dd>Взять ONT со склада, проложить дроп, зарегистрировать ONT</dd></div>
           {j.declinedBy?.length > 0 && <div><dt>Передана</dt><dd>{j.declinedBy.at(-1)}</dd></div>}
-          {house && <div><dt>Карта сети</dt><dd><a href={`/map/manshuk/#obj=${house}`} target="_blank" rel="noreferrer">Открыть дом на карте ↗</a></dd></div>}
+          {house && <div><dt>Карта сети</dt><dd><a href={`/map/#${encodeURIComponent(house)}`} target="_blank" rel="noreferrer">Открыть дом на карте ↗</a></dd></div>}
         </dl>
       </details>
       {err && <div className="err">{err}</div>}
@@ -282,50 +283,19 @@ function JobCard({ j, busy, err, onBack, onStep, onDecline, onMark, onTest, onCa
   );
 }
 
-/** the flat plan of the village around the house (public/map/manshuk-geo.json, made by map:import): streets, houses, the pin
- *  and the accuracy of the subscriber's geolocation as a circle; the street of the house is written along it */
-/** the plan around a house (from the village map): streets, the neighbours, the house in emerald with a pin. span — how many map
- *  units the frame is wide (250 ≈ 500 m); point — where the subscriber marked the gate on the map (a small emerald dot);
- *  bare — a thumbnail: no street name, no accuracy ring */
-export function MiniMap({ house, accuracyM = null, span = 250, point, bare }: { house: string; accuracyM?: number | null; span?: number; point?: { x: number; y: number } | null; bare?: boolean }) {
-  const [g, setG] = useState<any>();
-  useEffect(() => { mapGeo().then(setG); }, []);
-  if (!g) return <div className="mm mm--sk" aria-hidden="true" />;
-  const h = g.houses.find((x: any) => x.id === house);
-  if (!h) return null;
-  const W = span, H = W * 8 / 15, x0 = h.x - W / 2, y0 = h.y - H / 2;
-  const near = g.houses.filter((x: any) => Math.abs(x.x - h.x) < W && Math.abs(x.y - h.y) < H);
-  const st = g.streets.find((s: any) => s.n === h.street);
-  const path = (p: number[][]) => p.map((q, k) => `${k ? "L" : "M"}${q[0]} ${q[1]}`).join("");
-  const r = accuracyM ? Math.min(60, Math.max(6, accuracyM / g.unitM)) : 0;
-  // the label runs the way the street is read (left to right)
-  const lp: number[][] | null = st ? (st.p[0][0] <= st.p.at(-1)[0] ? st.p : [...st.p].reverse()) : null;
-  // where along the street the house is; the label is set beside it, wholly inside the frame (tried on both sides, nearest first)
-  let at = -1;
-  if (lp && !bare) {
-    const segs = lp.slice(1).map((q, k) => ({ a: lp[k], b: q, L: Math.hypot(q[0] - lp[k][0], q[1] - lp[k][1]) }));
-    const total = segs.reduce((m, x) => m + x.L, 0);
-    const pt = (len: number) => { let r = Math.max(0, Math.min(total, len)); for (const x of segs) { if (r <= x.L) { const t = r / x.L; return [x.a[0] + (x.b[0] - x.a[0]) * t, x.a[1] + (x.b[1] - x.a[1]) * t]; } r -= x.L; } return lp.at(-1)!; };
-    let best = 1e9, run = 0, me = 0;
-    for (const x of segs) { const dx = x.b[0] - x.a[0], dy = x.b[1] - x.a[1];
-      const t = Math.max(0, Math.min(1, ((h.x - x.a[0]) * dx + (h.y - x.a[1]) * dy) / (x.L * x.L))), dist = Math.hypot(x.a[0] + t * dx - h.x, x.a[1] + t * dy - h.y);
-      if (dist < best) { best = dist; me = run + t * x.L; } run += x.L; }
-    const half = (`ул. ${h.street}`.length * 6.2 * .56) / 2, m = 5;
-    const inside = (p: number[]) => p[0] > x0 + m && p[0] < x0 + W - m && p[1] > y0 + m && p[1] < y0 + H - m;
-    for (const off of [-34, 34, -52, 52, -20, 20]) { const c = me + off; if (c - half >= 0 && c + half <= total && inside(pt(c - half)) && inside(pt(c + half))) { at = c; break; } }
-  }
+/** the plan around a house from the ВПТС scheme (vmap.tsx): the neighbours, street names, cables and poles, the house with a pin.
+ *  span — how many metres the frame is wide; point — the gate the subscriber marked («lat,lon»); accuracyM — the ring of the
+ *  phone's accuracy; bare — a thumbnail: houses only */
+export function MiniMap({ house, accuracyM = null, span = 300, point, bare }: { house: string; accuracyM?: number | null; span?: number; point?: { lat: number; lon: number } | null; bare?: boolean }) {
+  const data = useVpts();
+  const subs = useSubs(60000);
+  if (data === undefined) return <div className="mm mm--sk" aria-hidden="true" />;
+  const h = data?.houses.find((x) => x.id === house);
+  if (!data || !h) return null;
+  const pt = point ? toXY(data, point.lat, point.lon) : null;
   return (
-    <div className="mm" role="img" aria-label={`План: ${h.street}, ${h.number}`}>
-      <svg viewBox={`${x0} ${y0} ${W} ${H}`} preserveAspectRatio="xMidYMid slice">
-        <rect x={x0} y={y0} width={W} height={H} className="mm__bg" />
-        {g.streets.map((s: any) => <path key={s.n} d={path(s.p)} className={`mm__st ${s.main ? "mm__st--main" : ""}`} />)}
-        {near.map((x: any) => <rect key={x.id} x={x.x - 4.5} y={x.y - 3.5} width={9} height={7} rx={.8} transform={`rotate(${x.a} ${x.x} ${x.y})`} className={x.id === house ? "mm__h mm__h--me" : "mm__h"} />)}
-        {lp && at >= 0 && <><path id={`mm-${house}`} d={path(lp)} fill="none" stroke="none" /><text className="mm__lbl" dy="2.2"><textPath href={`#mm-${house}`} startOffset={at} textAnchor="middle">ул. {h.street}</textPath></text></>}
-        {r > 0 && !bare && <circle cx={h.x} cy={h.y} r={r} className="mm__acc" />}
-        {point && Math.abs(point.x - h.x) < W / 2 && Math.abs(point.y - h.y) < H / 2 && <g className="mm__pt"><circle cx={point.x} cy={point.y} r={span / 46} /><circle cx={point.x} cy={point.y} r={span / 110} /></g>}
-        <g className="mm__pin" transform={`translate(${h.x} ${h.y}) scale(${2.1 * span / 250})`}><g className="mm__drop"><path d="M0 0C-1.2-2.4-4.6-5.2-4.6-8.6a4.6 4.6 0 0 1 9.2 0C4.6-5.2 1.2-2.4 0 0Z" /><circle cy={-8.6} r={1.7} /></g></g>
-      </svg>
-    </div>
+    <div className="mm"><VMap data={data} subs={subs} selected={house} focus={house} span={span} interactive={false} network={bare ? "none" : "full"}
+      point={pt ? { x: pt[0], y: pt[1] } : null} accuracyM={bare ? null : accuracyM} label={`План: ${houseLabel(h)}`} /></div>
   );
 }
 

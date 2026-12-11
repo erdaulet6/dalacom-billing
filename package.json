@@ -26,6 +26,7 @@
     "check:integration": "tsx scripts/integration-check.ts",
     "check:wfm": "tsx scripts/wfm-check.ts",
     "map:import": "tsx scripts/import-map.ts",
+    "vpts:import": "tsx scripts/import-vpts.ts",
     "package": "tsx scripts/package.ts",
     "verify": "npm run typecheck && npm run specs:verify && npm run build && npm test && npm run conformance",
     "start:all": "vite build && tsx scripts/start-all.ts",

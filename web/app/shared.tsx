@@ -110,20 +110,3 @@ export function DayMon({ iso }: { iso?: string | null }) {
   return <>{Number(iso.slice(8, 10))} <span>{MGEN[Number(iso.slice(5, 7)) - 1]}</span></>;
 }
 
-/** The village map (public/map/manshuk) is drawn in its own units: 1 unit ≈ 2.1 m (its scale bar), north up, and its author
- *  anchored the village on the globe at VIL = 50.7473° N, 70.8446° E — the middle of the map, (605, 462). A point picked on the
- *  map becomes WGS 84 (the order's geoLocation, which the installer opens in a navigator) and back. The map is a scheme: the
- *  point is as exact as the scheme, which is what the installer needs to find the gate. */
-const VIL = { lat: 50.7473, lon: 70.8446, x: 605, y: 462, m: 2.1 };
-const M_PER_DEG = 111320;
-export const mapToGeo = (x: number, y: number) => ({
-  lat: VIL.lat - ((y - VIL.y) * VIL.m) / M_PER_DEG,
-  lon: VIL.lon + ((x - VIL.x) * VIL.m) / (M_PER_DEG * Math.cos((VIL.lat * Math.PI) / 180)),
-});
-export const geoToMap = (lat: number, lon: number) => ({
-  x: VIL.x + ((lon - VIL.lon) * M_PER_DEG * Math.cos((VIL.lat * Math.PI) / 180)) / VIL.m,
-  y: VIL.y - ((lat - VIL.lat) * M_PER_DEG) / VIL.m,
-});
-/** the houses and streets of the map (scripts/import-map.ts writes it), loaded once */
-let GEO: Promise<any> | undefined;
-export const mapGeo = () => (GEO ??= fetch("/map/manshuk-geo.json").then((r) => r.json()).catch(() => null));

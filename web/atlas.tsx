@@ -188,7 +188,7 @@ export function Atlas({ id, tick }: { id?: string; tick: number }) {
       <div className="at-vh"><div className="at-k">{v.region}</div><h2>{v.name}</h2><div className="small muted">{v.node} · {v.source}</div></div>
       {v.demo && <div className="at-note warn"><Icon name="info" />Пример другой топологии со шкафами ОРШ: данные вымышлены, модель та же — тип узла берётся из каталога.</div>}
       <div className="at-top">
-        {v.scheme ? <a className="card at-mini" href="#/oss-scheme" onClick={(e) => { if (!document.querySelector("a[href='#/oss-scheme']")) { e.preventDefault(); open("/map/manshuk/", "_blank", "noopener"); } }}>
+        {v.scheme ? <a className="card at-mini" href="#/oss-scheme" onClick={(e) => { if (!document.querySelector("a[href='#/oss-scheme']")) { e.preventDefault(); open("/map/", "_blank", "noopener"); } }}>
           <div className="at-mini__s"><Scheme net={data.scheme} /></div>
           <div className="at-between at-mini__f"><span><b>Схема села</b><small>{v.stats.poles} опоры · {v.stats.ork} ОРК · реальные трассы</small></span><Icon name="chev" /></div></a>
           : <div className="card at-hint"><Icon name="net" /><p>Исполнительная схема этого села ещё не загружена.</p></div>}

@@ -125,7 +125,7 @@ export function registerOrderHooks() {
       // WFM_MODE=tech: the visit goes to WFM of the tech module — first its service order (ORD-…) for the address (TMF641 chain of the
       // package: CRM order → OSS service order → WFM work order), so the subscription is linked to it from the start (techOrderId)
       const tw = wfmTech() && placeId && c.installationType !== "selfInstall"
-        ? await techRegisterOrder({ ord: String(c.techOrderId ?? `ORD-${doc.id}`), placeId, customer: cust.name, tariff: String(i.productOffering.id) }) : undefined;
+        ? await techRegisterOrder({ ord: String(c.techOrderId ?? `ORD-${doc.id}`), placeId, flat: c.flat != null ? String(c.flat) : null, customer: cust.name, tariff: String(i.productOffering.id) }) : undefined;
       const product = connectTariff(acc.id, String(i.productOffering.id), date, tw?.ord ?? (c.techOrderId ? String(c.techOrderId) : undefined));
       const q = placeId ? qualify(placeId) : undefined;
       const cabinet = q?.address?.route?.cabinet;
@@ -153,7 +153,7 @@ export function registerOrderHooks() {
           { name: "installationType", value: "selfInstall", valueType: "string" }, { name: "ontSerial", value: ont!.serial, valueType: "string" }, ...(ont!.flat ? [{ name: "flat", value: ont!.flat, valueType: "string" }] : []),
           ...(c.wifiSsid ? [{ name: "wifiSsid", value: String(c.wifiSsid).slice(0, 32), valueType: "string" }] : []), ...(c.wifiPasswordSet ? [{ name: "wifiPasswordSet", value: true, valueType: "boolean" }] : [])] } : {}),
         ...(placeId ? { place: [addressRef(placeId)] } : {}),
-        ...(cabinet ? { realizingResource: [{ id: cabinet, name: cabinet, "@referredType": "PhysicalResource" }] } : {}),
+        ...(cabinet ? { realizingResource: [{ id: cabinet, name: q?.address?.route?.cabinetName ?? cabinet, "@referredType": "PhysicalResource" }] } : {}),
         productOrderItem: [{ productOrderId: doc.id, orderItemId: String(i.id), orderItemAction: "add", role: "installation", "@referredType": "ProductOrderItem" }],
       };
       if (geo) (updated as any).productCharacteristic = [...((updated as any).productCharacteristic ?? product.productCharacteristic ?? []).filter((x: any) => !["geoLocation", "geoAccuracyM"].includes(x.name)),

@@ -25,7 +25,7 @@ const dir = mkdtempSync(join(tmpdir(), "dalacom-wfm-"));
 const TECH_DB = join(dir, "tech.db");
 const TECH_PORT = Number(process.env.WFM_TECH_PORT ?? 4170);
 const TECH = `http://127.0.0.1:${TECH_PORT}`;
-const PLACE = process.env.WFM_PLACE ?? "MNS-h65";            // Маншук, Атамекен, 12 — in the tech module LOC-B-MNS-029 (ADDR-MNS-029, feasibility confirmed)
+const PLACE = process.env.WFM_PLACE ?? "ADDR-MNS-029";            // Маншук, Атамекен, 12 — in the tech module LOC-B-MNS-029 (ADDR-MNS-029, feasibility confirmed)
 
 const results: { step: string; ok: boolean; detail: string }[] = [];
 const ok = (step: string, cond: any, detail = "") => { results.push({ step, ok: !!cond, detail }); console.log(`${cond ? "✓" : "✗"} ${step}${detail ? `  — ${detail}` : ""}`); return !!cond; };
@@ -191,7 +191,7 @@ try {
   // 7. no visit, 3 failed autotests → visit_required → the subscriber picks the time → WFM job
   const ORD2 = "ORD-WFM-VR-1";
   const acc2 = must(await bill.post("/dalacom/v1/accounts", { customer: { name: "Абонент без выезда", phone: "+7 701 555 44 22" }, paymentType: "postpaid", offeringId: "PO-DAL100-NONE", techOrderId: ORD2 }), "account2").id;
-  const rr = await mcp.call("register_order", { order_id: ORD2, unit_id: "LOC-U-MNS-FLAT16-005", customer: "Абонент без выезда" });
+  const rr = await mcp.call("register_order", { order_id: ORD2, unit_id: "LOC-U-MNS146-005", customer: "Абонент без выезда" });
   const rs = await mcp.call("simulate_activation", { order_id: ORD2, outcome: "failure", reason: "Оптический уровень на ONT −29,4 дБм" });
   ok("7. Без выезда: линия застройщика, автотест не прошёл (симулятор сети)", rr.ok && rs.ok, `${rr.data?.connection_mode}, ${rr.data?.line?.ont_serial ?? ""}`);
   const vr = await waitFor(async () => { const x = (await bill.get(`/dalacom/v1/app/accounts/${acc2}`)).body; return x?.visitRequest?.state === "requested" ? x : undefined; }, 40000);

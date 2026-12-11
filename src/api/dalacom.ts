@@ -48,7 +48,7 @@ import { algorithmsView, installersSummary, MODEL_ID, RS, sharesView } from "../
 import { attachOnt, cantFixWO, CHECKLIST, checklistOf, declineWO, installerOfWO, isTechMirror, markChecklist, productOfWO, rejectedOf, setFieldStage, setTestFailsFirst, stageOf, startServiceTest, SYSTEM_CHECK, testFailsFirst, testView, workOrderOfProduct, workOrders } from "../domain/workorders.ts";
 import { notify } from "../domain/notify.ts";
 import { AVAILABILITY, customerView, installers, installerView, setAvailability, worksOn } from "../domain/parties.ts";
-import { flatsOf, ontBySerial } from "../domain/coverage.ts";
+import { allAddresses, flatsOf, ontBySerial, ontSerialOf } from "../domain/coverage.ts";
 import { AP, slotLabel } from "../domain/appointments.ts";
 import { messagesOf } from "../domain/notify.ts";
 import { autopayMethod, methodsOf } from "../domain/paymethods.ts";
@@ -634,6 +634,18 @@ export function dalacomRouter() {
     const f = flatsOf(String(req.params.id));
     if (!f) throw new TmfError(404, "Это не многоквартирный дом", "Not Found", "NOT_MDU");
     return f;
+  }));
+  /* the first free preinstalled ONT (the Wi-Fi portal scene and the demo sticker): a flat of a ЖК (coverage.ts MDU) that is not
+     connected yet; none while no ЖК is placed */
+  r.get("/app/ont/free", h(() => {
+    for (const a of allAddresses().filter((x) => x.ontPreinstalled)) {
+      const f = a.flats ? flatsOf(a.id)?.flats.find((x) => !x.taken) : undefined;
+      const serial = a.flats ? f?.serial : ontSerialOf(a.id);
+      const o = serial ? ontBySerial(serial) : undefined;
+      if (o && !openTakeover(o.serial) && !repo.list(C.product[0], C.product[1], (x) => charOf(x, "ontSerial") === o.serial && !["terminated", "cancelled"].includes(x.status)).length)
+        return { serial: o.serial, flat: o.flat, address: { id: o.address.id, name: o.address.name }, taken: false, takeover: null };
+    }
+    throw new TmfError(404, "Свободного ONT нет: ONT заранее стоят только в квартирах ЖК, а ЖК ещё не нанесены на схему", "Not Found", "ONT_NOT_FOUND");
   }));
   /* QR code on a preinstalled ONT → its address and flat; taken = already connected */
   r.get("/app/ont/:serial", h((req) => {

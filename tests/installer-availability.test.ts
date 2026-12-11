@@ -12,7 +12,7 @@ before(async () => { await s.start(); await s.reset(); await s.setDate("2027-01-
 after(() => s.dispose());
 
 const APT = "/tmf-api/appointment/v4";
-const place = { id: "MNS-h0", role: "installationAddress", "@referredType": "GeographicAddress" };
+const place = { id: "ADDR-MNS-019", role: "installationAddress", "@referredType": "GeographicAddress" };
 const windows = async () => ((await s.post(`${APT}/searchTimeSlot`, { relatedPlace: place, requestedTimeSlot: [{ validFor: { startDateTime: "2027-01-12T00:00:00+05:00", endDateTime: "2027-01-20T23:59:00+05:00" } }] })).body.availableTimeSlot ?? []) as any[];
 const installers = async () => ((await s.get("/dalacom/v1/installers")).body.installers as any[]).filter((i) => i.status === "active");
 

@@ -103,15 +103,15 @@ test("единый расчёт: контроль из «Dalacom_Тарифы_TM
 });
 
 test("TMF622: интернет + ТВ+ + 2 SIM — отдельные подписки TMF637 (reliesOn); сумма проверяется сервером; срок задан предложением", async () => {
-  const bad = await order("Цена Устарела", "+7 700 500 00 01", "PO-DAL100-36M", "MNS-h16", { sims: 2, tv: true, seen: 10189 });
+  const bad = await order("Цена Устарела", "+7 700 500 00 01", "PO-DAL100-36M", "ADDR-MNS-016", { sims: 2, tv: true, seen: 10189 });
   assert.equal(bad.status, 409);
   assert.equal(bad.body.code, "PRICE_CHANGED");
-  const wrongTerm = await order("Срок Другой", "+7 700 500 00 02", "PO-DAL100-36M", "MNS-h16", { term: 12 });
+  const wrongTerm = await order("Срок Другой", "+7 700 500 00 02", "PO-DAL100-36M", "ADDR-MNS-016", { term: 12 });
   assert.equal(wrongTerm.body.code, "CONTRACT_TERM");
-  const tooMany = await order("Много Сим", "+7 700 500 00 03", "PO-DAL100-36M", "MNS-h16", { sims: 10 });
+  const tooMany = await order("Много Сим", "+7 700 500 00 03", "PO-DAL100-36M", "ADDR-MNS-016", { sims: 10 });
   assert.equal(tooMany.body.code, "SIM_LIMIT");
 
-  const o = ok(await order("Ерлан Спидбуст", "+7 700 500 00 04", "PO-DAL100-36M", "MNS-h16", { sims: 2, tv: true, seen: 13079 }));
+  const o = ok(await order("Ерлан Спидбуст", "+7 700 500 00 04", "PO-DAL100-36M", "ADDR-MNS-016", { sims: 2, tv: true, seen: 13079 }));
   assert.equal(o.orderTotalPrice[0].price.taxIncludedAmount.value, 13079, "5 799 + 1 500 + 2 × 2 890");
   const ids = o.productOrderItem.map((i: any) => i.product.id);
   assert.equal(new Set(ids).size, 4, "интернет, ТВ+ и каждая SIM — своя подписка");
@@ -149,7 +149,7 @@ test("TMF622: интернет + ТВ+ + 2 SIM — отдельные подпи
 });
 
 test("новая цена в каталоге: действует для новых расчётов на всех сроках тарифа; договор на срок сохраняет свою цену", async () => {
-  const o = ok(await order("Фикс Цена", "+7 700 500 00 05", "PO-DAL200-24M", "MNS-h15", { slot: 3 }));
+  const o = ok(await order("Фикс Цена", "+7 700 500 00 05", "PO-DAL200-24M", "ADDR-MNS-022", { slot: 3 }));
   const w = ((await s.get(`${T.wo}/workOrder`)).body as any[]).find((x) => x.order?.[0]?.id === o.id);
   ok(await s.topup(o.billingAccount.id, 20000));
   ok(await s.patch(`${T.wo}/workOrder/${w.id}`, { state: "completed" }), 200);

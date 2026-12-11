@@ -12,8 +12,9 @@ import { useEffect, useRef, useState } from "react";
 import { Icon, Wordmark } from "../icons.tsx";
 import { Builder, SIM_ID, TV_ID, yearsLabel, type Promo, type Sel } from "./builder.tsx";
 import { MiniMap } from "./installer.tsx";
+import { VMap, houseLabel, toLatLon, toXY, useSubs, useVpts, type VMapApi } from "./vmap.tsx";
 import { freeOnt } from "./portal.tsx";
-import { api, appToken, OFFER_URL, D, TA, TMF, addDays, DayMon, dd, geoToMap, gridTariffs, initials, mapGeo, mapToGeo, MONTHS, MONTHS_FULL, planName, priceOf, QrSvg, slotLabel, speedOf, tg, tgm, tgp, toTop, uid, wdOf } from "./shared.tsx";
+import { api, appToken, OFFER_URL, D, TA, TMF, addDays, DayMon, dd, gridTariffs, initials, MONTHS, MONTHS_FULL, planName, priceOf, QrSvg, slotLabel, speedOf, tg, tgm, tgp, toTop, uid, wdOf } from "./shared.tsx";
 
 const placeRef = (a: any) => ({ id: a.id, href: a.href, name: a.name, role: "installationAddress", "@referredType": "GeographicAddress" });
 const SERVICE = { id: "CFS_InternetAccess_GPON", name: "Домашний интернет GPON", "@referredType": "ServiceSpecification" };
@@ -187,7 +188,7 @@ export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOn
 
   if (step === "activating" && account) return <Activating account={account} wifi={ssid.trim() ? { ssid: ssid.trim(), own: false } : undefined} onDone={() => onDone(account)} />;
   if (step === "booked" && account) return <Booked account={account} slot={slot} onDone={() => onDone(account)} onInstaller={onInstaller} />;
-  const house = addr?.id?.startsWith("MNS-") ? addr.id.slice(4) : null;
+  const house = addr?.id ?? null;
   return (
     <div className={`screen cx ${step === "addr" ? "cx--map" : ""}`}>
       <header className="cxh">
@@ -257,23 +258,23 @@ export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOn
       </div>}
       </div>
 
-      {geoOpen && addr && <GeoSheet addr={addr} house={house} geo={geo} onClose={() => setGeoOpen(false)} onPick={(g) => { setGeo(g); setGeoOpen(false); }} />}
+      {geoOpen && addr && <GeoSheet addr={addr} geo={geo} onClose={() => setGeoOpen(false)} onPick={(g) => { setGeo(g); setGeoOpen(false); }} />}
       {pay && tariff && <ApplePay amount={payNow} label={`DALACOM · ${tariff.name}`} onCancel={() => setPay(false)} onPay={paySelf} onDone={() => { setPay(false); setStep("activating"); }} />}
     </div>
   );
 }
 
-/** «Маншук, Целинная, д. 4» → «Целинная, 4» */
-const shortAddr = (n: string = "") => n.replace(/^Маншук,\s*/, "").replace(/,\s*д\.\s*/, ", ");
+/** «с. Маншук, ул. Победы, д. 11» → «Победы, 11» */
+export const shortAddr = (n: string = "") => n.replace(/^(с\.\s*)?Маншук,\s*/, "").replace(/^ул\.\s*/, "").replace(/,\s*д\.\s*/, ", ");
 
 /** step 1 (the mockup's first screen): the village map, and a sheet with the search, the chosen house and its verdict.
  *  A tap on a house of the map or a found address asks TMF645; the button goes on only for a house that can be connected. */
 function AddrStep({ addr, checking, onHouse, onAddr, onClear, onNext }: { addr: any; checking: boolean; onHouse: (id: string) => void; onAddr: (a: any) => void; onClear: () => void; onNext: () => void }) {
-  const frame = useRef<HTMLIFrameElement>(null);
+  const data = useVpts();
+  const subs = useSubs();
   const [q, setQ] = useState("");
   const [found, setFound] = useState<any[]>();
   const [open, setOpen] = useState(false);
-  const map = () => (frame.current?.contentWindow as any)?.ManshukMap;
   useEffect(() => {
     if (q.trim().length < 2) { setFound(undefined); return; }
     const t = setTimeout(async () => {
@@ -283,23 +284,17 @@ function AddrStep({ addr, checking, onHouse, onAddr, onClear, onNext }: { addr: 
     return () => clearTimeout(t);
   }, [q]);
   const here = useRef(addr?.id); here.current = addr?.id;
-  const onLoad = () => {
-    const doc = frame.current?.contentDocument;
-    doc?.addEventListener("map:building", (e: any) => { const id = e.detail?.id; if (id && `MNS-${id}` !== here.current) onHouse(`MNS-${id}`); });
-    if (addr?.id?.startsWith("MNS-")) setTimeout(() => map()?.select?.(addr.id.slice(4)), 300);
-  };
   const choose = (a: any) => {
     setQ(""); setFound(undefined); setOpen(false); (document.activeElement as HTMLElement)?.blur();
-    onAddr(a);
-    if (a.id?.startsWith("MNS-")) { here.current = a.id; map()?.select?.(a.id.slice(4)); }
+    here.current = a.id; onAddr(a);
   };
-  const clear = () => { onClear(); map()?.close?.(); };
+  const clear = () => onClear();
   const busy = !!addr && (addr.checking || checking);
   const u = addr && !busy && !addr.available && !addr.failed ? whyNot(addr.verdict) : null;
   const tone = !addr ? "idle" : busy ? "wait" : addr.failed ? "warn" : addr.available ? (addr.ont ? "ont" : "ok") : u && ["connected", "pending"].includes(u.kind) ? "info" : "warn";
   return (
     <div className="cxm">
-      <div className="cxm__map"><iframe ref={frame} title="Карта села Маншук Маметова" src="/map/manshuk/?embed=1&sub=1" onLoad={onLoad} /></div>
+      <div className="cxm__map">{data ? <VMap data={data} subs={subs} selected={addr?.id} focus={addr?.id} network="light" onHouse={(h) => { if (h.id !== here.current) onHouse(h.id); }} label="Карта села Маншук: выберите свой дом" /> : <div className="vm" aria-busy="true" />}</div>
       <section className="cxs" aria-label="Ваш адрес">
         <i className="cxs__grip" aria-hidden="true" />
         <h1 className="cxs__t">Ваш адрес</h1>
@@ -310,7 +305,7 @@ function AddrStep({ addr, checking, onHouse, onAddr, onClear, onNext }: { addr: 
             onKeyDown={(e) => { if (e.key === "Enter" && found?.[0]) choose(found[0]); if (e.key === "Escape") setQ(""); }} />
             {q && <button type="button" className="cxs__x" aria-label="Очистить" onClick={() => setQ("")}><Icon name="close" /></button>}</label>
           {open && q.trim().length >= 2 && found && <ul className="cxs__l" aria-label="Найденные адреса">
-            {found.length ? found.slice(0, 5).map((a) => <li key={a.id}><button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => choose(a)}><Icon name="pin" /><b>{shortAddr(a.name)}</b></button></li>)
+            {found.length ? found.slice(0, 5).map((a) => <li key={a.id}><button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => choose(a)}><Icon name="pin" /><b translate="no">{shortAddr(a.name)}</b>{found.filter((x) => x.name === a.name).length > 1 && a.geographicLocation?.name ? <small translate="no"> · {a.geographicLocation.name}</small> : null}</button></li>)
               : <li className="cxs__none">Адрес не найден на карте сети. Проверьте улицу и номер дома.</li>}
           </ul>}
         </div>
@@ -319,7 +314,7 @@ function AddrStep({ addr, checking, onHouse, onAddr, onClear, onNext }: { addr: 
           <div className="grow"><b>{shortAddr(addr.name)}</b>
             <span className="cxs__st"><i aria-hidden="true" />{busy ? "Проверяем сеть у дома…" : addr.failed ? "Не удалось проверить дом. Попробуйте ещё раз." : addr.available ? (addr.ont ? "Роутер уже стоит — быстрое подключение" : "Подключение доступно") : u!.title}</span></div>
           <button type="button" className="cxs__chg" onClick={clear} aria-label="Выбрать другой дом"><Icon name="close" /></button>
-        </div> : <p className="cxs__idle">Нажмите на свой дом на карте или найдите его по адресу. Например: <button type="button" className="lnk" onClick={() => { setQ("Целинная 4"); setOpen(true); }}>Целинная, 4</button>; с роутером в доме: <button type="button" className="lnk" onClick={() => { setQ("Целинная 11"); setOpen(true); }}>Целинная, 11</button></p>}
+        </div> : <p className="cxs__idle">Нажмите на свой дом на карте или найдите его по адресу. Например: <button type="button" className="lnk" onClick={() => { setQ("Победы 11"); setOpen(true); }}>Победы, 11</button>; ЖК, ONT в каждой квартире: <button type="button" className="lnk" onClick={() => { setQ("Атамекен 8а"); setOpen(true); }}>Атамекен, 8а</button></p>}
         {u && <p className="cxs__why">{u.text}</p>}
         {u?.kind === "connected" ? <a className="b b--ghost2" href="/app/?login=1">Это мой дом — войти в кабинет</a>
           : u?.kind === "pending" ? <a className="b b--ghost2" href="/app/?login=1">Следить за заявкой в кабинете</a>
@@ -398,53 +393,29 @@ function GeoRow({ geo, onOpen, onClear }: { geo?: Geo; onOpen: () => void; onCle
 
 /** Where exactly the installer should come — on our village map, not the phone's GPS (the user's rule, 10.12):
  *  the map opens on the chosen house, one finger moves it under a fixed pin, the card says which house the pin is at.
- *  «Я здесь» uses the phone's position only to move the map there. The point becomes WGS 84 (shared.tsx mapToGeo). */
-function GeoSheet({ addr, house, geo, onClose, onPick }: { addr: any; house: string | null; geo?: Geo; onClose: () => void; onPick: (g: Geo) => void }) {
-  const frame = useRef<HTMLIFrameElement>(null);
-  const [g, setG] = useState<any>();
+ *  «Я здесь» uses the phone's position only to move the map there. The point becomes WGS 84 (vmap.tsx toLatLon). */
+function GeoSheet({ addr, geo, onClose, onPick }: { addr: any; geo?: Geo; onClose: () => void; onPick: (g: Geo) => void }) {
+  const data = useVpts();
+  const map = useRef<VMapApi>(null);
   const [pt, setPt] = useState<{ x: number; y: number } | null>(null);
   const [moving, setMoving] = useState(false);
   const [note, setNote] = useState<string>();
-  const map = () => (frame.current?.contentWindow as any)?.ManshukMap;
-  useEffect(() => { mapGeo().then(setG); }, []);
   useEffect(() => { const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }; document.addEventListener("keydown", esc); return () => document.removeEventListener("keydown", esc); }, [onClose]);
-  // follow the middle of the map: while it moves the pin is lifted, when it stops the pin lands and names the house
-  useEffect(() => {
-    let last = "", still = 0, raf = 0;
-    const tick = () => {
-      const c = map()?.center?.();
-      if (c) {
-        const k = `${c.x.toFixed(1)},${c.y.toFixed(1)}`;
-        if (k !== last) { last = k; still = performance.now(); setMoving(true); }
-        else if (performance.now() - still > 160) { setMoving(false); setPt((p) => (p && Math.abs(p.x - c.x) < .05 && Math.abs(p.y - c.y) < .05 ? p : { x: c.x, y: c.y })); }
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, []);
-  const me = g && house ? g.houses.find((h: any) => h.id === house) : null;
-  const started = useRef(false);
-  const fly = () => {
-    const m = map(); if (!m || started.current) return;
-    const start = geo ? { x: geo.x, y: geo.y } : me ? { x: me.x, y: me.y } : null;
-    if (!start) return;
-    started.current = true; m.panMode?.(); setTimeout(() => m.look?.(start.x, start.y, 150), 200);
-  };
-  useEffect(fly, [me]);    // the plan may arrive after the map: fly as soon as both are there
-  // the house nearest to the pin, and how far the pin is from the chosen address
-  const unit = g?.unitM ?? 2.1;
-  const near = pt && g ? g.houses.reduce((b: any, h: any) => { const d = Math.hypot(h.x - pt.x, h.y - pt.y); return !b || d < b.d ? { h, d } : b; }, null) : null;
-  const far = pt && me ? Math.round(Math.hypot(me.x - pt.x, me.y - pt.y) * unit) : null;
-  // the house at the pin (within 40 m), its address only: one text the Kazakh translator can leave as it is
-  const nearTxt = near && near.d * unit < 40 ? `${near.h.street}, ${near.h.number}` : undefined;
+  const me = data && addr ? data.houses.find((h) => h.id === addr.id) : null;
+  const start = geo && data ? toXY(data, geo.lat, geo.lon) : me ? me.p : null;
+  useEffect(() => { if (data && start) { map.current?.fly(start[0], start[1], 160); setPt({ x: start[0], y: start[1] }); } }, [data]);
+  // the house nearest to the pin, and how far the pin is from the chosen address (metres: the map is in metres)
+  const near = pt && data ? data.houses.reduce((b: any, h) => { const d = Math.hypot(h.p[0] - pt.x, h.p[1] - pt.y); return !b || d < b.d ? { h, d } : b; }, null) : null;
+  const far = pt && me ? Math.round(Math.hypot(me.p[0] - pt.x, me.p[1] - pt.y)) : null;
+  const nearTxt = near && near.d < 40 ? houseLabel(near.h) : undefined;
   const locate = () => {
     setNote(undefined);
     if (!("geolocation" in navigator)) { setNote("Телефон не даёт геопозицию — передвиньте карту сами"); return; }
     navigator.geolocation.getCurrentPosition((p) => {
-      const q = geoToMap(p.coords.latitude, p.coords.longitude);
-      if (q.x < 200 || q.x > 1000 || q.y < 150 || q.y > 800) { setNote("Вы сейчас не в Маншуке — передвиньте карту к своему дому"); return; }
-      map()?.look?.(q.x, q.y, 150);
+      if (!data) return;
+      const [x, y] = toXY(data, p.coords.latitude, p.coords.longitude), [x0, y0, x1, y1] = data.bounds;
+      if (x < x0 - 200 || x > x1 + 200 || y < y0 - 200 || y > y1 + 200) { setNote("Вы сейчас не в Маншуке — передвиньте карту к своему дому"); return; }
+      map.current?.fly(x, y, 160);
     }, () => setNote("Нет доступа к геопозиции — передвиньте карту сами"), { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
   };
   return (
@@ -454,14 +425,15 @@ function GeoSheet({ addr, house, geo, onClose, onPick }: { addr: any; house: str
         <div><h2>Где вас найти</h2><p>Передвиньте карту: метка покажет, куда подойти инсталлятору</p></div>
       </header>
       <div className="gs__map">
-        <iframe ref={frame} title="Карта села: отметьте точку" src="/map/manshuk/?embed=1&sub=1&pick=1" onLoad={fly} />
+        {data && <VMap ref={map} data={data} focus={addr?.id} span={160} network="none" label="Карта села: отметьте точку"
+          onMove={(c) => { setMoving(c.moving); if (!c.moving) setPt({ x: c.x, y: c.y }); }} />}
         <div className={`gs__pin ${moving ? "gs__pin--up" : ""}`} aria-hidden="true"><svg viewBox="-12 -30 24 32"><path d="M0 0C-2.6-5-10-11-10-18.5a10 10 0 0 1 20 0C10-11 2.6-5 0 0Z" /><circle cy="-18.5" r="3.6" /></svg><i /></div>
         <button type="button" className="gs__me" onClick={locate}><Icon name="navigate" />Я здесь</button>
       </div>
       <div className="gs__card" aria-live="polite">
-        <b>{moving ? "Отпустите карту…" : nearTxt ?? (pt ? "Точка на карте" : "Передвиньте карту к своему дому")}</b>
+        <b translate={nearTxt ? "no" : undefined}>{moving ? "Отпустите карту…" : nearTxt ?? (pt ? "Точка на карте" : "Передвиньте карту к своему дому")}</b>
         <span>{note ?? (far != null && !moving ? (far < 25 ? "Это ваш дом" : `До вашего дома: ${far} м`) : " ")}</span>
-        <button type="button" className="b" disabled={!pt || moving} onClick={() => { if (!pt) return; const w = mapToGeo(pt.x, pt.y); onPick({ ...w, x: pt.x, y: pt.y, near: nearTxt }); }}>Готово</button>
+        <button type="button" className="b" disabled={!pt || moving || !data} onClick={() => { if (!pt || !data) return; const w = toLatLon(data, pt.x, pt.y); onPick({ ...w, x: pt.x, y: pt.y, near: nearTxt }); }}>Готово</button>
       </div>
     </div>
   );
@@ -532,10 +504,10 @@ function FlatPick({ addr, onScan, err }: { addr: any; onScan: (serial: string) =
           // the house as it stands: entrance by entrance, the top floor first
           const ents = [...new Set(list.map((f) => f.entrance).filter(Boolean))] as number[];
           if (!ents.length) return <div className="flats" role="radiogroup" aria-label="Квартира">{list.map(btn)}</div>;
-          return <div className="ents" role="radiogroup" aria-label="Квартира">{ents.map((e) => {
+          return <div className="ents" role="radiogroup" aria-label="Квартира" style={{ gridTemplateColumns: `repeat(${Math.min(3, ents.length)}, minmax(0, 1fr))` }}>{ents.map((e) => {
             const fl = list.filter((f) => f.entrance === e), floors = [...new Set(fl.map((f) => f.floor))].sort((x, y) => y - x);
             return <div key={e} className="ents__e"><div className="ents__h">Подъезд {e}</div>
-              {floors.map((n) => <div key={n} className="ents__f"><span className="ents__n" aria-hidden="true">{n}</span><div className="ents__r">{fl.filter((f) => f.floor === n).map(btn)}</div></div>)}</div>;
+              {floors.map((n) => <div key={n} className="ents__f"><span className="ents__n" aria-hidden="true">{n}</span><div className="ents__r" style={{ gridTemplateColumns: `repeat(${Math.max(1, fl.filter((f) => f.floor === n).length)}, minmax(0, 1fr))` }}>{fl.filter((f) => f.floor === n).map(btn)}</div></div>)}</div>;
           })}</div>;
         })()}
         <div className="flats__k"><span><i className="k-free" />свободна · {free}</span><span><i className="k-on" />подключена</span></div></>}

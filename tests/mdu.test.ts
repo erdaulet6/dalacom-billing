@@ -1,5 +1,6 @@
 /**
- * ЖК (многоквартирный дом с карты Маншука: «16-квартирный дом для сотрудников» на карте, по факту 18 квартир: 3 подъезда × 3 этажа × 2, ул. Восточная, 11):
+ * ЖК «ул. Целинная, д. 2» (решение пользователя 11.12.2026, public/map/manshuk-mdu.json): 18 квартир = 3 подъезда × 3 этажа × 2, свой PON-3;
+ * ЖК «ул. Атамекен, д. 8а» — 6 квартир = 1 подъезд × 2 этажа × 3.
  * ONT уже стоит в каждой квартире — жилец выбирает квартиру (или сканирует QR на ONT) и только покупает услугу.
  * Одна подписка — на квартиру, а не на дом; TMF645 говорит, что дом многоквартирный (flatCount).
  */
@@ -15,7 +16,7 @@ const D = "/dalacom/v1";
 const T = { order: "/tmf-api/productOrderingManagement/v4", party: "/tmf-api/party/v4", customer: "/tmf-api/customerManagement/v4",
   inv: "/tmf-api/productInventory/v4", sq: "/tmf-api/serviceQualificationManagement/v4", addr: "/tmf-api/geographicAddressManagement/v4" };
 const ok = (r: any, code = 201) => { assert.equal(r.status, code, JSON.stringify(r.body)); return r.body; };
-const ADDR = "MNS-flat16";
+const ADDR = "ADDR-MNS-146";
 
 async function buy(name: string, phone: string, serial: string) {
   const [givenName, ...rest] = name.split(" ");
@@ -26,7 +27,7 @@ async function buy(name: string, phone: string, serial: string) {
       productCharacteristic: [{ name: "paymentType", value: "postpaid" }, { name: "installationType", value: "selfInstall" }, { name: "ontSerial", value: serial }] } }] });
 }
 
-test("ЖК: адрес с карты — Восточная, 11, 18 квартир; TMF645 — ONT установлен, flatCount = 18; у каждой квартиры свой ONT", async () => {
+test("ЖК: адрес из списка ЖК — Целинная, 2, 18 квартир; TMF645 — ONT установлен, flatCount = 18; у каждой квартиры свой ONT", async () => {
   const sq = ok(await s.post(`${T.sq}/checkServiceQualification`, { instantSyncQualification: true, serviceQualificationItem: [{ id: "1", service: { place: [{ id: ADDR, role: "installationAddress", "@referredType": "GeographicAddress" }] } }] }));
   const it = sq.serviceQualificationItem[0];
   assert.equal(it.qualificationResult, "qualified");
@@ -35,18 +36,18 @@ test("ЖК: адрес с карты — Восточная, 11, 18 кварти
   assert.equal(ch.installationType, "selfInstall");
   assert.equal(ch.flatCount, 18);
   const f = ok(await s.get(`${D}/app/addresses/${ADDR}/flats`), 200);
-  assert.match(f.address.name, /Восточная, д\. 11/);
+  assert.match(f.address.name, /ул\. Целинная, д\. 2$/);
   assert.equal(f.flats.length, 18);
   assert.ok(f.flats.every((x: any) => !x.taken));
-  assert.equal(f.flats[2].serial, "DLCM1103");
-  const o = ok(await s.get(`${D}/app/ont/DLCM1103`), 200);
+  assert.equal(f.flats[2].serial, "DLCM0203");
+  const o = ok(await s.get(`${D}/app/ont/DLCM0203`), 200);
   assert.deepEqual([o.address.id, o.flat, o.taken], [ADDR, "3", false], "QR на ONT квартиры 3 → дом и квартира");
-  assert.equal((await s.get(`${D}/app/ont/DLCM1119`)).status, 404, "19-й квартиры в доме нет");
-  assert.equal((await s.get(`${D}/app/addresses/MNS-h97/flats`)).status, 404, "частный дом — не ЖК");
+  assert.equal((await s.get(`${D}/app/ont/DLCM0219`)).status, 404, "19-й квартиры в доме нет");
+  assert.equal((await s.get(`${D}/app/addresses/ADDR-MNS-077/flats`)).status, 404, "частный дом — не ЖК");
 });
 
 test("ЖК: квартира 3 подключена — занята только она, соседи подключаются; повторно ту же квартиру — нельзя", async () => {
-  const r = await buy("Жилец Третьей", "+7 700 811 00 03", "DLCM1103");
+  const r = await buy("Жилец Третьей", "+7 700 811 00 03", "DLCM0203");
   const o = ok(r);
   await s.settle(800);
   const p = ok(await s.get(`${T.inv}/product/${o.productOrderItem[0].product.id}`), 200);
@@ -54,8 +55,8 @@ test("ЖК: квартира 3 подключена — занята тольк�
   assert.equal(p.status, "active", "ONT уже стоит — без выезда инсталлятора");
   const f = ok(await s.get(`${D}/app/addresses/${ADDR}/flats`), 200);
   assert.deepEqual(f.flats.filter((x: any) => x.taken).map((x: any) => x.flat), ["3"]);
-  assert.equal((await buy("Другой Жилец", "+7 700 811 00 13", "DLCM1103")).status, 409, "квартира 3 уже подключена");
-  ok(await buy("Жилец Пятой", "+7 700 811 00 05", "DLCM1105"));
+  assert.equal((await buy("Другой Жилец", "+7 700 811 00 13", "DLCM0203")).status, 409, "квартира 3 уже подключена");
+  ok(await buy("Жилец Пятой", "+7 700 811 00 05", "DLCM0205"));
   const v = ok(await s.post(`${T.sq}/checkServiceQualification`, { instantSyncQualification: true, serviceQualificationItem: [{ id: "1", service: { place: [{ id: ADDR, role: "installationAddress", "@referredType": "GeographicAddress" }] } }] }));
   assert.equal(v.serviceQualificationItem[0].qualificationResult, "qualified", "дом доступен, пока есть свободные квартиры");
 });

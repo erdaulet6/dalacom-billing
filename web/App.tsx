@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, useRef, type ReactNode } fro
 import { ApiError, D, T, auth, authChanged, call, can, canSee, d, dt, get, kzt, kztV, month, newKey, onAuth, post, setSession } from "./api.ts";
 import { Emblem, Icon, Wordmark } from "./icons.tsx";
 import { Atlas } from "./atlas.tsx";
+import { MapPage } from "./app/mappage.tsx";
 
 /* ═══════════════════════ routing, data, live updates ═══════════════════════ */
 
@@ -1486,19 +1487,19 @@ function RoleSwitch() {
 const TECH_PAGE: Record<string, string> = Object.fromEntries(
   ["main", "overview", "myday", "board", "orders", "uploads", "network", "faults", "limits", "scheme", "log", "integration", "equipment", "materials"].map((h) => [h === "equipment" ? "uto" : `oss-${h}`, h === "main" ? "" : h]));
 
-/** «Схема села»: the Manshuk GPON map «map11» (public/map/manshuk, npm run map:import) — the same map as on the site and in the app,
- *  roofs coloured by the billing (green — connected, yellow — can be connected, red — internet cut, grey — far from the fibre).
- *  The tech-accounting module's own live scheme stays one click away. */
+/** «Схема села»: the network map of Маншук from the ВПТС as-built scheme (web/app/mappage.tsx, the same map as /map/ and the app):
+ *  houses coloured by the billing (green — connected, yellow — can be connected, grey — far from the fibre), cabinets, poles,
+ *  cable routes. The tech-accounting module's own live scheme stays one click away. */
 function VillageMap() {
   const [tab, setTab] = useState<"map" | "live">("map");
   return (
     <div className="tech">
       <div className="vmap__bar">
-        <div><b>Схема села Маншук</b><span className="small muted"> · крыши: <i className="vmap__d" style={{ background: "#16A34A" }} />подключён · <i className="vmap__d" style={{ background: "#EAB308" }} />можно подключить · <i className="vmap__d" style={{ background: "#DC2626" }} />обрыв интернета · <i className="vmap__d" style={{ background: "#9CA3AF" }} />далеко от оптики</span></div>
+        <div><b>Схема села Маншук</b><span className="small muted"> · исполнительная схема ВПТС: дома, шкафы, опоры, трассы кабеля</span></div>
         <div className="vmap__tabs"><button className={tab === "map" ? "on" : ""} onClick={() => setTab("map")}>Карта сети</button><button className={tab === "live" ? "on" : ""} onClick={() => setTab("live")}>Живая схема техучёта</button>
-          <a className="btn sm" href="/map/manshuk/" target="_blank" rel="noopener"><Icon name="route" />Открыть отдельно</a></div>
+          <a className="btn sm" href="/map/" target="_blank" rel="noopener"><Icon name="route" />Открыть отдельно</a></div>
       </div>
-      {tab === "map" ? <iframe className="tech__f" src="/map/manshuk/?embed=1" title="Карта сети Маншука" /> : <TechFrame page="scheme" title="Живая схема техучёта" />}
+      {tab === "map" ? <div style={{ padding: "0 18px 18px" }}><MapPage embedded /></div> : <TechFrame page="scheme" title="Живая схема техучёта" />}
     </div>
   );
 }

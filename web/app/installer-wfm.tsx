@@ -137,7 +137,7 @@ function WfmJob({ j, busy, post, onBack }: { j: any; busy: boolean; post: (p: st
     : !st.started ? ["Начать", () => act({ action: "start" })] : null;
   const need = req.filter((r) => r.key !== "service_ok");
   const allIn = need.every((r) => r.done);
-  const house = j.addressId?.startsWith("MNS-") ? j.addressId.slice(4) : null;
+  const house = j.addressId ?? null;
   const phone = j.customer?.phone ? String(j.customer.phone).replace(/\s/g, "") : null;
   const [label, cls] = STATE[j.state] ?? [j.state, "acc"];
   return (

@@ -1,6 +1,6 @@
 # TMF_CONFORMANCE — DALACOM BSS/OSS Billing
 
-Матрица соответствия TM Forum Open API. Документ сгенерирован командой `npm run conformance` 2026-12-10 19:07 UTC по фактическим результатам; разделы проверки схем, официального CTK и сертификации описаны отдельно.
+Матрица соответствия TM Forum Open API. Документ сгенерирован командой `npm run conformance` 2026-12-11 05:44 UTC по фактическим результатам; разделы проверки схем, официального CTK и сертификации описаны отдельно.
 
 **Итог:** 438/438 операций дали ожидаемый ответ на проверочном прогоне; автотесты: 85 пройдено, 0 не пройдено; официальный CTK: TMF666 1363/1363, TMF678 552/552, TMF676 91/91, TMF654 509/509, TMF620 2051/2051, TMF637 237/237, TMF622 81/81, TMF681 749/749, TMF632 616/616, TMF669 298/298, TMF629 150/150. Сертификация TM Forum не проводилась.
 
@@ -408,7 +408,7 @@ ODA-компоненты (архитектура): TMFC024 BillingAccountManagem
 | hub | POST | `/hub` | registerListener | Реализовано: хранение по спецификации | 201 | ✔ 201 | — | conformance: probe |
 | listener | POST | `/listener/geographicAddressValidationStateChangeEvent` | listenToGeographicAddressValidationStateChangeEvent | Реализовано: хранение по спецификации | 201 | ✔ 201 | — | conformance: probe |
 | geographicAddressValidation | GET | `/geographicAddressValidation` | listGeographicAddressValidation | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ GeographicAddressValidation ×1 | order-to-cash: карта сети Маншук |
-| geographicAddress | GET | `/geographicAddress` | listGeographicAddress | Реализовано: проекция журнала (только чтение) | 200 | ✔ 200 | ✔ GeographicAddress ×126 | order-to-cash: карта сети Маншук |
+| geographicAddress | GET | `/geographicAddress` | listGeographicAddress | Реализовано: проекция журнала (только чтение) | 200 | ✔ 200 | ✔ GeographicAddress ×146 | order-to-cash: карта сети Маншук |
 | geographicAddressValidation | GET | `/geographicAddressValidation/{id}` | retrieveGeographicAddressValidation | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ GeographicAddressValidation | order-to-cash: карта сети Маншук |
 | geographicAddress | GET | `/geographicAddress/{id}` | retrieveGeographicAddress | Реализовано: проекция журнала (только чтение) | 200 | ✔ 200 | ✔ GeographicAddress | order-to-cash: карта сети Маншук |
 | geographicAddress | GET | `/geographicAddress/{geographicAddressId}/geographicSubAddress` | listGeographicSubAddress | Реализовано: проекция журнала (только чтение) | 200 | ✔ 200 | ✔ GeographicSubAddress | order-to-cash: карта сети Маншук |

@@ -20,7 +20,7 @@ import { addDays, clock, isoWithOffset, localDate } from "../clock.ts";
 import { getSetting, setSetting, tx } from "../db.ts";
 import { repo, TmfError } from "../engine/repo.ts";
 import { C, journal, ref } from "./common.ts";
-import { addressById } from "./coverage.ts";
+import { addressById, entranceOf, mduList } from "./coverage.ts";
 import { addressRef } from "./places.ts";
 import { customerRef, installerRef, installerView } from "./parties.ts";
 import { charOf, getAccount } from "./accounts.ts";
@@ -54,25 +54,19 @@ const get = (p: string) => call("GET", p);
 const post = (p: string, b: unknown, token?: string) => call("POST", p, b, token);
 const local = (iso?: string | null) => (iso ? isoWithOffset(new Date(iso)) : undefined);
 
-/* ───── address: billing TMF673 (MNS-…) → the tech module's directory ─────
- * TECH_ADDRESS_MAP first; otherwise the tech module's own TMF673 search by street and house number, accepted only when it finds
- * exactly one building. An address it does not know is refused (the directories are not reconciled — open question). */
-const addrCache = new Map<string, string>();
-export async function techPlaceOf(placeId: string): Promise<string> {
+/* ───── address: billing TMF673 → the tech module's directory ─────
+ * One list of addresses for both (the ВПТС scheme, 11.12): billing keeps the tech module's ids (ADDR-MNS-…), so they pass as they
+ * are. An old billing id from the illustrated map (MNS-h…) that the start-up migration could not move is refused, unless
+ * TECH_ADDRESS_MAP names it — nothing is guessed. */
+export async function techPlaceOf(placeId: string, flat?: string | number | null): Promise<string> {
+  // a ЖК whose entrances are separate addresses in the tech module (ADDR-MNS-146-1…3): the flat's entrance; no flat → entrance 1
+  const m = mduList().find((x) => x.id === placeId && x.techAddressPerEntrance);
+  if (m) return `${placeId}-${entranceOf(m, flat) ?? 1}`;
+  if (/^(ADDR|LOC)-/.test(placeId)) return placeId;
   if (WFM.addressMap[placeId]) return WFM.addressMap[placeId];
-  if (/^(ADDR|LOC)-/.test(placeId)) return placeId;                     // already an address of the tech module (e.g. from its event)
-  if (addrCache.has(placeId)) return addrCache.get(placeId)!;
   const a = addressById(placeId);
   if (!a) throw new TmfError(422, `Адрес ${placeId} не найден`, "Unprocessable Entity", "ADDRESS_NOT_FOUND");
-  const q = `${a.street ?? ""} ${a.number ?? ""}`.replace(/ё/g, "е").replace(/Ё/g, "Е").trim();
-  let found: any[] = [];
-  if (a.street && a.number) {
-    const r = await call("GET", `/tmf-api/geographicAddressManagement/v4/geographicAddress?q=${encodeURIComponent(q)}`).catch(() => []);
-    found = (Array.isArray(r) ? r : []).filter((x: any) => /^LOC-B-/.test(String(x.id)));
-  }
-  if (found.length !== 1) throw new TmfError(422, `Адрес «${a.name}» не сопоставлен со справочником техучёта (${found.length ? "несколько совпадений" : "не найден"}): время визита даёт WFM техучёта — нужна строка в TECH_ADDRESS_MAP`, "Unprocessable Entity", "TECH_ADDRESS_UNKNOWN");
-  addrCache.set(placeId, found[0].id);
-  return found[0].id;
+  throw new TmfError(422, `Адрес «${a.name}» (${placeId}) не из справочника ВПТС: время визита даёт WFM техучёта — выберите дом заново или добавьте строку в TECH_ADDRESS_MAP`, "Unprocessable Entity", "TECH_ADDRESS_UNKNOWN");
 }
 
 /* ───── TMF646 searchTimeSlot: WFM's exact times ─────
@@ -144,8 +138,8 @@ export async function techBookAppointment(doc: any) {
 
 /* ───── the order: service order in the tech module → TMF697 work order → TMF646 appointment ───── */
 /** the tech service order (ORD-…) of a billing order item: registered in the tech module through the order module's channel */
-export async function techRegisterOrder(o: { ord: string; placeId: string; customer?: string; tariff?: string }) {
-  const unit = await techPlaceOf(o.placeId);
+export async function techRegisterOrder(o: { ord: string; placeId: string; flat?: string | null; customer?: string; tariff?: string }) {
+  const unit = await techPlaceOf(o.placeId, o.flat);
   const r = await post("/api/integration/orders", { order_id: o.ord, ...(unit.startsWith("ADDR-") ? { address_id: unit } : { unit_id: unit }), customer: o.customer ?? null, tariff: o.tariff ?? null }, WFM.ordersToken);
   return { ord: String(r.order_id ?? o.ord).toUpperCase(), addressId: String(r.address_id), status: r.status as string, noTruckRoll: !!r.no_truck_roll };
 }

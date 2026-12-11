@@ -159,7 +159,7 @@ async function tenant(name: string, phone: string, serial: string) {
   const contactMedium = [{ mediumType: "mobile", characteristic: { phoneNumber: phone } }];
   const cust = ok(await s.post(`${T.customer}/customer`, { name, engagedParty: { id: ok(await s.post(`${T.party}/individual`, { givenName, familyName: rest.join(" "), contactMedium }), 201).id, name, "@referredType": "Individual" }, contactMedium }), 201);
   return s.post(`${T.order}/productOrder`, { notificationContact: phone, relatedParty: [{ id: cust.id, name, role: "Customer", "@referredType": "Customer" }],
-    productOrderItem: [{ id: "1", action: "add", productOffering: { id: "PO-DAL100-NONE" }, product: { place: [{ id: "MNS-flat16", role: "installationAddress", "@referredType": "GeographicAddress" }],
+    productOrderItem: [{ id: "1", action: "add", productOffering: { id: "PO-DAL100-NONE" }, product: { place: [{ id: "ADDR-MNS-146", role: "installationAddress", "@referredType": "GeographicAddress" }],
       productCharacteristic: [{ name: "paymentType", value: "postpaid" }, { name: "installationType", value: "selfInstall" }, { name: "ontSerial", value: serial }] } }] });
 }
 async function phoneToken(phone: string) {
@@ -170,19 +170,19 @@ async function phoneToken(phone: string) {
 
 test("смена жильца: запрос нового жильца → прежний «съехал» → его договор отключён, ONT только новому жильцу", async () => {
   await s.setDate("2028-08-01");
-  const o = ok(await tenant("Прежний Жилец", "+7 700 811 20 07", "DLCM1107"), 201);
+  const o = ok(await tenant("Прежний Жилец", "+7 700 811 20 07", "DLCM0207"), 201);
   await s.settle(800);
   const oldAcc = o.billingAccount.id;
-  const info = ok(await s.get(`${D}/app/ont/DLCM1107`));
+  const info = ok(await s.get(`${D}/app/ont/DLCM0207`));
   assert.equal(info.taken, true);
   const tok = await phoneToken("+7 701 811 30 07");
   const NEW = { Authorization: `Bearer ${tok}` };
-  const t = ok(await s.post(`${D}/app/takeover`, { serial: "DLCM1107", name: "Новый Жилец" }, NEW));
+  const t = ok(await s.post(`${D}/app/takeover`, { serial: "DLCM0207", name: "Новый Жилец" }, NEW));
   assert.equal(t.status, "pending");
   assert.ok(t.msLeft > 71 * 3600000, "72 часа на ответ");
   const order = ok(await s.get(`${T.order}/productOrder/${t.orderId}`));
   assert.deepEqual([order.category, order.state], ["TenantChange", "held"], "TMF622: заказ нового жильца ждёт");
-  assert.equal((await s.post(`${D}/app/takeover`, { serial: "DLCM1107" }, { Authorization: `Bearer ${await phoneToken("+7 702 811 30 07")}` })).body.code, "ONT_BUSY", "второй запрос по тому же ONT — нельзя");
+  assert.equal((await s.post(`${D}/app/takeover`, { serial: "DLCM0207" }, { Authorization: `Bearer ${await phoneToken("+7 702 811 30 07")}` })).body.code, "ONT_BUSY", "второй запрос по тому же ONT — нельзя");
   const old = await app(oldAcc);
   assert.equal(old.takeover?.id, t.id, "прежний жилец видит запрос в кабинете");
   assert.ok(old.messages.some((m: any) => /Новый жилец хочет подключить интернет/.test(m.content)));
@@ -190,19 +190,19 @@ test("смена жильца: запрос нового жильца → пре
   await s.settle(600);
   assert.equal((await app(oldAcc)).status, "CLOSED");
   assert.equal(ok(await s.get(`${D}/app/takeover/${t.id}`, NEW)).status, "approved");
-  assert.equal((await tenant("Чужой Человек", "+7 705 811 40 07", "DLCM1107")).body.code, "ONT_RESERVED", "ONT закреплён за тем, кто просил");
-  ok(await tenant("Новый Жилец", "+7 701 811 30 07", "DLCM1107"), 201);
+  assert.equal((await tenant("Чужой Человек", "+7 705 811 40 07", "DLCM0207")).body.code, "ONT_RESERVED", "ONT закреплён за тем, кто просил");
+  ok(await tenant("Новый Жилец", "+7 701 811 30 07", "DLCM0207"), 201);
   assert.equal(ok(await s.get(`${D}/app/takeover/${t.id}`, NEW)).status, "completed");
 });
 
 test("смена жильца: без ответа 72 ч — договор прежнего отключается сам; «я здесь живу» — спор, ONT за прежним", async () => {
   await s.setDate("2028-09-01");
-  const a = ok(await tenant("Молчащий Жилец", "+7 700 811 20 09", "DLCM1109"), 201);
-  const b = ok(await tenant("Живущий Жилец", "+7 700 811 20 10", "DLCM1110"), 201);
+  const a = ok(await tenant("Молчащий Жилец", "+7 700 811 20 09", "DLCM0209"), 201);
+  const b = ok(await tenant("Живущий Жилец", "+7 700 811 20 10", "DLCM0210"), 201);
   await s.settle(800);
   const NEW = { Authorization: `Bearer ${await phoneToken("+7 701 811 30 09")}` };
-  const t1 = ok(await s.post(`${D}/app/takeover`, { serial: "DLCM1109" }, NEW));
-  const t2 = ok(await s.post(`${D}/app/takeover`, { serial: "DLCM1110" }, NEW));
+  const t1 = ok(await s.post(`${D}/app/takeover`, { serial: "DLCM0209" }, NEW));
+  const t2 = ok(await s.post(`${D}/app/takeover`, { serial: "DLCM0210" }, NEW));
   ok(await post(b.billingAccount.id, `takeover/${t2.id}`, { answer: "LIVE_HERE" }));
   assert.equal(ok(await s.get(`${D}/app/takeover/${t2.id}`, NEW)).status, "rejected", "спор — решит DALACOM по документам");
   assert.notEqual((await app(b.billingAccount.id)).status, "CLOSED", "услуга прежнего жильца без изменений");

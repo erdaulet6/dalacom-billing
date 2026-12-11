@@ -59,7 +59,7 @@ test("TMF671: акция PROMO-001 в каталоге — сегмент, вс�
 });
 
 test("аванс: новое подключение — 3 списания по 50 % (строка скидки), с 4-го месяца полная цена; акция записана в TMF637 и TMF622", async () => {
-  const o = await order("Акция Аванс", "+7 700 600 00 01", "PO-DAL100-NONE", "MNS-h16", "prepaid");
+  const o = await order("Акция Аванс", "+7 700 600 00 01", "PO-DAL100-NONE", "ADDR-MNS-016", "prepaid");
   const it = o.productOrderItem[0];
   assert.equal(it.itemPrice[0].priceAlteration[0].priceType, "discount");
   assert.equal(it.itemPrice[0].priceAlteration[0].applicationDuration, 3);
@@ -85,7 +85,7 @@ test("аванс: новое подключение — 3 списания по 
 
 test("постоплата: скидка 50 % ровно 3 полных месяца с включения тарифа — неполные первый и последний месяцы по дням", async () => {
   await s.setDate("2027-05-03");
-  const o = await order("Акция Счёт", "+7 700 600 00 02", "PO-DAL200-12M", "MNS-h15", "postpaid", 2);
+  const o = await order("Акция Счёт", "+7 700 600 00 02", "PO-DAL200-12M", "ADDR-MNS-022", "postpaid", 2);
   const pid = o.productOrderItem[0].product.id, acc = o.billingAccount.id;
   mine.push(pid);
   await install(o);

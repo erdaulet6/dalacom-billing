@@ -4,11 +4,10 @@
  * the house — GeographicSite (TMF674), the service on a port — the TMF637 product of the billing.
  *
  * Sources, in this order:
- *  - Маншук, ОРК on poles: the GPON network map of the village (public/map/manshuk, coverage.ts) — 14 cabinets 1/1…2/6 and the
- *    houses each one serves; the port of a house is taken by its live subscription (TMF637 product with place = the house):
- *    active / suspended → «занят», ordered (not yet active) → «бронь», ONT preinstalled without a subscription → «ONT без услуги».
- *    Ports are numbered in the order the houses were connected (the map does not keep port numbers). A cabinet without a splitter
- *    on the map has its free outputs «не заведён».
+ *  - Маншук, ОРК on poles: the ВПТС as-built scheme (public/map/manshuk-vpts.json, coverage.ts) — 14 cabinets 50/001(1)/1…(2)/6,
+ *    their poles and the houses each one serves; the port of a house is taken by its live subscription (TMF637 product with
+ *    place = the house): active / suspended → «занят», ordered (not yet active) → «бронь».
+ *    Ports are numbered in the order the houses were connected (the scheme does not give port numbers).
  *  - pole numbers, the 1st-cascade nodes and the scheme geometry: the ВПТС «Маншук» scheme (via the handoff mockup);
  *  - ОРК inside buildings, the apartment houses and the second (fictional) village: the handoff mockup as it is (ATLAS_MOCK).
  */
@@ -16,7 +15,7 @@ import { repo } from "../engine/repo.ts";
 import { ATLAS_MOCK as M } from "../api/atlas-data.ts";
 import { C } from "./common.ts";
 import { charOf } from "./accounts.ts";
-import { manshuk, ontSerialOf, MANSHUK_ONT } from "./coverage.ts";
+import { manshuk } from "./coverage.ts";
 
 type Port = { n: number; state: "free" | "res" | "occ" | "ont" | "off" | "bad"; address?: string | null; addressId?: string | null; ont?: string | null;
   service?: string | null; status?: string | null; product?: string | null; account?: string | null; order?: string | null; flat?: number | null };
@@ -39,39 +38,36 @@ function orderOfProduct(): Map<string, string> {
 }
 
 function manshukGroups(): Group[] {
-  const { map, addresses } = manshuk();
-  if (!map) return [];
+  const { scheme, addresses } = manshuk();
+  if (!scheme) return [];
   const prods = repo.list(C.product[0], C.product[1], (p) => LIVE.includes(p.status));
   const byPlace = new Map<string, any[]>();
   for (const p of prods) for (const pl of p.place ?? []) byPlace.set(pl.id, [...(byPlace.get(pl.id) ?? []), p]);
   const orders = orderOfProduct();
-  const addrOf = new Map(addresses.map((a) => [a.id, a]));
-  const poleOf = new Map<string, string>((M.scheme.orks as any[]).map((k) => [k.id, k.pole]));
   const groups = new Map<string, Group>();
-  for (const cab of map.cabinets as any[]) {
-    const [node, nr] = String(cab.id).split("/");
-    const nd = NODE_OF[node];
-    if (!nd) continue;
-    const g = groups.get(node) ?? { ...nd, ork: [] };
-    groups.set(node, g);
-    const schemeId = `50/001(${node})/${nr}`;
-    const houses = (map.buildings as any[]).filter((b) => b.cabinet_id === cab.id);
+  // the ОРКСПн on poles of the ВПТС scheme: 50/001(1)/… under ОМСп №1, 50/001(2)/… under ОПСп №2
+  for (const cab of scheme.boxes as any[]) {
+    const m = /\((\d)\)\/(\d+)/.exec(String(cab.name));
+    const nd = m && NODE_OF[m[1]];
+    if (!m || !nd) continue;
+    const g = groups.get(m[1]) ?? { ...nd, ork: [] };
+    groups.set(m[1], g);
+    const houses = addresses.filter((a) => a.boxId === cab.id && !a.flats);
     const taken: Port[] = [];
-    for (const b of houses) {
-      const id = `MNS-${b.id}`;
-      const a = addrOf.get(id);
-      const name = (a?.name ?? `${b.street ?? "улица уточняется"}, ${b.number ?? "б/н"}`).replace(/^Маншук,\s*/, "");
-      const ps = (byPlace.get(id) ?? []).sort((x, y) => String(x.startDate ?? x.creationDate ?? "").localeCompare(String(y.startDate ?? y.creationDate ?? "")));
+    for (const a of houses) {
+      const name = a.name.replace(/^с\.\s*Маншук,\s*/, "");
+      const ps = (byPlace.get(a.id) ?? []).sort((x, y) => String(x.startDate ?? x.creationDate ?? "").localeCompare(String(y.startDate ?? y.creationDate ?? "")));
       const p = ps.find((x) => !["option"].includes(x.productOffering?.category ?? "")) ?? ps[0];
       if (p) {
         const st = p.status === "active" || p.status === "suspended" || p.status === "pendingTerminate" ? "occ" : "res";
-        taken.push({ n: 0, state: st, address: name, addressId: id, ont: charOf(p, "ontSerial") ?? (MANSHUK_ONT.includes(id) ? ontSerialOf(id) : null), service: p.name, status: p.status, product: p.id, account: p.billingAccount?.id ?? null, order: orders.get(p.id) ?? null });
-      } else if (MANSHUK_ONT.includes(id)) taken.push({ n: 0, state: "ont", address: name, addressId: id, ont: ontSerialOf(id), service: "WELCOME-1M · ONT без услуги" });
+        taken.push({ n: 0, state: st, address: name, addressId: a.id, ont: charOf(p, "ontSerial") ?? null, service: p.name, status: p.status, product: p.id, account: p.billingAccount?.id ?? null, order: orders.get(p.id) ?? null });
+      }
     }
-    const ports: Port[] = Array.from({ length: Number(cab.ports ?? 8) }, (_, i) => taken[i] ? { ...taken[i], n: i + 1 } : { n: i + 1, state: cab.splitter === false ? "off" : "free" });
-    const streets = [...new Set(houses.map((b) => b.street).filter(Boolean))];
-    g.ork.push({ id: `ОРК ${schemeId}`, short: cab.id, pole: poleOf.get(schemeId) ?? null, source: "map",
-      where: `${poleOf.get(schemeId) ? `опора № ${poleOf.get(schemeId)}` : "опора уточняется"}${streets.length ? ` · ${streets.slice(0, 3).join(", ")}` : ""}${cab.splitter === false ? " · сплиттер не установлен" : ""}`, ports });
+    const ports: Port[] = Array.from({ length: Number(cab.capacity || 8) }, (_, i) => taken[i] ? { ...taken[i], n: i + 1 } : { n: i + 1, state: cab.splitter ? "free" : "off" });
+    const streets = [...new Set(houses.map((a) => a.street).filter(Boolean))];
+    const pole = cab.pole ? String(cab.pole).replace(/^MNS-POLE-/, "").replace("-", "/") : null;
+    g.ork.push({ id: cab.name.replace(/^ОРКСПн/, "ОРК"), short: `${m[1]}/${m[2]}`, pole, source: "map",
+      where: `${pole ? `опора № ${pole}` : "опора уточняется"}${streets.length ? ` · ${streets.slice(0, 3).join(", ")}` : ""}${cab.splitter ? "" : " · сплиттер не установлен"}`, ports });
   }
   const out = [...groups.values()].map((g) => ({ ...g, ork: g.ork.sort((a, b) => a.short.localeCompare(b.short, "ru", { numeric: true })) }));
   // ОРК inside buildings: from the mockup (the network map has only the pole cabinets)
@@ -102,6 +98,6 @@ export function atlasView() {
   });
   return {
     villages, nodeTypes: M.nodeTypes, houses: Object.values(M.houses).map((h: any) => ({ id: h.id, addr: h.addr, rka: h.rka, entr: h.entr })),
-    scheme: M.scheme, source: { map: "public/map/manshuk (карта сети GPON)", scheme: "исполнительная схема ВПТС «Маншук»" },
+    scheme: M.scheme, source: { map: "исполнительная схема ВПТС «Маншук» (public/map/manshuk-vpts.json)", scheme: "исполнительная схема ВПТС «Маншук»" },
   };
 }

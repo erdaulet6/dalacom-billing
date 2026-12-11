@@ -38,7 +38,7 @@ const job = async (inst: string, wo: string) => ((await s.get(`${D}/app/installe
 const act = (inst: string, wo: string, path: string, body: any = {}) => s.post(`${D}/app/installers/${inst}/jobs/${wo}/${path}`, body, H);
 
 test("шаг 3: «Выполнено» — только после подтверждения системы; 3 попытки с диагностикой → «Исправил» → прошла → линия включена", async () => {
-  const b = await book("Ержан Абаев", "+7 700 600 00 01", "MNS-h16");
+  const b = await book("Ержан Абаев", "+7 700 600 00 01", "ADDR-MNS-016");
   assert.equal((await act(b.inst, b.w, "stage", { stage: "done" })).body.code, "SERVICE_NOT_CONFIRMED", "закрыть наряд до проверки нельзя (правило 8)");
   for (const stage of ["accepted", "enRoute", "onSite"]) ok(await act(b.inst, b.w, "stage", { stage }), 200);
   let j = await job(b.inst, b.w);
@@ -79,7 +79,7 @@ test("шаг 3: «Выполнено» — только после подтве�
 test("шаг 3: переключатель ведущего выключен — проверка проходит с первой попытки; «Не могу исправить» — работа ждёт сети, разбирает оператор", async () => {
   ok(await s.post(`${D}/oss/demo-test`, { failsFirst: false }), 200);
   assert.equal(ok(await s.get(`${D}/oss/demo-test`), 200).failsFirst, false);
-  const b = await book("Самат Демо", "+7 700 600 00 02", "MNS-h17");
+  const b = await book("Самат Демо", "+7 700 600 00 02", "ADDR-MNS-027");
   for (const stage of ["accepted", "enRoute", "onSite"]) ok(await act(b.inst, b.w, "stage", { stage }), 200);
   for (const c of (await job(b.inst, b.w)).checklist) ok(await act(b.inst, b.w, "checklist", { item: c.key }), 200);
   ok(await act(b.inst, b.w, "test"), 200);
@@ -87,7 +87,7 @@ test("шаг 3: переключатель ведущего выключен —
   assert.equal((await job(b.inst, b.w)).test.state, "passed");
   ok(await s.post(`${D}/oss/demo-test`, { failsFirst: true }), 200);
   // «Не могу исправить»: WFM gives the job to another installer, who starts with an empty checklist
-  const c = await book("Нурлан Демо", "+7 700 600 00 03", "MNS-h18");
+  const c = await book("Нурлан Демо", "+7 700 600 00 03", "ADDR-MNS-029");
   for (const stage of ["accepted", "enRoute", "onSite"]) ok(await act(c.inst, c.w, "stage", { stage }), 200);
   for (const x of (await job(c.inst, c.w)).checklist) ok(await act(c.inst, c.w, "checklist", { item: x.key }), 200);
   ok(await act(c.inst, c.w, "test"), 200);

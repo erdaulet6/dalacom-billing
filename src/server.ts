@@ -22,8 +22,7 @@ import { gate } from "./gate.ts";
 import { seedStaff } from "./domain/staff.ts";
 import { ensureCrew } from "./domain/revshare.ts";
 import { seedPromotions } from "./domain/seed.ts";
-import { addressDoc } from "./domain/places.ts";
-import { allAddresses } from "./domain/coverage.ts";
+import { migrateAddresses } from "./domain/places.ts";
 import { repo } from "./engine/repo.ts";
 
 /** Text files of the built front end (console, subscriber app, public site) sent gzipped when the browser accepts it;
@@ -106,8 +105,13 @@ app.use(tmfErrorHandler);
 await tx(() => { seedStaff(); ensureCrew(); });     // TMF632/TMF669 staff, TMF672 rights, system users (once)
 // TMF671 promotions + their TMF620 discount prices (idempotent): a running billing gets a new promotion without a demo reset
 await tx(() => { if (repo.get("TMF620", "/productOffering", "PO-DAL100-NONE")) seedPromotions(); });
-// TMF673: an address added to the network data after the demo was created (the ЖК «Восточная, 11», 10.12) appears without a reset; a renamed one (the ЖК has 18 flats, 10.12) is updated
-await tx(() => { if (repo.get("TMF673", "/geographicAddress", "MNS-h0")) for (const x of allAddresses()) if (repo.get("TMF673", "/geographicAddress", x.id)?.name !== x.name) repo.upsert("TMF673", "/geographicAddress", addressDoc(x), { silent: true }); });
+// TMF673 follows the ВПТС scheme of Маншук (11.12): new or renamed addresses are upserted without a demo reset, and records made on
+// the old illustrated map (MNS-h…) move to the scheme address with the same street and number; old documents stay readable
+await tx(() => {
+  if (!repo.get("TMF620", "/productOffering", "PO-DAL100-NONE")) return;
+  const m = migrateAddresses();
+  if (m.upserted || m.moved || m.unmatched.length) console.log(`Адреса ВПТС: обновлено ${m.upserted}, перенесено записей ${m.moved}${m.unmatched.length ? `, без пары на схеме (остались как были): ${m.unmatched.join(", ")}` : ""}`);
+});
 await tx(() => tick());
 await runDailyJobs().catch((e) => console.error("daily jobs:", e));   // spec v1.2.1 §5: catch up missed 00:00 / 23:59 jobs
 void processOss();

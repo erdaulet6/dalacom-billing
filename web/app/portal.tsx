@@ -23,14 +23,8 @@ const NARRATION: { scene: Scene[]; title: string; text: string }[] = [
   { scene: ["rejoin"], title: "Новая сеть", text: "ONT перезапустил Wi-Fi с новым паролем. Телефон подключается заново — уже на выбранной скорости." },
 ];
 
-/** a free preinstalled ONT in a Маншук house (DLCM + object number): the first one not connected yet */
-export async function freeOnt() {
-  for (const n of [88, 90, 97, 98, 99, 10, 12, 44]) {
-    const s = `DLCM${String(n).padStart(3, "0")}`;
-    try { const o = await api("GET", `${D}/app/ont/${s}`); if (!o.taken) return o; } catch { /* next */ }
-  }
-  throw new Error("Нет свободного ONT");
-}
+/** a free preinstalled ONT (a flat of a ЖК, src/domain/coverage.ts MDU): the first one not connected yet */
+export const freeOnt = () => api("GET", `${D}/app/ont/free`);
 
 export function WifiPortal() {
   const saved = (() => { try { return JSON.parse(store.get(KEY) ?? "null"); } catch { return null; } })();

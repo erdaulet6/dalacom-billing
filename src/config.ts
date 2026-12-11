@@ -103,7 +103,7 @@ export const OSS = {
   /** OSS_MODE=tmf: the token OSS must send on its TMF641/TMF638 event callbacks to billing */
   eventToken: env.OSS_EVENT_TOKEN ?? "demo-oss-token",
   /** which OSS service (TMF638 Service.id) realizes the product of a tech order: "ORD-0901=SVC-ORD-0901,…" */
-  serviceMap: Object.fromEntries((env.OSS_SERVICE_MAP ?? "ORD-0901=SVC-ORD-0901,ORD-0902=SVC-ORD-0902,ORD-2101=SVC-LINE-MNS-FLAT16-003,ORD-2102=SVC-LINE-MNS-FLAT16-008,ORD-2103=SVC-LINE-MNS-FLAT16-017,ORD-0803=SVC-ORD-0801,ORD-0703=SVC-ORD-0701")
+  serviceMap: Object.fromEntries((env.OSS_SERVICE_MAP ?? "ORD-0901=SVC-ORD-0901,ORD-0902=SVC-ORD-0902,ORD-2101=SVC-LINE-MNS146-003,ORD-2102=SVC-LINE-MNS146-008,ORD-2103=SVC-LINE-MNS146-017,ORD-0803=SVC-ORD-0801,ORD-0703=SVC-ORD-0701")
     .split(",").map((s) => s.trim().split("=").map((x) => x.trim().toUpperCase())).filter((kv) => kv.length === 2 && kv[0] && kv[1])) as Record<string, string>,
   retryBaseMs: Number(env.OSS_RETRY_BASE_MS ?? 3000),
   /** attempts of one access-mode series = MODE_ORDER_MAX_RETRIES (spec v1.2.1, D-01) */
@@ -132,8 +132,8 @@ export const WFM = {
   installSpec: env.WFM_INSTALL_SPEC ?? "WS-INSTALL-ONT",
   /** the visit after a failed remote autotest (OSS brief §10 «Без выезда») */
   fixSpec: env.WFM_FIX_SPEC ?? "WS-CONNECT-FIX",
-  /** billing address (TMF673 of billing, MNS-…) → address of the tech module (LOC-… / ADDR-…), when its search does not find it:
-   *  "MNS-h65=LOC-B-MNS-029,…". The two directories are not reconciled yet: nothing is guessed, an unknown address is refused. */
+  /** billing and the tech module share the ВПТС addresses (ADDR-MNS-…, 11.12): this is only for an old billing id of the illustrated
+   *  map (MNS-h…) that the start-up migration could not move: "MNS-h65=ADDR-MNS-029,…". Nothing is guessed. */
   addressMap: Object.fromEntries((env.TECH_ADDRESS_MAP ?? "").split(",").map((s) => s.trim().split("=").map((x) => x.trim())).filter((kv) => kv.length === 2 && kv[0] && kv[1])) as Record<string, string>,
   pollMs: Number(env.WFM_POLL_MS ?? env.TECH_POLL_MS ?? 2000),
 };

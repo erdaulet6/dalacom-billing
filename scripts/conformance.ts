@@ -122,9 +122,9 @@ const CREATE: Record<string, (api: string) => any> = {
   "TMF629 /customer": () => ({ name: "Conformance Customer", engagedParty: { id: "IND-0003", "@referredType": "Individual" } }),
   "TMF669 /partyRole": () => ({ name: "Installer", engagedParty: { id: "IND-0001", "@referredType": "Individual" } }),
   "TMF673 /geographicAddressValidation": () => ({ provideAlternative: true, submittedGeographicAddress: { streetName: "Победы", streetNr: "11", city: "Маншук" } }),
-  "TMF645 /checkServiceQualification": () => ({ serviceQualificationItem: [{ id: "1", service: { place: [{ id: "MNS-h48", role: "installationAddress", "@referredType": "GeographicAddress" }] } }] }),
-  "TMF646 /searchTimeSlot": () => ({ relatedPlace: { id: "MNS-h112", role: "installationAddress", "@referredType": "GeographicAddress" } }),
-  "TMF646 /appointment": () => ({ validFor: freeSlot, relatedPlace: { id: "MNS-h112", role: "installationAddress", "@referredType": "GeographicAddress" } }),
+  "TMF645 /checkServiceQualification": () => ({ serviceQualificationItem: [{ id: "1", service: { place: [{ id: "ADDR-MNS-077", role: "installationAddress", "@referredType": "GeographicAddress" }] } }] }),
+  "TMF646 /searchTimeSlot": () => ({ relatedPlace: { id: "ADDR-MNS-056", role: "installationAddress", "@referredType": "GeographicAddress" } }),
+  "TMF646 /appointment": () => ({ validFor: freeSlot, relatedPlace: { id: "ADDR-MNS-056", role: "installationAddress", "@referredType": "GeographicAddress" } }),
   "TMF697 /workOrder": () => ({ category: "installation", workOrderItem: [{ id: "1", action: "add" }] }),
   "TMF697 /cancelWorkOrder": () => ({ workOrder: { id: created["TMF697/workOrder"] }, cancellationReason: "Conformance" }),
   "TMF672 /permissionSpecification": () => ({ "@type": "PermissionSpecification", name: "Conformance", function: "conformance", action: "write" }),
@@ -161,7 +161,7 @@ const s = new TestServer();
 await s.start();
 await s.reset();
 { const due = (await s.acc360("LS-100001")).balances.outstanding / 100; await s.pay("LS-100001", due + 500); } // overpayment → advance of 500 ₸ for the refund probe
-const freeSlot = (await s.post("/tmf-api/appointment/v4/searchTimeSlot", { relatedPlace: { id: "MNS-h112", role: "installationAddress", "@referredType": "GeographicAddress" } })).body.availableTimeSlot[0].validFor;
+const freeSlot = (await s.post("/tmf-api/appointment/v4/searchTimeSlot", { relatedPlace: { id: "ADDR-MNS-056", role: "installationAddress", "@referredType": "GeographicAddress" } })).body.availableTimeSlot[0].validFor;
 
 interface Row { api: string; method: string; path: string; operationId?: string; kind: string; impl: Impl; note: string; status?: number; expected: string; ok: boolean; schema?: string; detail?: string; tests: string[] }
 const rows: Row[] = [];

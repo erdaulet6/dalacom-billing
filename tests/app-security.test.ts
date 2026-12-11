@@ -117,7 +117,7 @@ test("регистрация без подключения (TMF632 Individual + 
   // чужие лицевые счета по-прежнему закрыты
   assert.equal((await s.get(`${D}/app/accounts/LS-100001`, bearer(again.token))).status, 403);
   // первый заказ на этого клиента: появляется лицевой счёт, клиент — Approved (TMF629)
-  const place = { id: "MNS-h66", role: "installationAddress", "@referredType": "GeographicAddress" };
+  const place = { id: "ADDR-MNS-045", role: "installationAddress", "@referredType": "GeographicAddress" };
   const slots = (await s.post("/tmf-api/appointment/v4/searchTimeSlot", { relatedPlace: place }, bearer(again.token))).body;
   const apt = (await s.post("/tmf-api/appointment/v4/appointment", { validFor: slots.availableTimeSlot[0].validFor, relatedPlace: place, relatedParty: [{ id: cust.body.id, role: "Customer", "@referredType": "Customer" }] }, bearer(again.token))).body;
   const order = await s.post("/tmf-api/productOrderingManagement/v4/productOrder", { notificationContact: phone, relatedParty: [{ id: cust.body.id, role: "Customer", "@referredType": "Customer" }],
@@ -155,7 +155,7 @@ test("кабинет по TM Forum: обращение TMF621 от своего 
   assert.equal((await s.patch(`/tmf-api/customerManagement/v4/customer/${cust.id}`, { status: "Approved" }, t)).status, 403);
   assert.equal((await s.patch(`/tmf-api/customerManagement/v4/customer/${cust.id}`, { contactMedium: [{ mediumType: "mobile", characteristic: { phoneNumber: "+7 700 111 11 11" } }] }, t)).status, 403);
   assert.equal((await s.patch(`/tmf-api/customerManagement/v4/customer/CUST-0001`, { characteristic: [] }, t)).status, 403, "чужой профиль");
-  const places = [{ id: "MNS-h66", name: "Маншук, Шёлкового пути, д. 7" }];
+  const places = [{ id: "ADDR-MNS-045", name: "Маншук, Шёлкового пути, д. 7" }];
   assert.equal((await s.patch(`/tmf-api/customerManagement/v4/customer/${cust.id}`, { characteristic: [{ name: "savedPlaces", valueType: "array", value: places }, { name: "notificationPreferences", valueType: "object", value: { sms: true, push: false, news: true } }] }, t)).status, 200);
   const me1 = (await s.get(`${D}/app/me`, t)).body;
   assert.equal(me1.profile.givenName, "Арман-Али");
@@ -164,7 +164,7 @@ test("кабинет по TM Forum: обращение TMF621 от своего 
   assert.equal(me1.tickets[0].id, tt.body.id);
 
   // заказ → договор-оферта TMF651 со ссылкой на шаблон и заказ
-  const place = { id: "MNS-h64", role: "installationAddress", "@referredType": "GeographicAddress" };
+  const place = { id: "ADDR-MNS-044", role: "installationAddress", "@referredType": "GeographicAddress" };
   const slots = (await s.post("/tmf-api/appointment/v4/searchTimeSlot", { relatedPlace: place }, t)).body;
   const aptR = await s.post("/tmf-api/appointment/v4/appointment", { validFor: slots.availableTimeSlot[0].validFor, relatedPlace: place, relatedParty: [{ id: cust.id, role: "Customer", "@referredType": "Customer" }] }, t);
   assert.equal(aptR.status, 201, JSON.stringify(aptR.body) + JSON.stringify(slots).slice(0, 300));

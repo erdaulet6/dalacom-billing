@@ -162,13 +162,13 @@ async function smsConfirm(p: any, phone: string) {
   ok(!(await p.getByText("Я уже абонент").isVisible()), "приложение: на главной нет кнопки «Я уже абонент»");
   ok(await p.locator(".prm__c").count() === 0, "приложение: на главной нет отдельного раздела «Акции» — акция видна в Helper");
   await p.getByRole("button", { name: "Проверить адрес" }).click();
-  ok(await p.locator(".cxm__map iframe").isVisible() && (await p.locator(".cxh__n").innerText()) === "1 из 4", "приложение: заявка начинается с карты села — шаг 1 из 4");
-  await p.locator("#addr-q").fill("Целинная 4");
+  ok(await p.locator(".cxm__map .vm svg").isVisible() && (await p.locator(".cxh__n").innerText()) === "1 из 4", "приложение: заявка начинается с карты села — шаг 1 из 4");
+  await p.locator("#addr-q").fill("Победы 12");
   await p.locator(".cxs__l button").first().click();
   ok(await p.getByText("Подключение доступно").waitFor({ timeout: 8000 }).then(() => true, () => false), "приложение: дом без ONT — «Подключение доступно», приедет инсталлятор");
   await p.screenshot({ path: join(OUT, "app-0-map.png") });
   await p.getByRole("button", { name: "Выбрать этот дом" }).click();
-  ok(await p.locator(".pc").isVisible() && await p.locator(".acard", { hasText: "Целинная, 4" }).isVisible(), "приложение: шаг «Ваш тариф» — адрес и карточка тарифа");
+  ok(await p.locator(".pc").isVisible() && await p.locator(".acard", { hasText: "Победы, 12" }).isVisible() && await p.locator(".acard .vm svg").isVisible(), "приложение: шаг «Ваш тариф» — адрес, план дома по схеме ВПТС и карточка тарифа");
   await p.locator(".cx__more").click();
   const cards = (await p.locator(".spd__c").allInnerTexts()).join(" ").replace(/\s/g, "");
   ok(/100Мбит\/с/.test(cards) && /200Мбит\/с/.test(cards) && /500Мбит\/с/.test(cards) && !/₸/.test(cards), "приложение: карточки Dalacom 100 / 200 / 500 — только скорость, без цен");
@@ -279,13 +279,16 @@ async function smsConfirm(p: any, phone: string) {
   await p.evaluate(() => localStorage.removeItem("dalacom-app-account"));
   await p.goto(`${s.base}/app/`, { waitUntil: "networkidle" });
   await p.getByRole("button", { name: "Проверить адрес" }).click();
-  await p.locator("#addr-q").fill("Целинная 13");
+  await p.locator("#addr-q").fill("Атамекен 8а");
   await p.locator(".cxs__l button").first().click();
-  ok(await p.getByRole("button", { name: "Быстрое подключение по QR" }).waitFor({ timeout: 8000 }).then(() => true, () => false), "приложение: в доме Маншука ONT уже стоит — без инсталлятора");
+  ok(await p.getByRole("button", { name: "Быстрое подключение по QR" }).waitFor({ timeout: 8000 }).then(() => true, () => false), "приложение: ЖК Атамекен, 8а — ONT уже стоит в каждой квартире, без инсталлятора");
   await p.getByRole("button", { name: "Быстрое подключение по QR" }).click();
-  ok(await p.locator(".sticker svg.qr").isVisible(), "приложение: наклейка ONT с QR-кодом");
+  await p.locator(".flats__i").first().waitFor({ timeout: 8000 });
+  ok(await p.locator(".ents__e").count() === 1 && await p.locator(".ents__f").count() === 2 && await p.locator(".flats__i").count() === 6, "приложение: ЖК Атамекен, 8а — 6 квартир, 1 подъезд × 2 этажа");
+  await p.locator(".flats__i", { has: p.locator("b", { hasText: /^1$/ }) }).click();
+  ok(await p.locator(".sticker", { hasText: "DLCM2801" }).waitFor({ timeout: 5000 }).then(() => true, () => false) && await p.locator(".sticker svg.qr").isVisible(), "приложение: наклейка ONT квартиры с QR-кодом (DLCM + код дома 28 + квартира)");
   await p.screenshot({ path: join(OUT, "app-10-qr.png") });
-  await p.getByRole("button", { name: "Подключить этот ONT" }).click();
+  await p.getByRole("button", { name: "Подключить квартиру 1" }).click();
   ok(await p.locator("#w-pw").count() === 0, "приложение: при подключении по QR пароль Wi-Fi не спрашивается — он с наклейки ONT");
   await p.locator(".spd__c--free").click();
   ok(await p.getByRole("button", { name: /Подключить бесплатно/ }).waitFor({ timeout: 5000 }).then(() => true, () => false), "приложение: Dala Базовый 1 Мбит/с — 0 ₸, кнопка «Подключить бесплатно»");
@@ -339,13 +342,14 @@ async function smsConfirm(p: any, phone: string) {
   await p.context().close();
 }
 
-// scenario 6: network map of Manshuk → house card → "Подключить этот дом" → the app opens on the tariff step with the address
+// scenario 6: network map of Manshuk (the ВПТС scheme, /map/) → house card → "Подключить этот дом" → the app opens on the tariff step with the address
 {
   const p = await page(1440, 900);
-  await p.goto(`${s.base}/map/manshuk/#obj=h48`, { waitUntil: "networkidle" });
-  ok(await p.getByText("Подключить этот дом").waitFor({ timeout: 8000 }).then(() => true, () => false), "карта Маншук: в карточке дома блок DALACOM с кнопкой подключения");
-  ok(await p.locator("#dc-badge").isVisible(), "карта Маншук: счётчик абонентов DALACOM в шапке");
-  ok(await p.locator("rect.house.dc-active").count() >= 1, "карта Маншук: дом с абонентом подсвечен");
+  await p.goto(`${s.base}/map/#ADDR-MNS-077`, { waitUntil: "networkidle" });
+  ok(await p.getByText("Подключить этот дом").waitFor({ timeout: 8000 }).then(() => true, () => false), "карта Маншук: в карточке дома проверка TMF645 и кнопка подключения");
+  ok(await p.locator(".mp__card", { hasText: "50/001(2)/4" }).isVisible(), "карта Маншук: в карточке шкаф по схеме ВПТС");
+  ok(await p.locator(".mp__stats").isVisible() && await p.locator(".vm__h").count() >= 145 && await p.locator(".vm__cab").count() >= 18 && await p.locator(".vm__cb").count() >= 80, "карта Маншук: все дома, шкафы и трассы кабеля схемы, счётчики в шапке");
+  ok(await p.locator(".vm__h--on, .vm__h--wait").count() >= 1, "карта Маншук: дом с абонентом подсвечен");
   await p.screenshot({ path: join(OUT, "map-1-house.png") });
   const [app] = await Promise.all([p.context().waitForEvent("page"), p.getByText("Подключить этот дом").click()]);
   await app.setViewportSize({ width: 390, height: 844 });

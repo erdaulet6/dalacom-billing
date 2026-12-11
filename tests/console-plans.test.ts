@@ -70,10 +70,10 @@ test("Атлас сети: Маншук из карты сети — 14 ОРК �
   assert.ok(m.groups.every((g: any) => g.ork.every((k: any) => k.ports.length === 8)));
   const occ0 = m.stats.occ + m.stats.res;
   // a house of cabinet 1/1 is ordered and installed: its port turns «бронь», then «занят»
-  const o = await s.appOrder("Сериков Берик", "+77015550101", "PO-DAL100-NONE", "MNS-h0");
+  const o = await s.appOrder("Сериков Берик", "+77015550101", "PO-DAL100-NONE", "ADDR-MNS-019");
   const mid = ok(await s.get(`${D}/atlas`)).villages.find((v: any) => v.id === "manshuk");
   assert.equal(mid.stats.occ + mid.stats.res, occ0 + 1);
-  const port = mid.groups.flatMap((g: any) => g.ork).flatMap((k: any) => k.ports).find((p: any) => p.addressId === "MNS-h0");
+  const port = mid.groups.flatMap((g: any) => g.ork).flatMap((k: any) => k.ports).find((p: any) => p.addressId === "ADDR-MNS-019");
   assert.equal(port.state, "res");
   assert.equal(port.order, o.id);
   const demo = before.villages.find((v: any) => v.id === "demo");
@@ -82,7 +82,7 @@ test("Атлас сети: Маншук из карты сети — 14 ОРК �
 });
 
 test("подтверждение системы: до монтажа — «ждёт монтажа», после — «услуга работает» с проверками по нормам брифа; источник указан", async () => {
-  const o = await s.appOrder("Жумабаева Айгерим", "+77015550102", "PO-DAL200-NONE", "MNS-h1");
+  const o = await s.appOrder("Жумабаева Айгерим", "+77015550102", "PO-DAL200-NONE", "ADDR-MNS-021");
   const t0 = ok(await s.get(`${D}/orders/${o.id}/service-test`));
   assert.equal(t0.state, "waiting");
   const w = ((await s.get(`${WO}/workOrder`)).body as any[]).find((x) => x.order?.[0]?.id === o.id);
