@@ -15,5 +15,6 @@ import "./billing.css";
 import "./ops.css";
 import "./theme.css";
 import "./redesign.css";
+import "./catalog-glass.css";
 
 createRoot(document.getElementById("root")!).render(<App />);

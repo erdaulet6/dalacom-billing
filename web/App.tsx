@@ -1100,7 +1100,19 @@ function Promotions({ tick }: { tick: number }) {
   );
 }
 
+/* theme of the product catalog window only (catalog-glass.css): saved per browser, first visit follows the system */
+const PC_THEME_KEY = "dalacom.catalog.theme";
+function usePcTheme(): ["light" | "dark", (t: "light" | "dark") => void] {
+  const [t, setT] = useState<"light" | "dark">(() => {
+    const saved = typeof localStorage !== "undefined" ? localStorage.getItem(PC_THEME_KEY) : null;
+    if (saved === "light" || saved === "dark") return saved;
+    return typeof matchMedia !== "undefined" && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  });
+  return [t, (v) => { setT(v); try { localStorage.setItem(PC_THEME_KEY, v); } catch { /* private mode */ } }];
+}
+
 function Tariffs({ tick }: { tick: number }) {
+  const [theme, setTheme] = usePcTheme();
   const { data: tariffs } = useData<any[]>(`${D}/tariffs`, [tick]);
   const { data: subs } = useData<any[]>(`${D}/subscriptions`, [tick]);
   const [modal, setModal] = useState<ReactNode>(null);
@@ -1108,8 +1120,12 @@ function Tariffs({ tick }: { tick: number }) {
   const [q, setQ] = useState("");
   const list = (subs ?? []).filter((p) => !q || `${p.id} ${p.name} ${p.billingAccount?.id} ${p.customer}`.toLowerCase().includes(q.toLowerCase()));
   return (
-    <>
-      <Top title="Тарифы и подписки" sub="TMF620 ProductOffering и версии ProductOfferingPrice · TMF637 Product">
+    <div className="pc" data-theme={theme}>
+      <Top title={<><img className="lg-mark" src="/brand/dalacom-mark.svg" alt="" />Тарифы и подписки</>} sub="TMF620 ProductOffering и версии ProductOfferingPrice · TMF637 Product">
+        <div className="lg-theme" role="group" aria-label="Тема раздела">
+          <button aria-pressed={theme === "light"} onClick={() => setTheme("light")}>Светлая</button>
+          <button aria-pressed={theme === "dark"} onClick={() => setTheme("dark")}>Тёмная</button>
+        </div>
         <button hidden={!can("catalog")} className="btn" onClick={() => setModal(<NewPlanModal onClose={close} />)}><Icon name="layers" />Новый тариф</button>
         <button hidden={!can("account")} className="btn pri" onClick={() => setModal(<ConnectModal onClose={close} />)}><Icon name="plus" />Подключить тариф</button>
       </Top>
@@ -1149,7 +1165,7 @@ function Tariffs({ tick }: { tick: number }) {
         </div>
       </div>
       {modal}
-    </>
+    </div>
   );
 }
 

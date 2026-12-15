@@ -1,0 +1,162 @@
+/* Product catalog window ("Тарифы и подписки") in the DALACOM logo palette with liquid glass.
+   Everything is scoped to .pc, so the rest of the console keeps its own look.
+   Palette from public/brand/dalacom-logo.svg (DALACOM.pdf): violet #C08BFC → #A369F7 → #6741EF → #3031BB,
+   blue #27B7FE → #179EF9 → #007FF2 → #0052CB, deep #003E9E, ink #030303. */
+
+.pc {
+  --lg-violet-1: #C08BFC; --lg-violet: #A369F7; --lg-violet-2: #6741EF; --lg-indigo: #3031BB;
+  --lg-blue-1: #27B7FE; --lg-blue: #179EF9; --lg-blue-2: #007FF2; --lg-blue-3: #0052CB; --lg-deep: #003E9E;
+  --lg-grad: linear-gradient(135deg, #A369F7 0%, #6741EF 42%, #007FF2 100%);
+  --lg-grad-soft: linear-gradient(135deg, rgba(163, 105, 247, .16), rgba(0, 127, 242, .14));
+
+  /* light theme */
+  --lg-bg: #F4F2FD;
+  --lg-blob-a: rgba(163, 105, 247, .34); --lg-blob-b: rgba(39, 183, 254, .30); --lg-blob-c: rgba(103, 65, 239, .18);
+  --lg-glass: rgba(255, 255, 255, .58); --lg-glass-2: rgba(255, 255, 255, .42); --lg-glass-strong: rgba(255, 255, 255, .78);
+  --lg-edge: rgba(255, 255, 255, .85); --lg-edge-2: rgba(103, 65, 239, .14);
+  --lg-hi: inset 0 1px 0 rgba(255, 255, 255, .95), inset 0 -1px 0 rgba(103, 65, 239, .06);
+  --lg-shadow: 0 1px 2px rgba(48, 49, 187, .06), 0 12px 36px -16px rgba(48, 49, 187, .30);
+  --lg-ring: rgba(103, 65, 239, .28);
+
+  --ink: #0B0B1A; --ink-2: #1A1A33; --text: #22223A; --muted: #5C5A78; --muted-2: #8A88A6;
+  --line: rgba(103, 65, 239, .14); --line-soft: rgba(103, 65, 239, .08);
+  --panel: var(--lg-glass); --surface: var(--lg-glass); --bg: rgba(255, 255, 255, .5); --tint: rgba(103, 65, 239, .10);
+  --brand: #6741EF; --brand-2: #3031BB; --brand-dark: #3031BB; --brand-light: #A369F7; --green: #A369F7;
+  --emerald: #6741EF; --emerald-hi: #A369F7; --emerald-press: #3031BB;
+  --ok: #0E9F6E; --ok-soft: rgba(14, 159, 110, .12);
+  --warn: #B4690E; --warn-soft: rgba(245, 158, 11, .14);
+  --bad: #D92D4B; --bad-soft: rgba(217, 45, 75, .10);
+  --violet: #6741EF; --violet-soft: rgba(103, 65, 239, .12);
+
+  position: relative; isolation: isolate; min-height: calc(100vh - var(--header-h, 64px));
+  color: var(--text); background: var(--lg-bg); overflow: hidden; overflow: clip; /* clip: the blobs must never make the window scroll sideways (focus would scroll a hidden box) */
+  transition: background-color .35s ease, color .35s ease;
+}
+.pc[data-theme="dark"] {
+  --lg-bg: #0A0820;
+  --lg-blob-a: rgba(103, 65, 239, .55); --lg-blob-b: rgba(0, 127, 242, .42); --lg-blob-c: rgba(192, 139, 252, .22);
+  --lg-glass: rgba(255, 255, 255, .065); --lg-glass-2: rgba(255, 255, 255, .045); --lg-glass-strong: rgba(26, 22, 58, .82);
+  --lg-edge: rgba(255, 255, 255, .14); --lg-edge-2: rgba(192, 139, 252, .18);
+  --lg-hi: inset 0 1px 0 rgba(255, 255, 255, .16), inset 0 -1px 0 rgba(0, 0, 0, .2);
+  --lg-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 18px 48px -18px rgba(0, 0, 0, .7);
+  --lg-ring: rgba(163, 105, 247, .45);
+
+  --ink: #F4F2FF; --ink-2: #E4E0FA; --text: #D9D5F2; --muted: #A6A2C6; --muted-2: #7F7BA3;
+  --line: rgba(255, 255, 255, .11); --line-soft: rgba(255, 255, 255, .06);
+  --bg: rgba(255, 255, 255, .05); --tint: rgba(163, 105, 247, .16);
+  --brand: #A369F7; --brand-dark: #C08BFC; --brand-light: #C08BFC;
+  --ok: #34D399; --ok-soft: rgba(52, 211, 153, .14);
+  --warn: #FBBF24; --warn-soft: rgba(251, 191, 36, .14);
+  --bad: #FB7185; --bad-soft: rgba(251, 113, 133, .14);
+  --violet: #C08BFC; --violet-soft: rgba(192, 139, 252, .16);
+  color-scheme: dark;
+}
+
+/* the light behind the glass: three soft blobs in logo colors, slowly drifting */
+.pc::before, .pc::after { content: ""; position: absolute; z-index: -1; pointer-events: none; border-radius: 50%; filter: blur(70px); }
+.pc::before { width: 720px; height: 720px; left: -180px; top: -260px; background: radial-gradient(circle at 40% 40%, var(--lg-blob-a), transparent 65%); animation: lgDrift 26s ease-in-out infinite alternate; }
+.pc::after { width: 820px; height: 820px; right: -260px; top: 220px; background: radial-gradient(circle at 50% 50%, var(--lg-blob-b), transparent 62%), radial-gradient(circle at 20% 80%, var(--lg-blob-c), transparent 55%); animation: lgDrift 32s ease-in-out infinite alternate-reverse; }
+@keyframes lgDrift { to { transform: translate(60px, 40px) scale(1.08); } }
+@media (prefers-reduced-motion: reduce) { .pc::before, .pc::after { animation: none; } }
+
+/* glass recipe: translucent fill, blur + saturation, bright top edge, soft violet shadow */
+.pc .card, .pc .lg-glass {
+  background: var(--lg-glass);
+  -webkit-backdrop-filter: blur(22px) saturate(180%); backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid var(--lg-edge); border-radius: 22px;
+  box-shadow: var(--lg-hi), var(--lg-shadow);
+}
+.pc .card .card { background: var(--lg-glass-2); border-radius: 18px; box-shadow: var(--lg-hi); }
+.pc .card h3 { color: var(--ink); }
+.pc .card h3 > .ico { color: var(--lg-violet-2); }
+.pc[data-theme="dark"] .card h3 > .ico { color: var(--lg-violet-1); }
+
+/* header of the window: logo mark, title, theme switch */
+.pc .top { position: relative; z-index: 1; }
+.pc .top h1 { color: var(--ink); display: flex; align-items: center; gap: 14px; }
+.pc .lg-mark { width: 40px; height: 40px; flex: none; filter: drop-shadow(0 6px 14px rgba(103, 65, 239, .35)); }
+.pc .top .sub { color: var(--muted); }
+.pc .top .sub::before { background: var(--lg-grad); }
+.pc .page { position: relative; z-index: 1; }
+
+/* buttons: glass pills; the primary one is the logo gradient with a light sheen */
+.pc .btn {
+  background: var(--lg-glass-strong); color: var(--ink); border: 1px solid var(--lg-edge);
+  -webkit-backdrop-filter: blur(14px) saturate(170%); backdrop-filter: blur(14px) saturate(170%);
+  box-shadow: var(--lg-hi), 0 4px 14px -8px rgba(48, 49, 187, .35); border-radius: 999px;
+}
+.pc[data-theme="dark"] .btn { background: rgba(255, 255, 255, .08); }
+.pc .btn:hover { border-color: var(--lg-violet); color: var(--ink); box-shadow: var(--lg-hi), 0 0 0 4px var(--lg-ring); }
+.pc .btn.pri {
+  position: relative; overflow: hidden; color: #fff; border-color: rgba(255, 255, 255, .35);
+  background: var(--lg-grad); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 10px 26px -10px rgba(103, 65, 239, .75);
+}
+.pc .btn.pri::after { content: ""; position: absolute; inset: 0 0 50% 0; border-radius: inherit; background: linear-gradient(180deg, rgba(255, 255, 255, .32), rgba(255, 255, 255, 0)); pointer-events: none; }
+.pc .btn.pri:hover { color: #fff; filter: brightness(1.06) saturate(1.05); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), 0 0 0 4px var(--lg-ring), 0 12px 30px -10px rgba(103, 65, 239, .8); }
+.pc .btn.pri:active { filter: brightness(.95); }
+.pc .btn:disabled { opacity: .5; filter: grayscale(.3); }
+.pc .btn .ico { color: inherit; }
+
+.pc .lg-theme { display: inline-flex; padding: 3px; gap: 2px; border-radius: 999px; background: var(--lg-glass); border: 1px solid var(--lg-edge); box-shadow: var(--lg-hi); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+.pc .lg-theme button { height: 32px; padding: 0 12px; border: 0; border-radius: 999px; background: none; color: var(--muted); font: 600 13px var(--font); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: background-color .2s, color .2s; }
+.pc .lg-theme button[aria-pressed="true"] { background: var(--lg-grad); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4); }
+.pc .lg-theme button:focus-visible, .pc .btn:focus-visible { outline: 0; box-shadow: 0 0 0 4px var(--lg-ring); }
+
+/* pills, tables, inputs */
+.pc .pill { background: var(--lg-glass-2); color: var(--muted); border: 1px solid var(--line); }
+.pc .pill.ok { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+.pc .pill.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+.pc .pill.bad { background: var(--bad-soft); color: var(--bad); border-color: transparent; }
+.pc .pill.info { background: var(--lg-grad-soft); color: var(--lg-violet-2); border-color: transparent; }
+.pc[data-theme="dark"] .pill.info { color: var(--lg-violet-1); }
+.pc .pill.vio { background: var(--violet-soft); color: var(--violet); border-color: transparent; }
+
+.pc th { background: transparent; color: var(--muted); border-bottom: 1px solid var(--line); }
+.pc td { color: var(--text); border-bottom-color: var(--line-soft); }
+.pc tbody tr { transition: background-color .15s; }
+.pc tbody tr:hover { background: var(--tint); }
+.pc a { color: var(--lg-blue-2); }
+.pc[data-theme="dark"] a { color: var(--lg-blue-1); }
+
+.pc input, .pc select, .pc textarea { background: var(--lg-glass-strong); color: var(--ink); border-color: var(--line); }
+.pc[data-theme="dark"] input, .pc[data-theme="dark"] select, .pc[data-theme="dark"] textarea { background: rgba(255, 255, 255, .06); }
+.pc input:focus, .pc select:focus, .pc textarea:focus, .pc input:focus-visible, .pc select:focus-visible, .pc textarea:focus-visible { border-color: var(--lg-violet); box-shadow: 0 0 0 4px var(--lg-ring); }
+.pc input { caret-color: var(--lg-violet-2); }
+.pc .search { background: var(--lg-glass-strong); border-color: var(--line); color: var(--muted); }
+.pc[data-theme="dark"] .search { background: rgba(255, 255, 255, .06); }
+.pc .search:focus-within { background: var(--lg-glass-strong); border-color: var(--lg-violet); box-shadow: 0 0 0 4px var(--lg-ring); }
+.pc .search input { background: transparent; }
+
+/* tariff cards: a thin gradient rim on top, price in the logo gradient */
+.pc .tariff { position: relative; }
+.pc .tariff::before { content: ""; position: absolute; left: 18px; right: 18px; top: 0; height: 2px; border-radius: 2px; background: var(--lg-grad); opacity: .85; }
+.pc .tariff.off::before { opacity: .25; }
+.pc .tariff__p { background: var(--lg-grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.pc .tariff__p span { -webkit-text-fill-color: var(--muted); color: var(--muted); }
+.pc .tariff.off .tariff__p { background: none; color: var(--muted); }
+.pc .versions li { background: var(--lg-glass-2); border: 1px solid var(--line-soft); }
+.pc .versions li.cur { background: var(--lg-grad-soft); border-color: transparent; }
+.pc .tlink__row { border-bottom-color: var(--line-soft); }
+.pc .tlink__opt { background: var(--lg-glass-2); border-color: var(--lg-edge); box-shadow: var(--lg-hi); border-radius: 16px; }
+.pc .tlink__promo b { color: var(--lg-violet-2); }
+.pc .tlink__promo span { color: var(--ink); }
+.pc[data-theme="dark"] .tlink__promo b { color: var(--lg-violet-1); }
+.pc .hint { background: var(--lg-grad-soft), var(--lg-glass); }
+.pc .hint > .ico, .pc .tlink__note svg { color: var(--lg-violet-2); }
+.pc .appr__in { background: var(--lg-glass-strong); color: var(--ink); }
+.pc .muted { color: var(--muted); }
+.pc .icon-btn { color: var(--muted); }
+.pc .icon-btn:hover { background: var(--tint); }
+.pc .seg { background: var(--lg-glass-2); }
+.pc .seg button.on { background: var(--lg-grad); }
+
+/* dialogs opened from this window: frosted shade, glass sheet */
+.pc .overlay { background: rgba(20, 12, 60, .28); -webkit-backdrop-filter: blur(10px) saturate(140%); backdrop-filter: blur(10px) saturate(140%); }
+.pc[data-theme="dark"] .overlay { background: rgba(4, 2, 18, .55); }
+.pc .modal.card { background: var(--lg-glass-strong); -webkit-backdrop-filter: blur(28px) saturate(190%); backdrop-filter: blur(28px) saturate(190%); border-radius: 26px; }
+
+/* no backdrop-filter support: solid fallback so text never sits on a bare blob */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .pc .card, .pc .btn, .pc .modal.card { background: #fff; }
+  .pc[data-theme="dark"] .card, .pc[data-theme="dark"] .btn, .pc[data-theme="dark"] .modal.card { background: #1A163A; }
+}
