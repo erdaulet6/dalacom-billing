@@ -1100,15 +1100,19 @@ function Promotions({ tick }: { tick: number }) {
   );
 }
 
-/* theme of the product catalog window only (catalog-glass.css): saved per browser, first visit follows the system */
+/* theme of the product catalog window (catalog-glass.css): saved per browser, first visit follows the system.
+   The window and the console frame around it (side menu, header) read the same value, kept in step by a window event. */
 const PC_THEME_KEY = "dalacom.catalog.theme";
-function usePcTheme(): ["light" | "dark", (t: "light" | "dark") => void] {
-  const [t, setT] = useState<"light" | "dark">(() => {
-    const saved = typeof localStorage !== "undefined" ? localStorage.getItem(PC_THEME_KEY) : null;
-    if (saved === "light" || saved === "dark") return saved;
-    return typeof matchMedia !== "undefined" && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-  });
-  return [t, (v) => { setT(v); try { localStorage.setItem(PC_THEME_KEY, v); } catch { /* private mode */ } }];
+type PcTheme = "light" | "dark";
+const pcThemeNow = (): PcTheme => {
+  const saved = typeof localStorage !== "undefined" ? localStorage.getItem(PC_THEME_KEY) : null;
+  if (saved === "light" || saved === "dark") return saved;
+  return typeof matchMedia !== "undefined" && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+};
+function usePcTheme(): [PcTheme, (t: PcTheme) => void] {
+  const [t, setT] = useState<PcTheme>(pcThemeNow);
+  useEffect(() => { const on = () => setT(pcThemeNow()); addEventListener("dalacom:pc-theme", on); return () => removeEventListener("dalacom:pc-theme", on); }, []);
+  return [t, (v) => { try { localStorage.setItem(PC_THEME_KEY, v); } catch { /* private mode */ } setT(v); dispatchEvent(new Event("dalacom:pc-theme")); }];
 }
 
 function Tariffs({ tick }: { tick: number }) {
@@ -2343,12 +2347,15 @@ function Console() {
   useEffect(() => { document.title = `${nav.find((n) => n.id === page)?.label ?? "Нет разделов"} · DALACOM BSS/OSS`; }, [page]);
   const cur = nav.find((n) => n.id === page);
   const tabs = cur?.section ? nav.filter((n) => n.section === cur.section) : [];
+  const [pcTheme] = usePcTheme();
+  const pcOn = page === "tariffs";   // the product catalog window: its frame takes the new logo palette too (catalog-glass.css)
   return (
-    <div className="app">
+    <div className={`app${pcOn ? " app--pc" : ""}`} data-pc-theme={pcOn ? pcTheme : undefined}>
       <div className="shell">
         <nav className="w-nav" aria-label="Разделы">
           <a className="brand w-nav__brand" href="#/" aria-label="DALACOM">
             <span id="brand-mark" className="brand__mark"><Wordmark className="brand__wm" /><Emblem className="brand__em" /></span>
+            <img className="brand__lg" src="/brand/dalacom-logo-light.svg" alt="" aria-hidden="true" />
           </a>
           {groups.map(([g, items]) => (
             <div key={g} className="w-nav__g" role="group" aria-label={g}>
