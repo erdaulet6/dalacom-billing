@@ -1,0 +1,211 @@
+/* ═══════════ DALACOM brand book 15.12.2026 — the console (loaded last).
+   Light work surface #F2F4F9, white panels with a hairline, one violet→blue brand gradient kept for the few key things
+   (the main button, the current menu item, the one hero card), status colours only for meaning.
+   Lavender  #4B2E83 #6C44D9 #9671F6 #BCA6FF #DDD0FF #F5F2FF · Glacier Blue #0A1F44 #0D3E7C #1579E6 #5BAFF9 #B9DEFF #EAF6FF.
+   Golos Text for text, Geologica for titles and big figures, IBM Plex Mono for identifiers; tabular digits. ═══════════ */
+:root {
+  --lav-900: #4B2E83; --lav-600: #6C44D9; --lav-400: #9671F6; --lav-300: #BCA6FF; --lav-200: #DDD0FF; --lav-50: #F5F2FF;
+  --gl-900: #0A1F44; --gl-700: #0D3E7C; --gl-500: #1579E6; --gl-400: #5BAFF9; --gl-200: #B9DEFF; --gl-50: #EAF6FF;
+  --grad-brand: linear-gradient(135deg, #9671F6 0%, #6C44D9 30%, #1579E6 72%, #5BAFF9 100%);
+  --grad-hero: linear-gradient(135deg, #17113F 0%, #2C1F72 100%);
+
+  /* the old token names the console is written with, re-pointed at the brand book */
+  --brand: var(--lav-600); --brand-2: var(--lav-600); --brand-dark: var(--lav-900); --brand-light: var(--lav-400);
+  --green: var(--lav-400); --teal: var(--gl-700);
+  --emerald: var(--lav-600); --emerald-hi: #7B55E6; --emerald-press: #5A36C4;
+  --pine: #fff; --select: var(--lav-50); --select-ink: var(--lav-900);
+  --accent: var(--lav-600); --accent-soft: var(--lav-50); --tint: var(--gl-50);
+  --violet: var(--lav-600); --violet-soft: var(--lav-50);
+  --bg: #F2F4F9; --paper: #F2F4F9; --panel: #fff; --surface: #fff;
+  --ink: #111318; --ink-2: #171822; --text: #171822; --muted: #686B80; --muted-2: #8B8EA3;
+  --line: #E4E6EE; --line-soft: #EEF0F5;
+  --ok: #138A4B; --ok-soft: #E7F6EE;
+  --warn: #A8650B; --warn-soft: #FFF4DE;
+  --bad: #D3262E; --bad-soft: #FDECEC;
+  --r: 16px; --r-sm: 12px; --r-xs: 8px;
+  --shadow: 0 1px 2px rgba(17, 19, 24, .04);
+  --display: 'Geologica', 'Golos Text', system-ui, sans-serif;
+}
+body { background: var(--bg); color: var(--text); font-variant-numeric: tabular-nums lining-nums; }
+.mono, code, .dz-ev .mono { font-family: var(--mono); }
+::selection { background: var(--lav-200); color: var(--lav-900); }
+:focus-visible { outline: 2px solid var(--lav-600); outline-offset: 2px; }
+input:focus-visible, select:focus-visible, textarea:focus-visible { border-color: var(--lav-600); box-shadow: 0 0 0 3px rgba(108, 68, 217, .16); outline: 0; }
+input, textarea { caret-color: var(--lav-600); }
+
+/* ── the logo: the ribbon D from the logo file + the letters DALACOM (currentColor, near-black) ── */
+.wm { display: inline-flex; align-items: center; gap: .34em; color: #111318; }
+.wm .dm { width: 1.5em; height: 1.5em; }
+.wm__t { display: block; height: .74em; width: auto; flex: none; color: inherit; }
+
+/* ── side menu: white, the current item on lavender with the brand gradient bar ── */
+.app .w-nav { --nav-ink: var(--text); background: #fff; color: var(--text); border-right: 1px solid var(--line); box-shadow: none; scrollbar-color: #D5D8E3 transparent; }
+.app .w-nav__brand { border-bottom: 1px solid var(--line); padding: 6px 12px 18px; }
+.app .w-nav__brand .wm { font-size: 20px; }
+.app .w-nav__brand .wm__t { color: #111318; }
+.app .w-nav__brand .wm .dm { width: 1.5em; height: 1.5em; padding: 0; background: none; box-shadow: none; border-radius: 0; }
+.app .w-nav__g + .w-nav__g { border-top: 1px solid var(--line-soft); }
+.app .w-nav__gl { color: var(--muted-2); }
+.app .w-nav a { color: #3A3D4D; }
+.app .w-nav a .ico { color: var(--muted-2); }
+.app .w-nav a:hover { background: #F5F6FA; }
+.app .w-nav a.is-on, .app .w-nav a.is-on:hover { background: var(--lav-50); color: var(--lav-900); font-weight: 600; }
+.app .w-nav a.is-on .ico { color: var(--lav-600); }
+.app .w-nav a.is-on::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: var(--grad-brand); box-shadow: none; }
+.app .w-nav a.is-on::after { display: none; }
+.app .w-nav a:focus-visible { outline: 2px solid var(--lav-600); outline-offset: -2px; }
+.app .w-nav__foot { border-top: 1px solid var(--line-soft); color: var(--muted-2); }
+.app .w-nav__foot b { color: var(--muted); font-weight: 600; }
+@media (min-width: 901px) {
+  .app .w-nav { background: #fff; box-shadow: none; }
+  .app .w-nav__brand { border-bottom-color: var(--line); }
+  .app .w-nav__g + .w-nav__g { border-top-color: var(--line-soft); }
+  .app .w-nav a { color: #3A3D4D; }
+  .app .w-nav a .ico { color: var(--muted-2); }
+  .app .w-nav a:hover { background: #F5F6FA; }
+  .app .w-nav a.is-on { background: var(--lav-50); color: var(--lav-900); }
+  .app .w-nav a.is-on .ico { color: var(--lav-600); }
+  .app .w-nav a.is-on::before { background: var(--grad-brand); box-shadow: none; width: 3px; }
+  .app .w-nav__foot { border-top-color: var(--line-soft); color: var(--muted-2); }
+  .app .w-nav__foot b { color: var(--muted); }
+}
+@media (max-width: 900px) {
+  .app .w-nav { background: #fff; border-bottom: 1px solid var(--line); }
+  .app .w-nav a.is-on { background: var(--lav-50); color: var(--lav-900); box-shadow: inset 0 -2px 0 var(--lav-600); }
+}
+
+/* ── top bar: role, business date, «Онлайн», profile ── */
+.header { background: rgba(255, 255, 255, .96); border-bottom: 1px solid var(--line); }
+.header__title h1 { color: var(--muted); font-weight: 500; }
+.live, .mode, .sim__b, .opsw { border-color: var(--line); }
+.live.is-on i { background: var(--ok); }
+
+/* ── page titles ── */
+.top h1 { font: 700 28px/1.15 var(--display); letter-spacing: -.015em; color: var(--ink); }
+.top .sub { color: var(--muted); }
+.top .sub::before { background: var(--lav-400); }
+
+/* ── panels ── */
+.card { background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); }
+.card h3 { font-family: var(--font); font-weight: 600; }
+.hint.card { background: var(--gl-50); border-color: var(--gl-200); color: var(--gl-900); }
+.hint.card .ico { color: var(--gl-500); }
+
+/* ── buttons: one main action per screen carries the gradient; press shrinks, hover lifts 1 px ── */
+.btn { border-radius: 10px; border-color: var(--line); color: var(--ink); background: #fff; }
+.btn:hover { border-color: #C9CCD8; color: var(--ink); }
+.btn.pri, .hbtn { background: var(--grad-brand); background-size: 140% 140%; background-position: 0 0; border: 0; color: #fff; box-shadow: 0 1px 2px rgba(75, 46, 131, .25); }
+.btn.pri:hover:not(:disabled), .hbtn:hover { background: var(--grad-brand); background-size: 140% 140%; background-position: 100% 100%; color: #fff; }
+.btn.pri:active:not(:disabled) { background: var(--grad-brand); filter: brightness(.94); }
+.btn.pri:disabled { background: #C3B6EC; color: #fff; }
+.btn.danger { color: var(--bad); }
+@media (hover: hover) and (pointer: fine) {
+  .btn:hover:not(:disabled), .hbtn:hover { transform: translateY(-1px); }
+  .btn.pri:hover:not(:disabled) { box-shadow: 0 6px 16px -8px rgba(108, 68, 217, .6); transform: translateY(-1px); }
+}
+.btn:active:not(:disabled), .hbtn:active { transform: scale(.97); }
+.btn .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.sectabs a.is-on { background: var(--lav-50); color: var(--lav-900); box-shadow: inset 0 0 0 1px var(--lav-200); }
+.sectabs a.is-on .ico { color: var(--lav-600); }
+.sectabs a:hover { background: #F5F6FA; }
+.tab.on { background: #fff; color: var(--lav-900); }
+
+/* ── status pills: green ok, violet/blue info, amber warning, red error, grey «Нет данных» ── */
+.pill { background: #EEF0F5; color: #4A4D5E; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.info { background: var(--gl-50); color: var(--gl-700); }
+.pill.vio { background: var(--lav-50); color: var(--lav-900); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+
+/* ── tables ── */
+th { background: #F7F8FB; color: var(--muted); }
+tr.click:hover td, tbody tr:hover td { background: #F8F9FC; }
+tr.is-sel td, tr[aria-selected="true"] td { background: var(--lav-50) !important; }
+tr.click:active td { background: #EDE7FF; }
+
+/* ── the one hero card of a page: dark violet with the live fibre fan (web/fiber.tsx) ── */
+.hero { position: relative; isolation: isolate; overflow: hidden; border-radius: 16px; background: var(--grad-hero); color: #fff; padding: 24px 28px; box-shadow: 0 12px 32px -18px rgba(23, 17, 63, .6); }
+.hero > .fan { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; }
+.fan__sway { transform-origin: 0 300px; animation: fanSway 16s ease-in-out infinite alternate; }
+@keyframes fanSway { from { transform: rotate(-2.2deg); } to { transform: rotate(1.6deg); } }
+.fan__pulses path { stroke-dasharray: 6 94; stroke-dashoffset: 100; opacity: 0; animation: fanPulse 7s cubic-bezier(.4, 0, .2, 1) infinite; }
+@keyframes fanPulse { 0% { stroke-dashoffset: 100; opacity: 0; } 8% { opacity: .9; } 55% { opacity: .9; } 70% { stroke-dashoffset: -6; opacity: 0; } 100% { stroke-dashoffset: -6; opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .fan__sway, .fan__pulses path { animation: none; } .fan__pulses { display: none; } }
+
+/* dashboard: the month's money is the hero; the rest is one white panel */
+.dz { gap: 16px; }
+.dz__top { background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 20px; gap: 0; }
+.dz__main { padding: 0 28px 0 0; }
+.dz__side { padding: 4px 4px 0 28px; border-left-color: var(--line); }
+.dz__kpi.hero { gap: 36px; margin-bottom: 22px; }
+.dz__kpi.hero .dz__l { color: rgba(255, 255, 255, .72); }
+.dz__kpi.hero .dz__v, .dz__kpi.hero .dz__k--2 .dz__v { color: #fff; }
+.dz__kpi.hero .dz__v small, .dz__kpi.hero .dz__ms { color: rgba(255, 255, 255, .66); }
+.dz__kpi.hero .dz__vr { background: rgba(255, 255, 255, .16); }
+.dz__kpi.hero .dz__meter { background: rgba(255, 255, 255, .14); }
+.dz__kpi.hero .dz__meter i { background: var(--grad-brand); }
+.dz__kpi.hero .dl { background: rgba(255, 255, 255, .12); color: #fff; }
+.dz__kpi.hero .dl .dl__vs { color: rgba(255, 255, 255, .7); }
+.dz__kpi.hero .dl--good b { color: #8BE3B4; }
+.dz__kpi.hero .dl--bad b { color: #FFB4B4; }
+.dz__top + .dz-ev, .dz-ev { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px 8px; box-shadow: var(--shadow); }
+.dz__rows a:hover { background: var(--lav-50); }
+.dz-g.is-sel .dz-band { fill: rgba(108, 68, 217, .06); }
+@media (max-width: 1240px) { .dz__main { padding-right: 0; } .dz__side { padding-left: 0; padding-top: 22px; } }
+
+/* KPIs: one panel split by thin lines, each figure opens its filtered list */
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 22px 0 0; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: #fff; }
+.kpis > a { display: block; padding: 14px 16px; color: inherit; text-decoration: none; transition: background-color .16s ease; min-width: 0; }
+.kpis > a + a { border-left: 1px solid var(--line); padding-left: 16px; }
+.kpis > a:hover { background: var(--lav-50); text-decoration: none; }
+.kpis > a:focus-visible { outline: 2px solid var(--lav-600); outline-offset: -2px; }
+.kpis dt { white-space: normal; overflow: visible; }
+.kpis dd { font: 600 20px/1.2 var(--display); }
+.kpis dd small { color: var(--lav-600); }
+@media (max-width: 760px) { .kpis { grid-template-columns: 1fr 1fr; } .kpis > a:nth-child(3) { border-left: 0; } .kpis > a:nth-child(n+3) { border-top: 1px solid var(--line); } }
+
+/* ── loading: lavender-grey skeleton, shimmer ~2 s, shown only after ~380 ms ── */
+.skel { display: flex; flex-direction: column; gap: 12px; padding: 6px 0; opacity: 0; animation: skelIn .2s ease .38s forwards; }
+.skel i { display: block; height: 14px; border-radius: 7px; background: linear-gradient(90deg, #ECEAF6 0%, #F6F4FD 40%, #ECEAF6 80%); background-size: 250% 100%; animation: skelShim 2s linear infinite; }
+.skel i:first-child { height: 18px; }
+@keyframes skelIn { to { opacity: 1; } }
+@keyframes skelShim { from { background-position: 125% 0; } to { background-position: -125% 0; } }
+@media (prefers-reduced-motion: reduce) { .skel i { animation: none; } }
+
+/* ── no connection: one short line under the top bar, the last data stays on screen ── */
+.stale { display: flex; align-items: center; gap: 12px; margin: 16px 32px 0; padding: 10px 14px; border: 1px solid #F3D19B; background: var(--warn-soft); color: #6B4206; border-radius: 12px; font-size: 13.5px; }
+.stale > .ico { color: var(--warn); }
+.stale > span { flex: 1; min-width: 0; }
+.stale .btn { flex: none; }
+@media (max-width: 900px) { .stale { margin: 12px 16px 0; } }
+
+/* ── charts and bars in the brand colours ── */
+.dz-bar--rev { fill: #4B2E83; } .dz-bar--rec { fill: #5BAFF9; }
+.dz-sw--rev { background: #4B2E83; } .dz-sw--rec { background: #5BAFF9; }
+.dz__tar li i { background: var(--grad-brand); }
+
+/* ── workplaces (orders): list ~55 % on the left, the card on the right; process steps green done / violet now / grey ahead / red error ── */
+.osplit { grid-template-columns: minmax(0, 55fr) minmax(340px, 45fr); }
+.osplit__det .trk li.done i { background: var(--ok); border-color: var(--ok); color: #fff; }
+.osplit__det .trk li.done:not(:last-child)::before { background: var(--ok); }
+.osplit__det .trk li.cur i { background: var(--lav-600); border-color: var(--lav-600); color: #fff; box-shadow: 0 0 0 4px rgba(108, 68, 217, .16); }
+.osplit__det .trk li.err i, .osplit__det .trk li.bad i { background: var(--bad); border-color: var(--bad); color: #fff; }
+.osplit__det .trk li:not(.done):not(.cur) i { color: var(--muted-2); border-color: var(--line); }
+.next-step { border: 1px solid var(--lav-200); background: var(--lav-50); border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.next-step > b { font: 600 13px var(--font); color: var(--lav-900); }
+
+/* ── toasts and dialogs ── */
+.toast { background: #171822; border-radius: 14px; }
+.toast.ok { background: #171822; }
+.overlay { background: rgba(10, 31, 68, .32); }
+.modal { border-radius: 16px; border: 1px solid var(--line); }
+
+/* ── «Схема села», the house roofs keep their meaning: green connected, amber can connect, grey out of reach ── */
+.vmap__bar .btn.on, .vmap__tabs .on { background: var(--lav-50); color: var(--lav-900); border-color: var(--lav-200); }
+
+/* hero figures scale with the window: at 1366 the two sums keep their gap */
+.dz__kpi.hero .dz__v { font-size: clamp(34px, 3.1vw, 54px); }
+.dz__kpi.hero .dz__k--2 .dz__v { font-size: clamp(30px, 2.7vw, 46px); }
+.app .w-nav__brand { background: none; box-shadow: none; border-radius: 0; }

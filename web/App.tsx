@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, useRef, type ReactNode } fro
 import { ApiError, D, T, auth, authChanged, call, can, canSee, d, dt, get, kzt, kztV, month, newKey, onAuth, post, setSession } from "./api.ts";
 import { Emblem, Icon, Wordmark } from "./icons.tsx";
 import { Atlas } from "./atlas.tsx";
+import { FiberFan, Skel } from "./fiber.tsx";
 
 /* ═══════════════════════ routing, data, live updates ═══════════════════════ */
 
@@ -36,12 +37,25 @@ function useLive() {
 }
 export const refresh = () => bump();
 
+/** the connection state behind the «данные могли устареть» bar: the last successful answer and the last failure (no answer or 5xx) */
+let net = { down: false, at: 0 };
+const netSubs = new Set<() => void>();
+const setNet = (down: boolean) => { const at = down ? net.at : Date.now(); if (down === net.down && (down || at - net.at < 1000)) { net.at = at; return; } net = { down, at }; netSubs.forEach((f) => f()); };
+function StaleBar() {
+  const [, re] = useState(0);
+  useEffect(() => { const f = () => re((x) => x + 1); netSubs.add(f); return () => { netSubs.delete(f); }; }, []);
+  if (!net.down) return null;
+  const at = net.at ? new Date(net.at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }) : null;
+  return <div className="stale" role="alert"><Icon name="alert" /><span><b>Нет связи с сервером.</b> {at ? `Данные на ${at} могут быть устаревшими.` : "Данные ещё не загружены."}</span><button className="btn sm" onClick={() => refresh()}><Icon name="reset" />Повторить</button></div>;
+}
+
 function useData<X = any>(path: string | null, deps: any[] = []) {
   const [data, setData] = useState<X | undefined>();
   const [error, setError] = useState<string>();
   const load = useCallback(() => {
     if (!path) return;
-    get<X>(path).then((x) => { setData(x); setError(undefined); }, (e) => setError(e.message));
+    get<X>(path).then((x) => { setData(x); setError(undefined); setNet(false); },
+      (e) => { setError(e.message); if (!(e instanceof ApiError) || e.status >= 500) setNet(true); });
   }, [path]);
   useEffect(load, [load, ...deps]);
   return { data, error, reload: load };
@@ -183,7 +197,7 @@ function PayModal({ accountId, billId, onClose }: { accountId?: string; billId?:
     if (r) setDone(r);
   };
   return (
-    <Modal title="Регистрация тестового платежа · TMF676" onClose={onClose}>
+    <Modal title="Регистрация тестового платежа" onClose={onClose}>
       {done ? (
         <div className="stack">
           <div className="ok-box"><Icon name="check" />Платёж <b className="mono">{done.id}</b> на {kztV(done.totalAmount.value)} проведён</div>
@@ -232,7 +246,7 @@ function TopupModal({ accountId, onClose }: { accountId?: string; onClose: () =>
   };
   const cur = accounts.find((a) => a.id === acc);
   return (
-    <Modal title="Пополнение предоплатного баланса · TMF654" onClose={onClose}>
+    <Modal title="Пополнение предоплатного баланса" onClose={onClose}>
       <form className="stack" onSubmit={submit}>
         <Field label="Лицевой счёт (предоплата)">
           <select value={acc} onChange={(e) => setAcc(e.target.value)} required disabled={!!accountId}>
@@ -362,7 +376,7 @@ function NewPlanModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Новый тариф" onClose={onClose}>
       <form className="stack" onSubmit={submit}>
-        <div className="small muted">Интернет GPON (TMF620): одно предложение — одна скорость; абонент выбирает срок договора из отмеченных, срок фиксирует цену. Цена вводится с НДС 16 %, в каталоге хранится без НДС. Скорость — из профилей, которые уже есть в сети. Тариф создаётся черновиком: в продажу он попадает после согласования (финансы, техника, юрист → тестовая продажа → руководитель коммерческого блока).</div>
+        <div className="small muted">Интернет GPON: одно предложение — одна скорость; абонент выбирает срок договора из отмеченных, срок фиксирует цену. Цена вводится с НДС 16 %, в каталоге хранится без НДС. Скорость — из профилей, которые уже есть в сети. Тариф создаётся черновиком: в продажу он попадает после согласования (финансы, техника, юрист → тестовая продажа → руководитель коммерческого блока).</div>
         <div className="grid g2">
           <Field label="Название" hint="как увидит абонент"><input value={f.name} onChange={set("name")} maxLength={60} required placeholder="Например, Dalacom 300" /></Field>
           <Field label="Код тарифа" hint={f.code ? <>предложение <span className="mono">PO-DAL{f.code.toUpperCase()}</span></> : "латиница и цифры, 2–10 знаков"}><input value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 10) })} required pattern="[A-Z0-9]{2,10}" placeholder="300" /></Field>
@@ -470,7 +484,7 @@ function JournalList({ rows, showAccount = true }: { rows: any[]; showAccount?: 
  * and — for roles that see them — the network and equipment (OSS / УТО module). Headline KPIs compare the last
  * closed month with the one before; the running month is shown in the charts, marked as incomplete.
  * Chart colours: emerald начислено, gold получено — validated with the dataviz checker (see SER). */
-const SER = { revenue: "#16834F", received: "#C08E2A" };   // validated (dataviz validate_palette.js, light): CVD ΔE 10.1, normal 20.7; gold < 3:1 → every bar is direct-labelled
+const SER = { revenue: "#4B2E83", received: "#5BAFF9" };   // brand violet / light glacier blue: told apart by lightness too (CVD); every bar is direct-labelled   // validated (dataviz validate_palette.js, light): CVD ΔE 10.1, normal 20.7; gold < 3:1 → every bar is direct-labelled
 const MON = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
 const monShort = (p: string) => MON[Number(p.slice(5)) - 1];
 const monIns = (p?: string | null) => (p ? ["январём", "февралём", "мартом", "апрелем", "маем", "июнем", "июлем", "августом", "сентябрём", "октябрём", "ноябрём", "декабрём"][Number(p.slice(5)) - 1] : "");
@@ -586,7 +600,7 @@ function OssBlock() {
     return () => { off = true; };
   }, [show]);
   if (!show) return null;
-  if (state !== "ok") return <div className="card"><h3><Icon name="net" />Сеть и оборудование</h3><Empty>{state === "wait" ? "Загружаем данные техучёта…" : "Модуль техучёта (OSS/УТО) сейчас не отвечает"}</Empty></div>;
+  if (state !== "ok") return <div className="card"><h3><Icon name="net" />Сеть и оборудование</h3>{state === "wait" ? <Skel rows={3} /> : <Empty>Модуль техучёта (OSS/УТО) сейчас не отвечает</Empty>}</div>;
   const orders = snap.orders ?? [];
   const attention = orders.filter((o: any) => o.work?.queue === "attention").length;
   const ports = (snap.boxes ?? []).flatMap((b: any) => b.ports ?? []);
@@ -661,7 +675,7 @@ function NetEvents() {
             <span className="dz-ev__ic" aria-hidden="true">{open(s) ? <svg viewBox="0 0 24 24"><path d="M3 9l5 5 4-4 4 4 5-5" /></svg> : <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" /></svg>}</span>
             <span className="dz-ev__t"><b>{s.name}</b>{s.affectedLocation?.[0]?.name ? <small>{s.affectedLocation[0].name}</small> : null}</span>
             <span className="dz-ev__st">{open(s) ? "в работе" : "решено"}{s.resolutionDate && !open(s) ? ` ${d(String(s.resolutionDate).slice(0, 10))}` : ""}</span>
-            <span className="dz-ev__p" title="Приоритет TMF656">P{s.priority ?? "—"}</span>
+            <span className="dz-ev__p" title="Приоритет">P{s.priority ?? "—"}</span>
           </li>))}</ul>
       )}
     </section>
@@ -671,7 +685,7 @@ function NetEvents() {
 function Dashboard({ tick }: { tick: number }) {
   const { data: x } = useData<any>(`${D}/dashboard?months=6`, [tick]);
   const [per, setPer] = useState<string>();
-  if (!x) return <><Top title="Дашборд" /><div className="page"><Empty>Загрузка…</Empty></div></>;
+  if (!x) return <><Top title="Дашборд" /><div className="page"><div className="card"><Skel rows={6} /></div></div></>;
   const k = x.kpi, dec = x.decisions;
   const first = x.months.findIndex((m: any) => m.revenue || m.received || m.added);
   const months = x.months.slice(Math.max(0, Math.min(first < 0 ? 0 : first, x.months.length - 3)));   // from the first month with data
@@ -706,7 +720,8 @@ function Dashboard({ tick }: { tick: number }) {
       <div className="page dash dz">
         <div className="dz__top">
           <section className="dz__main" aria-label={`Деньги за ${mName}`}>
-            <div className="dz__kpi">
+            <div className="dz__kpi hero">
+              <FiberFan />
               <div className="dz__k"><span className="dz__l">Начислено за {mName}</span><b className="dz__v"><CountUp value={sel.revenue} /></b>
                 <Delta now={sel.revenue} prev={prev?.revenue ?? null} vs={prev?.period} /></div>
               <i className="dz__vr" aria-hidden="true" />
@@ -716,11 +731,11 @@ function Dashboard({ tick }: { tick: number }) {
                 <span className="dz__ms">{sel.collectionRate == null ? "за месяц нет начислений" : `собрано ${pct(sel.collectionRate)} начисленного`}{sel.partial ? " · месяц идёт" : sel.notDue ? " · срок оплаты ещё идёт" : ""}</span></div>
             </div>
             <MoneyChart months={months} sel={sel.period} onPick={setPer} />
-            <dl className="dz__mini">
-              <div><dt>Собираемость</dt><dd>{pct(sel.collectionRate)}</dd></div>
-              <div><dt>ARPU</dt><dd>{arpu(sel) == null ? "—" : kzt(arpu(sel))}</dd></div>
-              <div><dt>Абоненты сейчас</dt><dd>{k.subscribers}<small> +{sel.added} за {mName}</small></dd></div>
-              <div title="Открытые счета постоплаты на сегодня"><dt>Дебиторская задолженность</dt><dd>{kzt(k.outstanding)}</dd></div>
+            <dl className="dz__mini kpis">
+              <a href="#/bills"><dt>Собираемость</dt><dd>{sel.collectionRate == null ? "Нет данных" : pct(sel.collectionRate)}</dd></a>
+              <a href="#/tariffs"><dt>ARPU</dt><dd>{arpu(sel) == null ? "Нет данных" : kzt(arpu(sel))}</dd></a>
+              <a href="#/accounts"><dt>Абоненты сейчас</dt><dd>{k.subscribers}<small> +{sel.added} за {mName}</small></dd></a>
+              <a href="#/bills" title="Открытые счета постоплаты на сегодня"><dt>Дебиторская задолженность</dt><dd>{kzt(k.outstanding)}</dd></a>
             </dl>
           </section>
           <aside className="dz__side" key={sel.period}>
@@ -737,7 +752,7 @@ function Dashboard({ tick }: { tick: number }) {
         <div className="grid g2 dz__more">
           <div className="card"><h3><Icon name="users" />Подключения по месяцам</h3>
             <HBars rows={months.map((m: any) => ({ label: `${monShort(m.period)}${m.partial ? " *" : ""}`, value: m.added, sub: m.ended ? `−${m.ended} отключ.` : undefined }))} color={SER.revenue} fmt={(v) => String(v)} />
-            <div className="small muted">Новые подписки TMF637 по дате начала услуги. * — месяц ещё идёт.</div>
+            <div className="small muted">Новые подписки по дате начала услуги. * — месяц ещё идёт.</div>
           </div>
           <div className="card"><h3><Icon name="alert" />Задолженность по срокам</h3>
             <HBars rows={agingRows} />
@@ -762,7 +777,7 @@ function Accounts({ tick }: { tick: number }) {
   const [modal, setModal] = useState(false);
   return (
     <>
-      <Top title="Лицевые счета" sub="TMF666 BillingAccount · клиент, тип расчёта, тариф, баланс и задолженность">
+      <Top title="Лицевые счета" sub="Клиент, тип расчёта, тариф, баланс и задолженность">
         <button hidden={!can("account")} className="btn pri" onClick={() => setModal(true)}><Icon name="plus" />Новый лицевой счёт</button>
       </Top>
       <div className="page">
@@ -773,7 +788,7 @@ function Accounts({ tick }: { tick: number }) {
             <select value={access} onChange={(e) => setAccess(e.target.value)} aria-label="Доступ"><option value="">Любой доступ</option><option value="active">Полный</option><option value="restricted">Минимальный</option></select>
             <select value={debt} onChange={(e) => setDebt(e.target.value)} aria-label="Задолженность"><option value="">Любая задолженность</option><option value="open">Есть к оплате</option><option value="overdue">Есть просрочка</option></select>
           </div>
-          {!data ? <Empty>Загрузка…</Empty> : !data.length ? <Empty>Ничего не найдено</Empty> : (
+          {!data ? <Skel /> : !data.length ? <Empty>Ничего не найдено</Empty> : (
             <Tw><table className="rows">
               <thead><tr><th>Лицевой счёт</th><th>Клиент</th><th>Расчёт</th><th>Тариф</th><th className="n">Баланс / к оплате</th><th className="n">Просрочено</th><th>Доступ</th></tr></thead>
               <tbody>{data.map((a) => (
@@ -801,7 +816,7 @@ function AccountCard({ id, tick }: { id: string; tick: number }) {
   const [modal, setModal] = useState<ReactNode>(null);
   const close = () => setModal(null);
   if (error) return <><Top title="Лицевой счёт" back={["#/accounts", "Лицевые счета"]} /><div className="page"><div className="form-err">{error}</div></div></>;
-  if (!a) return <div className="page"><Empty>Загрузка…</Empty></div>;
+  if (!a) return <div className="page"><div className="card"><Skel rows={6} /></div></div>;
   const pre = a.paymentType === "prepaid";
   const b = a.balances;
   const tabs: [string, string, number?][] = [
@@ -832,7 +847,7 @@ function AccountCard({ id, tick }: { id: string; tick: number }) {
             <Kpi icon="catalog" label="Не выставлено" value={kzt(b.unbilled)} sub={a.tariffs.map((t: any) => t.name).join(", ") || "нет подписок"} />
           </>}
         </div>
-        <div className="card card--slim"><div className="row"><span className="small muted">Способы оплаты (TMF670):</span><PaymentMethods rows={a.paymentMethods} autopay={a.autopay} />{a.rewards.length ? <span className="small muted">· наряд {a.rewards.map((r: any) => `${r.workOrder}: ${r.installer.name}, вознаграждение ${kztV(r.amount)} (${REWARD_STATE[r.status]?.[0].toLowerCase()})`).join("; ")}</span> : null}</div></div>
+        <div className="card card--slim"><div className="row"><span className="small muted">Способы оплаты:</span><PaymentMethods rows={a.paymentMethods} autopay={a.autopay} />{a.rewards.length ? <span className="small muted">· наряд {a.rewards.map((r: any) => `${r.workOrder}: ${r.installer.name}, вознаграждение ${kztV(r.amount)} (${REWARD_STATE[r.status]?.[0].toLowerCase()})`).join("; ")}</span> : null}</div></div>
         <div className="card">
           <div className="tabs" role="tablist">{tabs.map(([k, l, n]) => <button key={k} role="tab" aria-selected={cur === k} className={`tab ${cur === k ? "on" : ""}`} onClick={() => setTab(k)}>{l}{n !== undefined ? ` (${n})` : ""}</button>)}</div>
           {cur === "bills" && (a.bills.length ? <Tw><table className="rows"><thead><tr><th>Счёт</th><th>Период</th><th>Выставлен</th><th>Оплатить до</th><th className="n">Сумма</th><th className="n">Оплачено</th><th className="n">Остаток</th><th>Состояние</th></tr></thead>
@@ -973,7 +988,7 @@ function TestOrderModal({ t, onClose, onDone }: { t: any; onClose: () => void; o
   return (
     <Modal title={`Тестовая продажа · ${t.name}`} onClose={onClose}>
       <form className="stack" onSubmit={submit}>
-        <div className="small muted">Заказ TMF622 через канал TEST на реальный лицевой счёт посёлка. Тариф «In test» продаётся только так: в приложении и на сайте его нет. Начисление по заказу реальное (E1).</div>
+        <div className="small muted">Заказ через тестовый канал на реальный лицевой счёт посёлка. Тариф на тестовой продаже продаётся только так: в приложении и на сайте его нет. Начисление по заказу реальное.</div>
         <Field label="Лицевой счёт" hint="например LS-100001"><input value={acc} onChange={(e) => setAcc(e.target.value)} required pattern="[Ll][Ss]-\d+" /></Field>
         <FormError err={act.err} />
         <div className="row"><button className="btn pri" disabled={act.busy}>Оформить тестовый заказ</button><button type="button" className="btn" onClick={onClose}>Отмена</button></div>
@@ -1000,7 +1015,7 @@ function ApprovalPanel({ t }: { t: any }) {
   const patch = (body: any, done: string) => act.run(() => call("PATCH", offeringPath(t.id), body)).then((r) => { if (r) { toast(done); setComment(""); setOrder(""); } });
   const visa = (role: string, label: string, decision: "approved" | "rejected") => {
     if (decision === "rejected" && !comment.trim()) return act.fail("Отказ — с комментарием: что исправить");
-    if (role === "testSale" && decision === "approved" && !order.trim()) return act.fail("Укажите тестовый заказ TMF622 (канал TEST)");
+    if (role === "testSale" && decision === "approved" && !order.trim()) return act.fail("Укажите номер тестового заказа");
     const entry: any = { role, decision, ...(comment.trim() ? { comment: comment.trim() } : {}), ...(role === "testSale" && decision === "approved" ? { productOrder: { id: order.trim() } } : {}) };
     return patch({ approval: [...(t.approval ?? []), entry] }, `«${t.name}»: ${decision === "approved" ? `виза «${label}»` : `отказ — ${label}`}`);
   };
@@ -1050,7 +1065,7 @@ function PlanCard({ plan, all, onPrice }: { plan: string; all: any[]; onPrice: (
       <div className="tlink__row"><span>Сроки договора</span><span className="small" style={{ textAlign: "right" }}>{(base.termList ?? []).map((m: number) => TERM_LABEL[m] ?? `${m} мес`).join(" · ") || "—"}</span></div>
       <ul className="versions">{base.versions.map((x: any) => <li key={x.popId} className={x.current ? "cur" : ""}><span className="mono">v{x.version}</span> {kzt(x.amountMinor)} <span className="muted">с {d(x.from)}{x.to ? ` по ${d(x.to)}` : ""}</span>{x.current && <Pill tone="info">действует</Pill>}</li>)}</ul>
       <ApprovalPanel t={base} />
-      <div className="row"><button hidden={!can("catalog")} className="btn sm" onClick={() => onPrice(base)}><Icon name="edit" />Новая цена с даты</button><span className="small muted mono">{base.id}</span></div>
+      <div className="row"><button hidden={!can("catalog")} className="btn sm" onClick={() => onPrice(base)}><Icon name="edit" />Новая цена с даты</button></div>
     </div>
   );
 }
@@ -1071,7 +1086,7 @@ function TariffCard({ t, all, onPrice }: { t: any; all: any[]; onPrice: (t: any)
       </>}
       <ul className="versions">{t.versions.map((x: any) => <li key={x.popId} className={x.current ? "cur" : ""}><span className="mono">v{x.version}</span> {kzt(x.amountMinor)} <span className="muted">с {d(x.from)}{x.to ? ` по ${d(x.to)}` : ""}</span>{x.current && <Pill tone="info">действует</Pill>}</li>)}</ul>
       <ApprovalPanel t={t} />
-      <div className="row">{t.id !== "NET-1" && <button hidden={!can("catalog")} className="btn sm" onClick={() => onPrice(t)}><Icon name="edit" />Новая цена с даты</button>}<span className="small muted mono">{t.id}</span></div>
+      <div className="row">{t.id !== "NET-1" && <button hidden={!can("catalog")} className="btn sm" onClick={() => onPrice(t)}><Icon name="edit" />Новая цена с даты</button>}</div>
     </div>
   );
 }
@@ -1083,7 +1098,7 @@ function Promotions({ tick }: { tick: number }) {
   if (!data?.length) return null;
   return (
     <div className="card">
-      <h3><Icon name="catalog" />Акции<span className="grow" /><span className="small muted">TMF671 Promotion · скидка — TMF620 POP priceType = discount · новому подключению пишется в подписку TMF637</span></h3>
+      <h3><Icon name="catalog" />Акции<span className="grow" /><span className="small muted">скидка новому подключению записывается в его подписку</span></h3>
       <Tw><table className="rows"><thead><tr><th>Акция</th><th>Кому</th><th>Скидка</th><th>Действует</th><th>Статус</th></tr></thead><tbody>
         {data.map((x) => { const c = (x.pattern?.[0]?.criteriaGroup ?? []).flatMap((g: any) => g.criteria ?? []); const a = (x.pattern?.[0]?.action ?? []).filter((y: any) => y.actionType === "discount");
           const seg = c.find((y: any) => y.criteriaParameter === "customerSegment")?.criteriaValue, offs = c.filter((y: any) => y.criteriaParameter === "productOffering.id").length;
@@ -1091,7 +1106,7 @@ function Promotions({ tick }: { tick: number }) {
           return <tr key={x.id}>
             <td><b>{x.name}</b><div className="small muted mono">{x.id}</div></td>
             <td>{PROMO_SEGMENT[seg] ?? seg ?? "—"}<div className="small muted">{offs ? `${offs} предложений` : "все тарифы"} · {minTerm ? `договор от ${minTerm} мес` : "любой срок"}</div></td>
-            <td>{a.length ? `−${a[0].actionValue}%` : "—"}<div className="small muted mono">{a.map((y: any) => y.actionEntityRef?.id).join(", ")}</div></td>
+            <td>{a.length ? `−${a[0].actionValue}%` : "—"}</td>
             <td>{x.validFor?.startDateTime ? `с ${d(String(x.validFor.startDateTime).slice(0, 10))}` : "—"}{x.validFor?.endDateTime ? ` по ${d(String(x.validFor.endDateTime).slice(0, 10))}` : " · без срока"}</td>
             <td>{/active/i.test(x.lifecycleStatus ?? "") ? <Pill tone="ok">действует</Pill> : <Pill>{x.lifecycleStatus ?? "—"}</Pill>}</td>
           </tr>; })}
@@ -1100,23 +1115,8 @@ function Promotions({ tick }: { tick: number }) {
   );
 }
 
-/* theme of the product catalog window (catalog-glass.css): saved per browser, first visit follows the system.
-   The window and the console frame around it (side menu, header) read the same value, kept in step by a window event. */
-const PC_THEME_KEY = "dalacom.catalog.theme";
-type PcTheme = "light" | "dark";
-const pcThemeNow = (): PcTheme => {
-  const saved = typeof localStorage !== "undefined" ? localStorage.getItem(PC_THEME_KEY) : null;
-  if (saved === "light" || saved === "dark") return saved;
-  return typeof matchMedia !== "undefined" && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-};
-function usePcTheme(): [PcTheme, (t: PcTheme) => void] {
-  const [t, setT] = useState<PcTheme>(pcThemeNow);
-  useEffect(() => { const on = () => setT(pcThemeNow()); addEventListener("dalacom:pc-theme", on); return () => removeEventListener("dalacom:pc-theme", on); }, []);
-  return [t, (v) => { try { localStorage.setItem(PC_THEME_KEY, v); } catch { /* private mode */ } setT(v); dispatchEvent(new Event("dalacom:pc-theme")); }];
-}
 
 function Tariffs({ tick }: { tick: number }) {
-  const [theme, setTheme] = usePcTheme();
   const { data: tariffs } = useData<any[]>(`${D}/tariffs`, [tick]);
   const { data: subs } = useData<any[]>(`${D}/subscriptions`, [tick]);
   const [modal, setModal] = useState<ReactNode>(null);
@@ -1124,17 +1124,13 @@ function Tariffs({ tick }: { tick: number }) {
   const [q, setQ] = useState("");
   const list = (subs ?? []).filter((p) => !q || `${p.id} ${p.name} ${p.billingAccount?.id} ${p.customer}`.toLowerCase().includes(q.toLowerCase()));
   return (
-    <div className="pc" data-theme={theme}>
-      <Top title={<><img className="lg-mark" src="/brand/dalacom-mark.svg" alt="" />Тарифы и подписки</>} sub="TMF620 ProductOffering и версии ProductOfferingPrice · TMF637 Product">
-        <div className="lg-theme" role="group" aria-label="Тема раздела">
-          <button aria-pressed={theme === "light"} onClick={() => setTheme("light")}>Светлая</button>
-          <button aria-pressed={theme === "dark"} onClick={() => setTheme("dark")}>Тёмная</button>
-        </div>
+    <>
+      <Top title="Тарифы и подписки" sub="Линейка, цены и их согласование, подписки абонентов">
         <button hidden={!can("catalog")} className="btn" onClick={() => setModal(<NewPlanModal onClose={close} />)}><Icon name="layers" />Новый тариф</button>
         <button hidden={!can("account")} className="btn pri" onClick={() => setModal(<ConnectModal onClose={close} />)}><Icon name="plus" />Подключить тариф</button>
       </Top>
       <div className="page">
-        <div className="hint card tlink__note"><Icon name="info" /><span>Линейка с 09.12.2026: <b>Dalacom 100 / 300 / 500</b> — 5 799 / 7 999 / 9 999 ₸ с НДС. Срок договора (без договора, 1, 2 или 3 года) абонент выбирает при заказе: он фиксирует цену и не меняет скорость. <b>SIM</b> (0–9 на лицевой счёт) и <b>ТВ+</b> (первые 30 дней бесплатно) — отдельные опции, каждая своя подписка; пакетной скидки нет, итог = сумма. Цена действующего договора фиксирована на его срок. С 09.12.2026 — <b>акция PROMO-001</b>: новым подключениям −50 % на интернет первые 3 месяца (TMF671).</span></div>
+        <div className="hint card tlink__note"><Icon name="info" /><span>Линейка с 09.12.2026: <b>Dalacom 100 / 300 / 500</b> — 5 799 / 7 999 / 9 999 ₸ с НДС. Срок договора (без договора, 1, 2 или 3 года) абонент выбирает при заказе: он фиксирует цену и не меняет скорость. <b>SIM</b> (0–9 на лицевой счёт) и <b>ТВ+</b> (первые 30 дней бесплатно) — отдельные опции, каждая своя подписка; пакетной скидки нет, итог = сумма. Цена действующего договора фиксирована на его срок. С 09.12.2026 — <b>акция PROMO-001</b>: новым подключениям −50 % на интернет первые 3 месяца.</span></div>
         <div className="grid g4">
           {planCodes(tariffs ?? []).map((pl) => <PlanCard key={pl} plan={pl} all={tariffs ?? []} onPrice={(x) => setModal(<PriceModal tariff={x} onClose={close} />)} />)}
           {(tariffs ?? []).filter((t) => t.id === "PO-PILOT-TEST").map((t: any) => <TariffCard key={t.id} t={t} all={tariffs ?? []} onPrice={(x) => setModal(<PriceModal tariff={x} onClose={close} />)} />)}
@@ -1157,7 +1153,7 @@ function Tariffs({ tick }: { tick: number }) {
                 <div className="tariff__p">{kzt(cur(t)?.amountMinor)}<span>/мес с НДС 16 %{t.noContract ? ` · без договора ${kzt(t.noContract.amountMinor)}` : ""}{t.bundle?.length ? ` · = ${t.bundle.map((x: any) => x.name?.replace(/^Dala\s+/, "")).join(" + ")}` : ""}</span></div>
                 <ul className="versions">{t.versions.map((v: any) => <li key={v.popId} className={v.current ? "cur" : ""}><span className="mono">v{v.version}</span> {kzt(v.amountMinor)} <span className="muted">с {d(v.from)}{v.to ? ` по ${d(v.to)}` : ""}</span>{v.current && <Pill tone="info">действует</Pill>}</li>)}</ul>
                 {onRoute(t) && <ApprovalPanel t={t} />}
-                <div className="row">{!t.bundle?.length && t.isSellable && <button hidden={!can("catalog")} className="btn sm" onClick={() => setModal(<PriceModal tariff={t} onClose={close} />)}><Icon name="edit" />Новая цена с даты</button>}<span className="small muted mono">{t.id}</span></div>
+                <div className="row">{!t.bundle?.length && t.isSellable && <button hidden={!can("catalog")} className="btn sm" onClick={() => setModal(<PriceModal tariff={t} onClose={close} />)}><Icon name="edit" />Новая цена с даты</button>}</div>
               </div>
             ))}
           </div>
@@ -1169,7 +1165,7 @@ function Tariffs({ tick }: { tick: number }) {
         </div>
       </div>
       {modal}
-    </div>
+    </>
   );
 }
 
@@ -1184,7 +1180,7 @@ function Bills({ tick }: { tick: number }) {
   const total = (data ?? []).reduce((s, b) => s + b.outstanding, 0);
   return (
     <>
-      <Top title="Счета и начисления" sub="TMF678 CustomerBill и AppliedCustomerBillingRate · месяц от дня подключения, счёт на следующий день, срок 9 дней, дни Hold и минимального доступа не начисляются" />
+      <Top title="Счета и начисления" sub="Месяц от дня подключения, счёт на следующий день, срок 9 дней, дни Hold и минимального доступа не начисляются" />
       <div className="page">
         <MassRunPanel tick={tick} />
         <div className="grid g21"><UnidentifiedCard tick={tick} /><PeriodsCard tick={tick} /></div>
@@ -1195,7 +1191,7 @@ function Bills({ tick }: { tick: number }) {
             <select value={state} onChange={(e) => setState(e.target.value)} aria-label="Состояние"><option value="">Все состояния</option>{Object.entries(BILL_STATE).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</select>
             <label className="check"><input type="checkbox" checked={overdue} onChange={(e) => setOverdue(e.target.checked)} />Только просроченные</label>
           </div>
-          {!data ? <Empty>Загрузка…</Empty> : !data.length ? <Empty>Счетов не найдено</Empty> : (
+          {!data ? <Skel /> : !data.length ? <Empty>Счетов не найдено</Empty> : (
             <Tw><table className="rows"><thead><tr><th>Счёт</th><th>Клиент</th><th>Период</th><th>Выставлен</th><th>Оплатить до</th><th className="n">Сумма</th><th className="n">Остаток</th><th>Состояние</th></tr></thead>
               <tbody>{data.map((b) => <tr key={b.id} className="click" onClick={() => go("bills", b.id)}><td><BillLink id={b.id} /></td><td><AccLink id={b.account_id} name={b.customer} /></td><td>{b.period.startsWith("OD") ? "вне цикла" : month(b.period)}</td><td>{d(b.bill_date)}</td><td>{d(b.due_date)}</td><td className="n">{kzt(b.amount_minor)}</td><td className="n"><b>{kzt(b.outstanding)}</b></td><td><BillState b={b} /></td></tr>)}</tbody></table></Tw>
           )}
@@ -1210,7 +1206,7 @@ function BillCard({ id, tick }: { id: string; tick: number }) {
   const [modal, setModal] = useState<ReactNode>(null);
   const close = () => setModal(null);
   if (error) return <><Top title={`Счёт ${id}`} back={["#/bills", "Счета"]} /><div className="page"><div className="form-err">{error}</div></div></>;
-  if (!v) return <div className="page"><Empty>Загрузка…</Empty></div>;
+  if (!v) return <div className="page"><div className="card"><Skel rows={6} /></div></div>;
   const b = v.bill;
   const paidPct = b.amount_minor ? Math.min(100, (b.paid / b.amount_minor) * 100) : 100;
   return (
@@ -1260,7 +1256,7 @@ function BillCard({ id, tick }: { id: string; tick: number }) {
               <a className="small" href={`#/accounts/${v.account.id}`}>История доступа в карточке счёта →</a>
             </div>
           </div>
-          <details className="card"><summary className="small">TMF678 CustomerBill (JSON)</summary><pre className="json">{JSON.stringify(v.tmf, null, 2)}</pre></details>
+          <details className="card"><summary className="small">Счёт в JSON</summary><pre className="json">{JSON.stringify(v.tmf, null, 2)}</pre></details>
         </div>
       </div>
       {modal}
@@ -1277,7 +1273,7 @@ function Payments({ tick }: { tick: number }) {
   const [tab, setTab] = useState("history");
   return (
     <>
-      <Top title="Платежи" sub="TMF676 Payment · тестовые платежи, привязка к счетам, частичная оплата и полное погашение">
+      <Top title="Платежи" sub="Тестовые платежи, привязка к счетам, частичная оплата и полное погашение">
         <button hidden={!can("payment")} className="btn pri" onClick={() => setModal(true)}><Icon name="pay" />Зарегистрировать платёж</button>
       </Top>
       <div className="page">
@@ -1285,7 +1281,7 @@ function Payments({ tick }: { tick: number }) {
         <div className="seg" role="tablist">{[["history", "История платежей"], ["recon", "Сверка с банком"]].map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}</div>
         {tab === "history" ? <div className="card">
           <div className="filters"><div className="search"><Icon name="search" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Платёж, лицевой счёт, клиент или номер банковской транзакции" aria-label="Поиск платежей" /></div></div>
-          {data ? <PaymentsTable rows={data} onReverse={(p) => setModal(<ReversalModal payment={p} onClose={() => setModal(false)} />)} /> : <Empty>Загрузка…</Empty>}
+          {data ? <PaymentsTable rows={data} onReverse={(p) => setModal(<ReversalModal payment={p} onClose={() => setModal(false)} />)} /> : <Skel />}
         </div> : <Reconciliation tick={tick} />}
       </div>
       {modal === true ? <PayModal onClose={() => setModal(false)} /> : modal || null}
@@ -1303,7 +1299,7 @@ function Prepaid({ tick }: { tick: number }) {
   const ops = (data?.operations ?? []).filter((w: any) => !kind || (kind === "topup" ? w.kind === "topup" : kind === "debit" ? w.kind === "period_debit" && w.status === "completed" : w.status === "failed"));
   return (
     <>
-      <Top title="Предоплатный баланс" sub="TMF654 Bucket, TopupBalance · месяц вперёд в расчётный день (день активации), при нехватке — минимальный доступ без долга">
+      <Top title="Предоплатный баланс" sub="Месяц вперёд в расчётный день (день активации), при нехватке — минимальный доступ без долга">
         <button hidden={!can("prepayBalance")} className="btn pri" onClick={() => setModal(<TopupModal onClose={close} />)}><Icon name="wallet" />Пополнить</button>
       </Top>
       <div className="page">
@@ -1342,11 +1338,11 @@ function Oss({ tick }: { tick: number }) {
     <>
       <Top title="События OSS" sub="Решение биллинга → команда OSS → подтверждение: активация, ограничение, восстановление, смена профиля" />
       <div className="page">
-        <div className="banner info"><Icon name="info" /><div>Биллинг <b>решает</b>, OSS <b>применяет</b>: подписка TMF637 переходит в suspended/active только после подтверждения команды. Минимальный доступ для обеих моделей — заказ TMF622 <b>modify</b> (accessMode=minimal) и профиль <b>WELCOME-1M</b> (1 Мбит/с + белый список: приложение DALACOM, Kaspi, банки, eGov); продукт остаётся active, связь не обрывается, дни минимального доступа не начисляются. Контракт согласован с модулем техучёта DALACOM.</div></div>
+        <div className="banner info"><Icon name="info" /><div>Биллинг <b>решает</b>, OSS <b>применяет</b>: подписка меняет состояние только после подтверждения команды. Минимальный доступ для обеих моделей — заказ <b>modify</b> (accessMode=minimal) и профиль <b>WELCOME-1M</b> (1 Мбит/с + белый список: приложение DALACOM, Kaspi, банки, eGov); продукт остаётся active, связь не обрывается, дни минимального доступа не начисляются. Контракт согласован с модулем техучёта DALACOM.</div></div>
         <OssControls tick={tick} />
         <div className="card">
           <div className="filters"><div className="seg" role="group" aria-label="Действие">{[["", "Все"], ["activate", "Активации"], ["restrict", "Ограничения"], ["restore", "Восстановления"]].map(([k, l]) => <button key={k} className={act === k ? "on" : ""} onClick={() => setAct(k)}>{l}</button>)}</div></div>
-          {data ? <OssTable rows={rows} /> : <Empty>Загрузка…</Empty>}
+          {data ? <OssTable rows={rows} /> : <Skel />}
         </div>
       </div>
     </>
@@ -1518,7 +1514,7 @@ function Login() {
       <div className="login__box">
         <span className="brand__mark login__brand"><Wordmark className="brand__wm" /></span>
         <h1>Вход в DALACOM · BSS/OSS</h1>
-        <p className="muted small">Один сайт: биллинг (BSS), техучёт сети (OSS) и учёт терминального оборудования (УТО). Права по TM Forum: человек — TMF632, должность — TMF669, права — TMF672; каждая роль видит только свои разделы.</p>
+        <p className="muted small">Один сайт: биллинг (BSS), техучёт сети (OSS) и учёт терминального оборудования (УТО). Каждая роль видит только свои разделы.</p>
         <form className="login__form" onSubmit={(e) => { e.preventDefault(); void enter(); }}>
           <label>Логин<input name="login" autoComplete="username" value={login} onChange={(e) => setLogin(e.target.value)} autoFocus /></label>
           <label>Пароль<input name="password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
@@ -1554,7 +1550,7 @@ function UserMenu() {
       {open && (
         <div className="umenu__p card" role="dialog" aria-label="Мои права">
           <div><b>{u.name}</b> · {u.role}</div>
-          <div className="small muted">Логин {u.login} · TMF669 {u.principal} · TMF672 {u.permissionSet}</div>
+          <div className="small muted">Логин {u.login}</div>
           <div className="row">{canSee("access") && <a className="btn sm" href="#/staff" onClick={() => setOpen(false)}>Сотрудники и права</a>}<button type="button" className="btn sm" onClick={() => { setOpen(false); void signOut(); }}>Выйти</button></div>
           <h4>Вижу</h4>
           <ul className="umenu__l">
@@ -1692,13 +1688,13 @@ function Staff({ tick }: { tick: number }) {
   );
   return (
     <>
-      <Top title="Сотрудники и права" sub="TMF632 Individual · TMF669 PartyRole · TMF672 PermissionSpecification / PermissionSet / CheckPermission — сервер проверяет каждое изменение (403 с подсказкой, кто это делает)" />
+      <Top title="Сотрудники и права" sub="Кто что видит и меняет: сервер проверяет каждое изменение и подсказывает, у кого есть право" />
       <div className="page">
         <RightsMatrix />
-        <div className="card"><h3>Сотрудники биллинга</h3>{!data ? <Empty>Загрузка…</Empty> : table(people, "Сотрудник")}</div>
-        <div className="card"><h3>Системы</h3>{!data ? <Empty>Загрузка…</Empty> : table(systems, "Система")}</div>
+        <div className="card"><h3>Сотрудники биллинга</h3>{!data ? <Skel /> : table(people, "Сотрудник")}</div>
+        <div className="card"><h3>Системы</h3>{!data ? <Skel /> : table(systems, "Система")}</div>
         <div className="card">
-          <h3>Проверить право · TMF672 CheckPermission</h3>
+          <h3>Проверить право</h3>
           <div className="row staff__check">
             <select value={check.user} onChange={(e) => setCheck({ ...check, user: e.target.value, res: undefined })} aria-label="Кто">
               {(data ?? []).map((p) => <option key={p.principal} value={p.principal}>{p.name} · {p.role}</option>)}
@@ -1718,7 +1714,7 @@ function Staff({ tick }: { tick: number }) {
 /** the rights matrix of the jobs, read from TMF672 PermissionSpecificationSet: ✔ changes · просмотр · — */
 function RightsMatrix() {
   const { data } = useData<any>(`${D}/staff/matrix`);
-  if (!data) return <div className="card"><h3>Матрица прав</h3><Empty>Загрузка…</Empty></div>;
+  if (!data) return <div className="card"><h3>Матрица прав</h3><Skel /></div>;
   const cell = (v: string, kind: string) => v === "write" ? <b className="matrix__w">✔ меняет</b> : v === "read" ? (kind === "section" ? <span className="matrix__r">✔</span> : <span>просмотр</span>) : <span className="muted">—</span>;
   const part = (kind: string, title: string) => (
     <><tr><th colSpan={data.jobs.length + 1} className="matrix__g">{title}</th></tr>
@@ -1728,7 +1724,7 @@ function RightsMatrix() {
   );
   return (
     <div className="card">
-      <h3>Матрица прав · TMF672 PermissionSpecificationSet</h3>
+      <h3>Матрица прав</h3>
       <p className="small muted">Разделы — права на просмотр (action read): чего нет в матрице, того нет в меню, и сервер отвечает 403. Без права «Персональные данные» ИИН, телефон и e-mail маскируются в каждом ответе. Изменения — права action write.</p>
       <Tw><table className="matrix"><thead><tr><th>Функция</th>{data.jobs.map((j: any) => <th key={j.id} title={j.description}>{j.name}</th>)}</tr></thead>
         <tbody>{part("section", "Видит разделы")}{part("change", "Меняет")}</tbody></table></Tw>
@@ -1879,7 +1875,7 @@ function Reconciliation({ tick }: { tick: number }) {
     <div className="stack">
       <div className="card">
         <h3><Icon name="docs" />Сверка с банком<span className="grow" /><button hidden={!can("reconciliation")} className="btn pri sm" disabled={busy} onClick={runDemo}><Icon name="play" />Загрузить выписку Kaspi (демо)</button></h3>
-        <p className="small muted">Выписка сопоставляется с платежами TMF676 по номеру банковской транзакции (correlatorId). Платёж, который банк подтвердил, а биллинг не получил, можно провести прямо отсюда — повторно он не проведётся.</p>
+        <p className="small muted">Выписка сопоставляется с платежами по номеру банковской транзакции. Платёж, который банк подтвердил, а биллинг не получил, можно провести прямо отсюда — повторно он не проведётся.</p>
         {!v ? <Empty>Выписок ещё нет — загрузите демо-выписку</Empty> : <>
           <div className="recon">
             <div><span>Строк в выписке</span><b>{v.summary.lines}</b><small>{kzt(v.summary.amountMinor)}</small></div>
@@ -1999,31 +1995,31 @@ function Orders({ tick }: { tick: number }) {
   const itemsStatus = (r: any) => [...new Set((r.partyRevSharingReportItem ?? []).map((i: any) => i.status))].join(", ");
   return (
     <>
-      <Top title="Заказы и монтаж" sub="TMF622 заказ · TMF646 визит · TMF697 наряд · TMF669 инсталлятор · TMF736/738/737 вознаграждение">
+      <Top title="Заказы и монтаж" sub="Заказ, визит инсталлятора, наряд и вознаграждение">
         <a className="btn pri" href="/app/" target="_blank" rel="noreferrer"><Icon name="arrow" />Приложение абонента</a>
       </Top>
       <div className="page">
         <div className="grid g4">
           <Kpi icon="order" label="Заказы в работе" value={(orders ?? []).filter((o) => o.state === "inProgress").length} sub={`исполнено ${(orders ?? []).filter((o) => o.state === "completed").length} · отменено ${(orders ?? []).filter((o) => o.state === "cancelled").length}`} />
-          <Kpi icon="users" label="Инсталляторы (TMF669)" value={inst?.installers?.length ?? "—"} sub={`штатных ${(inst?.installers ?? []).filter((i: any) => i.kind === "staff").length} · партнёров ${(inst?.installers ?? []).filter((i: any) => i.kind === "partner").length}`} />
-          <Kpi icon="wallet" label="Начислено, не в отчёте" value={kztV(total((s) => s.status === "accrued"))} sub={`в отчётах TMF737 ${kztV(total((s) => ["draft", "approved"].includes(s.status)))}`} />
+          <Kpi icon="users" label="Инсталляторы" value={inst?.installers?.length ?? "—"} sub={`штатных ${(inst?.installers ?? []).filter((i: any) => i.kind === "staff").length} · партнёров ${(inst?.installers ?? []).filter((i: any) => i.kind === "partner").length}`} />
+          <Kpi icon="wallet" label="Начислено, не в отчёте" value={kztV(total((s) => s.status === "accrued"))} sub={`в реестрах выплат ${kztV(total((s) => ["draft", "approved"].includes(s.status)))}`} />
           <Kpi icon="check" label="Выплачено инсталляторам" value={kztV(total((s) => s.status === "paid"))} sub={plural((shares ?? []).filter((r) => r.status === "paid").length, "наряд", "наряда", "нарядов")} />
         </div>
         <OrdersSplit orders={orders} act={act} doIt={doIt} instName={instName} tick={tick} />
         <div className="grid g21">
           <div className="card">
             <h3><Icon name="users" />Инсталляторы и вознаграждение</h3>
-            <p className="small muted">Модель {inst?.model} (TMF738), алгоритмы TMF736: {(inst?.algorithms ?? []).map((a: any) => `${a.name} — ${kztV(a.amount)}`).join("; ")}. Начисляется по выполненному наряду TMF697, один раз на наряд.</p>
+            <p className="small muted">Ставки: {(inst?.algorithms ?? []).map((a: any) => `${a.name} — ${kztV(a.amount)}`).join("; ")}. Начисляется по выполненному наряду, один раз на наряд.</p>
             <Tw><table className="rows"><thead><tr><th>Инсталлятор (PartyRole)</th><th>Тип</th><th>Статус</th><th className="n">Рейтинг</th><th className="n">Нарядов в работе</th><th className="n">Выполнено</th><th className="n">В день визита</th><th className="n">К выплате</th><th className="n">Выплачено</th></tr></thead>
               <tbody>{(inst?.installers ?? []).map((i: any) => <tr key={i.id}><td><b>{i.name}</b><div className="small muted mono">{i.id} · {i.partyType} {i.partyId} · {i.phone}</div></td><td><Pill tone={i.kind === "partner" ? "vio" : "info"}>{i.kind === "partner" ? "Партнёр" : "Штатный"}</Pill></td>
                 <td><InstAvail i={i} all={inst?.availabilities ?? {}} act={act} doIt={doIt} /></td>
                 <td className="n">★ {i.rating}</td><td className="n">{i.openJobs}</td><td className="n">{i.completed}</td><td className="n">{i.onTime}</td><td className="n">{kztV(i.accrued + i.inReport)}</td><td className="n ok-t">{kztV(i.paid)}</td></tr>)}</tbody></table></Tw>
             <div className="row" style={{ margin: "18px 0 8px" }}><h4 style={{ margin: 0 }}>Выполненные наряды и расчёт</h4><span className="grow" /><SortDate asc={woAsc} onChange={setWoAsc} /></div>
-            <Tw><table className="rows"><thead><tr><th>Наряд</th><th>Инсталлятор</th><th>Подключение</th><th>Алгоритмы TMF736</th><th className="n">Сумма</th><th>Статус</th></tr></thead>
+            <Tw><table className="rows"><thead><tr><th>Наряд</th><th>Инсталлятор</th><th>Подключение</th><th>Алгоритмы вознаграждения</th><th className="n">Сумма</th><th>Статус</th></tr></thead>
               <tbody>{[...(shares ?? [])].sort((a, b) => (woAsc ? 1 : -1) * String(a.completed ?? "").localeCompare(String(b.completed ?? ""))).slice(0, 30).map((r) => <tr key={r.workOrder}><td className="mono small">{r.workOrder}<div className="muted">{d(r.completed)}{r.appointmentDate ? ` · визит ${d(r.appointmentDate)}` : ""}</div></td><td className="small">{r.installer.name}</td><td className="small"><AccLink id={r.account} /><div className="muted mono">{r.order ?? r.techOrderId}</div></td><td className="small muted">{r.algorithms.map((a: any) => `${a.name} ${kztV(a.amount)}`).join(" + ")}</td><td className="n">{kztV(r.amount)}</td><td><Pill tone={REWARD_STATE[r.status]?.[1]}>{REWARD_STATE[r.status]?.[0] ?? r.status}</Pill>{r.report ? <div className="small muted mono">{r.report}</div> : null}</td></tr>)}</tbody></table></Tw>
           </div>
           <div className="card">
-            <h3><Icon name="docs" />Отчёты TMF737 (реестры выплат)</h3>
+            <h3><Icon name="docs" />Реестры выплат</h3>
             <p className="small muted">Формирует оператор (POST partyRevSharingReport), согласует руководитель — не автор отчёта (PATCH позиций: approved), затем выплата (paid).</p>
             <div className="row">
               <select value={per} onChange={(e) => setPeriod(e.target.value)} aria-label="Период">{openPeriods.length ? openPeriods.map((p) => <option key={p} value={p}>{month(p)}</option>) : <option value="">нет начислений вне отчётов</option>}</select>
@@ -2080,13 +2076,13 @@ function OrdersSplit({ orders, act, doIt, instName, tick }: { orders?: any[]; ac
   return (
     <div className={`osplit ${narrowOpen ? "osplit--detail" : ""}`}>
       <div className="card osplit__list">
-        <h3><Icon name="order" />Реестр заказов<span className="grow" /><span className="small muted">TMF622 заказ · TMF697 наряд</span></h3>
+        <h3><Icon name="order" />Реестр заказов<span className="grow" /><span className="small muted">Заказ и наряд</span></h3>
         <div className="filters">
           <div className="search"><Icon name="search" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Заказ, адрес или абонент" aria-label="Поиск заказов" /></div>
           <SortDate asc={asc} onChange={setAsc} />
           <select value={st} onChange={(e) => setSt(e.target.value)} aria-label="Состояние"><option value="">Все состояния</option>{Object.entries(ORDER_STATE).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</select>
         </div>
-        {!orders ? <Empty>Загрузка…</Empty> : !list.length ? <Empty>{orders.length ? "По фильтру заказов нет" : "Заказов нет — оформите в приложении абонента"}</Empty> : (
+        {!orders ? <Skel /> : !list.length ? <Empty>{orders.length ? "По фильтру заказов нет" : "Заказов нет — оформите в приложении абонента"}</Empty> : (
           <Tw><table className="rows"><thead><tr><th>Заказ</th><th>Адрес</th><th>Визит</th><th>Состояние</th></tr></thead>
             <tbody>{list.map((o) => <tr key={o.id} className={`click ${cur?.id === o.id ? "is-sel" : ""}`} aria-selected={cur?.id === o.id} onClick={() => pick(o.id)}>
               <td><b className="mono">{o.id}</b><div className="small muted">{o.customer}</div><div className="small muted num">{dt(o.orderDate)}</div></td>
@@ -2109,7 +2105,8 @@ function OrdersSplit({ orders, act, doIt, instName, tick }: { orders?: any[]; ac
         <h4 className="osplit__h4">Ход работ</h4>
         <OrderTrack id={cur.id} tick={tick} />
         <ServiceTest id={cur.id} tick={tick} />
-        {wo?.state === "inProgress" && <button hidden={!can("order")} className="btn pri osplit__go" disabled={act.busy} onClick={() => doIt(() => call("PATCH", `/tmf-api/workOrderManagement/v4/workOrder/${wo.id}`, { state: "completed" }), () => `${wo.id}: наряд выполнен — OSS активирует услугу`)}><Icon name="check" />Завершить наряд</button>}
+        {wo?.state === "inProgress" && can("order") && <div className="next-step"><b>Следующий шаг</b>
+          <button className="btn pri osplit__go" disabled={act.busy} onClick={() => doIt(() => call("PATCH", `/tmf-api/workOrderManagement/v4/workOrder/${wo.id}`, { state: "completed" }), () => `${wo.id}: наряд выполнен — OSS активирует услугу`)}><Icon name="check" />Завершить наряд</button></div>}
         <FormError err={act.err} />
       </div>}
     </div>
@@ -2140,7 +2137,7 @@ function ServiceTest({ id, tick }: { id: string; tick: number }) {
 
 function OrderTrack({ id, tick }: { id: string; tick: number }) {
   const { data } = useData<any>(`${D}/orders/${id}`, [tick, id]);
-  if (!data) return <Empty>Загрузка…</Empty>;
+  if (!data) return <Skel />;
   return <div className="small"><Tracker steps={data.steps} /></div>;
 }
 
@@ -2148,8 +2145,8 @@ function Notifications({ tick }: { tick: number }) {
   const { data } = useData<any[]>(`${D}/messages?limit=200`, [tick]);
   return (
     <>
-      <Top title="Уведомления абонентам" sub="TMF681 CommunicationMessage · биллинг решает, что и когда сообщить; доставку (SMS, push в приложение) выполняет канал связи" />
-      <div className="page"><div className="card">{!data ? <Empty>Загрузка…</Empty> : <Messages rows={data} />}</div></div>
+      <Top title="Уведомления абонентам" sub="Биллинг решает, что и когда сообщить; доставку (SMS, push в приложение) выполняет канал связи" />
+      <div className="page"><div className="card">{!data ? <Skel /> : <Messages rows={data} />}</div></div>
     </>
   );
 }
@@ -2186,11 +2183,11 @@ function Tickets({ tick }: { tick: number }) {
   const cur = rows.find((t) => t.id === open);
   return (
     <>
-      <Top title="Обращения клиентов" sub="TMF621 TroubleTicket · вопросы из приложения DALACOM: ответ оператора виден клиенту в приложении, подключённому приходит уведомление TMF681" />
+      <Top title="Обращения клиентов" sub="Вопросы из приложения DALACOM: ответ оператора виден клиенту в приложении, подключённому приходит уведомление" />
       <div className="page">
         <div className="card">
           <div className="seg" role="tablist" aria-label="Состояние обращений">{TT_FILTER.map(([k, l]) => <button key={k} role="tab" aria-selected={f === k} className={f === k ? "on" : ""} onClick={() => setF(k)}>{l} <span className="muted">{count(k)}</span></button>)}</div>
-          {!data ? <Empty>Загрузка…</Empty> : !list.length ? <Empty>{f === "new" ? "Новых обращений нет" : "Обращений нет"}</Empty> : (
+          {!data ? <Skel /> : !list.length ? <Empty>{f === "new" ? "Новых обращений нет" : "Обращений нет"}</Empty> : (
             <Tw><table className="rows"><thead><tr><th>Обращение</th><th>Клиент</th><th>Тема</th><th>Сообщение</th><th>Создано</th><th>Ответов</th><th>Состояние</th></tr></thead>
               <tbody>{list.map((t) => { const c = who(ttCustomer(t)); return (
                 <tr key={t.id} className="click" onClick={() => setOpen(t.id)}><td className="mono">{t.id}</td>
@@ -2226,7 +2223,7 @@ function TicketModal({ t, who, onClose }: { t: any; who: { name: string; phone?:
     <Modal title={`${t.id} · ${t.name ?? t.ticketType}`} onClose={onClose}>
       <div className="stack">
         <div className="row"><Pill tone={TT_STATE[t.status]?.[1]}>{TT_STATE[t.status]?.[0] ?? t.status}</Pill><span className="small muted">{t.channel?.name ?? "приложение"} · создано {dt(t.creationDate)}</span></div>
-        <div className="small"><b>{who.name}</b>{who.phone ? ` · ${who.phone}` : ""}{who.acc ? <> · <AccLink id={who.acc} /></> : <span className="muted"> · без подключения (TMF629 {who.status ?? "Prospective"})</span>}</div>
+        <div className="small"><b>{who.name}</b>{who.phone ? ` · ${who.phone}` : ""}{who.acc ? <> · <AccLink id={who.acc} /></> : <span className="muted"> · без подключения</span>}</div>
         <ul className="tt-hist">{history.map((h, i) => <li key={i} className={`tt-hist__${h.kind}`}>{h.kind !== "sys" && <b>{h.who}</b>}<span>{h.text}</span><time className="muted small">{dt(h.date)}</time></li>)}</ul>
         <Field label="Ответ клиенту" hint={who.acc ? "клиент увидит ответ в приложении и получит уведомление" : "клиент увидит ответ в приложении: Кабинет → Написать в поддержку"}>
           <textarea className="tt-reply" rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder="Напишите ответ" aria-label="Ответ клиенту" />
@@ -2321,7 +2318,7 @@ function SimClock({ tick }: { tick: number }) {
 export default function App() {
   const a = useAuth();
   useEffect(() => { void loadMe(); }, []);
-  if (!a.ready) return <div className="login"><div className="login__box"><Empty>Загрузка…</Empty></div></div>;
+  if (!a.ready) return <div className="login"><div className="login__box"><Skel /></div></div>;
   if (a.enforced && !a.user) return <><Login /><Toasts /></>;
   return <Console />;
 }
@@ -2347,15 +2344,12 @@ function Console() {
   useEffect(() => { document.title = `${nav.find((n) => n.id === page)?.label ?? "Нет разделов"} · DALACOM BSS/OSS`; }, [page]);
   const cur = nav.find((n) => n.id === page);
   const tabs = cur?.section ? nav.filter((n) => n.section === cur.section) : [];
-  const [pcTheme] = usePcTheme();
-  const pcOn = page === "tariffs";   // the product catalog window: its frame takes the new logo palette too (catalog-glass.css)
   return (
-    <div className={`app${pcOn ? " app--pc" : ""}`} data-pc-theme={pcOn ? pcTheme : undefined}>
+    <div className="app">
       <div className="shell">
         <nav className="w-nav" aria-label="Разделы">
           <a className="brand w-nav__brand" href="#/" aria-label="DALACOM">
             <span id="brand-mark" className="brand__mark"><Wordmark className="brand__wm" /><Emblem className="brand__em" /></span>
-            <img className="brand__lg" src="/brand/dalacom-logo-light.svg" alt="" aria-hidden="true" />
           </a>
           {groups.map(([g, items]) => (
             <div key={g} className="w-nav__g" role="group" aria-label={g}>
@@ -2367,7 +2361,7 @@ function Console() {
               })}</ul>
             </div>
           ))}
-          <div className="w-nav__foot"><span title="TMF666 · 678 · 676 · 654 · 620 · 637 · 622 · 670 · 681 · 632 · 669 · 672 · 629 · 673 · 645 · 646 · 697 · 736–738">TM Forum Open API · 20 API</span><br /><b>Режим симуляции</b></div>
+          <div className="w-nav__foot"><b>Режим симуляции</b></div>
         </nav>
         <div className="app__col">
         <header className="header">
@@ -2381,6 +2375,7 @@ function Console() {
             <UserMenu />
           </div>
         </header>
+        <StaleBar />
         <main className={`main${page in TECH_PAGE ? " main--tech" : ""}`} id="main">
           {/* «Схема села» has its own map; every other tech page is the one shared module frame */}
           {page === "overview" && <Dashboard tick={live.tick} />}

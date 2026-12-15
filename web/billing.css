@@ -35,7 +35,7 @@ tr.adj td { background: #FAF8FF; }
 .seg button.on { background: var(--brand); color: #fff; }
 .banner { display: flex; gap: 12px; align-items: flex-start; padding: 14px 18px; border-radius: 16px; border: 1px solid var(--line); background: #fff; font-size: 14px; }
 .banner .ico { margin-top: 2px; }
-.banner.info { background: #F6FAF2; border-color: #D3EBD6; color: #004B59; }
+.banner.info { background: #F6FAF2; border-color: #D3EBD6; color: #0D3E7C; }
 .banner.bad { background: var(--bad-soft); border-color: #F5C2C4; color: #7A1D21; }
 .form-err { display: flex; gap: 8px; align-items: flex-start; padding: 10px 14px; border-radius: 12px; background: var(--bad-soft); color: #8A1C21; font-size: 14px; font-weight: 500; }
 .ok-box { display: flex; gap: 8px; align-items: center; padding: 12px 14px; border-radius: 12px; background: var(--ok-soft); color: #0B6B3B; }
@@ -50,7 +50,7 @@ tr.adj td { background: #FAF8FF; }
 .modal .card { box-shadow: none; border: 0; padding: 0; }
 .toasts { position: fixed; right: 20px; bottom: 20px; z-index: 80; display: flex; flex-direction: column; gap: 8px; max-width: min(480px, calc(100vw - 40px)); }
 .toasts .toast { position: static; max-width: none; }
-.toast.info { background: #004B59; }
+.toast.info { background: #0D3E7C; }
 .feed { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .feed__i { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px dashed var(--line); }
 .feed__i:last-child { border-bottom: 0; }

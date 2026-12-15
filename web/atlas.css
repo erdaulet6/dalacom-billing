@@ -12,15 +12,15 @@
 /* states (mockup legend: free / res / occ / ont / off / bad) */
 .p-free { --pb: #E6F7EE; --pl: #9EDDBA; --pc: #0E7F45; }
 .p-res { --pb: #FFF3D6; --pl: #E8C27A; --pc: #9A5B12; }
-.p-occ { --pb: #004B59; --pl: #003B46; --pc: #fff; }
-.p-ont { --pb: #E3F0F2; --pl: #7FB0B8; --pc: #004B59; }
-.p-off { --pb: #F3F1EC; --pl: #CFC8BA; --pc: #7D7769; }
+.p-occ { --pb: #0D3E7C; --pl: #0A1F44; --pc: #fff; }
+.p-ont { --pb: #EAF6FF; --pl: #5BAFF9; --pc: #0D3E7C; }
+.p-off { --pb: #F2F4F9; --pl: #D5D8E3; --pc: #686B80; }
 .p-bad { --pb: #FFF0F0; --pl: #F2A7A9; --pc: #B4252A; }
 
-.at-mbar { display: flex; height: 6px; margin-top: 8px; border-radius: 99px; overflow: hidden; background: #F3F1EC; }
+.at-mbar { display: flex; height: 6px; margin-top: 8px; border-radius: 99px; overflow: hidden; background: #F2F4F9; }
 .at-mbar i { display: block; height: 100%; background: var(--pb); }
-.at-mbar i.p-free { background: #7FD3A4; } .at-mbar i.p-res { background: #E0A042; } .at-mbar i.p-occ { background: #004B59; }
-.at-mbar i.p-ont { background: #7FB0B8; } .at-mbar i.p-off { background: #D9D3C6; } .at-mbar i.p-bad { background: var(--bad); }
+.at-mbar i.p-free { background: #7FD3A4; } .at-mbar i.p-res { background: #E0A042; } .at-mbar i.p-occ { background: #0D3E7C; }
+.at-mbar i.p-ont { background: #5BAFF9; } .at-mbar i.p-off { background: #E4E6EE; } .at-mbar i.p-bad { background: var(--bad); }
 
 .at-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 14px; font-size: 12.5px; color: var(--muted); }
 .at-legend span { display: inline-flex; align-items: center; gap: 6px; }
@@ -46,8 +46,8 @@
 
 .at-top { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; }
 .at-mini { display: flex; flex-direction: column; padding: 0; overflow: hidden; color: inherit; text-decoration: none !important; transition: border-color .15s, transform .15s var(--ease); }
-.at-mini:hover { border-color: #CFE3CC; transform: translateY(-1px); }
-.at-mini__s { flex: 1; min-height: 300px; padding: 10px; background: #F7FAF6; border-bottom: 1px solid var(--line-soft); display: grid; }
+.at-mini:hover { border-color: #E4E6EE; transform: translateY(-1px); }
+.at-mini__s { flex: 1; min-height: 300px; padding: 10px; background: #F5F7FB; border-bottom: 1px solid var(--line-soft); display: grid; }
 .at-scheme { width: 100%; height: 100%; min-height: 280px; max-height: 360px; display: block; }
 .at-mini__f { padding: 12px 16px; }
 .at-mini__f span { display: flex; flex-direction: column; }
@@ -96,13 +96,13 @@
 .at-port .kv { margin: 4px 0 12px; }
 .at-note { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 12px; font-size: 13.5px; line-height: 1.4; }
 .at-note .ico { flex: none; width: 18px; height: 18px; margin-top: 1px; }
-.at-note.ok { background: var(--ok-soft); color: #0E5A34; } .at-note.info { background: #E3F0F2; color: #004B59; }
+.at-note.ok { background: var(--ok-soft); color: #0E5A34; } .at-note.info { background: #EAF6FF; color: #0D3E7C; }
 .at-note.warn { background: var(--warn-soft); color: #6E4310; } .at-note.bad { background: var(--bad-soft); color: #8E1E22; }
 .at-h4 { margin: 16px 0 10px; font: 600 13px var(--font); color: var(--muted); }
 .at-chain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .at-chain li { position: relative; display: flex; gap: 12px; padding: 0 0 14px; }
 .at-chain li:not(:last-child)::before { content: ""; position: absolute; left: 21px; top: 30px; bottom: 2px; width: 2px; background: var(--line); }
-.at-chain b { flex: none; width: 44px; height: 30px; border-radius: 9px; display: grid; place-items: center; font: 700 11px/1 var(--font); background: #F3F1EC; color: var(--ink-2); }
+.at-chain b { flex: none; width: 44px; height: 30px; border-radius: 9px; display: grid; place-items: center; font: 700 11px/1 var(--font); background: #F2F4F9; color: var(--ink-2); }
 .at-chain li.is-me b { background: var(--brand); color: #fff; }
 .at-chain__t { font: 600 14px/1.3 var(--font); color: var(--ink); overflow-wrap: anywhere; }
 .at-chain__s { font-size: 12.5px; color: var(--muted); }

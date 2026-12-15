@@ -1,12 +1,12 @@
 /* ═══════════ Console theme (loaded last): one surface, one accent, hairlines instead of shadows.
-   The brand colours stay (#0A5C3D on #FDF8F0, ink #0F2629); colour is kept for meaning only: red for
+   The brand colours stay (#6C44D9 on #F2F4F9, ink #0F2629); colour is kept for meaning only: red for
    overdue and errors, amber for minimal access and the simulated date, green for "online" and money in.
    Golos Text sets every heading and number; Geologica is the logo's face only. ═══════════ */
 :root {
   --r: 14px; --r-sm: 10px; --r-xs: 8px;
   --shadow: none;
   --display: var(--font);
-  --line: #E8E1D4; --line-soft: #F1ECE2;
+  --line: #E4E6EE; --line-soft: #EEF0F5;
   --header-h: 60px;
   --amber: #C98A1B;
 }
@@ -26,7 +26,7 @@ body { font-size: 14px; }
 .live i { background: var(--bad); }
 .live.is-on { background: #fff; color: var(--ink); }
 .live.is-on i { background: var(--ok); }
-.sim__b:hover, .opsw:hover { border-color: #D3CBBD; }
+.sim__b:hover, .opsw:hover { border-color: #C9CCD8; }
 .sim__b .ico { color: var(--amber); }
 .sim__b b { font-weight: 600; font-variant-numeric: tabular-nums; }
 .opsw__ava { width: 24px; height: 24px; font: 600 12px var(--font); }
@@ -96,7 +96,7 @@ tr.click:hover td { background: var(--bg); }
 
 /* controls: one radius, no glow */
 .btn { height: 36px; padding: 0 14px; border-radius: 10px; font-weight: 500; }
-.btn:hover { border-color: #D3CBBD; color: var(--ink); }
+.btn:hover { border-color: #C9CCD8; color: var(--ink); }
 .btn.pri { box-shadow: none; }
 .btn.pri:hover { transform: none; }
 .btn.sm { height: 30px; padding: 0 10px; border-radius: 8px; }
@@ -207,7 +207,7 @@ th { white-space: nowrap; }
 .legend i, .tip i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
 .chart__plot { position: relative; }
 .chart__plot svg { width: 100%; height: auto; display: block; overflow: visible; }
-.chart .gl { stroke: var(--line-soft); stroke-width: 1; } .chart .bl { stroke: #CFC6B6; stroke-width: 1; }
+.chart .gl { stroke: var(--line-soft); stroke-width: 1; } .chart .bl { stroke: #C9CCD8; stroke-width: 1; }
 .chart .ax { font: 500 11px var(--font); fill: var(--muted-2); }
 .chart .hit { fill: transparent; } .chart .hit.is-hi { fill: rgba(10, 46, 51, .04); }
 .tip { position: absolute; top: 0; transform: translateX(-50%); background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 12.5px; color: var(--text); box-shadow: 0 8px 24px rgba(10, 30, 28, .12); pointer-events: none; min-width: 240px; z-index: 2; white-space: nowrap; }
@@ -229,7 +229,7 @@ th { white-space: nowrap; }
 .ok-box .ico { width: 18px; height: 18px; }
 .mini { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
 .mini__i { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; text-decoration: none; color: var(--text); transition: border-color .15s, transform .15s; }
-.mini__i:hover { border-color: #CFC6B6; transform: translateY(-1px); }
+.mini__i:hover { border-color: #C9CCD8; transform: translateY(-1px); }
 .mini__i span { font-size: 13px; color: var(--muted); } .mini__i b { font: 700 24px var(--font); color: var(--ink); } .mini__i em { font-style: normal; font-size: 12.5px; color: var(--muted-2); }
 @media (max-width: 1100px) { .hks { grid-template-columns: repeat(2, minmax(0, 1fr)); } .mini { grid-template-columns: 1fr; } }
 @media (max-width: 640px) { .hks { grid-template-columns: 1fr; } .hk__v { font-size: 26px; } }
@@ -240,4 +240,4 @@ th { white-space: nowrap; }
 .vmap__d { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin: 0 4px 0 6px; vertical-align: -1px; }
 .vmap__tabs { display: flex; gap: 6px; align-items: center; }
 .vmap__tabs button { border: 1px solid var(--line, #e6e0d4); background: #fff; border-radius: 999px; padding: 7px 14px; font: inherit; font-size: 14px; cursor: pointer; }
-.vmap__tabs button.on { background: var(--brand, #06452F); color: #fff; border-color: transparent; }
+.vmap__tabs button.on { background: var(--brand, #4B2E83); color: #fff; border-color: transparent; }

@@ -43,14 +43,14 @@ function Scheme({ net }: { net: any }) {
   const ys = [...net.segs.flatMap((g: number[]) => [g[1], g[3]]), ...net.orks.map((k: any) => k.y), ...net.dots.map((d: number[]) => d[1])];
   const X0 = Math.min(...xs) - 0.6, X1 = Math.max(...xs) + 0.6, Y0 = Math.min(...ys) - 0.6, Y1 = Math.max(...ys) + 0.6;
   const X = (x: number) => (x - X0).toFixed(2), Y = (y: number) => (Y1 - y).toFixed(2);
-  const col = (id: string) => (id.includes("(2)") ? "#B86E1E" : id.startsWith("50/0/") ? "#0E8C96" : "#0B5E3E");
+  const col = (id: string) => (id.includes("(2)") ? "#B86E1E" : id.startsWith("50/0/") ? "#1579E6" : "#6C44D9");
   return (
     <svg className="at-scheme" viewBox={`0 0 ${(X1 - X0).toFixed(2)} ${(Y1 - Y0).toFixed(2)}`} preserveAspectRatio="xMidYMid meet" role="img" aria-label="Схема сети села: трассы, опоры, узлы и ОРК">
-      {net.segs.map((g: number[], i: number) => <line key={`s${i}`} x1={X(g[0])} y1={Y(g[1])} x2={X(g[2])} y2={Y(g[3])} stroke="#9CC9A6" strokeWidth={0.09} strokeLinecap="round" />)}
+      {net.segs.map((g: number[], i: number) => <line key={`s${i}`} x1={X(g[0])} y1={Y(g[1])} x2={X(g[2])} y2={Y(g[3])} stroke="#BCA6FF" strokeWidth={0.09} strokeLinecap="round" />)}
       {net.dots.map((d: number[], i: number) => <circle key={`d${i}`} cx={X(d[0])} cy={Y(d[1])} r={0.07} fill="#fff" stroke="#7D8B86" strokeWidth={0.03} />)}
       {net.kk.map((d: number[], i: number) => <rect key={`k${i}`} x={(d[0] - X0 - 0.06).toFixed(2)} y={(Y1 - d[1] - 0.06).toFixed(2)} width={0.12} height={0.12} fill="#E0A042" />)}
-      {net.marks.filter((m: any) => m.t === "АТС50").map((m: any) => <g key="ats"><circle cx={X(m.x)} cy={Y(m.y)} r={0.22} fill="#06452F" /><text x={(m.x - X0 + 0.3).toFixed(2)} y={(Y1 - m.y - 0.25).toFixed(2)} fontSize={0.42} fontWeight={600} fill="#0A2E33">АТС50 · OLT50</text></g>)}
-      {net.nodes.map((n: any) => <path key={n.id} d={`M${X(n.x)} ${(Y1 - n.y - 0.26).toFixed(2)} l0.26 0.26 l-0.26 0.26 l-0.26 -0.26z`} fill={n.id.includes("2") ? "#B86E1E" : "#0B5E3E"} stroke="#fff" strokeWidth={0.05} />)}
+      {net.marks.filter((m: any) => m.t === "АТС50").map((m: any) => <g key="ats"><circle cx={X(m.x)} cy={Y(m.y)} r={0.22} fill="#4B2E83" /><text x={(m.x - X0 + 0.3).toFixed(2)} y={(Y1 - m.y - 0.25).toFixed(2)} fontSize={0.42} fontWeight={600} fill="#111318">АТС50 · OLT50</text></g>)}
+      {net.nodes.map((n: any) => <path key={n.id} d={`M${X(n.x)} ${(Y1 - n.y - 0.26).toFixed(2)} l0.26 0.26 l-0.26 0.26 l-0.26 -0.26z`} fill={n.id.includes("2") ? "#B86E1E" : "#6C44D9"} stroke="#fff" strokeWidth={0.05} />)}
       {net.orks.map((k: any) => <rect key={k.id} x={(k.x - X0 - 0.18).toFixed(2)} y={(Y1 - k.y - 0.18).toFixed(2)} width={0.36} height={0.36} rx={0.08} fill={col(k.id)} stroke="#fff" strokeWidth={0.05} />)}
     </svg>
   );

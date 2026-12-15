@@ -1,38 +1,42 @@
 import { useState } from "react";
 
-/** The DALACOM mark (one source for the headers, the side menu, the splash and the language picker), drawn after the user's logo
- *  (10.12): a green ribbon folded into a D — the top band with a diagonal fold on the left, the lower band sweeping under it, the
- *  dark side of the band showing at the right. Square 468-unit box. .dm__glint / .dm__sheen run along the top edge of the band
- *  (drawn on a 48-unit grid inside, so the splash and the header flash keep their dash numbers). */
-const SIL = "M18 18H262C370 18 453 110 453 235C453 340 400 420 305 441C220 450 70 455 18 473V346C50 318 110 306 165 303L18 135Z";
-const HOLE = "M178 157L215 160C300 165 352 196 384 239C350 270 300 296 200 302L178 302Z";
+/** The DALACOM mark (one source for the console, the apps, the splash and the language picker): the ribbon folded into a D —
+ *  the top band violet, the lower band blue (brand book 15.12.2026). Shapes and gradients are taken 1:1 from the logo file
+ *  DALACOM.pdf (also public/brand/dalacom-mark.svg); only the scale changes. .dm__glint / .dm__sheen run along the top edge
+ *  of the band (invisible until the splash animates them). */
+const FOLD = "M0 0L65.25 0L116.699 99L116.699 208.5L0 89.625Z";
+const TOP = "M0 0L161.25 0C250.5 0 317.25 66.75 317.25 156.75C317.25 210 294.75 252 263.25 279.75L236.25 180.75L262.949 153.75C246.75 135.75 214.5 118.5 173.25 112.5C150.75 109.5 130.5 107.25 116.699 102.75C86.25 78.75 37.5 36 0 0Z";
+const LOW = "M0 333.75L0 250.5C0 228 33 210.75 87 208.125C154.5 204.75 219.75 205.5 262.949 153.75C294 183.75 293.25 244.5 270.75 273C242.25 300.75 206.25 315.75 165.75 315.375C109.5 314.25 51.75 312 0 333.75Z";
+/** the letters DALACOM of the logo (black bold grotesque), in the logo's own coordinates */
+const WORD = "M365.625 89.25L422.25 89.25C463.5 89.25 491.625 117 491.625 157.5C491.625 198 463.5 225.375 422.25 225.375L365.625 225.375ZM396.375 115.875L396.375 198.75L420.75 198.75C444.75 198.75 460.5 182.25 460.5 157.5C460.5 132.75 444.75 115.875 420.75 115.875ZM483.375 225.375L541.875 89.25L569.25 89.25L628.125 225.375L595.875 225.375L582 192.148L529.273 192.148L515.852 225.375ZM538.5 166.875L572.852 166.875L555.602 121.125ZM635.25 89.25L665.25 89.25L665.25 196.273L721.5 196.273L721.5 225.375L635.25 225.375ZM726.75 225.375L785.25 89.25L812.25 89.25L871.125 225.375L838.5 225.375L825.148 192.148L772.273 192.148L759 225.375ZM781.5 166.875L815.852 166.875L798.602 121.125ZM984.75 112.5L964.727 131.699C956.25 120.75 945.75 115.125 932.25 115.125C910.5 115.125 894.75 132.375 894.75 157.5C894.75 182.25 910.5 199.273 932.25 199.273C945.75 199.273 956.25 193.5 964.727 182.102L985.273 201.227C972.75 218.625 954.75 227.398 931.875 227.398C891.75 227.398 863.773 197.852 863.773 157.5C863.773 117 891.75 87.375 932.25 87.375C954.75 87.375 972.75 96 984.75 112.5ZM1060.727 87.375C1100.852 87.375 1129.727 117.227 1129.727 157.5C1129.727 197.773 1100.852 227.398 1060.727 227.398C1020.602 227.398 991.727 197.852 991.727 157.5C991.727 117.148 1020.602 87.375 1060.727 87.375ZM1060.727 115.125C1038.75 115.125 1022.625 132.75 1022.625 157.5C1022.625 182.25 1038.75 199.352 1060.727 199.352C1082.699 199.352 1098.75 182.25 1098.75 157.5C1098.75 132.75 1082.699 115.125 1060.727 115.125ZM1141.5 225.375L1141.5 89.25L1170.523 89.25L1212.977 162.676L1255.352 89.25L1285.125 89.25L1285.125 225.375L1254.75 225.375L1254.75 142.125L1214.25 209.625L1212 209.625L1171.352 142.125L1171.352 225.375Z";
 let markSeq = 0;
 export function Mark({ className, title }: { className?: string; title?: string }) {
   const [id] = useState(() => `dm${++markSeq}`);
   return (
-    <svg className={`dm ${className ?? ""}`} viewBox="1 11 468 468" role={title ? "img" : undefined} aria-label={title} aria-hidden={title ? undefined : true} focusable="false">
+    <svg className={`dm ${className ?? ""}`} viewBox="-8 0 334 334" role={title ? "img" : undefined} aria-label={title} aria-hidden={title ? undefined : true} focusable="false">
       <defs>
-        <linearGradient id={`${id}t`} x1="18" y1="0" x2="453" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stopColor="#3C704E" /><stop offset=".3" stopColor="#4D8A5E" /><stop offset=".55" stopColor="#457E58" /><stop offset=".8" stopColor="#2C5A3C" /><stop offset="1" stopColor="#1A3D27" /></linearGradient>
-        <linearGradient id={`${id}f`} x1="30" y1="40" x2="178" y2="260" gradientUnits="userSpaceOnUse"><stop offset="0" stopColor="#3A6E4B" /><stop offset=".55" stopColor="#28553A" /><stop offset="1" stopColor="#173A25" /></linearGradient>
-        <linearGradient id={`${id}l`} x1="18" y1="0" x2="412" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stopColor="#244D33" /><stop offset=".25" stopColor="#376648" /><stop offset=".55" stopColor="#4C875F" /><stop offset=".8" stopColor="#4A855D" /><stop offset="1" stopColor="#346647" /></linearGradient>
-        <clipPath id={`${id}c`}><path clipRule="evenodd" d={SIL + HOLE} /></clipPath>
+        <linearGradient id={`${id}f`} gradientUnits="userSpaceOnUse" x1="31" y1="149" x2="126" y2="55" gradientTransform="matrix(.75 0 0 .75 -21.75 -12.75)"><stop offset="0" stopColor="#6042B4" /><stop offset=".7" stopColor="#422C84" /><stop offset="1" stopColor="#7150C2" /></linearGradient>
+        <radialGradient id={`${id}t`} gradientUnits="userSpaceOnUse" cx="155" cy="10" r="435" gradientTransform="matrix(.75 0 0 .66 -21.75 -12.75)"><stop offset="0" stopColor="#C08BFC" /><stop offset=".31" stopColor="#A369F7" /><stop offset=".6" stopColor="#6741EF" /><stop offset=".83" stopColor="#3031BB" /><stop offset="1" stopColor="#003E9E" /></radialGradient>
+        <radialGradient id={`${id}b`} gradientUnits="userSpaceOnUse" cx="204" cy="310" r="285" gradientTransform="matrix(.75 .165 -.12 .585 15.75 5.25)"><stop offset="0" stopColor="#27B7FE" /><stop offset=".33" stopColor="#179EF9" /><stop offset=".72" stopColor="#007FF2" /><stop offset="1" stopColor="#004099" /></radialGradient>
+        <linearGradient id={`${id}s`} gradientUnits="userSpaceOnUse" x1="356" y1="222" x2="348" y2="343" gradientTransform="matrix(.75 0 0 .75 -21.75 -12.75)"><stop offset="0" stopColor="#0052CB" stopOpacity=".75" /><stop offset="1" stopColor="#0052CB" stopOpacity="0" /></linearGradient>
+        <clipPath id={`${id}c`}><path d={TOP} /></clipPath>
       </defs>
-      <path fill="#183A25" fillRule="evenodd" d={SIL + HOLE} />
-      <path fill={`url(#${id}t)`} d="M18 18H262C370 18 453 110 453 235L384 239C352 196 300 165 215 160L178 157Z" />
-      <path fill={`url(#${id}f)`} d="M18 18L178 157V302L165 303L18 135Z" />
-      <path fill={`url(#${id}l)`} d="M18 346C50 318 110 306 200 302C300 296 350 270 384 239C405 265 416 300 412 340C409 370 400 388 388 400C360 425 330 437 305 441C220 450 70 455 18 473Z" />
-      <g clipPath={`url(#${id}c)`}><g transform="scale(9.75)">
-        <path className="dm__sheen" d="M3 3.4H26.9C37 3.4 44.9 12 44.9 24" fill="none" stroke="#fff" strokeOpacity="0" strokeWidth="4.5" strokeLinecap="round" />
-        <path className="dm__glint" d="M3 3.4H26.9C37 3.4 44.9 12 44.9 24" fill="none" stroke="#fff" strokeOpacity="0" strokeWidth="1.6" strokeLinecap="round" />
-      </g></g>
+      <path fill={`url(#${id}f)`} d={FOLD} />
+      <path fill={`url(#${id}t)`} d={TOP} />
+      <path fill={`url(#${id}b)`} d={LOW} />
+      <path fill={`url(#${id}s)`} d={LOW} />
+      <g clipPath={`url(#${id}c)`}>
+        <path className="dm__sheen" d="M8 10H160C246 10 308 74 308 157" fill="none" stroke="#fff" strokeOpacity="0" strokeWidth="44" strokeLinecap="round" pathLength="48" />
+        <path className="dm__glint" d="M8 10H160C246 10 308 74 308 157" fill="none" stroke="#fff" strokeOpacity="0" strokeWidth="16" strokeLinecap="round" pathLength="48" />
+      </g>
     </svg>
   );
 }
 /** the mark alone (kept name: used by the installer app, the portal and the language picker) */
 export function Emblem({ className }: { className?: string }) { return <Mark className={className} />; }
-/** the full logo: the mark + DALACOM set in the display face */
+/** the full logo: the mark + the letters DALACOM of the logo (currentColor: near-black on light, white on the dark hero) */
 export function Wordmark({ className, alt = "DALACOM" }: { className?: string; alt?: string }) {
-  return <span className={`wm ${className ?? ""}`} role="img" aria-label={alt}><Mark /><b className="wm__t" aria-hidden="true">DALACOM</b></span>;
+  return <span className={`wm ${className ?? ""}`} role="img" aria-label={alt}><Mark /><svg className="wm__t" viewBox="360 85 930 146" aria-hidden="true" focusable="false"><path fill="currentColor" d={WORD} /></svg></span>;
 }
 
 const P: Record<string, string> = {
