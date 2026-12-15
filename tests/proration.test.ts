@@ -60,7 +60,7 @@ test("новая версия цены (без НДС) не меняет выс�
   assert.equal(Object.fromEntries(line.characteristic.map((x: any) => [x.name, x.value])).priceVersion, "1");
 });
 
-test("смена тарифа с 03.03: месяц 17.02–16.03 делится по дням, версиям цен и тарифам (пропорция по 28 дням этого месяца)", async () => {
+test("смена тарифа с 03.03: месяц 17.02–16.03 делится по дням и тарифам (пропорция по 28 дням); новая версия цены действующему не применяется (F1)", async () => {
   const early = await s.post(`/dalacom/v1/products/${productId}/tariff-change`, { offeringId: s.tariff.home300, effectiveDate: "2027-01-20" });
   assert.equal(early.status, 422, "дата внутри выставленного периода запрещена");
   assert.equal(early.body.code, "PERIOD_ALREADY_CHARGED");
@@ -69,13 +69,14 @@ test("смена тарифа с 03.03: месяц 17.02–16.03 делится 
   await s.setDate("2027-03-17");
   const next = (await s.acc360(acc)).bills.find((b: any) => b.period_start === "2027-02-17");
   assert.ok(next, "счёт за 17.02–16.03 выставлен 17.03 задачей 00:00");
-  // месяц 17.02–16.03 = 28 дней. Дом 100 v1 (5 172,41) 17–23.02 = 7 дн. → 1 293,10 + НДС 206,90 = 1 500,00;
-  // Дом 100 v2 (7 000) 24.02–02.03 = 7 дн. → 1 750,00 + НДС 280,00 = 2 030,00;
+  // месяц 17.02–16.03 = 28 дней. Цена закреплена за продуктом (решение PO F1, 15.12.2026): новая версия Дом 100 v2 с 24.02 — для
+  // новых подключений, действующий абонент остаётся на v1. Дом 100 v1 (5 172,41) 17.02–02.03 = 14 дн. → 2 586,21 + НДС 413,79 = 3 000,00;
   // Дом 300 (7 750) 03–16.03 = 14 дн., из них 13–16.03 — минимальный доступ (первый счёт, срок 26.02, не оплачен → с 13.03):
   // 10 дн. → 2 767,86 + НДС 442,86 = 3 210,72
-  assert.equal(next.amount_minor, 150000 + 203000 + 321072);
+  assert.equal(next.amount_minor, 300000 + 321072);
   const lines = (await s.get(`${ACBR}?bill.id=${next.id}`)).body;
-  assert.equal(lines.length, 3);
+  assert.equal(lines.length, 2);
+  assert.ok(lines.every((l: any) => Object.fromEntries(l.characteristic.map((x: any) => [x.name, x.value])).priceVersion === "1"), "v2 действующему не начисляется (F1)");
   assert.equal((await s.get(`${BILLS}/${billId}`)).body.amountDue.value, 6000, "первый счёт не меняется");
 });
 

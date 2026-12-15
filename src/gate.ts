@@ -175,6 +175,7 @@ export function functionFor(method: string, path: string): string | null {
   // a payout report is prepared and paid by the accountant, approved by the head: the rule inside checks the step (revshare.ts)
   if (spec.id === "TMF737" && method === "PATCH") return "installerPayout|installerPayoutApprove";
   // a tariff goes through the approval route: the author, the approvers and the head each act by their own right (lifecycle.ts)
+  if (spec.id === "TMF620" && method === "PATCH" && /^\/productOfferingPrice\/[^/]+\/?$/.test(rest)) return "catalog|catalogApproveFinance|catalogApproveHead";   // E3: visas on a new price
   if (spec.id === "TMF620" && method === "PATCH" && /^\/productOffering\/[^/]+\/?$/.test(rest)) return "catalog|catalogApproveFinance|catalogApproveTechnical|catalogApproveLegal|catalogTestSale|catalogApproveHead";
   return API_FUNCTION[spec.id] ?? "access";
 }

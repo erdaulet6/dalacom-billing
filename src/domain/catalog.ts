@@ -10,6 +10,7 @@ import { hrefOf, repo, TmfError } from "../engine/repo.ts";
 import { one } from "../db.ts";
 import { includedTax, money, toMinor, fmt, withVat } from "../money.ts";
 import { C, journal, ref } from "./common.ts";
+import { actor } from "../actor.ts";
 import { approvalOf, creatorOf } from "./offeringLifecycle.ts";
 
 /** speed profile in the DALACOM tech-accounting catalog (service_profiles) for each tariff */
@@ -87,7 +88,7 @@ export const contractOf = (p: any): number | undefined => {
 export function priceVersions(offeringId: string, contractMonths?: number): PriceVersion[] {
   const o = offering(offeringId);
   if (!o) return [];
-  const all = (o.productOfferingPrice ?? []).map((r: any) => repo.get(C.pop[0], C.pop[1], r.id)).filter((p: any) => p && p.priceType === "recurring" && p.price && p.chargeable !== false);
+  const all = (o.productOfferingPrice ?? []).map((r: any) => repo.get(C.pop[0], C.pop[1], r.id)).filter((p: any) => p && p.priceType === "recurring" && p.price && p.chargeable !== false && !onPriceRoute(p));
   const nc = all.filter(noContractPop);
   const use = contractMonths === 0 && nc.length ? nc : all.filter((p: any) => !noContractPop(p));
   const out: PriceVersion[] = [];
@@ -178,18 +179,19 @@ export function refPriceOn(offeringId: string, date: string): number | undefined
 export function priceOn(offeringId: string, date: string, contractMonths?: number): PriceVersion | undefined {
   return priceVersions(offeringId, contractMonths).find((v) => v.from <= date && (!v.to || date <= v.to));
 }
-/** the price versions a product is charged by. A fixed-term contract keeps the price version valid on its activation day for the
- *  whole term (a later catalog price applies only after the term); without a contract the current catalog version applies. */
+/** the price versions a product is charged by — decision F1 (PO 15.12.2026, variant A, PRODUCT_CATALOG.md 7.2): the price is
+ *  fixed on the product. A running product pays the version it was connected with (TMF637 productPrice[recurring]
+ *  .productOfferingPrice; older products without the link — the version valid on the activation day), with or without a
+ *  contract and after the contract term too; a later catalog price is for new connections. Moving a subscriber to a new
+ *  price is a separate decision (TMF622 modify, H2), not a side effect of a new catalog version. */
 export function versionsFor(p: any, offeringId: string): PriceVersion[] {
   const vs = priceVersions(offeringId, contractOf(p));
-  const months = contractOf(p) ?? 0, start = p?.startDate ? dateOf(p.startDate) : undefined;
-  if (!months || !start || offeringId !== p.productOffering?.id) return vs;
-  const lock = vs.find((v) => v.from <= start && (!v.to || start <= v.to));
+  const start = p?.startDate ? dateOf(p.startDate) : undefined;
+  if (!start || offeringId !== p.productOffering?.id) return vs;
+  const linked = p.productPrice?.find((x: any) => x.priceType === "recurring")?.productOfferingPrice?.id;
+  const lock = vs.find((v) => v.popId === linked) ?? vs.find((v) => v.from <= start && (!v.to || start <= v.to));
   if (!lock) return vs;
-  const d = new Date(`${start}T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + months);
-  const end = addDays(d.toISOString().slice(0, 10), -1);
-  const after = vs.filter((v) => !v.to || v.to > end).map((v) => (v.from <= end ? { ...v, from: addDays(end, 1) } : v)).filter((v) => v.popId !== lock.popId || v.from > end);
-  return [{ ...lock, to: end }, ...after].sort((a, b) => a.from.localeCompare(b.from));
+  return [{ ...lock, from: lock.from < start ? lock.from : start, to: undefined }];
 }
 /** the price of a running product: its offering, its contract term and the price fixed for the term */
 export const productPriceOn = (p: any, offeringId: string, date: string) => versionsFor(p, offeringId).find((v) => v.from <= date && (!v.to || date <= v.to));
@@ -207,21 +209,68 @@ export function popDoc(id: string, name: string, netMinor: number, version: stri
   };
 }
 
-/** new price version from a date: closes the current version the day before */
+/* ───── E3 (PO 15.12.2026): a new price of a tariff on sale goes through approval — finance → head of the commercial unit ─────
+ * The new POP version is created In design with approvalStatus pendingReview (the same Dalacom extension as ProductOffering,
+ * PRODUCT_CATALOG.md 6.3, 7.3). Until the head approves it, billing and the storefront do not see it (priceVersions skips it);
+ * the approval (TMF620 PATCH /productOfferingPrice/{id}, priceApproval.ts) launches it and closes the previous version. */
+/** a price version still on the approval route (or rejected on it): not a price yet */
+export const onPriceRoute = (p: any) => /^(in study|in design|in test|rejected)$/i.test(String(p?.lifecycleStatus ?? ""));
+/** recurring POPs of an offering on the route, newest first */
+export const priceProposals = (offeringId: string) => pops(offeringId).filter((p) => p.priceType === "recurring" && onPriceRoute(p))
+  .sort((a, b) => Number(b.version ?? 0) - Number(a.version ?? 0));
+
+function proposePriceVersion(o: any, amountMinor: number, validFrom: string, last: PriceVersion | undefined) {
+  const a: any = actor();
+  if (!(validFrom > clock.today())) throw new TmfError(422, `Новая цена согласуется заранее: дата начала — не раньше ${addDays(clock.today(), 1)}`, "Unprocessable Entity", "INVALID_DATE");
+  const open = priceProposals(o.id).find((p) => !/^rejected$/i.test(String(p.lifecycleStatus)));
+  if (open) throw new TmfError(409, `У тарифа «${o.name}» уже есть новая цена на согласовании: v${open.version} с ${dateOf(open.validFor?.startDateTime)}. Дождитесь решения или отклонения`, "Conflict", "PRICE_PENDING");
+  const used = pops(o.id).filter((p) => p.priceType === "recurring" && !noContractPop(p)).map((p) => Number(p.version ?? 0));
+  const version = String(Math.max(Number(last?.version ?? 0), ...used, 0) + 1);
+  const sharers = last ? repo.list(C.offering[0], C.offering[1], (x) => (x.productOfferingPrice ?? []).some((r: any) => r.id === last.popId)) : [o];
+  const id = sharers.length > 1 ? `${last!.popId}-V${version}` : `POP-${o.id.replace(/^PO-/, "")}-V${version}`;
+  const name = `${o.name} — абонплата v${version}`;
+  repo.upsert(C.pop[0], C.pop[1], { ...popDoc(id, name, amountMinor, version, validFrom), lifecycleStatus: "In design", approvalStatus: "pendingReview",
+    approval: [{ role: "author", decision: "submitted", party: { id: String(a.principalId ?? a.id), name: a.name, role: a.roleName ?? "", login: a.id, "@referredType": "PartyRole" }, date: clock.nowUtc(), version }] });
+  for (const x of sharers.length ? sharers : [o])
+    repo.upsert(C.offering[0], C.offering[1], { ...x, productOfferingPrice: [...(x.productOfferingPrice ?? []), ref(C.pop, id, name)], lastUpdate: clock.nowUtc() });
+  journal(null, "PRICE_VERSION", `Тариф «${o.name}»: новая цена v${version} — ${fmt(withVat(amountMinor))} с НДС с ${validFrom} отправлена на согласование (финансы → руководитель коммерческого блока) — ${a.name}. Действующие абоненты остаются на своей цене (F1)`, { refType: "ProductOffering", refId: o.id });
+  return { offeringId: o.id, popId: id, version, netMinor: amountMinor, amountMinor: withVat(amountMinor), validFrom, approvalStatus: "pendingReview" };
+}
+
+/** an approved price version (priceApproval.ts, after the head's visa): it closes the version before it and gives the bundles new prices */
+export function launchPriceVersion(popId: string) {
+  const pop = repo.get(C.pop[0], C.pop[1], popId);
+  const from = dateOf(pop?.validFor?.startDateTime);
+  if (!pop || !from) return [];
+  const holders = repo.list(C.offering[0], C.offering[1], (x) => (x.productOfferingPrice ?? []).some((r: any) => r.id === popId));
+  for (const h of holders)
+    for (const v of priceVersions(h.id)) {
+      if (v.popId === popId || v.from >= from || (v.to && v.to < from)) continue;
+      const p = repo.get(C.pop[0], C.pop[1], v.popId);
+      repo.upsert(C.pop[0], C.pop[1], { ...p, validFor: { ...p.validFor, endDateTime: localDateTime(from) }, lastUpdate: clock.nowUtc() });
+    }
+  return holders.flatMap((h) => syncBundles(h.id, from));
+}
+
+/** new price version from a date: closes the current version the day before. A staff member changing the price of a tariff
+ *  on sale starts the E3 route instead (proposePriceVersion); the billing itself (seed, tests, bundles) sets it directly */
 export function addPriceVersion(offeringId: string, amount: unknown, validFrom: string) {
   const o = mustOffering(offeringId);
   const amountMinor = toMinor(amount, "amount");                      // catalog price WITHOUT VAT (blueprint №1)
   if (amountMinor <= 0) throw new TmfError(422, "Цена должна быть больше нуля", "Unprocessable Entity", "INVALID_AMOUNT");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(validFrom)) throw new TmfError(422, "Дата начала цены — ГГГГ-ММ-ДД", "Unprocessable Entity", "INVALID_DATE");
   // a closed period is not recalculated: no price may start inside it (blueprint №30)
   if (one("SELECT 1 FROM period_close WHERE period=?", validFrom.slice(0, 7))) throw new TmfError(409, `Период ${validFrom.slice(0, 7)} закрыт: цена с ${validFrom} изменила бы начисления закрытого месяца`, "Conflict", "PERIOD_CLOSED");
   const versions = priceVersions(offeringId);
   const last = versions[versions.length - 1];
   if (last && validFrom <= last.from) throw new TmfError(422, `Новая версия должна начинаться после ${last.from} (начало действующей версии ${last.version})`, "Unprocessable Entity", "INVALID_DATE");
+  if (actor().role !== "system" && /^(launched|active)$/i.test(String(o.lifecycleStatus ?? ""))) return proposePriceVersion(o, amountMinor, validFrom, last);
   if (last) {
     const p = repo.get(C.pop[0], C.pop[1], last.popId);
     repo.upsert(C.pop[0], C.pop[1], { ...p, validFor: { ...p.validFor, endDateTime: localDateTime(validFrom) }, lastUpdate: clock.nowUtc() });
   }
-  const version = String(Number(last?.version ?? 0) + 1);
+  // a version number taken by a proposal on the route (even a rejected one) is not reused
+  const version = String(Math.max(Number(last?.version ?? 0), ...priceProposals(offeringId).map((p) => Number(p.version ?? 0)), 0) + 1);
   // one price shared by several offerings (Speed Boost: the same price for every contract term) changes on all of them
   const sharers = last ? repo.list(C.offering[0], C.offering[1], (x) => (x.productOfferingPrice ?? []).some((r: any) => r.id === last.popId)) : [o];
   const id = sharers.length > 1 ? `${last!.popId}-V${version}` : `POP-${offeringId.replace(/^PO-/, "")}-V${version}`;
@@ -277,6 +326,10 @@ export function tariffsView() {
     terms: (o.productOfferingTerm ?? []).map((t: any) => ({ name: t.name, description: t.description })),
     /** the approval route (PRODUCT_CATALOG.md 6): status, version, the visas of every version, the author */
     approvalStatus: approvalOf(o), version: String(o.version ?? "1"), approval: o.approval ?? [], statusReason: o.statusReason ?? null, author: creatorOf(o.id) ?? null,
+    /** E3: new prices on the approval route (and the last rejected one, so the author sees why) */
+    priceProposals: (() => { const ps = priceProposals(o.id); const open = ps.filter((p) => !/^rejected$/i.test(String(p.lifecycleStatus))); return (open.length ? open : ps.slice(0, 1)).map((p) => ({
+      popId: p.id, version: String(p.version ?? ""), netMinor: toMinor(p.price.value, "price"), amountMinor: withVat(toMinor(p.price.value, "price")), from: dateOf(p.validFor?.startDateTime),
+      approvalStatus: p.approvalStatus ?? null, lifecycleStatus: p.lifecycleStatus, approval: p.approval ?? [], statusReason: p.statusReason ?? null })); })(),
   }));
 }
 

@@ -253,6 +253,13 @@ const extRows: any[] = [];
       why: "Название и описание тарифа на казахском (решения Q14, D4): name / description остаются русскими. В TMF620-ProductCatalog-v4.1.0.swagger.json второго языка нет; схема допускает дополнительные свойства." });
     extRows.push({ api: "TMF620", method: "атрибут", path: "ProductOffering.approvalStatus, approval[]", status: fin.status, ok: good(fin) && fin.body.approvalStatus === "pendingReview" && fin.body.approval?.length === 2, schema: vo(fin.body) ? "✔ ProductOffering" : `✖ ${ajv.errorsText(vo.errors)}`,
       why: "Маршрут согласования тарифа (PRODUCT_CATALOG.md 6.3, решения Q1, Q3, E1–E4): approvalStatus отдельно от lifecycleStatus, журнал виз approval[] (role, decision, party — TMF669 PartyRole, date, version, comment, productOrder). В TMF620 v4.1.0 согласования нет, подходящего API в specs/official/ нет; схема допускает дополнительные свойства." });
+    // E3: a new price of a tariff on sale — the author proposes it, finance gives the visa (TMF620 PATCH /productOfferingPrice)
+    const pr = await s.post("/dalacom/v1/tariffs/PO-DAL100/prices", { amount: 5172.41, validFrom: "2099-01-01" }, as("product"));
+    const cur = pr.status === 200 ? await s.get(`${PC}/productOfferingPrice/${pr.body.popId}`) : pr;
+    const pv = cur.status === 200 ? await s.patch(`${PC}/productOfferingPrice/${pr.body.popId}`, { approval: [...cur.body.approval, { role: "finance", decision: "approved" }] }, as("fin")) : cur;
+    const vp = ajv.compile({ $ref: "spec:TMF620#/definitions/ProductOfferingPrice" });
+    extRows.push({ api: "TMF620", method: "атрибут", path: "ProductOfferingPrice.approvalStatus, approval[]", status: pv.status, ok: pv.status === 200 && vp(pv.body) && pv.body.approvalStatus === "pendingFinal" && pv.body.approval?.length === 2, schema: vp(pv.body) ? "✔ ProductOfferingPrice" : `✖ ${ajv.errorsText(vp.errors)}`,
+      why: "Новая цена опубликованного тарифа — маршрут «финансы → руководитель коммерческого блока» (решение E3, PRODUCT_CATALOG.md 7.3): версия цены In design со статусом согласования и журналом виз, как у ProductOffering. В TMF620 v4.1.0 согласования нет; схема допускает дополнительные свойства." });
   }
   extRows.push({ api: "TMF654", method: "POST", path: "/bucket", status: r.status, ok: r.status === 201 && v(r.body), schema: r.status === 201 ? (v(r.body) ? "✔ Bucket" : `✖ ${ajv.errorsText(v.errors)}`) : "—",
     why: "CTK-TMF654-PrepayBalance 4.0.0 вызывает POST /bucket, в TMF654-PrepayBalance-v4.0.0.swagger.json (и во втором файле v4.0.0 репозитория) операции нет. Создаются только немонетарные бакеты (voice/data/sms/other) без финансового эффекта; денежный бакет создаётся вместе с предоплатным лицевым счётом, POST с usageType=monetary → 409." });

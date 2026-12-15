@@ -187,3 +187,25 @@ test("новая цена в каталоге: действует для нов�
   const sub = ((await s.get(`${D}/subscriptions`)).body as any[]).find((p) => p.id === o.productOrderItem[0].product.id);
   assert.equal(sub.currentPrice.amountMinor, 799900, "действующий договор на 24 мес — по цене на день подключения");
 });
+
+test("T04 (F1, E3): новая цена не меняет начисления действующим — абонент без договора остаётся на своей версии, новый подключается по новой", async () => {
+  const o = ok(await order("Без Договора", "+7 700 500 00 06", "PO-DAL500", "MNS-h18", { slot: 5, term: 0 }));
+  const w = ((await s.get(`${T.wo}/workOrder`)).body as any[]).find((x) => x.order?.[0]?.id === o.id);
+  ok(await s.topup(o.billingAccount.id, 30000));
+  ok(await s.patch(`${T.wo}/workOrder/${w.id}`, { state: "completed" }), 200);
+  await s.settle(600);
+  const pid = o.productOrderItem[0].product.id;
+  const price = async () => ((await s.get(`${D}/subscriptions`)).body as any[]).find((p) => p.id === pid).currentPrice.amountMinor;
+  assert.equal(await price(), 999900);
+  // новая цена через согласование (E3): автор — продакт, финансы, руководитель коммерческого блока
+  const today = (await s.get(`${D}/clock`)).body.today as string;
+  const from = new Date(Date.parse(`${today}T00:00:00Z`) + 10 * 86400000).toISOString().slice(0, 10);
+  const p = ok(await s.post(`${D}/tariffs/PO-DAL500/prices`, { amount: 9482.76, validFrom: from }, { "X-Operator": "product" }), 200);
+  for (const [who, role] of [["fin", "finance"], ["boss-comm", "head"]]) {
+    const cur = ok(await s.get(`${PC}/productOfferingPrice/${p.popId}`), 200);
+    ok(await s.patch(`${PC}/productOfferingPrice/${p.popId}`, { approval: [...cur.approval, { role, decision: "approved" }] }, { "X-Operator": who }), 200);
+  }
+  await s.setDate(from);
+  assert.equal(await price(), 999900, "действующий абонент без договора платит прежнюю цену (F1)");
+  assert.equal(ok(await quote("PO-DAL500", 0, false, 0), 200).totalMinor, 1100000, "новое подключение — по новой цене 11 000 ₸");
+});

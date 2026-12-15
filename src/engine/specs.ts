@@ -51,6 +51,8 @@ export const ATTRIBUTE_EXTENSIONS: Record<string, { coll: string; attribute: str
     { coll: "/productOffering", attribute: "approval", why: "Журнал виз тарифа: role, decision, party (TMF669 PartyRole), date, version, comment, productOrder (PRODUCT_CATALOG.md 6.3); в TMF620 v4.1.0 согласования нет" },
     { coll: "/productOffering", attribute: "nameKk", why: "Название тарифа на казахском (Q14, D4); name остаётся русским" },
     { coll: "/productOffering", attribute: "descriptionKk", why: "Описание тарифа на казахском (Q14, D4); description остаётся русским" },
+    { coll: "/productOfferingPrice", attribute: "approvalStatus", why: "Статус согласования новой цены опубликованного тарифа (pendingReview → pendingFinal → approved | rejected), решение E3 (PRODUCT_CATALOG.md 7.3)" },
+    { coll: "/productOfferingPrice", attribute: "approval", why: "Журнал виз новой цены: автор, финансы, руководитель коммерческого блока (E3); в TMF620 v4.1.0 согласования нет" },
   ],
   TMF669: [{ coll: "/partyRole", attribute: "roleType", why: "CTK-TMF669-PartyRole 4.0.0 требует атрибут roleType (объект) в каждом PartyRole и меняет его через PATCH; в TMF669-PartyRole-v4.0.0.swagger.json атрибута нет" }],
 };

@@ -131,7 +131,15 @@ function beforePatch(next: any, prev: any, patch: any) {
       if (end && end < today()) throw bad(422, `Дата снятия с продажи ${end} уже прошла`, "INVALID_DATE");
       journal(null, "CATALOG", `Тариф «${prev.name}»: продажи ${end ? `до ${end}` : "без даты окончания"} — ${a.name}`, { refType: "ProductOffering", refId: prev.id });
     }
-    if (content.includes("productOfferingPrice")) requirePermission("catalog", "Новая версия цены");
+    if (content.includes("productOfferingPrice")) {
+      // E3: a price of a tariff on sale is never added or removed by hand — only a version on the approval route may join it
+      const ids = (o: any) => new Set((o.productOfferingPrice ?? []).map((r: any) => r.id));
+      const was = ids(prev), now = ids(next);
+      const added = [...now].filter((id) => !was.has(id)), removed = [...was].filter((id) => !now.has(id));
+      const direct = added.filter((id) => !/^(in study|in design)$/i.test(String(repo.get(C.pop[0], C.pop[1], String(id))?.lifecycleStatus ?? "")));
+      if (removed.length || direct.length) throw bad(409, `Тариф «${prev.name}» в продаже: цены не добавляются и не убираются вручную. Новая цена — кнопкой «Новая цена с даты», через согласование финансов и руководителя (решение E3)`, "OFFERING_LOCKED");
+      requirePermission("catalog", "Новая версия цены");
+    }
     return;
   }
   throw bad(409, `Тариф «${prev.name}» (${prev.lifecycleStatus}, ${APPROVAL_STATUS_LABEL[stage] ?? stage}): содержание менять нельзя — ${stage === "approved" ? "он снят с продажи" : "он на согласовании; после отказа автор правит черновик"}`, "OFFERING_LOCKED");
