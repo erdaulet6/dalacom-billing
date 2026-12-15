@@ -1,5 +1,5 @@
 /**
- * Консоль: новый тариф (TMF620 ProductOffering на каждый срок + общий ProductOfferingPrice), «Атлас сети» (экран 3 макета OSS/WFM)
+ * Консоль: новый тариф (TMF620 ProductOffering — одна скорость, список сроков договора (D1) + ProductOfferingPrice), «Атлас сети» (экран 3 макета OSS/WFM)
  * и «Подтверждение системы» наряда (автотест при подключении, изменение 3 пакета OSS/WFM 08.12).
  */
 import { test, before, after } from "node:test";
@@ -16,23 +16,27 @@ const WO = "/tmf-api/workOrderManagement/v4";
 const ok = (r: any, code = 200) => { assert.equal(r.status, code, JSON.stringify(r.body)); return r.body; };
 const today = async () => (await s.get(`${D}/clock`)).body.today as string;
 
-test("новый тариф: TMF620 — предложение на каждый срок со скоростью, одна цена (без НДС + НДС 16 %), в каталоге, в пакете и в продаже", async () => {
+test("новый тариф: TMF620 — одно предложение, одна скорость, сроки договора списком, одна цена (без НДС + НДС 16 %), в каталоге, в категории, в пакете и в продаже", async () => {
   const opt = ok(await s.get(`${D}/tariffs/plan-options`));
   assert.deepEqual(opt.terms.map((t: any) => t.months), [0, 12, 24, 36]);
   assert.ok(opt.profiles.some((p: any) => p.id === "BB-300" && p.speed === 300), "профили скорости берутся из каталога");
   const from = await today();
-  const r = ok(await s.post(`${D}/tariffs`, { code: "T300", name: "Dalacom Тест 300", priceWithVat: "6 499,50", validFrom: from, terms: [{ months: 0, speed: 300 }, { months: 24, speed: 400 }] }, { "X-Operator": "admin", "Idempotency-Key": "plan-t300" }), 201);
+  const r = ok(await s.post(`${D}/tariffs`, { code: "T300", name: "Dalacom Тест 300", priceWithVat: "6 499,50", validFrom: from, speed: 300, terms: [{ months: 0 }, { months: 24 }] }, { "X-Operator": "admin", "Idempotency-Key": "plan-t300" }), 201);
   assert.equal(r.priceWithVatMinor, 649950);
-  assert.equal(r.offerings.length, 2);
+  assert.equal(r.offerings.length, 1);
+  assert.deepEqual([r.speed, r.profile], [300, "BB-300"]);
   // повтор с тем же ключом — тот же ответ, без дублей
-  const again = await s.post(`${D}/tariffs`, { code: "T300", name: "Dalacom Тест 300", priceWithVat: "6 499,50", validFrom: from, terms: [{ months: 0, speed: 300 }, { months: 24, speed: 400 }] }, { "X-Operator": "admin", "Idempotency-Key": "plan-t300" });
+  const again = await s.post(`${D}/tariffs`, { code: "T300", name: "Dalacom Тест 300", priceWithVat: "6 499,50", validFrom: from, speed: 300, terms: [{ months: 0 }, { months: 24 }] }, { "X-Operator": "admin", "Idempotency-Key": "plan-t300" });
   assert.equal(again.status, 201);
   assert.equal(again.headers.get("idempotent-replayed"), "true");
 
-  const po = ok(await s.get(`${PC}/productOffering/PO-DALT300-24M`));
+  const po = ok(await s.get(`${PC}/productOffering/PO-DALT300`));
   assert.equal(po.lifecycleStatus, "Launched");
-  assert.equal(po.productOfferingTerm[0].duration.amount, 24);
-  assert.equal(po.prodSpecCharValueUse[0].productSpecCharacteristicValue[0].value, 400);
+  assert.deepEqual(po.productOfferingTerm.map((t: any) => t.duration.amount), [0, 24]);
+  assert.equal(po.prodSpecCharValueUse.find((x: any) => x.name === "downloadSpeed").productSpecCharacteristicValue[0].value, 300);
+  assert.equal(po.prodSpecCharValueUse.find((x: any) => x.name === "bandwidthProfile").productSpecCharacteristicValue[0].value, "BB-300");
+  assert.equal(po.category[0].id, "CAT-INTERNET");
+  assert.ok(ok(await s.get(`${PC}/category/CAT-INTERNET`)).productOffering.some((x: any) => x.id === "PO-DALT300"), "тариф в категории каталога");
   assert.equal(po.productSpecification.id, "PS-INET-GPON");
   const pop = ok(await s.get(`${PC}/productOfferingPrice/POP-DALT300-RC`));
   assert.equal(pop.priceType, "recurring");
@@ -40,16 +44,19 @@ test("новый тариф: TMF620 — предложение на каждый
   assert.equal(pop.tax[0].taxRate, 16);
 
   const list = ok(await s.get(`${D}/tariffs`));
-  const t = list.find((x: any) => x.id === "PO-DALT300-NONE");
+  const t = list.find((x: any) => x.id === "PO-DALT300");
   assert.ok(t?.isSellable);
   assert.equal(t.profile, "BB-300");
   assert.equal(t.versions[0].amountMinor, 649950);
   const bundle = ok(await s.get(`${PC}/productOffering/PO-BNDL-CONV`));
-  assert.ok(bundle.bundledProductOffering.some((b: any) => b.id === "PO-DALT300-24M"), "конвергентный пакет предлагает новый тариф");
+  assert.ok(bundle.bundledProductOffering.some((b: any) => b.id === "PO-DALT300"), "конвергентный пакет предлагает новый тариф");
 });
 
-test("новый тариф: проверки — скорость без профиля сети, повтор кода, без сроков, права (кассир не заводит тарифы)", async () => {
+test("новый тариф: проверки — скорость без профиля сети, разные скорости по срокам, повтор кода, без сроков, права (кассир не заводит тарифы)", async () => {
   const from = await today();
+  const two = await s.post(`${D}/tariffs`, { code: "T299", name: "Буст", priceWithVat: 5000, validFrom: from, terms: [{ months: 0, speed: 300 }, { months: 24, speed: 500 }] }, { "X-Operator": "admin" });
+  assert.equal(two.status, 422, "срок не меняет скорость (R6)");
+  assert.equal(two.body.code, "INVALID_SPEED");
   const bad = await s.post(`${D}/tariffs`, { code: "T250", name: "Dalacom 250", priceWithVat: 5000, validFrom: from, terms: [{ months: 0, speed: 250 }] }, { "X-Operator": "admin" });
   assert.equal(bad.status, 422);
   assert.match(JSON.stringify(bad.body), /нет профиля/);
@@ -70,7 +77,7 @@ test("Атлас сети: Маншук из карты сети — 14 ОРК �
   assert.ok(m.groups.every((g: any) => g.ork.every((k: any) => k.ports.length === 8)));
   const occ0 = m.stats.occ + m.stats.res;
   // a house of cabinet 1/1 is ordered and installed: its port turns «бронь», then «занят»
-  const o = await s.appOrder("Сериков Берик", "+77015550101", "PO-DAL100-NONE", "MNS-h0");
+  const o = await s.appOrder("Сериков Берик", "+77015550101", "PO-DAL100", "MNS-h0");
   const mid = ok(await s.get(`${D}/atlas`)).villages.find((v: any) => v.id === "manshuk");
   assert.equal(mid.stats.occ + mid.stats.res, occ0 + 1);
   const port = mid.groups.flatMap((g: any) => g.ork).flatMap((k: any) => k.ports).find((p: any) => p.addressId === "MNS-h0");
@@ -82,7 +89,7 @@ test("Атлас сети: Маншук из карты сети — 14 ОРК �
 });
 
 test("подтверждение системы: до монтажа — «ждёт монтажа», после — «услуга работает» с проверками по нормам брифа; источник указан", async () => {
-  const o = await s.appOrder("Жумабаева Айгерим", "+77015550102", "PO-DAL200-NONE", "MNS-h1");
+  const o = await s.appOrder("Жумабаева Айгерим", "+77015550102", "PO-DAL300", "MNS-h1");
   const t0 = ok(await s.get(`${D}/orders/${o.id}/service-test`));
   assert.equal(t0.state, "waiting");
   const w = ((await s.get(`${WO}/workOrder`)).body as any[]).find((x) => x.order?.[0]?.id === o.id);

@@ -8,14 +8,14 @@ import assert from "node:assert/strict";
 import { TestServer } from "./helpers.ts";
 
 const s = new TestServer();
-before(async () => { await s.start(); await s.reset(); await s.setDate("2027-01-05"); });
+before(async () => { await s.start(); await s.reset(); await s.testTariffs(); await s.setDate("2027-01-05"); });
 after(() => s.dispose());
 
 const BUCKET = "/tmf-api/prepayBalanceManagement/v4/bucket";
 let acc = "";
 
 test("подключение с нулевым балансом: списание не прошло — ждём до 23:59, минимальный доступ со следующего дня, долга нет (спец. 1.2.1 §6.2)", async () => {
-  acc = await s.account("Тест Предоплата", "prepaid", "PO-HOME-100", "2027-01-05");
+  acc = await s.account("Тест Предоплата", "prepaid", s.tariff.home100, "2027-01-05");
   await s.settle(400);
   let a = await s.acc360(acc);
   assert.equal(a.accessState, "active", "в день подключения режим не меняется до 23:59");

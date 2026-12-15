@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { TestServer } from "./helpers.ts";
 
 const s = new TestServer({ PAYMENT_REVERSAL: "true" });   // D-05: сторно за фича-флагом (по умолчанию выключено)
-before(async () => { await s.start(); await s.reset(); await s.setDate("2027-01-01"); });
+before(async () => { await s.start(); await s.reset(); await s.testTariffs(); await s.setDate("2027-01-01"); });
 after(() => s.dispose());
 
 const D = "/dalacom/v1";
@@ -21,7 +21,7 @@ const waitFor = async (fn: () => Promise<boolean>, ms = 6000) => {
 
 test("TMFS005: начисление начинается с подтверждённой даты активации, а не с даты заказа", async () => {
   await s.setDate("2027-01-13");
-  const r = await s.post(`${D}/accounts`, { customer: { name: "Тест Активация" }, paymentType: "postpaid", offeringId: "PO-HOME-100", startDate: "2027-01-16" });
+  const r = await s.post(`${D}/accounts`, { customer: { name: "Тест Активация" }, paymentType: "postpaid", offeringId: s.tariff.home100, startDate: "2027-01-16" });
   assert.equal(r.status, 200);
   const acc = r.body.id;
   await s.settle();
@@ -54,7 +54,7 @@ test("каталог пилота: платы за подключение нет
 let acc = "", billId = "";
 test("решение биллинга и факт OSS раздельно: сбой OSS, повторы, затем подтверждение", async () => {
   await s.setDate("2027-06-01");
-  acc = await s.account("Тест OSS", "postpaid", "PO-HOME-100", "2027-06-01");
+  acc = await s.account("Тест OSS", "postpaid", s.tariff.home100, "2027-06-01");
   await s.setDate("2027-07-01");
   billId = (await s.acc360(acc)).bills.find((b: any) => b.period === "2027-06").id;   // счёт выставлен задачей 00:00 1-го
   await s.post(`${D}/oss/simulator`, { hold: true }); // медленная сеть: заказ ждёт ответа
@@ -133,10 +133,10 @@ test("закрытие периода: только руководитель; з
   assert.equal(no.status, 403);
   const ok = await s.post(`${D}/periods/2027-06/close`, { note: "Июнь закрыт" }, as("boss-bill"));
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
-  const ch = await s.post(`${D}/accounts/${acc}/products`, { offeringId: "PO-HOME-300", startDate: "2027-06-20" });
+  const ch = await s.post(`${D}/accounts/${acc}/products`, { offeringId: s.tariff.home300, startDate: "2027-06-20" });
   assert.equal(ch.status, 409);
   assert.equal(ch.body.code, "PERIOD_CLOSED");
-  const late = await s.account("Тест Поздний", "postpaid", "PO-HOME-100", "2027-07-17");
+  const late = await s.account("Тест Поздний", "postpaid", s.tariff.home100, "2027-07-17");
   const r = await s.run(late, { postpaidPeriod: "2027-06" });
   assert.equal(r.body.results[0].outcome, "closed");
 });
@@ -144,8 +144,8 @@ test("закрытие периода: только руководитель; з
 test("льготный период POSTPAID_GRACE_DAYS=3 (открытый вопрос №26 — параметр); частичная оплата оставляет минимальный доступ", async () => {
   const g = new TestServer({ POSTPAID_GRACE_DAYS: "3" });
   try {
-    await g.start(); await g.reset(); await g.setDate("2027-01-01");
-    const a1 = await g.account("Льгота", "postpaid", "PO-HOME-100", "2027-01-01");
+    await g.start(); await g.reset(); await g.testTariffs(); await g.setDate("2027-01-01");
+    const a1 = await g.account("Льгота", "postpaid", g.tariff.home100, "2027-01-01");
     await g.setDate("2027-02-01");
     await g.setDate("2027-02-12");
     assert.equal((await g.acc360(a1)).accessState, "active", "срок 10.02 прошёл, но до минимального доступа 3 дня");
@@ -163,7 +163,7 @@ test("льготный период POSTPAID_GRACE_DAYS=3 (открытый во
 
 test("предоплата: при нехватке денег — профиль WELCOME-1M (связь не обрывается), после пополнения — профиль тарифа", async () => {
   await s.setDate("2027-08-01");
-  const pre = await s.account("Тест Профиль", "prepaid", "PO-HOME-300", "2027-08-01");
+  const pre = await s.account("Тест Профиль", "prepaid", s.tariff.home300, "2027-08-01");
   await s.settle(400);
   await s.setDate("2027-08-02");                       // спец. 1.2.1 §6.2: не хватило в 23:59 → минимальный доступ со следующего дня
   let a = await s.acc360(pre);

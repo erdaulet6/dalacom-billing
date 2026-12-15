@@ -44,8 +44,8 @@ export const DUNNING = {
 const flag = (v: string | undefined, d: boolean) => (v === undefined ? d : /^(1|true|on|yes)$/i.test(v));
 export const SPEC = {
   version: "1.2.1",
-  /** TARIFF_NET: 300000 tiyn = 3 000 ₸ without VAT — test price until the approved grid (OPEN question №1) */
-  tariffNetMinor: Number(env.TARIFF_NET ?? 300000),
+  /** TARIFF_NET: 356897 tiyn = 3 568,97 ₸ without VAT → 4 140,01 ₸ with VAT 16 % — the pilot price PO-PILOT-TEST (PO decision R4, 15.12.2026) */
+  tariffNetMinor: Number(env.TARIFF_NET ?? 356897),
   /** VAT_RATE 0.16 (Tax Code of the RK from 01.01.2026) */
   vatRate: Number(env.VAT_RATE ?? 0.16),
   /** POSTPAID_CLOSE_AFTER_MIN_DAYS: 45 (doc «Hold 45 дней», FR-X-05: Financial Hold ends on day 46) — a postpaid contract on minimal access for this many days with the debt unpaid is closed

@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { TestServer } from "./helpers.ts";
 
 const D = "/dalacom/v1";
-const TARIFF = "PO-PILOT-TEST";                         // 3 000 ₸ без НДС = 3 480 ₸ в месяц
+// тариф спецификации: 3 000 ₸ без НДС = 3 480 ₸ в месяц — тест заводит его сам через TMF620 (s.tariff.spec)
 const MONTH = 348000;
 
 const at = async (s: TestServer, date: string, time?: string) => {
@@ -17,7 +17,7 @@ const at = async (s: TestServer, date: string, time?: string) => {
   await s.settle(350);
 };
 async function open(s: TestServer, name: string, type: "prepaid" | "postpaid", startDate: string, extra: any = {}) {
-  const r = await s.post(`${D}/accounts`, { customer: { name, phone: "+7 700 000 00 00", ...extra }, paymentType: type, offeringId: TARIFF, startDate });
+  const r = await s.post(`${D}/accounts`, { customer: { name, phone: "+7 700 000 00 00", ...extra }, paymentType: type, offeringId: s.tariff.spec, startDate });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   return r.body.id as string;
 }
@@ -30,7 +30,7 @@ const bill = async (s: TestServer, id: string, period: string) => (await s.run(i
 /* ═══════════════ A — аванс ═══════════════ */
 describe("A · аванс (расчётный день = дата подключения)", () => {
   const s = new TestServer();
-  before(async () => { await s.start(); await s.reset(); await at(s, "2026-12-17"); });
+  before(async () => { await s.start(); await s.reset(); await s.testTariffs(); await at(s, "2026-12-17"); });
   after(() => s.dispose());
   let rev = "", tc1 = "", tc8 = "", tc6 = "", tc14 = "", tc10 = "";
 
@@ -101,14 +101,14 @@ describe("A · аванс (расчётный день = дата подключ
   test("№10 смена тарифа в расчётный день: заявка 17.04 на 18.04 — 18.04 списывается полная сумма нового тарифа", async () => {
     await at(s, "2027-04-17");
     const pid = (await acc(s, tc10)).products.find((p: any) => p.status === "active").id;
-    const ch = await s.post(`${D}/products/${pid}/tariff-change`, { offeringId: "PO-DAL200-NONE", effectiveDate: "2027-04-18" });
+    const ch = await s.post(`${D}/products/${pid}/tariff-change`, { offeringId: "PO-DAL300", effectiveDate: "2027-04-18" });
     assert.equal(ch.status, 200, JSON.stringify(ch.body));
     await s.topup(tc10, 8000);
     await at(s, "2027-04-18");
     await s.settle(500);
     const ops = (await acc(s, tc10)).walletOps.filter((w: any) => w.kind === "period_debit" && w.status === "completed" && w.period === "2027-04-18");
     assert.equal(ops.length, 1);
-    assert.equal(ops[0].amount_minor, 799900, "Dalacom 200 — 7 999 ₸ полной суммой");
+    assert.equal(ops[0].amount_minor, 799900, "Dalacom 300 — 7 999 ₸ полной суммой");
   });
 
   test("№5 два платежа в один день на минимальном доступе: после 1-го «не хватает 1 480,00 ₸», после 2-го — списано 3 480, остаток 520, новый расчётный день", async () => {
@@ -161,7 +161,7 @@ describe("B · постоплата (месяц от дня подключени
   // решение пользователя 10.12.2026: расчётный месяц постоплаты идёт от дня подключения (13.12 → 13.12–12.01, счёт 13.01,
   // срок 22.01) — вместо «счёт 1-го за календарный месяц, срок до 10-го» листа «Прогон постоплата»
   const s = new TestServer();
-  before(async () => { await s.start(); await s.reset(); await at(s, "2026-12-18"); });
+  before(async () => { await s.start(); await s.reset(); await s.testTariffs(); await at(s, "2026-12-18"); });
   after(() => s.dispose());
   let tc7 = "", tc9 = "", tc3 = "", tc4 = "", tc12 = "", tc13 = "";
 
@@ -275,7 +275,7 @@ describe("B · постоплата (месяц от дня подключени
 /* ═══════════════ C — платежи и прочие правила ═══════════════ */
 describe("C · платежи, долг по ИИН, корректировки, закрытый период, время", () => {
   const s = new TestServer();
-  before(async () => { await s.start(); await s.reset(); await at(s, "2027-01-01"); });
+  before(async () => { await s.start(); await s.reset(); await s.testTariffs(); await at(s, "2027-01-01"); });
   after(() => s.dispose());
 
   test("№11 платёж с несуществующим ЛС: в очереди ручного разбора, ни один баланс не меняется; после привязки — обычная обработка", async () => {
@@ -296,11 +296,11 @@ describe("C · платежи, долг по ИИН, корректировки,
     await s.run(debtor);
     const pid = (await acc(s, debtor)).products[0].id;
     await s.patch(`/tmf-api/productInventory/v4/product/${pid}`, { status: "terminated" });
-    const again = await s.post(`${D}/accounts`, { customer: { name: "№15 Должник", iin: "900101400999" }, paymentType: "postpaid", offeringId: TARIFF });
+    const again = await s.post(`${D}/accounts`, { customer: { name: "№15 Должник", iin: "900101400999" }, paymentType: "postpaid", offeringId: s.tariff.spec });
     assert.equal(again.status, 409);
     assert.equal(again.body.code, "DEBT_EXISTS");
     await s.pay(debtor, (await acc(s, debtor)).balances.outstanding / 100);
-    const ok = await s.post(`${D}/accounts`, { customer: { name: "№15 Должник", iin: "900101400999" }, paymentType: "postpaid", offeringId: TARIFF });
+    const ok = await s.post(`${D}/accounts`, { customer: { name: "№15 Должник", iin: "900101400999" }, paymentType: "postpaid", offeringId: s.tariff.spec });
     assert.equal(ok.status, 200, "после погашения — можно");
   });
 
@@ -318,7 +318,7 @@ describe("C · платежи, долг по ИИН, корректировки,
     assert.equal((await s.post(`${D}/periods/2026-12/close`, {}, { "X-Operator": "boss-bill" })).status, 200);
     const late = await open(s, "№17 Поздний", "postpaid", "2027-02-01");
     assert.equal((await s.run(late, { postpaidPeriod: "2026-12" })).body.results[0].outcome, "closed");
-    const price = await s.post(`${D}/tariffs/${TARIFF}/prices`, { amount: 3100, validFrom: "2026-12-20" });
+    const price = await s.post(`${D}/tariffs/${s.tariff.spec}/prices`, { amount: 3100, validFrom: "2026-12-20" });
     assert.ok([409, 422].includes(price.status));
   });
 

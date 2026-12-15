@@ -66,6 +66,34 @@ export class TestServer {
 
   /* domain shortcuts */
   async reset() { const r = await this.post("/dalacom/v1/reset"); if (r.status !== 200) throw new Error(JSON.stringify(r.body)); }
+  /** Test tariffs of the billing tests, created by the test itself over TMF620 (POST productOfferingPrice + productOffering), so that
+   *  the billing rules are checked on fixed prices that do not change with the commercial grid (PO decision R1, 15.12.2026):
+   *  home100 — 6 000 ₸ (BB-100), home300 — 7 990 ₸ until 30.11.2026 then 8 990 ₸ (BB-300), mobile20 — 3 490 ₸;
+   *  spec — the test price of the billing specification 1.2.1 and blueprint: TARIFF_NET 3 000 ₸ without VAT = 3 480 ₸ (BB-100).
+   *  The commercial pilot PO-PILOT-TEST costs 4 140,01 ₸ (R4); the acceptance figures of the specification stay on its own price. Ids are server-made. */
+  tariff = { home100: "", home300: "", mobile20: "", spec: "" };
+  async testTariffs() {
+    const PC = "/tmf-api/productCatalogManagement/v4";
+    const must = (r: Res) => { if (r.status >= 300) throw new Error(JSON.stringify(r.body)); return r.body; };
+    // price lists give the sum with VAT 16 %; the catalog stores it without VAT, never above the sum (as the seed does)
+    const netOf = (gross: number) => { const g = Math.round(gross * 100); let n = Math.round(g / 1.16); while (n + Math.round(n * 0.16) > g) n--; return n / 100; };
+    const pop = async (name: string, gross: number, from: string, to?: string) => must(await this.post(`${PC}/productOfferingPrice`, {
+      name, priceType: "recurring", recurringChargePeriodType: "month", recurringChargePeriodLength: 1, lifecycleStatus: "Launched", version: "1",
+      price: { unit: "KZT", value: netOf(gross) }, tax: [{ taxCategory: "VAT", taxRate: 16 }],
+      validFor: { startDateTime: `${from}T00:00:00+05:00`, ...(to ? { endDateTime: `${to}T00:00:00+05:00` } : {}) } })).id as string;
+    const offer = async (name: string, profile: string | null, prices: string[]) => must(await this.post(`${PC}/productOffering`, {
+      name: `${name} (тест)`, description: "Тестовый тариф автотестов биллинга", lifecycleStatus: "Launched", isSellable: true, isBundle: false, version: "1",
+      validFor: { startDateTime: "2026-01-01T00:00:00+05:00" }, category: [{ id: "TEST", name: "Тест" }],
+      ...(profile ? { prodSpecCharValueUse: [{ name: "bandwidthProfile", valueType: "string", productSpecCharacteristicValue: [{ value: profile, isDefault: true, valueType: "string" }] }] } : {}),
+      productOfferingPrice: prices.map((id) => ({ id, "@referredType": "ProductOfferingPrice" })) })).id as string;
+    this.tariff = {
+      home100: await offer("Дом 100", "BB-100", [await pop("Дом 100 — абонплата", 6000, "2026-01-01")]),
+      home300: await offer("Дом 300", "BB-300", [await pop("Дом 300 — абонплата v1", 7990, "2026-01-01", "2026-12-01"), await pop("Дом 300 — абонплата v2", 8990, "2026-12-01")]),
+      mobile20: await offer("Мобильный 20", null, [await pop("Мобильный 20 — абонплата", 3490, "2026-01-01")]),
+      spec: await offer("Тариф спецификации 1.2.1", "BB-100", [await pop("Тариф спецификации 1.2.1 — абонплата", 3480, "2026-01-01")]),
+    };
+    return this.tariff;
+  }
   /** the demo starts with no Manshuk subscribers: a test that needs app orders places them like the app does (TMF632/629/645/646/622) */
   async appOrder(name: string, phone: string, offering: string, houseId: string, slot = 0) {
     const place = { id: houseId, role: "installationAddress", "@referredType": "GeographicAddress" };

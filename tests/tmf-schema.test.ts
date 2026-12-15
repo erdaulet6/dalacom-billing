@@ -18,7 +18,7 @@ const sources = JSON.parse(readFileSync(join(ROOT, "specs/sources.json"), "utf8"
 const s = new TestServer();
 before(async () => {
   await s.start(); await s.reset();
-  for (const [i, h] of ["MNS-h41", "MNS-h62", "MNS-h106"].entries()) await s.appOrder(`Схема Тест${i}`, `+7 700 900 00 0${i}`, "PO-DAL200-NONE", h, i);
+  for (const [i, h] of ["MNS-h41", "MNS-h62", "MNS-h106"].entries()) await s.appOrder(`Схема Тест${i}`, `+7 700 900 00 0${i}`, "PO-DAL300", h, i);
 });
 after(() => s.dispose());
 
@@ -119,7 +119,7 @@ test("TMF666/TMF637 через стандартные POST: создание с�
   assert.equal(ba.status, 201, JSON.stringify(ba.body));
   assert.match(ba.body.id, /^LS-\d{6}$/);
   assert.equal(ba.headers.get("location"), ba.body.href);
-  const pr = await s.post(`${basePath.TMF637}/product`, { status: "created", productOffering: { id: "PO-MOBILE-20" }, billingAccount: { id: ba.body.id } });
+  const pr = await s.post(`${basePath.TMF637}/product`, { status: "created", productOffering: { id: "PO-DAL100" }, billingAccount: { id: ba.body.id } });
   assert.equal(pr.status, 201, JSON.stringify(pr.body));
   assert.equal(pr.body.status, "pendingActive", "до подтверждения активации OSS начисление не идёт");
   assert.equal(pr.body.startDate, undefined);
@@ -127,7 +127,7 @@ test("TMF666/TMF637 через стандартные POST: создание с�
   const activated = (await s.get(`${basePath.TMF637}/product/${pr.body.id}`)).body;
   assert.equal(activated.status, "active");
   assert.ok(activated.startDate, "startDate = подтверждённая дата активации");
-  assert.equal(pr.body.productPrice[0].price.taxIncludedAmount.value, 3490);
+  assert.equal(pr.body.productPrice[0].price.taxIncludedAmount.value, 5799);
   const retired = await s.post(`${basePath.TMF637}/product`, { status: "created", productOffering: { id: "PO-HOME-50" }, billingAccount: { id: ba.body.id } });
   assert.equal(retired.status, 422);
   assert.equal(retired.body.code, "OFFERING_NOT_SELLABLE");

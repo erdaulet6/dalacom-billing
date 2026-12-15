@@ -70,7 +70,7 @@ try {
   ok("3. Пополнение 7 500 ₸ → профиль ORD-2102: WELCOME-1M → BB-100 в техучёте", prof, prof?.event?.description);
 
   // 4. new subscriber activated by the tech module
-  const created = await bill.post("/dalacom/v1/accounts", { customer: { name: "Абонент кв. 34 (интеграция)" }, paymentType: "postpaid", offeringId: "PO-HOME-300", techOrderId: "ORD-1001" });
+  const created = await bill.post("/dalacom/v1/accounts", { customer: { name: "Абонент кв. 34 (интеграция)" }, paymentType: "postpaid", offeringId: "PO-DAL300", techOrderId: "ORD-1001" });
   const acc = created.body.id;
   let a = await bill.acc360(acc);
   ok("4. Новый абонент LS привязан к ORD-1001: подписка ждёт активации, начисления нет", a.products[0].status === "pendingActive" && !a.products[0].startDate, acc);

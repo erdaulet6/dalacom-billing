@@ -339,45 +339,45 @@ function TariffChangeModal({ product, onClose }: { product: any; onClose: () => 
 }
 const addDay = (s: string) => { const x = new Date(`${s}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + 1); return x.toISOString().slice(0, 10); };
 
-/** a new internet plan (TMF620): one offering per contract term with its speed, one monthly price for all terms — every value is the operator's */
+/** a new internet plan (TMF620, D1): one offering with one speed and the list of contract terms the subscriber may pick, one monthly price */
 function NewPlanModal({ onClose }: { onClose: () => void }) {
   const { data: opt } = useData<any>(`${D}/tariffs/plan-options`);
   const { data: clk } = useData<any>(`${D}/clock`);
   const [f, setF] = useState({ code: "", name: "", price: "", from: "", description: "" });
-  const [terms, setTerms] = useState<Record<number, { on: boolean; speed: string }>>({ 0: { on: true, speed: "" }, 12: { on: false, speed: "" }, 24: { on: false, speed: "" }, 36: { on: false, speed: "" } });
+  const [terms, setTerms] = useState<Record<number, boolean>>({ 0: true, 12: true, 24: true, 36: true });
+  const [speed, setSpeed] = useState("");
   const act = useAction();
   const set = (k: keyof typeof f) => (e: any) => setF({ ...f, [k]: e.target.value });
   const gross = Math.round(Number(f.price.replace(/\s/g, "").replace(",", ".")) * 100);
   const net = (() => { if (!(gross > 0)) return null; let n = Math.round(gross / 1.16); while (n + Math.round(n * 0.16) > gross) n--; return n; })();
-  const chosen = Object.entries(terms).filter(([, t]) => t.on);
+  const chosen = Object.entries(terms).filter(([, on]) => on).map(([m]) => Number(m));
   const submit = async (e: any) => {
     e.preventDefault();
     if (!chosen.length) return act.fail("Выберите хотя бы один срок договора");
-    if (chosen.some(([, t]) => !t.speed)) return act.fail("Укажите скорость для каждого выбранного срока");
+    if (!speed) return act.fail("Укажите скорость тарифа");
     const r = await act.run((key) => post(`${D}/tariffs`, { code: f.code.trim(), name: f.name.trim(), priceWithVat: f.price, validFrom: f.from || undefined, description: f.description.trim() || undefined,
-      terms: chosen.map(([m, t]) => ({ months: Number(m), speed: Number(t.speed) })) }, key));
-    if (r) { toast(`Тариф «${r.name}» добавлен в каталог: ${r.offerings.length} ${r.offerings.length === 1 ? "предложение" : "предложения"}, ${kzt(r.priceWithVatMinor)} в месяц с ${d(r.validFrom)}`); onClose(); }
+      speed: Number(speed), terms: chosen.map((months) => ({ months })) }, key));
+    if (r) { toast(`Тариф «${r.name}» добавлен в каталог: ${r.speed} Мбит/с, ${kzt(r.priceWithVatMinor)} в месяц с ${d(r.validFrom)}`); onClose(); }
   };
   return (
     <Modal title="Новый тариф" onClose={onClose}>
       <form className="stack" onSubmit={submit}>
-        <div className="small muted">Интернет GPON (TMF620): на каждый выбранный срок договора — своё предложение со своей скоростью, цена одна на все сроки. Цена вводится с НДС 16 %, в каталоге хранится без НДС. Скорость — из профилей, которые уже есть в сети.</div>
+        <div className="small muted">Интернет GPON (TMF620): одно предложение — одна скорость; абонент выбирает срок договора из отмеченных, срок фиксирует цену. Цена вводится с НДС 16 %, в каталоге хранится без НДС. Скорость — из профилей, которые уже есть в сети.</div>
         <div className="grid g2">
           <Field label="Название" hint="как увидит абонент"><input value={f.name} onChange={set("name")} maxLength={60} required placeholder="Например, Dalacom 300" /></Field>
-          <Field label="Код тарифа" hint={f.code ? <>предложения <span className="mono">PO-DAL{f.code.toUpperCase()}-…</span></> : "латиница и цифры, 2–10 знаков"}><input value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 10) })} required pattern="[A-Z0-9]{2,10}" placeholder="300" /></Field>
+          <Field label="Код тарифа" hint={f.code ? <>предложение <span className="mono">PO-DAL{f.code.toUpperCase()}</span></> : "латиница и цифры, 2–10 знаков"}><input value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 10) })} required pattern="[A-Z0-9]{2,10}" placeholder="300" /></Field>
           <Field label="Абонплата в месяц с НДС, ₸" hint={net != null ? `без НДС ${kzt(net)} · НДС ${kzt(gross - net)}` : undefined}><input inputMode="decimal" value={f.price} onChange={set("price")} required placeholder="0,00" /></Field>
           <Field label="Начало продаж" hint="пусто — сегодня"><input type="date" value={f.from} min={clk?.today} onChange={set("from")} /></Field>
         </div>
         <fieldset className="nplan">
-          <legend>Сроки договора и скорость</legend>
-          {(opt?.terms ?? []).map((t: any) => { const x = terms[t.months] ?? { on: false, speed: "" };
-            return <div key={t.months} className={`nplan__r ${x.on ? "on" : ""}`}>
-              <label className="nplan__c"><input type="checkbox" checked={x.on} onChange={(e) => setTerms({ ...terms, [t.months]: { ...x, on: e.target.checked } })} />{t.label}</label>
-              <select value={x.speed} disabled={!x.on} required={x.on} aria-label={`Скорость: ${t.label}`} onChange={(e) => setTerms({ ...terms, [t.months]: { ...x, speed: e.target.value } })}>
-                <option value="">скорость…</option>{(opt?.profiles ?? []).map((p: any) => <option key={p.id} value={p.speed}>{p.speed} Мбит/с · {p.id}</option>)}</select>
-            </div>; })}
+          <legend>Скорость и сроки договора</legend>
+          <div className="nplan__r on"><span className="nplan__c">Скорость</span>
+            <select value={speed} required aria-label="Скорость" onChange={(e) => setSpeed(e.target.value)}>
+              <option value="">скорость…</option>{(opt?.profiles ?? []).map((p: any) => <option key={p.id} value={p.speed}>{p.speed} Мбит/с · {p.id}</option>)}</select></div>
+          {(opt?.terms ?? []).map((t: any) => <div key={t.months} className={`nplan__r ${terms[t.months] ? "on" : ""}`}>
+              <label className="nplan__c"><input type="checkbox" checked={!!terms[t.months]} onChange={(e) => setTerms({ ...terms, [t.months]: e.target.checked })} />{t.label}</label></div>)}
         </fieldset>
-        <Field label="Описание" hint="необязательно; пусто — «Интернет GPON N Мбит/с, срок; роутер Wi-Fi (ONT) в комплекте»"><input value={f.description} onChange={set("description")} maxLength={300} /></Field>
+        <Field label="Описание" hint="необязательно; пусто — «Интернет GPON N Мбит/с; роутер Wi-Fi (ONT) в комплекте»"><input value={f.description} onChange={set("description")} maxLength={300} /></Field>
         <FormError err={act.err} />
         <div className="row"><button className="btn pri" disabled={act.busy}>{act.busy ? "Сохраняем…" : "Добавить в каталог"}</button><button type="button" className="btn" onClick={onClose}>Отмена</button></div>
       </form>
@@ -936,29 +936,28 @@ function OssTable({ rows, showAccount = true }: { rows: any[]; showAccount?: boo
 /* ═══════════════════════ 3. Тарифы и подписки ═══════════════════════ */
 
 /** the four tariffs of the grid; everything else (bundles, options, archive) is linked to them */
-/** Speed Boost line (09.12.2026): Dalacom 100 / 200 / 500, one price for every contract term; the term raises the speed */
-const SB_TERMS: [string, string][] = [["NONE", "Без договора"], ["12M", "1 год"], ["24M", "2 года"], ["36M", "3 года"]];
-/** the internet plans of the catalog: Dalacom 100 / 200 / 500 and every plan added from the console (PO-DAL<code>-<term>) */
-const planCodes = (all: any[]) => [...new Set(all.map((t) => /^PO-DAL([A-Z0-9]+)-(NONE|12M|24M|36M)$/.exec(t.id)?.[1]).filter(Boolean) as string[])]
+/** the Dalacom grid (docs/PRODUCT_CATALOG.md R3, R6, D1): Dalacom 100 / 300 / 500 — one offering per speed, the contract term
+ *  (без договора / 12 / 24 / 36 мес) is the subscriber's choice in the order and fixes the price */
+const TERM_LABEL: Record<number, string> = { 0: "Без договора", 12: "Договор 1 год", 24: "Договор 2 года", 36: "Договор 3 года" };
+/** the internet plans of the catalog: Dalacom 100 / 300 / 500 and every plan added from the console (PO-DAL<code>) */
+const planCodes = (all: any[]) => [...new Set(all.map((t) => /^PO-DAL([A-Z0-9]+)$/.exec(t.id)?.[1]).filter(Boolean) as string[])]
   .sort((a, b) => (/^\d+$/.test(a) && /^\d+$/.test(b) ? Number(a) - Number(b) : /^\d+$/.test(a) ? -1 : /^\d+$/.test(b) ? 1 : a.localeCompare(b)));
-const mainTariffs = (all: any[]) => ["NET-1", ...planCodes(all).flatMap((p) => SB_TERMS.map(([t]) => `PO-DAL${p}-${t}`))];
+const mainTariffs = (all: any[]) => [...planCodes(all).map((p) => `PO-DAL${p}`), "PO-PILOT-TEST"];
 
-/** one card per plan: the price (shared by the four terms), the advertising price (storefront only), the speed for each term */
+/** one card per plan: the price, the speed and OSS profile, the contract terms on offer */
 function PlanCard({ plan, all, onPrice }: { plan: string; all: any[]; onPrice: (t: any) => void }) {
-  const offs = SB_TERMS.map(([t, label]) => [all.find((x) => x.id === `PO-DAL${plan}-${t}`), label] as const).filter(([o]) => o);
-  const base = offs[0]?.[0];
+  const base = all.find((x) => x.id === `PO-DAL${plan}`);
   if (!base) return null;
   const v = cur(base);
   return (
     <div className="card tariff tlink">
-      <div className="tariff__h"><div><b>{base.name}</b><div className="small muted">Интернет GPON · одна цена на все сроки, срок повышает скорость</div></div>{base.availableFrom && !base.versions?.some((x: any) => x.current) ? <Pill tone="info">{`продажи с ${d(base.availableFrom)}`}</Pill> : base.isSellable ? <Pill tone="ok">в продаже</Pill> : <Pill>{base.lifecycleStatus}</Pill>}</div>
+      <div className="tariff__h"><div><b>{base.name}</b><div className="small muted">Интернет GPON {base.speed} Мбит/с{base.profile ? ` · профиль ${base.profile}` : ""} · срок договора фиксирует цену</div></div>{base.availableFrom && !base.versions?.some((x: any) => x.current) ? <Pill tone="info">{`продажи с ${d(base.availableFrom)}`}</Pill> : base.isSellable ? <Pill tone="ok">в продаже</Pill> : <Pill>{base.lifecycleStatus}</Pill>}</div>
       <div className="tariff__p">{kzt(v?.amountMinor)}<span>/мес с НДС 16 % · без НДС {kzt(v?.netMinor)}</span></div>
-      {base.refPriceMinor ? <div className="tlink__row"><span>Рекламная цена (только витрина, не начисляется)</span><b><s>{kzt(base.refPriceMinor)}</s></b></div> : null}
       {base.promotion && v ? <div className="tlink__row tlink__promo" title={`${base.promotion.id} · ${base.promotion.popId}`}><span>{`Акция ${base.promotion.id}: −${base.promotion.percentage}% первые ${base.promotion.months} мес`}</span>
         <b>{kzt(v.amountMinor - Math.round(v.amountMinor * base.promotion.percentage / 100))}</b></div> : null}
-      {offs.map(([o, label]) => <div key={o.id} className="tlink__row" title={o.id}><span>{label}</span><b>{o.speed} Мбит/с{o.profile ? <small className="muted"> · {o.profile}</small> : null}</b></div>)}
+      <div className="tlink__row"><span>Сроки договора</span><span className="small" style={{ textAlign: "right" }}>{(base.termList ?? []).map((m: number) => TERM_LABEL[m] ?? `${m} мес`).join(" · ") || "—"}</span></div>
       <ul className="versions">{base.versions.map((x: any) => <li key={x.popId} className={x.current ? "cur" : ""}><span className="mono">v{x.version}</span> {kzt(x.amountMinor)} <span className="muted">с {d(x.from)}{x.to ? ` по ${d(x.to)}` : ""}</span>{x.current && <Pill tone="info">действует</Pill>}</li>)}</ul>
-      <div className="row"><button hidden={!can("catalog")} className="btn sm" onClick={() => onPrice(base)}><Icon name="edit" />Новая цена с даты</button><span className="small muted">для всех сроков сразу</span></div>
+      <div className="row"><button hidden={!can("catalog")} className="btn sm" onClick={() => onPrice(base)}><Icon name="edit" />Новая цена с даты</button><span className="small muted mono">{base.id}</span></div>
     </div>
   );
 }
@@ -970,10 +969,10 @@ function TariffCard({ t, all, onPrice }: { t: any; all: any[]; onPrice: (t: any)
   const parts = (b: any) => b.bundle.map((x: any) => { const o = all.find((y) => y.id === x.id); return `${(o?.name ?? x.name ?? x.id).replace(/^Dala\s+/, "").replace(/ — .*/, "")} ${kzt(cur(o)?.amountMinor)}`; }).join(" + ");
   return (
     <div className="card tariff tlink">
-      <div className="tariff__h"><div><b>{t.id === "NET-1" ? "Welcome" : `GPON ${t.profile?.replace(/\D/g, "") ?? ""} Мбит/с`}</b><div className="small muted">{t.name}{t.profile ? ` · профиль ${t.profile}` : ""}</div></div>{t.isSellable ? <Pill tone="ok">в продаже</Pill> : <Pill>{t.lifecycleStatus}</Pill>}</div>
+      <div className="tariff__h"><div><b>{t.id === "PO-PILOT-TEST" ? "Пилотный тариф" : `GPON ${t.profile?.replace(/\D/g, "") ?? ""} Мбит/с`}</b><div className="small muted">{t.name}{t.profile ? ` · профиль ${t.profile}` : ""}</div></div>{t.isSellable ? <Pill tone="ok">в продаже</Pill> : <Pill>{t.lifecycleStatus}</Pill>}</div>
       <div className="tariff__p">{kzt(v?.amountMinor)}<span>/мес с НДС 16 % · без НДС {kzt(v?.netMinor)}</span></div>
       {t.id === "NET-1" ? <div className="small muted">{t.description}</div> : <>
-        <div className="tlink__row"><span>Договор 1–3 года</span><b>{kzt(v?.amountMinor)}</b></div>
+        {t.termList?.length ? <div className="tlink__row"><span>Договор 1–3 года</span><b>{kzt(v?.amountMinor)}</b></div> : <div className="tlink__row"><span>Без срока договора</span><b>{kzt(v?.amountMinor)}</b></div>}
         {t.noContract && <div className="tlink__row"><span>Без договора</span><b>{kzt(t.noContract.amountMinor)}</b></div>}
         {packs.map((b) => <div key={b.id} className="tlink__row tlink__pack" title={`= ${parts(b)}`}><span>{b.category === "Всё в одном" ? "Всё в одном (+ ТВ + SIM)" : "+ ТВ"}<small>= {parts(b)}</small></span><b>{kzt(cur(b)?.amountMinor)}</b></div>)}
       </>}
@@ -1021,10 +1020,10 @@ function Tariffs({ tick }: { tick: number }) {
         <button hidden={!can("account")} className="btn pri" onClick={() => setModal(<ConnectModal onClose={close} />)}><Icon name="plus" />Подключить тариф</button>
       </Top>
       <div className="page">
-        <div className="hint card tlink__note"><Icon name="info" /><span>Линейка с 09.12.2026: <b>Welcome</b> 1 Мбит/с и <b>Dalacom 100 / 200 / 500</b> — 5 799 / 7 999 / 9 999 ₸ с НДС. Цена одинакова для любого срока договора, срок повышает скорость (Speed Boost). <b>SIM</b> (0–9 на лицевой счёт) и <b>ТВ+</b> (первые 30 дней бесплатно) — отдельные опции, каждая своя подписка; пакетной скидки нет, итог = сумма. Цена действующего договора фиксирована на его срок. С 09.12.2026 — <b>акция PROMO-001</b>: новым подключениям −50 % на интернет первые 3 месяца (TMF671).</span></div>
+        <div className="hint card tlink__note"><Icon name="info" /><span>Линейка с 09.12.2026: <b>Dalacom 100 / 300 / 500</b> — 5 799 / 7 999 / 9 999 ₸ с НДС. Срок договора (без договора, 1, 2 или 3 года) абонент выбирает при заказе: он фиксирует цену и не меняет скорость. <b>SIM</b> (0–9 на лицевой счёт) и <b>ТВ+</b> (первые 30 дней бесплатно) — отдельные опции, каждая своя подписка; пакетной скидки нет, итог = сумма. Цена действующего договора фиксирована на его срок. С 09.12.2026 — <b>акция PROMO-001</b>: новым подключениям −50 % на интернет первые 3 месяца (TMF671).</span></div>
         <div className="grid g4">
-          {(tariffs ?? []).filter((t) => t.id === "NET-1").map((t: any) => <TariffCard key={t.id} t={t} all={tariffs ?? []} onPrice={(x) => setModal(<PriceModal tariff={x} onClose={close} />)} />)}
           {planCodes(tariffs ?? []).map((pl) => <PlanCard key={pl} plan={pl} all={tariffs ?? []} onPrice={(x) => setModal(<PriceModal tariff={x} onClose={close} />)} />)}
+          {(tariffs ?? []).filter((t) => t.id === "PO-PILOT-TEST").map((t: any) => <TariffCard key={t.id} t={t} all={tariffs ?? []} onPrice={(x) => setModal(<PriceModal tariff={x} onClose={close} />)} />)}
         </div>
         <Promotions tick={tick} />
         <div className="card">

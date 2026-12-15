@@ -29,7 +29,7 @@ async function book(name: string, phone: string, addressId: string) {
   const slots = ok(await s.post(`${T.apt}/searchTimeSlot`, { relatedPlace: place(addressId) }));
   const apt = ok(await s.post(`${T.apt}/appointment`, { validFor: slots.availableTimeSlot[0].validFor, relatedPlace: place(addressId), relatedParty: [{ id: cust.id, role: "Customer", "@referredType": "Customer" }] }));
   const o = ok(await s.post(`${T.order}/productOrder`, { notificationContact: phone, relatedParty: [{ id: cust.id, name, role: "Customer", "@referredType": "Customer" }],
-    productOrderItem: [{ id: "1", action: "add", productOffering: { id: "PO-DAL100-NONE" }, appointment: { id: apt.id }, product: { place: [place(addressId)], productCharacteristic: [{ name: "paymentType", value: "prepaid" }] } }] }));
+    productOrderItem: [{ id: "1", action: "add", productOffering: { id: "PO-DAL100" }, appointment: { id: apt.id }, product: { place: [place(addressId)], productCharacteristic: [{ name: "paymentType", value: "prepaid" }] } }] }));
   const w = ((await s.get(`${T.wo}/workOrder`)).body as any[]).find((x) => x.order?.[0]?.id === o.id);
   const inst = w.relatedParty.find((p: any) => p.role === "Installer").id;
   return { o, w: w.id as string, inst: inst as string, product: o.productOrderItem[0].product.id as string, acc: o.billingAccount.id as string };

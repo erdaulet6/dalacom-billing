@@ -12,7 +12,7 @@ import { clock, localDate } from "../clock.ts";
 import { repo, TmfError } from "../engine/repo.ts";
 import { money } from "../money.ts";
 import { C } from "./common.ts";
-import { isSellable, offering, priceOn, promotionFor, refPriceOn, speedOf, termOf, trialDaysOf } from "./catalog.ts";
+import { isSellable, offering, offeringTerms, priceOn, promotionFor, refPriceOn, speedOf, termOf, trialDaysOf } from "./catalog.ts";
 
 export const SB_BUNDLE = "PO-BNDL-CONV", SB_SIM = "PO-MOB-SIM", SB_TV = "PO-TV-PLUS";
 const unprocessable = (msg: string, code: string) => new TmfError(422, msg, "Unprocessable Entity", code);
@@ -26,13 +26,16 @@ export function optionLimits(id: string) {
 /** the internet offering may carry SIM and ТВ+ only when the configurable bundle lists it */
 export const inBundle = (offeringId: string) => !!offering(SB_BUNDLE)?.bundledProductOffering?.some((b: any) => b.id === offeringId);
 
-/** the speed of the same plan without a contract (the base speed the Speed Boost is counted from) */
+/** the speed of the same plan without a contract. Since D1 (one offering per speed, the term chosen in the order) it is the
+ *  offering's own speed; a legacy offering with one fixed term looks for its «без договора» twin */
 function baseSpeedOf(o: any): number | undefined {
+  if (termOf(o) == null) return speedOf(o);
   const twin = repo.list(C.offering[0], C.offering[1], (x) => x.name === o.name && termOf(x) === 0)[0];
   return speedOf(twin ?? o);
 }
 
-export interface QuoteInput { offeringId: string; sims?: number; tv?: boolean; date?: string }
+/** termMonths: the contract term the subscriber picks (0 = без договора) when the offering allows a choice (TMF620 productOfferingTerm[]) */
+export interface QuoteInput { offeringId: string; sims?: number; tv?: boolean; date?: string; termMonths?: number }
 
 export function helperQuote(q: QuoteInput) {
   const o = offering(String(q.offeringId ?? ""));
@@ -44,7 +47,11 @@ export function helperQuote(q: QuoteInput) {
   if (!Number.isInteger(sims) || sims < lim.min || sims > Math.max(lim.max, 0)) throw unprocessable(`SIM-карт: от ${lim.min} до ${lim.max} на лицевой счёт`, "SIM_LIMIT");
   const from = dateOf(o.validFor?.startDateTime) ?? "1970-01-01";
   const date = q.date ?? (clock.today() < from ? from : clock.today());
-  const term = termOf(o) ?? 0;
+  const allowed = offeringTerms(o);
+  const asked = q.termMonths == null || Number.isNaN(Number(q.termMonths)) ? undefined : Number(q.termMonths);
+  if (asked != null && termOf(o) == null && allowed.length && !allowed.includes(asked))
+    throw unprocessable(`Срок договора ${asked} мес: для «${o.name}» допустимо ${allowed.map((m) => (m ? `${m} мес` : "без договора")).join(", ")}`, "CONTRACT_TERM");
+  const term = termOf(o) ?? asked ?? 0;
   const priced = (id: string) => {
     const p = priceOn(id, date, term);
     if (!p) throw unprocessable(`У «${offering(id)?.name ?? id}» нет цены на ${date}${from > date ? ` — действует с ${from}` : ""}`, "NO_PRICE");

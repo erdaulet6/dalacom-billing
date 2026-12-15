@@ -46,7 +46,7 @@ let s: TestServer;
 before(async () => {
   await startStub();
   s = new TestServer({ OSS_MODE: "tech", TECH_URL: `http://127.0.0.1:${stubPort}`, TECH_POLL_MS: "150", OSS_MAX_ATTEMPTS: "3" });
-  await s.start(); await s.reset(); await s.setDate("2027-01-01");
+  await s.start(); await s.reset(); await s.testTariffs(); await s.setDate("2027-01-01");
 });
 after(async () => { await s.dispose(); stub.close(); });
 
@@ -58,7 +58,7 @@ const waitFor = async (fn: () => Promise<boolean>, ms = 6000) => {
 let acc = "";
 
 test("активация приходит из шины техучёта: начисление с даты события, а не с даты заказа", async () => {
-  const r = await s.post("/dalacom/v1/accounts", { customer: { name: "Абонент из техучёта" }, paymentType: "postpaid", offeringId: "PO-HOME-100", startDate: "2027-01-02", techOrderId: "ORD-7001" });
+  const r = await s.post("/dalacom/v1/accounts", { customer: { name: "Абонент из техучёта" }, paymentType: "postpaid", offeringId: s.tariff.home100, startDate: "2027-01-02", techOrderId: "ORD-7001" });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   acc = r.body.id;
   await s.settle(400);
@@ -95,7 +95,7 @@ test("просрочка → минимальный доступ: profile_change
 
 test("предоплата: profile_change WELCOME-1M; отказ техучёта (409) — без повторов, с причиной", async () => {
   await s.setDate("2027-03-01");
-  const r = await s.post("/dalacom/v1/accounts", { customer: { name: "Предоплата техучёт" }, paymentType: "prepaid", offeringId: "PO-HOME-300", startDate: "2027-03-01", techOrderId: "ORD-7002" });
+  const r = await s.post("/dalacom/v1/accounts", { customer: { name: "Предоплата техучёт" }, paymentType: "prepaid", offeringId: s.tariff.home300, startDate: "2027-03-01", techOrderId: "ORD-7002" });
   const pre = r.body.id;
   bus.push({ eventId: "EVT-2", eventTime: "2027-03-01T05:00:00.000Z", title: "activation_succeeded", description: "ORD-7002 активирован", event: { service: { order_id: "ORD-7002" } } });
   assert.ok(await waitFor(async () => !!(await s.acc360(pre)).products[0].startDate));

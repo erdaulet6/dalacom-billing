@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { TestServer } from "./helpers.ts";
 
 const D = "/dalacom/v1";
-const TARIFF = "PO-PILOT-TEST";
+/** the tariff of the specification (TARIFF_NET 3 000 ₸): created by the test over TMF620 after each reset — s.tariff.spec */
 const G = 348000;                                         // TARIFF_GROSS, тиын
 const s = new TestServer();
 const tg = (minor: number) => `${Math.floor(minor / 100).toLocaleString("ru-RU").replace(/\s/g, " ")},${String(minor % 100).padStart(2, "0")} ₸`;
@@ -20,6 +20,7 @@ const dm = (isoDate: string) => `${isoDate.slice(8, 10)}.${isoDate.slice(5, 7)}`
 async function fresh(dmy: string) {
   const r = await s.post(`${D}/reset`, { empty: true, date: iso(dmy) });
   assert.equal(r.status, 200, JSON.stringify(r.body));
+  await s.testTariffs();
   await s.post(`${D}/oss/simulator`, { failNext: 0, hold: false });
 }
 /** move the business clock forward (the 00:00 / 23:59 jobs of every day run on the way) */
@@ -29,7 +30,7 @@ async function at(dmy: string, time = "12:00") {
   await s.settle(150);
 }
 async function open(type: "prepaid" | "postpaid", startDmy: string, name = "Абонент", iin?: string) {
-  const r = await s.post(`${D}/accounts`, { customer: { name, phone: "+7 700 000 00 00", ...(iin ? { iin } : {}) }, paymentType: type, offeringId: TARIFF, startDate: iso(startDmy) });
+  const r = await s.post(`${D}/accounts`, { customer: { name, phone: "+7 700 000 00 00", ...(iin ? { iin } : {}) }, paymentType: type, offeringId: s.tariff.spec, startDate: iso(startDmy) });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   return r.body.id as string;
 }
@@ -274,7 +275,7 @@ describe("Тест-кейсы биллинга (28)", () => {
     assert.equal((await s.post(`${D}/accounts/${a}/termination`, {})).status, 200);
     await at("05.01.2027");
     assert.equal((await s.get(`${D}/debt-by-iin/900101300012`)).body.debtMinor, 157161);
-    const r = await s.post(`${D}/accounts`, { customer: { name: "Должник", iin: "900101300012" }, paymentType: "prepaid", offeringId: TARIFF, startDate: "2027-01-05" });
+    const r = await s.post(`${D}/accounts`, { customer: { name: "Должник", iin: "900101300012" }, paymentType: "prepaid", offeringId: s.tariff.spec, startDate: "2027-01-05" });
     assert.equal(r.status, 409);
     await at("06.01.2027", "10:00"); await pay(a, 157161, "Kaspi", "k1");
     assert.equal((await s.get(`${D}/debt-by-iin/900101300012`)).body.debtMinor, 0);
@@ -296,7 +297,7 @@ describe("Тест-кейсы биллинга (28)", () => {
     await open("postpaid", "18.12.2026");
     await at("02.01.2027");
     assert.equal((await s.post(`${D}/periods/2026-12/close`, {})).status, 200);
-    const r = await s.post(`${D}/tariffs/${TARIFF}/prices`, { amount: 2500, validFrom: "2026-12-20" });
+    const r = await s.post(`${D}/tariffs/${s.tariff.spec}/prices`, { amount: 2500, validFrom: "2026-12-20" });
     assert.equal(r.status, 409);
   });
 

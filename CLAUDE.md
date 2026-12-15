@@ -81,10 +81,10 @@ Get-NetTCPConnection -LocalPort 8787 -State Listen | Select -ExpandProperty Owni
 ## Проверки (после изменений)
 
 ```
-npm test                  # 197/197
+npm test                  # 196/196
 npm run check:ui          # в конце «Интерфейс OK»; одна известная ошибка 401 на /dalacom/v1/auth/oss с главной консоли: гонка SSO, к делу не относится
 npm run conformance       # 438/438
-npm run ctk               # 11/11
+npm run ctk               # 10/11: TMF678 457/464 (onHold счёта с оплатой) — известное с импорта, задача Billing (PRODUCT_CATALOG.md 10.6)
 npm run check:integration # нужен техучёт на :4000 (TECH_DIR)
 npm run typecheck
 npm run package           # ZIP-поставка C:\Users\erdad\DALACOM_BSS_OSS_Billing.zip
@@ -119,9 +119,10 @@ npm run package           # ZIP-поставка C:\Users\erdad\DALACOM_BSS_OSS_
   - Цены указаны без НДС, НДС 16 % сверху. Деньги хранятся в тиынах (целые числа).
 - **Только TM Forum.** Ничего своего: любые новые сущности оформлять как TMF-ресурсы.
 - **Тарифы:**
-  - сетка из 4 тарифов: Welcome (NET-1), NET-100, NET-200, NET-500;
-  - срок договора 0–3 года, характеристика `contractTermMonths`;
-  - цены пакетов TV-/ALL- выводятся из цен частей;
+  - сетка Dalacom 100 / 300 / 500 (PO-DAL100/300/500) + опции SIM и ТВ+, конвергентный пакет, пилот PO-PILOT-TEST 4 140,01 ₸ (решения PO R1–R6, D1–D5; `docs/PRODUCT_CATALOG.md`);
+  - срок договора 0 / 12 / 24 / 36 мес — список в `productOfferingTerm[]`, абонент выбирает его в заказе (`contractTermMonths`); срок фиксирует цену, скорость не меняет;
+  - бесплатного тарифа нет: 1 Мбит/с — профиль сети WELCOME-1M (NET-1 Retired); старые сетки Retired, действующие подписки остаются;
+  - тесты биллинга заводят свои тарифы через TMF620 (`s.testTariffs()` в `tests/helpers.ts`) и не зависят от коммерческой сетки;
   - в UI цены округляются до тенге (`tgp()`).
 - **Адреса и подключения:**
   - только посёлок Маншук Маметова (ЖК Береке и Алтын Дала удалены);

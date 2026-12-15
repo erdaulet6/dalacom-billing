@@ -42,7 +42,7 @@ async function page(w: number, h: number, intro = false, session: string | null 
 }
 
 const PAGES: [string, string][] = [
-  ["overview", "Дебиторская задолженность"], ["accounts", "Лицевые счета"], ["accounts/LS-100002", "Почему нет доступа?"], ["tariffs", "Dalacom 200"], ["tickets", "Обращения клиентов"],
+  ["overview", "Дебиторская задолженность"], ["accounts", "Лицевые счета"], ["accounts/LS-100002", "Почему нет доступа?"], ["tariffs", "Dalacom 300"], ["tickets", "Обращения клиентов"],
   ["bills", "Неопознанные платежи"], ["bills/INV-202611-000003", "За что начислено"], ["payments", "Зарегистрировать платёж"], ["prepaid", "Операции по балансам"],
   ["oss", "Проверка отказоустойчивости"], ["tmf", "Официальные спецификации TM Forum"],
   ["orders", "Реестры выплат"], ["notifications", "Уведомления абонентам"], ["staff", "Сотрудники биллинга"],
@@ -171,12 +171,12 @@ async function smsConfirm(p: any, phone: string) {
   ok(await p.locator(".pc").isVisible() && await p.locator(".acard", { hasText: "Целинная, 4" }).isVisible(), "приложение: шаг «Ваш тариф» — адрес и карточка тарифа");
   await p.locator(".cx__more").click();
   const cards = (await p.locator(".spd__c").allInnerTexts()).join(" ").replace(/\s/g, "");
-  ok(/100Мбит\/с/.test(cards) && /200Мбит\/с/.test(cards) && /500Мбит\/с/.test(cards) && !/₸/.test(cards), "приложение: карточки Dalacom 100 / 200 / 500 — только скорость, без цен");
+  ok(/100Мбит\/с/.test(cards) && /300Мбит\/с/.test(cards) && /500Мбит\/с/.test(cards) && !/₸/.test(cards), "приложение: карточки Dalacom 100 / 300 / 500 — только скорость, без цен");
   const plan = (i: number) => p.locator(".spd__c:not(.spd__c--free)").nth(i).click();
   const simsTo = async (n: number) => { for (let k = 0; k < 10; k++) { const cur = Number(/(\d+)/.exec(await p.locator(".simst__v").innerText())?.[1] ?? 0); if (cur === n) return; await p.locator(".simst__b").nth(cur < n ? 1 : 0).click(); } };
   await plan(2);
   await p.locator(".seg4--cards button", { hasText: "3 года" }).click();
-  ok((await p.locator(".seg4--cards button.on").innerText()).includes("700"), "приложение: Speed Boost — Dalacom 500 на 3 года = 700 Мбит/с");
+  ok((await p.locator(".seg4--cards button.on").innerText()).includes("цена фиксирована") && (await p.locator(".bld__sum").innerText()).includes("500 Мбит/с"), "приложение: Dalacom 500 на 3 года — цена фиксирована, скорость та же 500 Мбит/с (R6)");
   if (!(await p.locator(".tvopt.on").count())) await p.locator(".tvopt").click();
   await simsTo(1);
   await p.waitForTimeout(600);
@@ -191,7 +191,7 @@ async function smsConfirm(p: any, phone: string) {
   await simsTo(0);
   ok(await p.locator(".simst__v", { hasText: "Получить SIM-карту" }).isVisible(), "приложение: 0 SIM — «Получить SIM-карту»");
   await p.locator(".tvopt").click();
-  ok((await p.locator(".bld__sum").innerText()).includes("Dalacom 200") && await p.locator(".pc", { hasText: "ТВ+" }).waitFor({ timeout: 4000 }).then(() => true, () => false), "приложение: помощник собрал Dalacom 200 + ТВ+, карточка тарифа обновилась");
+  ok((await p.locator(".bld__sum").innerText()).includes("Dalacom 300") && await p.locator(".pc", { hasText: "ТВ+" }).waitFor({ timeout: 4000 }).then(() => true, () => false), "приложение: помощник собрал Dalacom 300 + ТВ+, карточка тарифа обновилась");
   await p.screenshot({ path: join(OUT, "app-1-tariff.png") });
   await p.getByRole("button", { name: /Выбрать время/ }).click();
   await p.locator(".cal__d").first().waitFor({ timeout: 8000 });
@@ -287,8 +287,7 @@ async function smsConfirm(p: any, phone: string) {
   await p.screenshot({ path: join(OUT, "app-10-qr.png") });
   await p.getByRole("button", { name: "Подключить этот ONT" }).click();
   ok(await p.locator("#w-pw").count() === 0, "приложение: при подключении по QR пароль Wi-Fi не спрашивается — он с наклейки ONT");
-  await p.locator(".spd__c--free").click();
-  ok(await p.getByRole("button", { name: /Подключить бесплатно/ }).waitFor({ timeout: 5000 }).then(() => true, () => false), "приложение: Dala Базовый 1 Мбит/с — 0 ₸, кнопка «Подключить бесплатно»");
+  ok(await p.locator(".spd__c--free").count() === 0 && await p.getByRole("button", { name: /Подключить бесплатно/ }).count() === 0, "приложение: бесплатного тарифа 1 Мбит/с нет (R2) — сразу платный тариф");
   await p.locator(".spd__c:not(.spd__c--free)").nth(1).click();
   await p.locator("#c-name").fill("Аружан Тестова");
   ok(await smsConfirm(p, "+7 701 555 66 77"), "приложение: SMS-код при подключении по QR");

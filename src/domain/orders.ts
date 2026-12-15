@@ -17,7 +17,7 @@ import { hrefOf, repo, TmfError } from "../engine/repo.ts";
 import { fmt, money } from "../money.ts";
 import { balances, charOf, connectTariff, dateOf, getAccount, getCustomer, neverPaid, productDoc, syncAccount } from "./accounts.ts";
 import { monthlyNeed } from "./cycle.ts";
-import { isOption, oneTimePrices, priceOn, productPriceOn, mustOffering, termOf } from "./catalog.ts";
+import { isOption, oneTimePrices, priceOn, productPriceOn, mustOffering, offeringTerms, termOf } from "./catalog.ts";
 import { helperQuote, SB_SIM, SB_TV } from "./quote.ts";
 
 import { consumeOtp } from "./otp.ts";
@@ -126,11 +126,16 @@ export function registerOrderHooks() {
       const self = c.installationType === "selfInstall";
       // the contract term chosen in the app (0 = без договора, the «без договора» price applies; 12 / 24 / 36 — the contract price)
       let term = c.contractTermMonths == null || c.contractTermMonths === "" ? undefined : Number(c.contractTermMonths);
-      // Speed Boost: the contract term is part of the offering (TMF620 productOfferingTerm) — the order cannot change it
-      const ofTerm = termOf(mustOffering(String(i.productOffering.id)));
+      // TMF620 productOfferingTerm: an offering with one term fixes it (the order cannot change it); an offering with a choice of
+      // terms (Dalacom 100 / 300 / 500, PRODUCT_CATALOG.md D1) takes the subscriber's choice from the list, «без договора» by default
+      const ofItem = mustOffering(String(i.productOffering.id));
+      const ofTerm = termOf(ofItem), allowed = offeringTerms(ofItem);
       if (ofTerm != null) {
         if (term != null && term !== ofTerm) throw unprocessable(`Срок договора ${term} мес не совпадает со сроком предложения (${ofTerm} мес)`, "CONTRACT_TERM");
         term = ofTerm;
+      } else if (allowed.length) {
+        if (term == null && allowed.includes(0)) term = 0;
+        if (term != null && !allowed.includes(term)) throw unprocessable(`Срок договора ${c.contractTermMonths}: для «${ofItem.name}» допустимо ${allowed.map((m) => (m ? `${m} мес` : "без договора")).join(", ")}`, "CONTRACT_TERM");
       }
       // the phone's location when ordering (optional): «lat,lon» in WGS 84, for the installer's navigator
       const geo = c.geoLocation == null || c.geoLocation === "" ? undefined : /^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$/.exec(String(c.geoLocation));
@@ -167,7 +172,7 @@ export function registerOrderHooks() {
         const sims = kids.filter((k: any) => k.productOffering.id === SB_SIM).length, tvs = kids.filter((k: any) => k.productOffering.id === SB_TV).length;
         if (tvs > 1) throw unprocessable("ТВ+ подключается один раз", "OPTION_LIMIT");
         if (sims + tvs !== kids.length) throw unprocessable("К интернету подключаются только ТВ+ и SIM-карты", "OPTIONS_NOT_ALLOWED");
-        const qt = helperQuote({ offeringId: String(i.productOffering.id), sims, tv: tvs > 0, date });
+        const qt = helperQuote({ offeringId: String(i.productOffering.id), sims, tv: tvs > 0, date, termMonths: term });
         for (const k of kids) {
           const kp = productDoc({ id: seqId("PRD"), offeringId: String(k.productOffering.id), accountId: acc.id, requestedDate: date, status: "pendingActive",
             relationship: [{ relationshipType: "reliesOn", product: ref(C.product, product.id, product.name) }] });

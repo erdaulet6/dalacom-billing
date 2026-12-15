@@ -260,7 +260,7 @@ export function dalacomRouter() {
   /* tariffs and subscriptions */
   r.get("/tariffs", h(() => tariffsView()));
   // the Helper price (Speed Boost line): internet + SIM × price + ТВ+, from the catalog; the order recomputes the same
-  r.get("/quote", h((req) => helperQuote({ offeringId: String(req.query.offering ?? ""), sims: Number(req.query.sims ?? 0), tv: req.query.tv === "1" || req.query.tv === "true" })));
+  r.get("/quote", h((req) => helperQuote({ offeringId: String(req.query.offering ?? ""), sims: Number(req.query.sims ?? 0), tv: req.query.tv === "1" || req.query.tv === "true", termMonths: req.query.term == null ? undefined : Number(req.query.term) })));
   r.post("/tariffs/:id/prices", write("price", (req) => addPriceVersion(req.params.id as string, req.body?.amount, String(req.body?.validFrom ?? ""))));
   r.get("/subscriptions", h(() => repo.list(C.product[0], C.product[1]).map((p) => {
     const a = p.billingAccount?.id ? getAccount(p.billingAccount.id) : undefined;

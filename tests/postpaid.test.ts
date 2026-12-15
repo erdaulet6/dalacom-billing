@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { TestServer } from "./helpers.ts";
 
 const s = new TestServer();
-before(async () => { await s.start(); await s.reset(); await s.setDate("2027-01-01"); });
+before(async () => { await s.start(); await s.reset(); await s.testTariffs(); await s.setDate("2027-01-01"); });
 after(() => s.dispose());
 
 const BILLS = "/tmf-api/customerBillManagement/v4/customerBill";
@@ -19,7 +19,7 @@ const mode = (p: any) => p.productCharacteristic.find((c: any) => c.name === "ac
 
 test("выставление счёта 6 000 ₸ за закрытый период: 1-го числа, срок оплаты до 10-го", async () => {
   await s.setDate("2026-12-01");
-  acc = await s.account("Тест Постоплата", "postpaid", "PO-HOME-100", "2026-12-01");
+  acc = await s.account("Тест Постоплата", "postpaid", s.tariff.home100, "2026-12-01");
   productId = (await s.acc360(acc)).products[0].id;
   const early = await s.run(acc, { postpaidPeriod: "2026-12" });
   assert.equal(early.status, 422, "незакрытый период не выставляется");

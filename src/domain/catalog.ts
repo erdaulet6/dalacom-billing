@@ -34,9 +34,20 @@ export function isSellable(o: any) {
   const end = o.validFor?.endDateTime ? dateOf(o.validFor.endDateTime) : undefined;
   return o.isSellable !== false && /^(launched|active)$/i.test(String(o.lifecycleStatus ?? "Launched")) && !(end && end <= clock.today());
 }
-/** OSS speed profile: the fixed map, else from the offering's downloadSpeed (prodSpecCharValueUse) — BB-<Mbps> */
+/** the default value of a characteristic the offering fixes (TMF620 prodSpecCharValueUse) */
+export const charUseOf = (o: any, name: string): any => {
+  const u = (o?.prodSpecCharValueUse ?? []).find((x: any) => x.name === name);
+  return u?.productSpecCharacteristicValue?.find((x: any) => x.isDefault)?.value ?? u?.productSpecCharacteristicValue?.[0]?.value;
+};
+/** every value of a characteristic the offering allows (TMF620 prodSpecCharValueUse.productSpecCharacteristicValue) */
+export const charValuesOf = (o: any, name: string): any[] =>
+  ((o?.prodSpecCharValueUse ?? []).find((x: any) => x.name === name)?.productSpecCharacteristicValue ?? []).map((x: any) => x.value);
+/** OSS speed profile: the offering's own bandwidthProfile (catalog data, PRODUCT_CATALOG.md 5.6), else the old fixed map,
+ *  else from its downloadSpeed — BB-<Mbps> */
 export function profileOf(o: any): string | undefined {
   if (!o) return undefined;
+  const own = charUseOf(o, "bandwidthProfile");
+  if (own) return String(own);
   if (OFFERING_PROFILE[o.id]) return OFFERING_PROFILE[o.id];
   const v = speedOf(o);
   return v ? `BB-${v}` : undefined;
@@ -47,10 +58,14 @@ export const speedOf = (o: any): number | undefined => {
   const v = u?.productSpecCharacteristicValue?.find((x: any) => x.isDefault)?.value ?? u?.productSpecCharacteristicValue?.[0]?.value;
   return v == null ? undefined : Number(v);
 };
-/** contract months of an offering (TMF620 productOfferingTerm.duration in months); undefined when the offering has no term */
+/** the contract terms an offering allows, months (TMF620 productOfferingTerm[].duration in months), e.g. [0, 12, 24, 36] */
+export const offeringTerms = (o: any): number[] =>
+  (o?.productOfferingTerm ?? []).filter((x: any) => x.duration?.units === "month").map((x: any) => Number(x.duration.amount));
+/** the contract term FIXED by an offering: only when it allows exactly one term; an offering with a choice of terms
+ *  (Dalacom 100 / 300 / 500, decision D1) leaves it to the order (characteristic contractTermMonths) — undefined */
 export const termOf = (o: any): number | undefined => {
-  const t = (o?.productOfferingTerm ?? []).find((x: any) => x.duration?.units === "month");
-  return t ? Number(t.duration.amount) : undefined;
+  const t = offeringTerms(o);
+  return t.length === 1 ? t[0] : undefined;
 };
 /** options of the grid («Опции вне пакета») are added to a running tariff, never ordered on their own */
 export const isOption = (o: any) => o?.category?.[0]?.name === "Опции";
@@ -250,6 +265,8 @@ export function tariffsView() {
       min: b.bundledProductOfferingOption.numberRelOfferLowerLimit, max: b.bundledProductOfferingOption.numberRelOfferUpperLimit, default: b.bundledProductOfferingOption.numberRelOfferDefault } : {}) })),
     /** Speed Boost line: download speed (prodSpecCharValueUse), contract term (productOfferingTerm), the storefront price (not charged), free trial days */
     speed: speedOf(o) ?? null, termMonths: termOf(o) ?? null, trialDays: trialDaysOf(o.id) || null,
+    /** the contract terms the subscriber may choose (D1: one offering per speed, productOfferingTerm[]) and the Kazakh texts (D4) */
+    termList: offeringTerms(o), nameKk: o.nameKk ?? null, descriptionKk: o.descriptionKk ?? null,
     refPriceMinor: refPriceOn(o.id, (() => { const f = dateOf(o.validFor?.startDateTime); return f && f > clock.today() ? f : clock.today(); })()) ?? null,
     availableFrom: dateOf(o.validFor?.startDateTime) ?? null, saleEnds: dateOf(o.validFor?.endDateTime) ?? null,
     terms: (o.productOfferingTerm ?? []).map((t: any) => ({ name: t.name, description: t.description })),
@@ -261,7 +278,7 @@ export function tariffsView() {
  * Stored the same way as the Speed Boost line: one offering per term (PO-DAL<code>-NONE | 12M | 24M | 36M, productOfferingTerm +
  * prodSpecCharValueUse downloadSpeed), one shared recurring POP (POP-DAL<code>-RC, price without VAT + VAT on top), spec PS-INET-GPON.
  * The speed must be one the network already has a profile for (BB-<Mbit/s> of the offerings on file). */
-export const PLAN_TERMS: [number, string, string][] = [[0, "NONE", "Без контракта"], [12, "12M", "Контракт 12 мес"], [24, "24M", "Контракт 24 мес"], [36, "36M", "Контракт 36 мес"]];
+export const PLAN_TERMS: [number, string, string][] = [[0, "NONE", "Без договора"], [12, "12M", "Договор 12 мес"], [24, "24M", "Договор 24 мес"], [36, "36M", "Договор 36 мес"]];
 
 /** OSS speed profiles the catalog already uses (WELCOME-1M aside) — the choices for a new plan */
 export function speedProfiles(): { id: string; speed: number }[] {
@@ -283,43 +300,52 @@ export function createPlan(input: any) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) throw bad("Дата начала продаж: ГГГГ-ММ-ДД", "INVALID_DATE");
   if (from < clock.today()) throw bad(`Продажи можно начать не раньше сегодняшнего дня (${clock.today()})`, "INVALID_DATE");
   const profiles = speedProfiles();
-  const terms = (Array.isArray(input?.terms) ? input.terms : []).map((t: any) => ({ months: Number(t?.months), speed: Number(t?.speed) }));
-  if (!terms.length) throw bad("Выберите хотя бы один срок договора", "NO_TERMS");
-  const seen = new Set<number>();
-  for (const t of terms) {
-    if (!PLAN_TERMS.some(([m]) => m === t.months)) throw bad(`Срок договора ${t.months} мес. не из списка: без контракта, 12, 24 или 36 мес`, "INVALID_TERM");
-    if (seen.has(t.months)) throw bad(`Срок ${t.months} мес. указан дважды`, "INVALID_TERM");
-    seen.add(t.months);
-    if (!profiles.some((p) => p.speed === t.speed)) throw bad(`Скорость ${t.speed} Мбит/с: для неё в сети нет профиля. Доступно: ${profiles.map((p) => p.speed).join(", ")}`, "INVALID_SPEED");
+  // D1: one offering per speed; the contract terms are a list on it (productOfferingTerm[]), the subscriber picks one in the order.
+  // input.speed — the speed of the plan; the old form (terms[].speed) is still accepted when every term has the same speed
+  const raw = (Array.isArray(input?.terms) ? input.terms : []).map((t: any) => (typeof t === "object" && t ? { months: Number(t.months), speed: t.speed } : { months: Number(t), speed: undefined }));
+  if (!raw.length) throw bad("Выберите хотя бы один срок договора", "NO_TERMS");
+  const speeds = new Set(raw.filter((t: any) => t.speed != null && t.speed !== "").map((t: any) => Number(t.speed)));
+  if (input?.speed != null && input.speed !== "") speeds.add(Number(input.speed));
+  if (speeds.size !== 1) throw bad("Скорость тарифа одна для всех сроков: срок договора фиксирует цену и не меняет скорость (решение R6)", "INVALID_SPEED");
+  const speed = [...speeds][0];
+  if (!profiles.some((p) => p.speed === speed)) throw bad(`Скорость ${speed} Мбит/с: для неё в сети нет профиля. Доступно: ${profiles.map((p) => p.speed).join(", ")}`, "INVALID_SPEED");
+  const months: number[] = [];
+  for (const t of raw) {
+    if (!PLAN_TERMS.some(([m]) => m === t.months)) throw bad(`Срок договора ${t.months} мес. не из списка: без договора, 12, 24 или 36 мес`, "INVALID_TERM");
+    if (months.includes(t.months)) throw bad(`Срок ${t.months} мес. указан дважды`, "INVALID_TERM");
+    months.push(t.months);
   }
-  const popId = `POP-DAL${code}-RC`;
-  const ids = terms.map((t: any) => `PO-DAL${code}-${PLAN_TERMS.find(([m]) => m === t.months)![1]}`);
-  for (const id of [popId, ...ids]) if (repo.get(C.offering[0], C.offering[1], id) || repo.get(C.pop[0], C.pop[1], id)) throw new TmfError(409, `Тариф с кодом ${code} уже есть в каталоге (${id})`, "Conflict", "PLAN_EXISTS");
+  months.sort((x, y) => x - y);
+  const popId = `POP-DAL${code}-RC`, id = `PO-DAL${code}`;
+  for (const x of [popId, id]) if (repo.get(C.offering[0], C.offering[1], x) || repo.get(C.pop[0], C.pop[1], x)) throw new TmfError(409, `Тариф с кодом ${code} уже есть в каталоге (${x})`, "Conflict", "PLAN_EXISTS");
   if (repo.list(C.offering[0], C.offering[1], (o) => o.name === name && isSellable(o)).length) throw new TmfError(409, `Тариф «${name}» уже продаётся — выберите другое название`, "Conflict", "PLAN_EXISTS");
   // the price list gives the sum WITH VAT; the catalog stores the price WITHOUT VAT, never above the announced sum (as the seed does)
   let net = Math.round(gross / (1 + BILLING.vatRateBp / 10000));
   while (withVat(net) > gross) net--;
   repo.upsert(C.pop[0], C.pop[1], { ...popDoc(popId, `${name} — абонплата v1`, net, "1", from), "@type": "ProductOfferingPrice" });
   const spec = { id: "PS-INET-GPON", href: hrefOf("TMF620", "/productSpecification", "PS-INET-GPON"), name: "Интернет GPON", version: "1", "@referredType": "ProductSpecification" };
-  const out: any[] = [];
-  terms.forEach((t: any, k: number) => {
-    const label = PLAN_TERMS.find(([m]) => m === t.months)![2];
-    const doc = {
-      id: ids[k], name, description: description || `Интернет GPON ${t.speed} Мбит/с, ${label.toLowerCase()}; роутер Wi-Fi (ONT) в комплекте`,
-      version: "1", isBundle: false, isSellable: true, lifecycleStatus: "Launched", category: [{ id: "Интернет", name: "Интернет" }],
-      productOfferingTerm: [{ name: label, duration: { amount: t.months, units: "month" },
-        description: t.months ? "Абонплата фиксирована в тенге на весь срок; досрочное расторжение — без неустойки" : "Без срочного контракта", "@type": "ProductOfferingTerm" }],
-      prodSpecCharValueUse: [{ name: "downloadSpeed", valueType: "integer", minCardinality: 1, maxCardinality: 1,
-        productSpecCharacteristicValue: [{ value: t.speed, unitOfMeasure: "Mbps", isDefault: true, valueType: "integer" }], productSpecification: { id: spec.id, href: spec.href, "@referredType": "ProductSpecification" } }],
-      productSpecification: spec, validFor: { startDateTime: localDateTime(from) }, productOfferingPrice: [ref(C.pop, popId, `${name} — абонплата v1`)],
-      lastUpdate: clock.nowUtc(), "@type": "ProductOffering",
-    };
-    out.push(repo.upsert(C.offering[0], C.offering[1], doc));
-  });
-  // the convergent bundle (internet + SIM + ТВ+) lists every internet offering the subscriber may pick
+  const specRef = { id: spec.id, href: spec.href, "@referredType": "ProductSpecification" };
+  const use = (n: string, valueType: string, values: [unknown, boolean][], unitOfMeasure?: string) => ({ name: n, valueType, minCardinality: 1, maxCardinality: 1,
+    productSpecCharacteristicValue: values.map(([value, isDefault]) => ({ value, isDefault, valueType, ...(unitOfMeasure ? { unitOfMeasure } : {}) })), productSpecification: specRef });
+  const doc = {
+    id, name, description: description || `Интернет GPON ${speed} Мбит/с; роутер Wi-Fi (ONT) в комплекте`,
+    version: "1", isBundle: false, isSellable: true, lifecycleStatus: "Launched",
+    category: [{ id: "CAT-INTERNET", name: "Интернет", href: hrefOf("TMF620", "/category", "CAT-INTERNET"), "@referredType": "Category" }],
+    productOfferingTerm: months.map((m) => ({ name: PLAN_TERMS.find(([x]) => x === m)![2], duration: { amount: m, units: "month" },
+      description: m ? "Абонплата фиксирована в тенге на весь срок договора; досрочное расторжение — без неустойки" : "Помесячно, без срочного договора", "@type": "ProductOfferingTerm" })),
+    prodSpecCharValueUse: [use("downloadSpeed", "integer", [[speed, true]], "Mbps"), use("bandwidthProfile", "string", [[`BB-${speed}`, true]]),
+      use("paymentType", "string", [["prepaid", true], ["postpaid", false]]), use("holdAllowed", "boolean", [[true, true]])],
+    productSpecification: spec, validFor: { startDateTime: localDateTime(from) }, productOfferingPrice: [ref(C.pop, popId, `${name} — абонплата v1`)],
+    lastUpdate: clock.nowUtc(), "@type": "ProductOffering",
+  };
+  const saved = repo.upsert(C.offering[0], C.offering[1], doc);
+  // the category and the convergent bundle (internet + SIM + ТВ+) list every internet offering the subscriber may pick
+  const cat = repo.get("TMF620", "/category", "CAT-INTERNET");
+  if (cat) repo.upsert("TMF620", "/category", { ...cat, productOffering: [...(cat.productOffering ?? []), { id, href: hrefOf("TMF620", "/productOffering", id), name, "@referredType": "ProductOffering" }], lastUpdate: clock.nowUtc() }, { silent: true });
   const bundle = offering("PO-BNDL-CONV");
-  if (bundle) repo.upsert(C.offering[0], C.offering[1], { ...bundle, bundledProductOffering: [...(bundle.bundledProductOffering ?? []), ...ids.map((id: string) => ({ id, href: hrefOf("TMF620", "/productOffering", id), name,
-    bundledProductOfferingOption: { numberRelOfferLowerLimit: 0, numberRelOfferUpperLimit: 1, numberRelOfferDefault: 0 }, "@referredType": "ProductOffering" }))], lastUpdate: clock.nowUtc() });
-  journal(null, "PRICE_VERSION", `Новый тариф «${name}» (TMF620): ${fmt(gross)} в месяц с НДС (${fmt(net)} без НДС) с ${from}; ${terms.map((t: any) => `${PLAN_TERMS.find(([m]) => m === t.months)![2].toLowerCase()} — ${t.speed} Мбит/с`).join(", ")}`, { refType: "ProductOffering", refId: ids[0] });
-  return { code, name, popId, priceWithVatMinor: withVat(net), netMinor: net, validFrom: from, offerings: out.map((o) => ({ id: o.id, termMonths: termOf(o), speed: speedOf(o), profile: profileOf(o) })) };
+  if (bundle) repo.upsert(C.offering[0], C.offering[1], { ...bundle, bundledProductOffering: [...(bundle.bundledProductOffering ?? []), { id, href: hrefOf("TMF620", "/productOffering", id), name,
+    bundledProductOfferingOption: { numberRelOfferLowerLimit: 0, numberRelOfferUpperLimit: 1, numberRelOfferDefault: 0 }, "@referredType": "ProductOffering" }], lastUpdate: clock.nowUtc() });
+  journal(null, "PRICE_VERSION", `Новый тариф «${name}» (TMF620): ${fmt(gross)} в месяц с НДС (${fmt(net)} без НДС) с ${from}; ${speed} Мбит/с; сроки: ${months.map((m) => (m ? `${m} мес` : "без договора")).join(", ")}`, { refType: "ProductOffering", refId: id });
+  return { code, name, popId, priceWithVatMinor: withVat(net), netMinor: net, validFrom: from, speed, profile: profileOf(saved),
+    offerings: [{ id, termMonths: months, speed, profile: profileOf(saved) }] };
 }

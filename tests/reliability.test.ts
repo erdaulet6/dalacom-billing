@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { TestServer } from "./helpers.ts";
 
 const s = new TestServer();
-before(async () => { await s.start(); await s.reset(); await s.setDate("2027-01-01"); });
+before(async () => { await s.start(); await s.reset(); await s.testTariffs(); await s.setDate("2027-01-01"); });
 after(() => s.dispose());
 
 const PAY = "/tmf-api/paymentManagement/v4/payment";
@@ -16,8 +16,8 @@ let acc = "", billId = "", pre = "";
 
 test("подготовка: счёт на 6 000 ₸", async () => {
   await s.setDate("2026-12-01");
-  acc = await s.account("Тест Надёжность", "postpaid", "PO-HOME-100", "2026-12-01");
-  pre = await s.account("Тест Надёжность Предоплата", "prepaid", "PO-MOBILE-20", "2026-12-01");
+  acc = await s.account("Тест Надёжность", "postpaid", s.tariff.home100, "2026-12-01");
+  pre = await s.account("Тест Надёжность Предоплата", "prepaid", s.tariff.mobile20, "2026-12-01");
   await s.setDate("2027-01-01");
   billId = (await s.run(acc)).body.results[0].billId;
   assert.ok(billId);
