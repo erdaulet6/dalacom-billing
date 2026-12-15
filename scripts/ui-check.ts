@@ -377,7 +377,7 @@ async function smsConfirm(p: any, phone: string) {
 {
   const p = await page(1440, 900, false, null);
   await p.goto(`${s.base}/`, { waitUntil: "networkidle" });
-  ok(await p.getByText("Вход в DALACOM").waitFor({ timeout: 8000 }).then(() => true, () => false) && await p.locator(".login__card").count() === 16 && /demo \/ demo/.test(await p.locator(".login__card").first().innerText()), "вход: один портал BSS/OSS/УТО, 16 демо-учёток, первая — demo / demo");
+  ok(await p.getByText("Вход в DALACOM").waitFor({ timeout: 8000 }).then(() => true, () => false) && await p.locator(".login__card").count() === 20 && /demo \/ demo/.test(await p.locator(".login__card").first().innerText()), "вход: один портал BSS/OSS/УТО, 20 демо-учёток (с согласованием тарифов: product, fin, lawyer, boss-comm), первая — demo / demo");
   await p.screenshot({ path: join(OUT, "staff-0-login.png") });
   await p.locator(".login__card", { hasText: "kassir / demo" }).click();
   await p.getByRole("button", { name: "Профиль" }).waitFor({ timeout: 8000 });

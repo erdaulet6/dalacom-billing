@@ -600,6 +600,8 @@ ODA-компоненты (архитектура): TMFC024 BillingAccountManagem
 | API | Метод | Путь | Получено | Схема ответа | Основание |
 |---|---|---|---|---|---|
 | TMF669 | атрибут | `PartyRole.roleType` | ✔ 200 | ✔ PartyRole | CTK-TMF669-PartyRole 4.0.0 требует атрибут roleType (объект) в каждом PartyRole (и в ответах списка) и меняет его PATCH-запросом; в TMF669-PartyRole-v4.0.0.swagger.json атрибута нет. Сервер добавляет roleType ({name}) и разрешает его в PATCH; схема спецификации допускает дополнительные свойства. |
+| TMF620 | атрибут | `ProductOffering.nameKk, descriptionKk` | ✔ 200 | ✔ ProductOffering | Название и описание тарифа на казахском (решения Q14, D4): name / description остаются русскими. В TMF620-ProductCatalog-v4.1.0.swagger.json второго языка нет; схема допускает дополнительные свойства. |
+| TMF620 | атрибут | `ProductOffering.approvalStatus, approval[]` | ✔ 200 | ✔ ProductOffering | Маршрут согласования тарифа (PRODUCT_CATALOG.md 6.3, решения Q1, Q3, E1–E4): approvalStatus отдельно от lifecycleStatus, журнал виз approval[] (role, decision, party — TMF669 PartyRole, date, version, comment, productOrder). В TMF620 v4.1.0 согласования нет, подходящего API в specs/official/ нет; схема допускает дополнительные свойства. |
 | TMF654 | POST | `/bucket` | ✔ 201 | ✔ Bucket | CTK-TMF654-PrepayBalance 4.0.0 вызывает POST /bucket, в TMF654-PrepayBalance-v4.0.0.swagger.json (и во втором файле v4.0.0 репозитория) операции нет. Создаются только немонетарные бакеты (voice/data/sms/other) без финансового эффекта; денежный бакет создаётся вместе с предоплатным лицевым счётом, POST с usageType=monetary → 409. |
 
 Других операций сверх спецификаций нет; тело ответа расширения валидируется по определению ресурса из оригинального файла.

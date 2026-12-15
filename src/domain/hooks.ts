@@ -28,6 +28,7 @@ import { registerOrderHooks } from "./orders.ts";
 import { activateAfterInstallation } from "./access.ts";
 import { registerWorkOrderHooks } from "./workorders.ts";
 import { registerRevenueSharingHooks } from "./revshare.ts";
+import { registerOfferingLifecycleHooks } from "./offeringLifecycle.ts";
 import { checkServiceQualification, validateAddress } from "./places.ts";
 import { bookAppointment, searchTimeSlot } from "./appointments.ts";
 import { ensureCustomerLink, resolveCustomer } from "./parties.ts";
@@ -104,6 +105,7 @@ export function registerHooks() {
   registerPaymentMethodHooks();
   registerWorkOrderHooks(activateAfterInstallation);
   registerRevenueSharingHooks();
+  registerOfferingLifecycleHooks();
   repo.on("TMF673", "/geographicAddressValidation", "beforeCreate", (doc) => validateAddress(doc));
   // TMF672: "may this user do that?" — the answer in characteristic permissionGranted, state done
   repo.on("TMF672", "/checkPermission", "beforeCreate", (doc) => { const a: any = actor(); checkPermission(doc, a.login ? a : undefined); });

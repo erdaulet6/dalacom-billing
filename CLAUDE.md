@@ -74,16 +74,16 @@ Get-NetTCPConnection -LocalPort 8787 -State Listen | Select -ExpandProperty Owni
 
 ## Входы и токены
 
-- **Консоль:** `admin/admin`, `kassir`, `buh`, `abon`, `boss-bill`, `demo/demo` (демо-доступ, переключатель «Роль»).
+- **Консоль:** `admin/admin`, `kassir`, `buh`, `abon`, `boss-bill`, `demo/demo` (демо-доступ, переключатель «Роль»). Согласование тарифов: `product` (автор), `fin`, `engineer`, `lawyer` (визы), `abon` (тестовая продажа), `boss-comm` (утверждение, снятие с продажи); пароль `demo`.
 - **Системные токены:** `demo-oss-token`, `demo-app-token`, `demo-bank-token`, `demo-mcp-token`; для техучёта `demo-billing-token`.
 - **Приложение абонента:** вход по телефону и SMS-коду. Демо-дата биллинга 2026-12-02 (симулированные часы).
 
 ## Проверки (после изменений)
 
 ```
-npm test                  # 196/196
+npm test                  # 203/203
 npm run check:ui          # в конце «Интерфейс OK»; одна известная ошибка 401 на /dalacom/v1/auth/oss с главной консоли: гонка SSO, к делу не относится
-npm run conformance       # 438/438
+npm run conformance       # 438/438, расширения 4/4 (перезаписывает TMF_CONFORMANCE.md: числа автотестов и CTK там устаревают — проверять diff)
 npm run ctk               # 10/11: TMF678 457/464 (onHold счёта с оплатой) — известное с импорта, задача Billing (PRODUCT_CATALOG.md 10.6)
 npm run check:integration # нужен техучёт на :4000 (TECH_DIR)
 npm run typecheck
@@ -122,6 +122,7 @@ npm run package           # ZIP-поставка C:\Users\erdad\DALACOM_BSS_OSS_
   - сетка Dalacom 100 / 300 / 500 (PO-DAL100/300/500) + опции SIM и ТВ+, конвергентный пакет, пилот PO-PILOT-TEST 4 140,01 ₸ (решения PO R1–R6, D1–D5; `docs/PRODUCT_CATALOG.md`);
   - срок договора 0 / 12 / 24 / 36 мес — список в `productOfferingTerm[]`, абонент выбирает его в заказе (`contractTermMonths`); срок фиксирует цену, скорость не меняет;
   - бесплатного тарифа нет: 1 Мбит/с — профиль сети WELCOME-1M (NET-1 Retired); старые сетки Retired, действующие подписки остаются;
+  - новый тариф — черновик; в продажу только через маршрут согласования TMF620 PATCH (визы финансов, техники, юриста → тестовая продажа заказом канала TEST → руководитель коммерческого блока; автор не согласует, одна виза на человека; снятие с продажи — руководитель). Код `src/domain/offeringLifecycle.ts` (не путать с `lifecycle.ts` — жизненный цикл ЛС), раздел 14 `docs/PRODUCT_CATALOG.md`;
   - тесты биллинга заводят свои тарифы через TMF620 (`s.testTariffs()` в `tests/helpers.ts`) и не зависят от коммерческой сетки;
   - в UI цены округляются до тенге (`tgp()`).
 - **Адреса и подключения:**

@@ -262,7 +262,10 @@ function seedCatalog() {
     ];
     repo.upsert(C.offering[0], C.offering[1], {
       id: t.id, name: t.name, description: t.desc, version: "1", isBundle: !!t.bundle || !!t.options, isSellable: !t.status,
-      lifecycleStatus: t.status ?? "Launched", category: [{ id: t.catId ?? t.category, name: t.category, ...(t.catId ? { href: hrefOf("TMF620", "/category", t.catId), "@referredType": "Category" } : {}) }],
+      lifecycleStatus: t.status ?? "Launched",
+      // the approval route (PRODUCT_CATALOG.md 6.3): offerings from before it are approved without visas; a concept «In design» is a draft
+      approvalStatus: /^in design$/i.test(t.status ?? "") ? "draft" : "approved", approval: [],
+      category: [{ id: t.catId ?? t.category, name: t.category, ...(t.catId ? { href: hrefOf("TMF620", "/category", t.catId), "@referredType": "Category" } : {}) }],
       // Dalacom extension (Q14, D4): Kazakh name and description; name / description stay Russian
       ...(t.nameKk ? { nameKk: t.nameKk, descriptionKk: t.descKk } : {}),
       ...(t.catId ? { channel: CHANNELS, marketSegment: SEGMENT } : {}),

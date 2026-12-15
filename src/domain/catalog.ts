@@ -3,12 +3,14 @@
  * A POP carries `version` and `validFor`; the price applicable on a day is the POP whose validFor covers it.
  * Charges freeze the POP id, version and amount, so a later price change never alters issued bills.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { BILLING } from "../config.ts";
 import { addDays, clock, localDate, localDateTime } from "../clock.ts";
 import { hrefOf, repo, TmfError } from "../engine/repo.ts";
 import { one } from "../db.ts";
 import { includedTax, money, toMinor, fmt, withVat } from "../money.ts";
 import { C, journal, ref } from "./common.ts";
+import { approvalOf, creatorOf } from "./offeringLifecycle.ts";
 
 /** speed profile in the DALACOM tech-accounting catalog (service_profiles) for each tariff */
 export const OFFERING_PROFILE: Record<string, string> = {
@@ -29,7 +31,10 @@ export function mustOffering(id: string | undefined) {
   if (!o) throw new TmfError(422, `Тариф (ProductOffering) '${id}' не найден`, "Unprocessable Entity", "OFFERING_NOT_FOUND");
   return o;
 }
+/** a test sale (TMF622 channel TEST, PRODUCT_CATALOG.md 6.5): inside it an offering «In test» may be ordered */
+export const testSaleScope = new AsyncLocalStorage<boolean>();
 export function isSellable(o: any) {
+  if (/^in test$/i.test(String(o.lifecycleStatus ?? ""))) return testSaleScope.getStore() === true;
   // TMF620 validFor.endDateTime: the end of sale (exclusive); running subscriptions stay on the offering
   const end = o.validFor?.endDateTime ? dateOf(o.validFor.endDateTime) : undefined;
   return o.isSellable !== false && /^(launched|active)$/i.test(String(o.lifecycleStatus ?? "Launched")) && !(end && end <= clock.today());
@@ -270,6 +275,8 @@ export function tariffsView() {
     refPriceMinor: refPriceOn(o.id, (() => { const f = dateOf(o.validFor?.startDateTime); return f && f > clock.today() ? f : clock.today(); })()) ?? null,
     availableFrom: dateOf(o.validFor?.startDateTime) ?? null, saleEnds: dateOf(o.validFor?.endDateTime) ?? null,
     terms: (o.productOfferingTerm ?? []).map((t: any) => ({ name: t.name, description: t.description })),
+    /** the approval route (PRODUCT_CATALOG.md 6): status, version, the visas of every version, the author */
+    approvalStatus: approvalOf(o), version: String(o.version ?? "1"), approval: o.approval ?? [], statusReason: o.statusReason ?? null, author: creatorOf(o.id) ?? null,
   }));
 }
 
@@ -329,7 +336,8 @@ export function createPlan(input: any) {
     productSpecCharacteristicValue: values.map(([value, isDefault]) => ({ value, isDefault, valueType, ...(unitOfMeasure ? { unitOfMeasure } : {}) })), productSpecification: specRef });
   const doc = {
     id, name, description: description || `Интернет GPON ${speed} Мбит/с; роутер Wi-Fi (ONT) в комплекте`,
-    version: "1", isBundle: false, isSellable: true, lifecycleStatus: "Launched",
+    // a new plan is a draft: on sale only after the approval route (PRODUCT_CATALOG.md 6, offeringLifecycle.ts)
+    version: "1", isBundle: false, isSellable: false, lifecycleStatus: "In design", approvalStatus: "draft", approval: [],
     category: [{ id: "CAT-INTERNET", name: "Интернет", href: hrefOf("TMF620", "/category", "CAT-INTERNET"), "@referredType": "Category" }],
     productOfferingTerm: months.map((m) => ({ name: PLAN_TERMS.find(([x]) => x === m)![2], duration: { amount: m, units: "month" },
       description: m ? "Абонплата фиксирована в тенге на весь срок договора; досрочное расторжение — без неустойки" : "Помесячно, без срочного договора", "@type": "ProductOfferingTerm" })),
@@ -339,13 +347,8 @@ export function createPlan(input: any) {
     lastUpdate: clock.nowUtc(), "@type": "ProductOffering",
   };
   const saved = repo.upsert(C.offering[0], C.offering[1], doc);
-  // the category and the convergent bundle (internet + SIM + ТВ+) list every internet offering the subscriber may pick
-  const cat = repo.get("TMF620", "/category", "CAT-INTERNET");
-  if (cat) repo.upsert("TMF620", "/category", { ...cat, productOffering: [...(cat.productOffering ?? []), { id, href: hrefOf("TMF620", "/productOffering", id), name, "@referredType": "ProductOffering" }], lastUpdate: clock.nowUtc() }, { silent: true });
-  const bundle = offering("PO-BNDL-CONV");
-  if (bundle) repo.upsert(C.offering[0], C.offering[1], { ...bundle, bundledProductOffering: [...(bundle.bundledProductOffering ?? []), { id, href: hrefOf("TMF620", "/productOffering", id), name,
-    bundledProductOfferingOption: { numberRelOfferLowerLimit: 0, numberRelOfferUpperLimit: 1, numberRelOfferDefault: 0 }, "@referredType": "ProductOffering" }], lastUpdate: clock.nowUtc() });
-  journal(null, "PRICE_VERSION", `Новый тариф «${name}» (TMF620): ${fmt(gross)} в месяц с НДС (${fmt(net)} без НДС) с ${from}; ${speed} Мбит/с; сроки: ${months.map((m) => (m ? `${m} мес` : "без договора")).join(", ")}`, { refType: "ProductOffering", refId: id });
-  return { code, name, popId, priceWithVatMinor: withVat(net), netMinor: net, validFrom: from, speed, profile: profileOf(saved),
+  // the category CAT-INTERNET and the convergent bundle get the plan when it is published (offeringLifecycle.ts afterPatch)
+  journal(null, "CATALOG", `Новый тариф «${name}» (TMF620, черновик In design): ${fmt(gross)} в месяц с НДС (${fmt(net)} без НДС) с ${from}; ${speed} Мбит/с; сроки: ${months.map((m) => (m ? `${m} мес` : "без договора")).join(", ")}. В продаже — после согласования`, { refType: "ProductOffering", refId: id });
+  return { code, name, lifecycleStatus: "In design", approvalStatus: "draft", popId, priceWithVatMinor: withVat(net), netMinor: net, validFrom: from, speed, profile: profileOf(saved),
     offerings: [{ id, termMonths: months, speed, profile: profileOf(saved) }] };
 }

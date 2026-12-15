@@ -9,6 +9,8 @@ import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { ACCESS, BILLING, PRODUCTION, PUBLIC_URL, ROOT, OSS_SIM_DELAY_MS, INTERNAL_BASE, DUNNING, OSS, ADJUSTMENT_APPROVAL_MINOR, SPEC } from "../config.ts";
 import { actor } from "../actor.ts";
+import { seesDrafts } from "../gate.ts";
+import { publicOffering } from "../domain/offeringLifecycle.ts";
 import { explainAccess, explainBill, explainCharge } from "../domain/explain.ts";
 import { demoStatement, importStatement, markPosted, relinkPayment, reversePayment, statements, statementView } from "../domain/reconcile.ts";
 import { generateLoad } from "../domain/load.ts";
@@ -258,7 +260,8 @@ export function dalacomRouter() {
   }));
 
   /* tariffs and subscriptions */
-  r.get("/tariffs", h(() => tariffsView()));
+  // drafts and tariffs on approval: only the billing itself and the staff with the catalog read right (PRODUCT_CATALOG.md 6.6)
+  r.get("/tariffs", h(() => { const a: any = actor(); const full = seesDrafts(a.login ? a : undefined); return tariffsView().filter((t) => full || publicOffering(t)); }));
   // the Helper price (Speed Boost line): internet + SIM × price + ТВ+, from the catalog; the order recomputes the same
   r.get("/quote", h((req) => helperQuote({ offeringId: String(req.query.offering ?? ""), sims: Number(req.query.sims ?? 0), tv: req.query.tv === "1" || req.query.tv === "true", termMonths: req.query.term == null ? undefined : Number(req.query.term) })));
   r.post("/tariffs/:id/prices", write("price", (req) => addPriceVersion(req.params.id as string, req.body?.amount, String(req.body?.validFrom ?? ""))));

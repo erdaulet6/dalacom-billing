@@ -16,22 +16,44 @@ const WO = "/tmf-api/workOrderManagement/v4";
 const ok = (r: any, code = 200) => { assert.equal(r.status, code, JSON.stringify(r.body)); return r.body; };
 const today = async () => (await s.get(`${D}/clock`)).body.today as string;
 
-test("новый тариф: TMF620 — одно предложение, одна скорость, сроки договора списком, одна цена (без НДС + НДС 16 %), в каталоге, в категории, в пакете и в продаже", async () => {
+/** one step of the approval route by a person (TMF620 PATCH, offeringLifecycle.ts) */
+const visa = async (id: string, who: string, role: string, extra: any = {}) => {
+  const cur = ok(await s.get(`${PC}/productOffering/${id}`));
+  return ok(await s.patch(`${PC}/productOffering/${id}`, { approval: [...(cur.approval ?? []), { role, decision: "approved", ...extra }] }, { "X-Operator": who }));
+};
+
+test("новый тариф: TMF620 — одно предложение, одна скорость, сроки договора списком, одна цена (без НДС + НДС 16 %); черновик → согласование → тестовая продажа → публикация: в категории, в пакете и в продаже (T01)", async () => {
   const opt = ok(await s.get(`${D}/tariffs/plan-options`));
   assert.deepEqual(opt.terms.map((t: any) => t.months), [0, 12, 24, 36]);
   assert.ok(opt.profiles.some((p: any) => p.id === "BB-300" && p.speed === 300), "профили скорости берутся из каталога");
   const from = await today();
-  const r = ok(await s.post(`${D}/tariffs`, { code: "T300", name: "Dalacom Тест 300", priceWithVat: "6 499,50", validFrom: from, speed: 300, terms: [{ months: 0 }, { months: 24 }] }, { "X-Operator": "admin", "Idempotency-Key": "plan-t300" }), 201);
+  const r = ok(await s.post(`${D}/tariffs`, { code: "T300", name: "Dalacom Тест 300", priceWithVat: "6 499,50", validFrom: from, speed: 300, terms: [{ months: 0 }, { months: 24 }] }, { "X-Operator": "product", "Idempotency-Key": "plan-t300" }), 201);
+  assert.deepEqual([r.lifecycleStatus, r.approvalStatus], ["In design", "draft"], "новый тариф — черновик, не в продаже");
   assert.equal(r.priceWithVatMinor, 649950);
   assert.equal(r.offerings.length, 1);
   assert.deepEqual([r.speed, r.profile], [300, "BB-300"]);
   // повтор с тем же ключом — тот же ответ, без дублей
-  const again = await s.post(`${D}/tariffs`, { code: "T300", name: "Dalacom Тест 300", priceWithVat: "6 499,50", validFrom: from, speed: 300, terms: [{ months: 0 }, { months: 24 }] }, { "X-Operator": "admin", "Idempotency-Key": "plan-t300" });
+  const again = await s.post(`${D}/tariffs`, { code: "T300", name: "Dalacom Тест 300", priceWithVat: "6 499,50", validFrom: from, speed: 300, terms: [{ months: 0 }, { months: 24 }] }, { "X-Operator": "product", "Idempotency-Key": "plan-t300" });
   assert.equal(again.status, 201);
   assert.equal(again.headers.get("idempotent-replayed"), "true");
 
-  const po = ok(await s.get(`${PC}/productOffering/PO-DALT300`));
-  assert.equal(po.lifecycleStatus, "Launched");
+  let po = ok(await s.get(`${PC}/productOffering/PO-DALT300`));
+  assert.equal(po.lifecycleStatus, "In design");
+  assert.equal(ok(await s.get(`${D}/tariffs`)).find((x: any) => x.id === "PO-DALT300").isSellable, false);
+  assert.ok(!ok(await s.get(`${PC}/category/CAT-INTERNET`)).productOffering.some((x: any) => x.id === "PO-DALT300"), "черновик не в категории");
+  assert.ok(!ok(await s.get(`${PC}/productOffering/PO-BNDL-CONV`)).bundledProductOffering.some((b: any) => b.id === "PO-DALT300"), "черновик не в пакете");
+  // route: the author sends it; finance, technical and legal (different people) → In test; a test sale (channel TEST) → the head publishes
+  assert.equal(ok(await s.patch(`${PC}/productOffering/PO-DALT300`, { approvalStatus: "pendingReview" }, { "X-Operator": "product" })).approvalStatus, "pendingReview");
+  await visa("PO-DALT300", "fin", "finance");
+  await visa("PO-DALT300", "engineer", "technical");
+  assert.deepEqual((({ lifecycleStatus, approvalStatus }) => [lifecycleStatus, approvalStatus])(await visa("PO-DALT300", "lawyer", "legal")), ["In test", "testSale"]);
+  const acc = await s.account("Тестовая продажа", "prepaid", "PO-DAL100", from);
+  const order = ok(await s.post("/tmf-api/productOrderingManagement/v4/productOrder", { channel: [{ id: "TEST", name: "TEST" }], billingAccount: { id: acc },
+    productOrderItem: [{ id: "1", action: "add", productOffering: { id: "PO-DALT300" } }] }, { "X-Operator": "abon" }), 201);
+  assert.equal((await visa("PO-DALT300", "abon", "testSale", { productOrder: { id: order.id } })).approvalStatus, "pendingFinal");
+  po = await visa("PO-DALT300", "boss-comm", "head");
+  assert.deepEqual([po.lifecycleStatus, po.approvalStatus, po.isSellable], ["Launched", "approved", true]);
+  assert.deepEqual(po.approval.map((v: any) => `${v.role}:${v.party.login}`), ["author:product", "finance:fin", "technical:engineer", "legal:lawyer", "testSale:abon", "head:boss-comm"]);
   assert.deepEqual(po.productOfferingTerm.map((t: any) => t.duration.amount), [0, 24]);
   assert.equal(po.prodSpecCharValueUse.find((x: any) => x.name === "downloadSpeed").productSpecCharacteristicValue[0].value, 300);
   assert.equal(po.prodSpecCharValueUse.find((x: any) => x.name === "bandwidthProfile").productSpecCharacteristicValue[0].value, "BB-300");
@@ -65,6 +87,7 @@ test("новый тариф: проверки — скорость без про
   const none = await s.post(`${D}/tariffs`, { code: "T301", name: "Без сроков", priceWithVat: 5000, validFrom: from, terms: [] }, { "X-Operator": "admin" });
   assert.equal(none.status, 422);
   const cashier = await s.post(`${D}/tariffs`, { code: "T302", name: "Кассир", priceWithVat: 5000, validFrom: from, terms: [{ months: 0, speed: 300 }] }, { "X-Operator": "kassir" });
+  assert.equal((await s.post(`${D}/tariffs`, { code: "T303", name: "Финансы", priceWithVat: 5000, validFrom: from, terms: [{ months: 0, speed: 300 }] }, { "X-Operator": "fin" })).status, 403, "согласующий не заводит тарифы");
   assert.equal(cashier.status, 403);
 });
 

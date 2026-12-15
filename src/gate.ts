@@ -12,6 +12,8 @@ import { loadSpecs } from "./engine/specs.ts";
 import { TmfError } from "./engine/errors.ts";
 import { FUNCTIONS, READS, principalByLogin, principalByToken, whoCan, type Principal } from "./domain/staff.ts";
 import { appSessionByToken, checkApp } from "./appAuth.ts";
+import { repo } from "./engine/repo.ts";
+import { publicOffering } from "./domain/offeringLifecycle.ts";
 
 /** TMF API → function of its changes */
 const API_FUNCTION: Record<string, string> = {
@@ -134,6 +136,26 @@ function maskResponses(res: express.Response) {
   }) as any;
 }
 
+/* ───────────── TMF620 drafts: the public sees tariffs on sale and retired ones only (PRODUCT_CATALOG.md 6.6) ───────────── */
+
+const OFFERING_READ = /^\/tmf-api\/productCatalogManagement\/v4\/productOffering(\/[^/]+)?\/?$/;
+/** a draft, a tariff on approval or in its test sale is seen by the staff with the catalog read right only */
+export const seesDrafts = (p?: { kind?: string; reads?: string[] }) => !ACCESS.enforced && !p ? true : p?.kind === "staff" && !!p.reads?.includes("catalog");
+function hideDrafts(res: express.Response) {
+  const visible = (o: any) => publicOffering(o?.lifecycleStatus !== undefined ? o : repo.get("TMF620", "/productOffering", String(o?.id ?? "")) ?? o);
+  const send = res.send.bind(res);
+  res.send = ((body: any) => {
+    if (typeof body === "string" && res.statusCode === 200) {
+      try {
+        const x = JSON.parse(body);
+        if (Array.isArray(x)) { const kept = x.filter(visible); if (kept.length !== x.length) res.setHeader("X-Result-Count", String(kept.length)); return send(JSON.stringify(kept)); }
+        if (x && typeof x === "object" && x.id && !visible(x)) { res.status(404); return send(JSON.stringify(new TmfError(404, `ProductOffering with id ${x.id} not found`, "Not Found", "NOT_FOUND").toJSON())); }
+      } catch { /* not JSON */ }
+    }
+    return send(body);
+  }) as any;
+}
+
 /** the function a request changes; null = nothing to check (a read, a public look-up, sign-in); "signedIn" = any user */
 export function functionFor(method: string, path: string): string | null {
   if (["GET", "HEAD", "OPTIONS"].includes(method)) return null;
@@ -152,6 +174,8 @@ export function functionFor(method: string, path: string): string | null {
   if (spec.id === "TMF672" && /^\/checkPermission\/?$/.test(rest)) return "signedIn";
   // a payout report is prepared and paid by the accountant, approved by the head: the rule inside checks the step (revshare.ts)
   if (spec.id === "TMF737" && method === "PATCH") return "installerPayout|installerPayoutApprove";
+  // a tariff goes through the approval route: the author, the approvers and the head each act by their own right (lifecycle.ts)
+  if (spec.id === "TMF620" && method === "PATCH" && /^\/productOffering\/[^/]+\/?$/.test(rest)) return "catalog|catalogApproveFinance|catalogApproveTechnical|catalogApproveLegal|catalogTestSale|catalogApproveHead";
   return API_FUNCTION[spec.id] ?? "access";
 }
 
@@ -164,6 +188,7 @@ export function gate(): express.RequestHandler {
     const app = bearer ? appSessionByToken(bearer) : undefined;
     if (app) {
       const isPublic = readAreaFor(req.method, req.path, req.query as any) == null && functionFor(req.method, req.path) == null;
+      if (req.method === "GET" && OFFERING_READ.test(req.path)) hideDrafts(res);
       if (isPublic) return next();
       try { checkApp(app, req.method, req.path, req.body); } catch (e) { return next(e); }
       const sys = principalByLogin("SYS-app");
@@ -188,6 +213,7 @@ export function gate(): express.RequestHandler {
         return next(new TmfError(403, `${p.name} (${p.roleName || p.login}): нет права «просмотр: ${READS[area] ?? area}» (TMF672 ${p.permissionSet || "PermissionSet нет"}). ${who.length ? `Этот раздел видят: ${who.join(", ")}` : ""}`.trim(), "Forbidden", "FORBIDDEN"));
       }
     }
+    if (req.method === "GET" && OFFERING_READ.test(req.path) && !seesDrafts(p)) hideDrafts(res);
     if (p && !p.reads.includes("personalData")) {
       maskResponses(res);
       // no searching by IIN / phone / e-mail without the right to see them (the filter would reveal the masked value)

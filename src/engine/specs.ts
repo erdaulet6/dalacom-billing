@@ -45,6 +45,13 @@ export const EXTENSIONS: Record<string, Route[]> = {
  * They are served in addition to the spec (the spec schemas allow additional properties) and listed in TMF_CONFORMANCE.md.
  */
 export const ATTRIBUTE_EXTENSIONS: Record<string, { coll: string; attribute: string; why: string }[]> = {
+  // Dalacom (docs/PRODUCT_CATALOG.md 5.9, 6.3): in TMF620 v4.1.0 ProductOffering there is no approval and no second language
+  TMF620: [
+    { coll: "/productOffering", attribute: "approvalStatus", why: "Статус согласования тарифа (draft → pendingReview → testSale → pendingFinal → approved | rejected), отдельно от lifecycleStatus (PRODUCT_CATALOG.md 6.3, Q1); меняет маршрут согласования" },
+    { coll: "/productOffering", attribute: "approval", why: "Журнал виз тарифа: role, decision, party (TMF669 PartyRole), date, version, comment, productOrder (PRODUCT_CATALOG.md 6.3); в TMF620 v4.1.0 согласования нет" },
+    { coll: "/productOffering", attribute: "nameKk", why: "Название тарифа на казахском (Q14, D4); name остаётся русским" },
+    { coll: "/productOffering", attribute: "descriptionKk", why: "Описание тарифа на казахском (Q14, D4); description остаётся русским" },
+  ],
   TMF669: [{ coll: "/partyRole", attribute: "roleType", why: "CTK-TMF669-PartyRole 4.0.0 требует атрибут roleType (объект) в каждом PartyRole и меняет его через PATCH; в TMF669-PartyRole-v4.0.0.swagger.json атрибута нет" }],
 };
 

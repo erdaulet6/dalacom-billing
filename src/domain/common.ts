@@ -33,7 +33,7 @@ export function ref(c: readonly [string, string], id: string, name?: string, ref
 export type JournalEntry =
   | "BILL_ISSUED" | "PAYMENT" | "PAYMENT_REJECTED" | "ALLOCATION" | "CREDIT_NOTE" | "ADJUSTMENT" | "TOPUP" | "PERIOD_DEBIT" | "DEBIT_REJECTED"
   | "REFUND" | "PAYMENT_REVERSED" | "ACTIVATION" | "OSS_ERROR" | "APPROVAL" | "PERIOD_CLOSE" | "RECONCILIATION" | "ACCESS_RESTRICT" | "ACCESS_RESTORE" | "TARIFF_CHANGE" | "TARIFF_CONNECT" | "PRICE_VERSION" | "ACCOUNT_OPENED" | "CLOCK" | "ORDER" | "INSTALLER_REWARD" | "PAYOUT" | "NOTIFICATION" | "PAYMENT_METHOD" | "AUTOPAY"
-  | "ATTENTION" | "ACCESS_MODE" | "DAILY_JOB" | "MODEL_CHANGE" | "TERMINATION" | "COLLECTION" | "SERVICE_PROBLEM" | "STATEMENT";
+  | "ATTENTION" | "ACCESS_MODE" | "DAILY_JOB" | "MODEL_CHANGE" | "TERMINATION" | "COLLECTION" | "SERVICE_PROBLEM" | "STATEMENT" | "CATALOG";
 
 /** append to the financial journal (same transaction as the business change) */
 export function journal(accountId: string | null, entry: JournalEntry, text: string, opts: { book?: "AR" | "WALLET" | "NONE"; amount?: number; refType?: string; refId?: string } = {}) {

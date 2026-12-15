@@ -17,7 +17,9 @@ import { hrefOf, repo, TmfError } from "../engine/repo.ts";
 import { fmt, money } from "../money.ts";
 import { balances, charOf, connectTariff, dateOf, getAccount, getCustomer, neverPaid, productDoc, syncAccount } from "./accounts.ts";
 import { monthlyNeed } from "./cycle.ts";
-import { isOption, oneTimePrices, priceOn, productPriceOn, mustOffering, offeringTerms, termOf } from "./catalog.ts";
+import { isOption, oneTimePrices, priceOn, productPriceOn, mustOffering, offeringTerms, termOf, testSaleScope } from "./catalog.ts";
+import { isTestChannel } from "./offeringLifecycle.ts";
+import { requirePermission } from "../actor.ts";
 import { helperQuote, SB_SIM, SB_TV } from "./quote.ts";
 
 import { consumeOtp } from "./otp.ts";
@@ -53,6 +55,11 @@ export function registerOrderHooks() {
     const items = (doc.productOrderItem ?? []).filter((i: any) => i.action === "add" && i.productOffering?.id);
     doc.orderDate = clock.nowIso();                                          // TMF622: set by the server on creation
     if (!items.length) return;                                               // plain TMF622 resource (no billing effect)
+    // a test sale of a new tariff (channel TEST): only an employee with catalogTestSale; inside it an offering «In test» is sellable
+    if ((doc.channel ?? []).some((c: any) => isTestChannel(c))) {
+      requirePermission("catalogTestSale", "Тестовая продажа тарифа (канал TEST)");
+      testSaleScope.enterWith(true);
+    }
     // the monthly sum the customer saw (the app sends the Helper total): the server recomputes it and refuses a different one
     const seen = (doc.orderTotalPrice ?? []).find((p: any) => p.priceType === "recurring")?.price?.taxIncludedAmount?.value;
     if (items.length !== (doc.productOrderItem ?? []).length) throw unprocessable("В заказе с тарифами поддерживается только action=add для productOffering", "UNSUPPORTED_ITEM");
