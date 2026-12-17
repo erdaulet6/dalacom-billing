@@ -1117,8 +1117,14 @@ const planCodes = (all: any[]) => [...new Set(all.map((t) => /^PO-DAL([A-Z0-9]+)
 const mainTariffs = (all: any[]) => [...planCodes(all).map((p) => `PO-DAL${p}`), "PO-PILOT-TEST"];
 
 /* ───── approval route of a tariff (PRODUCT_CATALOG.md 6; server rules in src/domain/offeringLifecycle.ts) ───── */
-const APPROVAL_LABEL: Record<string, string> = { draft: "Черновик", pendingReview: "На согласовании", testSale: "Тестовая продажа", pendingFinal: "Ждёт руководителя", approved: "Утверждён", rejected: "Отклонён" };
-const APPROVAL_TONE: Record<string, string> = { draft: "", pendingReview: "warn", testSale: "warn", pendingFinal: "warn", approved: "ok", rejected: "bad" };
+const APPROVAL_LABEL: Record<string, string> = { draft: "Черновик", pendingReview: "На согласовании", testSale: "Тестовая продажа", pendingFinal: "Ждёт руководителя", approved: "Утверждён", rejected: "Отклонён",
+  pendingRetire: "Снятие: визы", pendingRetireFinal: "Снятие: ждёт руководителя" };
+const APPROVAL_TONE: Record<string, string> = { draft: "", pendingReview: "warn", testSale: "warn", pendingFinal: "warn", approved: "ok", rejected: "bad", pendingRetire: "warn", pendingRetireFinal: "warn" };
+/** решение PO 17.12: снятие тарифа с продажи — заявка продакта или руководителя → визы финансов и техники → руководитель */
+const RETIRE_STAGES = new Set(["pendingRetire", "pendingRetireFinal"]);
+const RETIRE_VISAS = [{ role: "finance", fn: "catalogApproveFinance", label: "Финансы", stage: "pendingRetire" },
+  { role: "technical", fn: "catalogApproveTechnical", label: "Техника", stage: "pendingRetire" },
+  { role: "head", fn: "catalogApproveHead", label: "Руководитель", stage: "pendingRetireFinal" }];
 const VISA_ROLES: { role: string; fn: string; label: string; stage: string }[] = [
   { role: "finance", fn: "catalogApproveFinance", label: "Финансы", stage: "pendingReview" },
   { role: "technical", fn: "catalogApproveTechnical", label: "Техника", stage: "pendingReview" },
@@ -1159,13 +1165,14 @@ function ApprovalPanel({ t }: { t: any }) {
   const [comment, setComment] = useState("");
   const [order, setOrder] = useState("");
   const [modal, setModal] = useState<ReactNode>(null);
-  const st = t?.approvalStatus;
-  if (!st) return null;
+  const st0 = t?.approvalStatus;
+  if (!st0) return null;
+  const st = RETIRE_STAGES.has(st0) ? "approved" : st0;   // the launch route is done while a retirement request runs
   const me = auth.user?.login;
   const ver = String(t.version ?? "1");
-  const visas = (t.approval ?? []).filter((v: any) => String(v.version ?? "1") === ver && v.role !== "author");
+  const visas = (t.approval ?? []).filter((v: any) => String(v.version ?? "1") === ver && v.role !== "author" && v.action !== "retire");
   const visaOf = (role: string) => [...visas].reverse().find((v: any) => v.role === role);
-  const authors = new Set([t.author, ...(t.approval ?? []).filter((v: any) => v.role === "author").map((v: any) => v.party?.login)].filter(Boolean));
+  const authors = new Set([t.author, ...(t.approval ?? []).filter((v: any) => v.role === "author" && v.action !== "retire").map((v: any) => v.party?.login)].filter(Boolean));
   const iAmAuthor = !!me && authors.has(me);
   const iVoted = !!me && visas.some((v: any) => v.party?.login === me);
   const launched = /^(launched|active)$/i.test(t.lifecycleStatus ?? "");
@@ -1177,7 +1184,7 @@ function ApprovalPanel({ t }: { t: any }) {
     return patch({ approval: [...(t.approval ?? []), entry] }, `«${t.name}»: ${decision === "approved" ? `виза «${label}»` : `отказ — ${label}`}`);
   };
   const mine = VISA_ROLES.filter((r) => r.stage === st && can(r.fn) && !(visaOf(r.role)?.decision === "approved"));
-  const showVisas = st !== "approved" || (t.approval ?? []).length > 0;
+  const showVisas = st !== "approved" || visas.length > 0;
   return (
     <div className="appr">
       {showVisas && <>
@@ -1189,21 +1196,82 @@ function ApprovalPanel({ t }: { t: any }) {
       </>}
       {(st === "draft" || st === "rejected") && can("catalog") && !/^rejected$/i.test(t.lifecycleStatus ?? "") &&
         <div className="row"><button className="btn sm pri" disabled={act.busy} onClick={() => patch({ approvalStatus: "pendingReview" }, `«${t.name}» отправлен на согласование`)}>Отправить на согласование</button></div>}
-      {(mine.length > 0 || (launched && can("catalogApproveHead"))) && (iAmAuthor || iVoted
+      {mine.length > 0 && (iAmAuthor || iVoted
         ? <div className="small muted">{iAmAuthor ? "Вы автор тарифа: согласует и публикует другой сотрудник" : "Вы уже поставили визу на эту версию: следующую ставит другой сотрудник (E2)"}</div>
         : <div className="stack appr__a">
             {st === "testSale" && mine.some((r) => r.role === "testSale") && <div className="row">
               <input className="appr__in" value={order} onChange={(e) => setOrder(e.target.value)} placeholder="Заказ TEST, SO-…" aria-label="Тестовый заказ" />
               <button className="btn sm" onClick={() => setModal(<TestOrderModal t={t} onClose={() => setModal(null)} onDone={setOrder} />)}>Тестовый заказ</button></div>}
-            <input className="appr__in" value={comment} onChange={(e) => setComment(e.target.value)} placeholder={launched ? "Причина снятия с продажи" : "Комментарий (при отказе обязателен)"} aria-label="Комментарий к решению" />
+            <input className="appr__in" value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Комментарий (при отказе обязателен)" aria-label="Комментарий к решению" />
             <div className="row">
               {mine.map((r) => <button key={r.role} className="btn sm pri" disabled={act.busy} onClick={() => visa(r.role, r.label, "approved")}>{r.role === "head" ? "Утвердить и опубликовать" : `Одобрить · ${r.label}`}</button>)}
               {mine.length > 0 && <button className="btn sm" disabled={act.busy} onClick={() => visa(mine[0].role, mine[0].label, "rejected")}>Отклонить</button>}
-              {launched && can("catalogApproveHead") && <button className="btn sm" disabled={act.busy} onClick={() => patch({ lifecycleStatus: "Retired", ...(comment.trim() ? { statusReason: comment.trim() } : {}) }, `«${t.name}» снят с продажи`)}>Снять с продажи</button>}
             </div>
           </div>)}
+      {launched && <RetireRoute t={t} />}
       <FormError err={act.err} />
       {modal}
+    </div>
+  );
+}
+
+/** решение PO 17.12: снятие тарифа с продажи через согласование (TMF620 PATCH /productOffering, approvalStatus pendingRetire).
+ *  Заявку подают продакт или руководитель (дата и причина); визы финансов и техники; руководитель утверждает (своя заявка уже его решение).
+ *  Пока заявка идёт, тариф продаётся; отказ оставляет его в продаже. */
+function RetireRoute({ t }: { t: any }) {
+  const act = useAction();
+  const [open, setOpen] = useState(false);
+  const [on, setOn] = useState("");
+  const [reason, setReason] = useState("");
+  const [comment, setComment] = useState("");
+  const st = t.approvalStatus, me = auth.user?.login;
+  const all: any[] = t.approval ?? [];
+  const start = all.map((x) => x.action === "retire" && x.decision === "submitted").lastIndexOf(true);
+  const recs = start < 0 ? [] : all.slice(start).filter((x) => x.action === "retire");
+  const req = recs[0];
+  const pending = RETIRE_STAGES.has(st);
+  const patch = (body: any, done: string) => act.run(() => call("PATCH", offeringPath(t.id), body)).then((r) => { if (r) { toast(done); setOpen(false); setReason(""); setComment(""); setOn(""); } });
+  const visaOf = (role: string) => [...recs].reverse().find((v: any) => v.role === role && v.decision !== "submitted");
+  const iAsked = !!me && req?.party?.login === me, iVoted = !!me && recs.some((v: any) => v.decision !== "submitted" && v.party?.login === me);
+  const mine = RETIRE_VISAS.filter((r) => r.stage === st && can(r.fn) && visaOf(r.role)?.decision !== "approved");
+  const visa = (role: string, label: string, decision: "approved" | "rejected") => {
+    if (decision === "rejected" && !comment.trim()) return act.fail("Отказ — с комментарием: почему тариф остаётся в продаже");
+    return patch({ approval: [...all, { role, decision, ...(comment.trim() ? { comment: comment.trim() } : {}) }] },
+      `«${t.name}»: ${decision === "approved" ? `снятие одобрено — ${label}` : `снятие отклонено — ${label}`}`);
+  };
+  const ask = () => {
+    if (!reason.trim()) return act.fail("Укажите причину снятия с продажи");
+    return patch({ approvalStatus: "pendingRetire", statusReason: reason.trim(), ...(on ? { validFor: { endDateTime: `${on}T00:00:00+05:00` } } : {}) }, `«${t.name}»: заявка на снятие отправлена на согласование`);
+  };
+  const lastRejected = !pending && req && recs.some((v: any) => v.decision === "rejected");
+  return (
+    <div className="appr">
+      {(pending || lastRejected) && <>
+        <div className="tlink__row"><span>Снятие с продажи{req?.retireOn ? ` с ${d(req.retireOn)}` : ""}</span><Pill tone={pending ? "warn" : "bad"}>{pending ? APPROVAL_LABEL[st] : "Отклонено"}</Pill></div>
+        <div className="small muted">Заявка: {req?.party?.name} · {dt(req?.date)}{req?.comment ? ` · «${req.comment}»` : ""}</div>
+        <ul className="versions appr__v">{RETIRE_VISAS.map((r) => { const v = visaOf(r.role); const byHead = r.role === "head" && req?.role === "head"; return (
+          <li key={r.role} className={v?.decision === "approved" || byHead ? "cur" : ""}><span>{v?.decision === "approved" || byHead ? "✓" : v?.decision === "rejected" ? "✗" : "·"}</span> {r.label}
+            {byHead ? <span className="muted">{req.party?.name} — подал заявку</span> : v ? <span className="muted">{v.party?.name} · {dt(v.date)}{v.comment ? ` · «${v.comment}»` : ""}</span> : <span className="muted">ждёт</span>}</li>); })}</ul>
+        {pending && <div className="small muted">Пока заявка согласуется, тариф продаётся. Действующие абоненты после снятия остаются на своём тарифе и цене.</div>}
+      </>}
+      {pending && mine.length > 0 && (iAsked || iVoted
+        ? <div className="small muted">{iAsked ? "Заявку подали вы: согласует другой сотрудник" : "Вы уже поставили визу на эту заявку"}</div>
+        : <div className="stack appr__a">
+            <input className="appr__in" value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Комментарий (при отказе обязателен)" aria-label="Комментарий к снятию" />
+            <div className="row">
+              {mine.map((r) => <button key={r.role} className="btn sm pri" disabled={act.busy} onClick={() => visa(r.role, r.label, "approved")}>{r.role === "head" ? "Утвердить снятие" : `Одобрить снятие · ${r.label}`}</button>)}
+              <button className="btn sm" disabled={act.busy} onClick={() => visa(mine[0].role, mine[0].label, "rejected")}>Отклонить</button>
+            </div>
+          </div>)}
+      {!pending && st === "approved" && (can("catalog") || can("catalogApproveHead")) && (open
+        ? <div className="stack appr__a">
+            <div className="row"><label className="small muted">Снять с</label><input type="date" className="appr__in" value={on} onChange={(e) => setOn(e.target.value)} aria-label="Дата снятия с продажи" /><span className="small muted">пусто — сегодня</span></div>
+            <input className="appr__in" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Причина снятия с продажи" aria-label="Причина снятия с продажи" />
+            <div className="row"><button className="btn sm pri" disabled={act.busy} onClick={ask}>Отправить заявку на снятие</button><button className="btn sm" onClick={() => setOpen(false)}>Отмена</button></div>
+            <div className="small muted">Согласуют финансы и техника, утверждает руководитель коммерческого блока</div>
+          </div>
+        : <div className="row"><button className="btn sm" onClick={() => setOpen(true)}>Снять с продажи…</button></div>)}
+      <FormError err={act.err} />
     </div>
   );
 }
