@@ -271,7 +271,12 @@ function Stand() {
   const seen = useRef(new Map<string, string>());   // step → the moment it changed on this stand (hh:mm:ss)
   const src1 = useMemo(() => `/app/?intro=0&embed=1&lang=${lang()}&n=${nonce}`, [nonce]);
   // phone 2 opens on the sign-in screen (prompt §5, step 1): the presenter signs in as an installer there
-  const src2 = useMemo(() => `${location.protocol}//${otherHost()}:${location.port}/app/?intro=0&embed=1&login=1&lang=${lang()}&n=${nonce}`, [nonce]);
+  // 17.12: на своём субдомене второй телефон открывается с адреса CRM (настройка стенда STAND_PHONE2) — другой адрес, свой вход;
+  // локально — прежний приём localhost ↔ 127.0.0.1
+  const [phone2, setPhone2] = useState<string | null | undefined>(undefined);
+  useEffect(() => { fetch("/stand-config.json").then((r) => (r.ok ? r.json() : {})).then((j: any) => setPhone2(j?.phone2 ?? null)).catch(() => setPhone2(null)); }, []);
+  const src2 = useMemo(() => phone2 === undefined ? "about:blank"
+    : `${phone2 ?? `${location.protocol}//${otherHost()}:${location.port}`}/app/?intro=0&embed=1&login=1&lang=${lang()}&n=${nonce}`, [nonce, phone2]);
 
   // phone 1 shares this origin: which account (or registered phone without a connection) it is signed in to
   useEffect(() => {
