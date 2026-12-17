@@ -51,6 +51,10 @@ export const SPEC = {
   /** POSTPAID_CLOSE_AFTER_MIN_DAYS: 45 (doc «Hold 45 дней», FR-X-05: Financial Hold ends on day 46) — a postpaid contract on minimal access for this many days with the debt unpaid is closed
    *  (TMF622 delete, terminationReason NON_PAYMENT), the debt stays on the account for collection (user, 10.12.2026; Hold doc S3/FR-X-05) */
   postpaidCloseAfterMinDays: Number(env.POSTPAID_CLOSE_AFTER_MIN_DAYS ?? 45),
+  /** POSTPAID_AUTO_CLOSE: on | off (default off — business decision 13.12.2026: no automatic termination for debt until the rule is
+   *  confirmed). Off: on day 46 billing opens an exception NONPAYMENT_REVIEW for a responsible employee, who confirms the
+   *  disconnection or keeps the contract. The console setting postpaid_auto_close (admin, with basis and approval number) overrides */
+  postpaidAutoClose: String(env.POSTPAID_AUTO_CLOSE ?? "off") === "on",
   /** POSTPAID_GRACE_DAYS: 15 — OPEN (question №26: 15 days or 0) */
   postpaidGraceDays: Number(env.POSTPAID_GRACE_DAYS ?? env.GRACE_DAYS ?? 15),
   /** PREPAID_RECHECK_TIME: 23:59 (D-03) */
@@ -108,7 +112,7 @@ export const OSS = {
   retryBaseMs: Number(env.OSS_RETRY_BASE_MS ?? 3000),
   /** attempts of one access-mode series = MODE_ORDER_MAX_RETRIES (spec v1.2.1, D-01) */
   maxAttempts: Number(env.MODE_ORDER_MAX_RETRIES ?? env.OSS_MAX_ATTEMPTS ?? 5),
-  pollMs: Number(env.TECH_POLL_MS ?? 2000),
+  pollMs: Number(env.TECH_POLL_MS ?? 1000),
   /** prepaid without money: speed is lowered to this profile, the line is not cut (agreed in the tech module contract) */
   welcomeProfile: env.WELCOME_PROFILE ?? "WELCOME-1M",
   /** restriction for non-payment (handoff2, OSS brief «Профили»): the service stays active, operatingStatus = limited —
@@ -135,7 +139,10 @@ export const WFM = {
   /** billing and the tech module share the ВПТС addresses (ADDR-MNS-…, 11.12): this is only for an old billing id of the illustrated
    *  map (MNS-h…) that the start-up migration could not move: "MNS-h65=ADDR-MNS-029,…". Nothing is guessed. */
   addressMap: Object.fromEntries((env.TECH_ADDRESS_MAP ?? "").split(",").map((s) => s.trim().split("=").map((x) => x.trim())).filter((kv) => kv.length === 2 && kv[0] && kv[1])) as Record<string, string>,
-  pollMs: Number(env.WFM_POLL_MS ?? env.TECH_POLL_MS ?? 2000),
+  pollMs: Number(env.WFM_POLL_MS ?? env.TECH_POLL_MS ?? 1000),
+  /** 14.12 (решение 3): срок брони времени визита до заказа, мин — как DALACOM_SLOT_HOLD_MIN техучёта (30 по решению руководства 13.12);
+   *  после срока бронь отменяется синхронно в WFM, CRM и биллинге */
+  holdMin: Number(env.VISIT_HOLD_MIN ?? 30),
 };
 
 /**

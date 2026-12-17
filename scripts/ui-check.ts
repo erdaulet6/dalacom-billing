@@ -16,7 +16,7 @@ const OUT = join(ROOT, "data", "screens");
 mkdirSync(OUT, { recursive: true });
 
 // as in production: changes only after sign-in (TMF672 rights). The admin's session is put into every page below.
-const s = new TestServer({ ACCESS_CONTROL: "on" });
+const s = new TestServer({ ACCESS_CONTROL: "on", IDENTITY_STEP_UP: "on" });
 await s.start();
 const signIn = async (login: string, password: string) => { const r = await s.post("/dalacom/v1/auth/login", { login, password }); if (r.status !== 200) throw new Error(JSON.stringify(r.body)); return r.body.token as string; };
 const ADMIN = await signIn("admin", "admin");
@@ -43,8 +43,8 @@ async function page(w: number, h: number, intro = false, session: string | null 
 
 const PAGES: [string, string][] = [
   ["overview", "Дебиторская задолженность"], ["accounts", "Лицевые счета"], ["accounts/LS-100002", "Почему нет доступа?"], ["tariffs", "Dalacom 200"], ["tickets", "Обращения клиентов"],
-  ["bills", "Неопознанные платежи"], ["bills/INV-202611-000003", "За что начислено"], ["payments", "Зарегистрировать платёж"], ["prepaid", "Операции по балансам"],
-  ["oss", "Проверка отказоустойчивости"], ["tmf", "Официальные спецификации TM Forum"],
+  ["bills", "Неопознанные платежи"], ["bills/INV-202701-000001", "За что начислено"], ["payments", "Зарегистрировать платёж"], ["prepaid", "Операции по балансам"],
+  ["oss", "Проверка отказоустойчивости"], ["tmf", "TMF API и соответствие"],
   ["orders", "Реестры выплат"], ["notifications", "Уведомления абонентам"], ["staff", "Сотрудники биллинга"],
 ];
 
@@ -72,7 +72,8 @@ for (const [label, w, h] of [["laptop", 1440, 900], ["mobile", 390, 844]] as con
   const p = await page(w, h);
   for (const [route, text] of PAGES) {
     await p.goto(`${s.base}/#/${route}`, { waitUntil: "networkidle" });
-    const visible = await p.getByText(text, { exact: false }).first().waitFor({ state: "visible", timeout: 8000 }).then(() => true, () => false);
+    const visible = await p.locator("main").getByText(text, { exact: false }).first()   // the page itself (on a phone the side menu is folded under its top strip)
+      .waitFor({ state: "visible", timeout: 8000 }).then(() => true, () => false);
     await p.waitForTimeout(600);
     const overflow = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     await p.screenshot({ path: join(OUT, `${label}-${route.replace(/\//g, "_")}.png`), fullPage: label === "laptop" ? false : false });
@@ -90,8 +91,8 @@ for (const [label, w, h] of [["laptop", 1440, 900], ["mobile", 390, 844]] as con
   await p.screenshot({ path: join(OUT, "flow-0-why-no-access.png") });
   await p.getByRole("button", { name: "Оплатить" }).first().click();
   const dlg = p.getByRole("dialog");
-  await dlg.locator("select").nth(1).selectOption("INV-202610-000002");
-  await dlg.locator("input[inputmode=decimal]").fill("19900");
+  await dlg.locator("select").nth(1).selectOption("INV-202701-000002");
+  await dlg.locator("input[inputmode=decimal]").fill("2999.5");
   await p.screenshot({ path: join(OUT, "flow-1-payment-form.png") });
   await dlg.getByRole("button", { name: "Провести платёж" }).click();
   await dlg.getByText("проведён").waitFor({ timeout: 5000 });
@@ -102,7 +103,7 @@ for (const [label, w, h] of [["laptop", 1440, 900], ["mobile", 390, 844]] as con
   await p.getByText("Почему доступ открыт?").waitFor({ timeout: 8000 }).catch(() => undefined);
   ok(await p.getByText("Полный доступ", { exact: true }).first().isVisible(), "UI: после оплаты просрочки доступ восстановлен");
   ok(await p.getByText("Почему доступ открыт?").isVisible(), "UI: три шага зелёные — платёж, долг, подтверждение OSS");
-  await p.getByRole("tab", { name: /Доступ и OSS/ }).click();
+  await p.getByRole("tab", { name: /Доступ и (OSS|сеть)/ }).click();
   ok(await p.getByText("Восстановление").first().isVisible(), "UI: событие OSS «Восстановление» в карточке");
   await p.screenshot({ path: join(OUT, "flow-3-access-restored.png") });
   // validation message
@@ -144,10 +145,17 @@ for (const [label, w, h] of [["laptop", 1440, 900], ["mobile", 390, 844]] as con
 }
 
 /** the app confirms a phone by an SMS code; the demo shows the SMS on screen */
+/** 14.12: the subscriber's install code — the demo SMS is shown only in the subscriber's own cabinet (read with the phone's sign-in) */
+async function installCodeOf(app: Page, acc: string) {
+  // the subscriber's own app session (its sign-in already passed the cabinet's second step) reads the demo SMS
+  const tok = await app.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("dalacom-app-token:") && !/:inst$/.test(k)).map((k) => localStorage.getItem(k)).find(Boolean) ?? "");
+  const cab = await (await fetch(`${s.base}/dalacom/v1/app/accounts/${acc}`, { headers: { Authorization: `Bearer ${tok}` } })).json() as any;
+  return /(\d{6})/.exec(String(cab.installSms?.text ?? ""))?.[1] ?? "";
+}
 async function smsConfirm(p: any, phone: string) {
   await p.locator("#c-phone").fill(phone);
   await p.getByRole("button", { name: "Получить код" }).click();
-  const sms = await p.locator(".sms").innerText({ timeout: 8000 });
+  const sms = await p.locator(".smsb__m").innerText({ timeout: 8000 });
   await p.locator("#c-code").fill(sms.match(/\b(\d{4})\b/)?.[1] ?? "");
   return p.locator(".otp__ok").waitFor({ timeout: 8000 }).then(() => true, () => false);
 }
@@ -162,13 +170,13 @@ async function smsConfirm(p: any, phone: string) {
   ok(!(await p.getByText("Я уже абонент").isVisible()), "приложение: на главной нет кнопки «Я уже абонент»");
   ok(await p.locator(".prm__c").count() === 0, "приложение: на главной нет отдельного раздела «Акции» — акция видна в Helper");
   await p.getByRole("button", { name: "Проверить адрес" }).click();
-  ok(await p.locator(".cxm__map .vm svg").isVisible() && (await p.locator(".cxh__n").innerText()) === "1 из 4", "приложение: заявка начинается с карты села — шаг 1 из 4");
+  ok(await p.locator(".cxm__map .dmap").waitFor({ timeout: 3000 }).then(() => true, () => false) && (await p.locator(".cxh__n").innerText()) === "1 из 4", "приложение: заявка начинается с карты села — шаг 1 из 4");
   await p.locator("#addr-q").fill("Победы 12");
   await p.locator(".cxs__l button").first().click();
   ok(await p.getByText("Подключение доступно").waitFor({ timeout: 8000 }).then(() => true, () => false), "приложение: дом без ONT — «Подключение доступно», приедет инсталлятор");
   await p.screenshot({ path: join(OUT, "app-0-map.png") });
   await p.getByRole("button", { name: "Выбрать этот дом" }).click();
-  ok(await p.locator(".pc").isVisible() && await p.locator(".acard", { hasText: "Победы, 12" }).isVisible() && await p.locator(".acard .vm svg").isVisible(), "приложение: шаг «Ваш тариф» — адрес, план дома по схеме ВПТС и карточка тарифа");
+  ok(await p.locator(".pc").isVisible() && await p.locator(".acard", { hasText: "Победы, 12" }).isVisible() && await p.locator(".acard .mm--3d .dmap").waitFor({ timeout: 3000 }).then(() => true, () => false), "приложение: шаг «Ваш тариф» — адрес, дом на карте села и карточка тарифа");
   await p.locator(".cx__more").click();
   const cards = (await p.locator(".spd__c").allInnerTexts()).join(" ").replace(/\s/g, "");
   ok(/100Мбит\/с/.test(cards) && /200Мбит\/с/.test(cards) && /500Мбит\/с/.test(cards) && !/₸/.test(cards), "приложение: карточки Dalacom 100 / 200 / 500 — только скорость, без цен");
@@ -180,10 +188,10 @@ async function smsConfirm(p: any, phone: string) {
   if (!(await p.locator(".tvopt.on").count())) await p.locator(".tvopt").click();
   await simsTo(1);
   await p.waitForTimeout(600);
-  // PROMO-001 (TMF671): −50 % на интернет первые 3 месяца — 14 389 − 4 999,50 = 9 389,50 ₸; с 4-го месяца 14 389 ₸
-  ok((await p.locator(".bld__p").innerText()).replace(/\s/g, "").includes("9389,50₸"), "приложение: помощник по акции — 9 999 × 50 % + SIM 2 890 + ТВ+ 1 500 = 9 389,50 ₸ первые 3 мес");
-  ok((await p.locator(".bld__sum").innerText()).replace(/\s/g, "").includes("С4-гомесяца14389₸"), "приложение: с 4-го месяца — 14 389 ₸");
-  ok((await p.locator(".bld__sum").innerText()).replace(/\s/g, "").includes("ТВ+бесплатно7889,50₸"), "приложение: первый месяц без ТВ+ и по акции — 7 889,50 ₸");
+  // PROMO-001 (TMF671): −50 % на интернет первые 3 месяца — 14 389 − 5 000 = 9 389 ₸ (акционная цена 4 999 ₸ — вниз до тенге, решение 13.12); с 4-го месяца 14 389 ₸
+  ok((await p.locator(".bld__p").innerText()).replace(/\s/g, "").includes("9389₸"), "приложение: помощник по акции — 4 999 + SIM 2 890 + ТВ+ 1 500 = 9 389 ₸ первые 3 мес");
+  ok((await p.locator(".bld__sum").innerText()).replace(/\s/g, "").includes("С4-гомесяца—14389₸"), "приложение: с 4-го месяца — 14 389 ₸");
+  ok((await p.locator(".bld__sum").innerText()).replace(/\s/g, "").includes("Первыймесяц—7889₸"), "приложение: первый месяц без ТВ+ и по акции — 7 889 ₸");
   await plan(1);
   await p.locator(".tvopt").click();
   await simsTo(3);
@@ -205,18 +213,14 @@ async function smsConfirm(p: any, phone: string) {
   ok((await p.locator(".rv__r").count()) === 3 && (await p.locator(".cxh__n").innerText()) === "4 из 4", "приложение: «Проверьте заявку» — адрес, тариф и время с «Изменить»");
   await p.locator("#c-name").fill("Айдана Тестова");
   ok(await smsConfirm(p, "+7 701 555 44 33"), "приложение: телефон подтверждён SMS-кодом");
-  // the gate for the installer is marked on our village map, not by the phone's GPS
-  await p.locator(".grw__b").click();
-  const ready = p.locator(".gs__card .b:not(:disabled)");
-  ok(await ready.waitFor({ timeout: 15000 }).then(() => true, () => false), "приложение: геопозиция — карта села с меткой, «Готово» после остановки карты");
-  await ready.click();
-  ok(await p.locator(".grw--ok").isVisible(), "приложение: точка на карте отмечена");
+  // 13.12: the house picked on the village map is the location — no second «Геопозиция» block, no phone GPS
+  ok(await p.locator(".grw, .grw__b").count() === 0 && !(await p.getByText("Геопозиция").count()), "приложение: повторного блока «Геопозиция» нет — дом и координаты взяты с карты села");
   await p.locator(".chk2").last().click();
   await p.getByRole("button", { name: "Оформить заявку" }).click();
-  ok(await p.getByText(/Заявка SO-\d+ принята/).waitFor({ timeout: 8000 }).then(() => true, () => false) && await p.locator(".inst .ava").waitFor({ timeout: 8000 }).then(() => true, () => false), "приложение: заявка TMF622 принята, инсталлятор назначен автоматически");
+  ok(await p.getByText(/Заявка SO-\d+ принята/).waitFor({ timeout: 8000 }).then(() => true, () => false) && await p.locator(".cn__inst .ava").waitFor({ timeout: 8000 }).then(() => true, () => false), "приложение: заявка TMF622 принята, инсталлятор назначен автоматически");
   await p.screenshot({ path: join(OUT, "app-3-order.png"), fullPage: true });
   const acc = (await p.locator(".hint").last().innerText()).match(/LS-\d+/)?.[0];
-  const first = await p.locator(".inst b").first().innerText();
+  const first = await p.locator(".cn__inst b").first().innerText();
   // the installer app: the job landed there; he declines (ill) → WFM reassigns
   const all = await (await fetch(`${s.base}/dalacom/v1/app/installers`, { headers: { Authorization: "Bearer demo-app-token" } })).json();
   const i1 = all.find((x: any) => x.name === first)?.id;
@@ -232,24 +236,32 @@ async function smsConfirm(p: any, phone: string) {
   await ia.getByRole("button", { name: "Передать заявку другому инсталлятору" }).click();
   ok(await ia.locator(".passed").waitFor({ timeout: 8000 }).then(() => true, () => false), "инсталлятор: «Передать заявку — заболел» → заявка передана другому");
   await ia.screenshot({ path: join(OUT, "app-9-declined.png") });
-  ok(await p.getByText(/не сможет приехать — заболел/).waitFor({ timeout: 8000 }).then(() => true, () => false) && (await p.locator(".inst b").first().innerText()) !== first, "абонент: видит замену инсталлятора и причину");
+  ok(await p.getByText(/не сможет приехать — заболел/).waitFor({ timeout: 8000 }).then(() => true, () => false) && (await p.locator(".cn__inst b").first().innerText()) !== first, "абонент: видит замену инсталлятора и причину");
   await ia.locator(".passed .lnk").click();
   await ia.locator(".jrow").first().click();
   // step 3 of the prompt: Принять → Выехал → На месте → checklist → test (the demo switch is on: 3 failed attempts + diagnosis) → Исправил → Выполнено
   for (const b of ["Принять", "Выехал", "На месте"]) { await ia.getByRole("button", { name: b, exact: true }).click(); await ia.waitForTimeout(300); }
-  ok(await ia.getByRole("button", { name: "Монтаж готов — проверить услугу" }).isDisabled(), "инсталлятор: проверка услуги — только после чек-листа");
-  for (let k = 0; k < 6; k++) { await ia.locator(".ck__i:not(.ck__i--sys)").nth(k).click(); await ia.waitForTimeout(150); }
-  ok(await ia.locator(".ck__i--sys input").count() === 0 && !(await ia.locator(".ck__i--sys.on").count()), "инсталлятор: 7-й пункт «Система подтвердила» ставит только система");
-  await ia.getByRole("button", { name: "Монтаж готов — проверить услугу" }).click();
+  // 14.12: без QR порта и подписи; монтаж подтверждает абонент SMS-кодом, проверка услуги запускается сама
+  ok(await ia.getByRole("button", { name: "Отправить SMS-код" }).isDisabled() && !(await ia.getByRole("button", { name: "Монтаж готов — проверить услугу" }).count())
+    && !(await ia.getByText(/QR порта|Подпись абонента/).count()), "инсталлятор: нет QR порта и подписи; SMS-код — только после остальных пунктов");
+  for (let k = 0; k < 4; k++) { await ia.locator("label.ck__i").nth(k).click(); await ia.waitForTimeout(150); }
+  ok(await ia.locator(".ck__i--sys input").count() === 0 && !(await ia.locator(".ck__i--sys.on").count()), "инсталлятор: пункты SMS и «Система подтвердила» ставит только система");
+  await ia.getByRole("button", { name: "Отправить SMS-код" }).click();
+  await ia.locator(".smsc__d").first().waitFor({ timeout: 5000 });
+  ok(!/\d{6}/.test(await ia.locator(".smsc").innerText()), "инсталлятор: кода на экране нет — только маска телефона");
+  const icode = await installCodeOf(p, acc!);
+  ok(/^\d{6}$/.test(icode), "абонент: SMS с кодом подтверждения монтажа пришло в кабинет", icode ? "" : "кода нет в кабинете");
+  await ia.locator(".smsc__d").first().fill(icode);
+  await ia.getByRole("button", { name: "Подтвердить монтаж" }).click();
   ok(await ia.getByText(/попытка 1 из 3/).waitFor({ timeout: 4000 }).then(() => true, () => false) && await ia.getByRole("button", { name: "Выполнено" }).isDisabled(), "инсталлятор: «Система проверяет услугу · попытка 1 из 3», «Выполнено» заблокирована");
-  ok(await ia.getByText("Услуга не работает: 3 попытки не прошли").waitFor({ timeout: 10000 }).then(() => true, () => false) && /−29,4 дБм/.test(await ia.locator(".st--bad").innerText()), "инсталлятор: 3 попытки не прошли — диагностика: что нарушено, норма, что проверить");
-  await ia.getByRole("button", { name: "Исправил — повторить тест" }).click();
+  ok(await ia.getByText("Требуется устранить неисправность · 3 попытки проверки не прошли").waitFor({ timeout: 10000 }).then(() => true, () => false) && /−29,4 дБм/.test(await ia.locator(".st--bad").innerText()), "инсталлятор: 3 попытки не прошли — диагностика: что нарушено, норма, что проверить");
+  await ia.getByRole("button", { name: "Повторить проверку" }).click();
   ok(await ia.getByText("Услуга работает — можно уходить").waitFor({ timeout: 8000 }).then(() => true, () => false) && await ia.getByRole("button", { name: "Выполнено" }).isEnabled(), "инсталлятор: «Исправил — повторить тест» → услуга работает, «Выполнено» открылась");
   await ia.getByRole("button", { name: "Выполнено" }).click();
   // the card stays open: the finished job shows the day the internet was switched on, once OSS confirms it
-  ok(await ia.getByText("Интернет включён").waitFor({ timeout: 10000 }).then(() => true, () => false)
-    && await ia.waitForFunction(() => !document.body.innerText.includes("OSS включает"), null, { timeout: 10000 }).then(() => true, () => false),
-    "новый инсталлятор прошёл шаги: принять → выехал → на месте → чек-лист → проверка → выполнено; OSS включила интернет");
+  // 13.12: аванс — после «Выполнено» линия технически готова на 1 Мбит/с, тариф включится после оплаты абонента
+  ok(await ia.getByText("Линия готова — тариф включится после оплаты абонента").waitFor({ timeout: 10000 }).then(() => true, () => false),
+    "новый инсталлятор прошёл шаги: принять → выехал → на месте → чек-лист → проверка → выполнено; линия готова, тариф — после оплаты");
   await ia.getByRole("button", { name: "Мои наряды" }).click();
   await ia.getByRole("tab", { name: /Выполненные/ }).click();   // a finished job moves to the «Выполненные» tab
   ok(await ia.locator(".jrow .chip2--done").first().isVisible(), "инсталлятор: выполненный наряд — во вкладке «Выполненные»");
@@ -257,13 +269,14 @@ async function smsConfirm(p: any, phone: string) {
   await p.getByText("Перейти в личный кабинет").click();
   // after the installation the ONT is known: the window to create one's own Wi-Fi opens once (step 3.10 of the prompt) — later here
   if (await p.getByRole("heading", { name: "Создайте свою сеть Wi-Fi" }).waitFor({ timeout: 6000 }).then(() => true, () => false)) await p.getByRole("button", { name: "Позже" }).click();
-  // the cabinet (mockup «E», 10.12): the speed tile shows the tariff speed (not «Минимальная»), the line says until 23:59 of the debit day
-  ok(await p.locator(".cab2 .ctl__v", { hasText: /Мбит\/с/ }).first().waitFor({ timeout: 8000 }).then(() => true, () => false)
-    && !(await p.locator(".cab2 .ctl__v", { hasText: "Минимальная" }).count()) && /23:59/.test(await p.locator(".cab2 .cst").first().innerText()),
-    "приложение: после монтажа без оплаты — услуга активна, денег ждём до 23:59 (спец. 1.2.1 §6.2), долга нет");
+  // 13.12: после монтажа без оплаты — «Линия готова, оплатите за первый месяц», тариф не включён, долга нет; оплата → тариф
+  ok(await p.locator(".cab2 .cst", { hasText: "Линия готова" }).first().waitFor({ timeout: 8000 }).then(() => true, () => false)
+    && await p.locator(".cab2 .cst", { hasText: "Линия готова" }).getByRole("button", { name: "Оплатить" }).isVisible(),
+    "приложение: после монтажа без оплаты — «Линия готова», коммерческий тариф до оплаты не включён, кнопка «Оплатить»");
+  await p.screenshot({ path: join(OUT, "app-4b-line-ready.png") });
   ok(/Акция\s*−50%/.test(await p.locator(".cab2 .cc__promo").innerText().catch(() => "")) && /месяц\s*1\s*из\s*3/.test(await p.locator(".cab2 .cc__promo").innerText().catch(() => ""))
-    && (await p.locator(".cab2 .cc__h").first().innerText()).replace(/\s/g, "").includes("3999,50₸"),
-    "приложение: кабинет нового абонента — акция PROMO-001, 3 999,50 ₸ вместо 7 999 ₸, месяц 1 из 3");
+    && (await p.locator(".cab2 .cc__h").first().innerText()).replace(/\s/g, "").includes("3999₸"),
+    "приложение: кабинет нового абонента — акция PROMO-001, 3 999 ₸ вместо 7 999 ₸, месяц 1 из 3");
   await p.screenshot({ path: join(OUT, "app-5-active.png"), fullPage: true });
   // the order tracker lives in «Мои заказы» (10.12), not on the cabinet screen
   ok(!(await p.locator(".pm-trk").count()), "приложение: трекер заявки не на главном экране кабинета");
@@ -275,6 +288,14 @@ async function smsConfirm(p: any, phone: string) {
   const overflow = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   ok(overflow <= 1, "приложение: без горизонтальной прокрутки на 390 px");
   void acc;
+  { const accId = await p.evaluate(() => localStorage.getItem("dalacom-app-account"));
+    const r = await s.post("/tmf-api/prepayBalanceManagement/v4/topupBalance", { amount: { amount: 20000, units: "KZT" }, usageType: "monetary", bucket: { id: `BKT-${accId}` }, partyAccount: { id: accId } }, { Authorization: `Bearer ${ADMIN}`, "Idempotency-Key": "5b6f3a10-0000-4000-8000-0000000000aa" });
+    if (r.status >= 300) throw new Error(JSON.stringify(r.body)); }
+  // no reload: the cabinet follows the account by itself (SSE)
+  ok(await p.locator(".cab2 .cst", { hasText: "Линия готова" }).waitFor({ state: "detached", timeout: 12000 }).then(() => true, () => false)
+    && await p.locator(".cab2 .ctl__v", { hasText: /Мбит\/с/ }).first().waitFor({ timeout: 8000 }).then(() => true, () => false)
+    && !(await p.locator(".cab2 .ctl__v", { hasText: "Минимальная" }).count()) && !(await p.locator(".cab2 .cst", { hasText: "Линия готова" }).count()),
+    "приложение: оплата поступила → OSS включила тариф, скорость тарифа в кабинете");
   // branch: ONT preinstalled → QR → Apple Pay → switched on at once
   await p.evaluate(() => localStorage.removeItem("dalacom-app-account"));
   await p.goto(`${s.base}/app/`, { waitUntil: "networkidle" });
@@ -299,14 +320,19 @@ async function smsConfirm(p: any, phone: string) {
   await p.locator(".b--apple").click();
   await p.screenshot({ path: join(OUT, "app-11-applepay.png") });
   await p.locator(".ap__go").click();
-  ok(await p.getByText("Интернет работает!").waitFor({ timeout: 15000 }).then(() => true, () => false), "приложение: Apple Pay → ONT включён сразу, без выезда инсталлятора");
+  ok(await p.getByRole("heading", { name: "Интернет подключён!" }).waitFor({ timeout: 15000 }).then(() => true, () => false), "приложение: Apple Pay → ONT включён сразу, без выезда инсталлятора");
+  ok(await p.getByRole("button", { name: "Настроить позже" }).isVisible() && !(await p.getByText(/счёт после месяца/).count()), "приложение: успех — «Настроить Wi-Fi →» и ссылка «Настроить позже», без «счёт после месяца» при авансе");
+  ok(await p.locator(".act__sum", { hasText: "Следующее списание" }).count() === 1 && await p.locator(".act__sum", { hasText: "Оплачено по" }).count() === 1, "приложение: аванс — «Оплачено по …» и «Следующее списание …» из биллинга");
   await p.screenshot({ path: join(OUT, "app-12-live.png") });
-  await p.getByRole("button", { name: "В личный кабинет" }).click();
-  ok(await p.getByRole("heading", { name: "Создайте свою сеть Wi-Fi" }).waitFor({ timeout: 8000 }).then(() => true, () => false), "приложение: после подключения сразу открывается окно создания своей сети Wi-Fi");
-  await p.locator("#cw-pw").fill("Aruzhan2025");
-  await p.getByRole("button", { name: "Создать сеть" }).click();
-  ok(await p.getByText(/перезапущен с новым паролем/).waitFor({ timeout: 8000 }).then(() => true, () => false), "приложение: своя сеть Wi-Fi создаётся в окне после подключения");
-  await p.getByRole("button", { name: "Понятно" }).click();
+  await p.getByRole("button", { name: "Настроить Wi-Fi →" }).click();
+  ok(await p.getByRole("heading", { name: "Настройте свой Wi-Fi" }).waitFor({ timeout: 8000 }).then(() => true, () => false), "приложение: экран «Настройте свой Wi-Fi»");
+  await p.locator("#wf-pw").fill("Aruzhan2025!");
+  await p.locator("#wf-pw2").fill("Aruzhan2024!");
+  ok(await p.getByRole("button", { name: "Сохранить настройки" }).isDisabled(), "приложение: пароли не совпадают — сохранить нельзя");
+  await p.locator("#wf-pw2").fill("Aruzhan2025!");
+  await p.getByRole("button", { name: "Сохранить настройки" }).click();
+  ok(await p.getByRole("heading", { name: "Ваш Wi-Fi готов!" }).waitFor({ timeout: 10000 }).then(() => true, () => false), "приложение: Wi-Fi применён только после подтверждения OSS (ACS / TR-069) → «Ваш Wi-Fi готов!»");
+  await p.getByRole("button", { name: "Перейти в личный кабинет" }).click();
   await p.locator(".cab2 .cc__h", { hasText: "Мой интернет" }).click();   // Wi-Fi lives in «Мой интернет» (mockup «E»)
   await p.getByRole("button", { name: /Сменить имя и пароль Wi-Fi/ }).click();
   await p.locator("#cw-pw").fill("Aruzhan2026");
@@ -317,6 +343,12 @@ async function smsConfirm(p: any, phone: string) {
   await p.goto(`${s.base}/app/`, { waitUntil: "networkidle" });
   await p.getByRole("button", { name: /Кабинет/ }).click();
   await smsConfirm(p, "+7 777 000 55 05");
+  // решение 13.12.2026: номер с подключениями на новом устройстве — второй шаг (здесь 4 цифры ИИН владельца договора)
+  ok(await p.getByRole("heading", { name: "Подтвердите, что кабинет ваш" }).waitFor({ timeout: 8000 }).then(() => true, () => false), "приложение: новое устройство — SMS недостаточно, второй шаг входа");
+  await p.screenshot({ path: join(OUT, "app-5b-stepup.png") });
+  await p.getByRole("button", { name: "4 цифры ИИН" }).click();
+  await p.locator("#su-v").fill("0789");
+  await p.getByRole("button", { name: "Подтвердить" }).click();
   ok(await p.locator(".cab2 .ctl__v", { hasText: "Минимальная" }).first().waitFor({ timeout: 8000 }).then(() => true, () => false), "приложение: вход по SMS-коду, предоплата 0 ₸ — минимальный доступ, AI-помощник объясняет");
   await p.screenshot({ path: join(OUT, "app-6-slow.png"), fullPage: true });
   await p.locator(".cab2 .ct__ib").click();   // the bell (mockup «E») opens the notifications
@@ -348,8 +380,8 @@ async function smsConfirm(p: any, phone: string) {
   await p.goto(`${s.base}/map/#ADDR-MNS-077`, { waitUntil: "networkidle" });
   ok(await p.getByText("Подключить этот дом").waitFor({ timeout: 8000 }).then(() => true, () => false), "карта Маншук: в карточке дома проверка TMF645 и кнопка подключения");
   ok(await p.locator(".mp__card", { hasText: "50/001(2)/4" }).isVisible(), "карта Маншук: в карточке шкаф по схеме ВПТС");
-  ok(await p.locator(".mp__stats").isVisible() && await p.locator(".vm__h").count() >= 145 && await p.locator(".vm__cab").count() >= 18 && await p.locator(".vm__cb").count() >= 80, "карта Маншук: все дома, шкафы и трассы кабеля схемы, счётчики в шапке");
-  ok(await p.locator(".vm__h--on, .vm__h--wait").count() >= 1, "карта Маншук: дом с абонентом подсвечен");
+  ok(await p.locator(".mp__map .dmap--ready .dm__cabs").waitFor({ timeout: 3000 }).then(() => true, () => false) && Number(/(\d+)\s*дом/.exec(await p.locator(".mp__stats").innerText())?.[1] ?? 0) >= 145, "карта Маншук: карта села с сетью (шкафы) — все дома схемы, счётчики в шапке");
+  ok(Number(/(\d+)\s*абонент/.exec(await p.locator(".mp__stats").innerText())?.[1] ?? 0) >= 1, "карта Маншук: абоненты на домах схемы посчитаны");
   await p.screenshot({ path: join(OUT, "map-1-house.png") });
   const [app] = await Promise.all([p.context().waitForEvent("page"), p.getByText("Подключить этот дом").click()]);
   await app.setViewportSize({ width: 390, height: 844 });
@@ -368,7 +400,7 @@ async function smsConfirm(p: any, phone: string) {
   await p.getByRole("dialog").getByRole("button", { name: "Пополнить" }).click();
   await p.waitForTimeout(1200);
   await p.reload({ waitUntil: "networkidle" });
-  ok(await p.getByText("1 500,00 ₸").first().isVisible(), "UI: баланс 7 500 − 6 000 = 1 500,00 ₸ (месяц вперёд в день пополнения)");
+  ok(await p.getByText(/^4\s702(,00)?\s₸$/).first().isVisible(), "UI: баланс 101 + 7 500 − 2 899 (2-й месяц Dalacom 100 по акции, вниз до тенге) = 4 702 ₸ — месяц вперёд в день пополнения");
   ok(await p.getByText("Полный доступ", { exact: true }).first().isVisible(), "UI: полный доступ вернулся после списания");
   await p.screenshot({ path: join(OUT, "flow-4-prepaid-restored.png") });
   await p.goto(`${s.base}/#/prepaid`, { waitUntil: "networkidle" });
@@ -395,8 +427,8 @@ async function smsConfirm(p: any, phone: string) {
   ok(await p.getByRole("dialog", { name: "Мои права" }).getByText("Регистрация и сторно платежей").isVisible(), "кассир: «Мои права» по TMF672");
   await p.screenshot({ path: join(OUT, "staff-1-my-rights.png") });
   // TMF672 action read: the cashier's menu holds only its sections; the masked IIN
-  const menu = (await p.locator(".w-nav").innerText());
-  ok(/Финансы/.test(menu) && /Лицевые счета/.test(menu) && !/Дашборд/.test(menu) && !/Сотрудники и права/.test(menu) && !/Заказы и монтаж/.test(menu) && !/OSS/i.test(menu) && !/УТО|ONT/i.test(menu),
+  const menu = (await p.locator(".w-nav").textContent()) ?? "";
+  ok(/Платежи/.test(menu) && /Лицевые счета/.test(menu) && !/Главная/.test(menu) && !/Пользователи и роли/.test(menu) && !/Заказы и монтаж/.test(menu) && !/OSS/i.test(menu) && !/УТО|ONT|Оборудование/i.test(menu),
     "кассир: в меню только свои разделы (без обзора, заказов, OSS, УТО, сотрудников)");
   await p.goto(`${s.base}/#/staff`, { waitUntil: "networkidle" });
   ok(!(await p.getByText("Матрица прав").isVisible()), "кассир: раздел «Сотрудники и права» не открывается");
@@ -404,8 +436,8 @@ async function smsConfirm(p: any, phone: string) {
   await p.getByRole("button", { name: "Выйти" }).click();
   await p.locator(".login__card", { hasText: "boss-bill / demo" }).click();
   await p.getByRole("button", { name: "Профиль" }).waitFor({ timeout: 8000 });
-  const bossMenu = (await p.locator(".w-nav").innerText());
-  ok(/Дашборд/.test(bossMenu) && !/Сотрудники и права/.test(bossMenu) && !/Уведомления/.test(bossMenu), "руководитель: дашборд и отчёты, без сотрудников и уведомлений");
+  const bossMenu = (await p.locator(".w-nav").textContent()) ?? "";
+  ok(/Главная/.test(bossMenu) && !/Пользователи и роли/.test(bossMenu) && !/Уведомления/.test(bossMenu), "руководитель: дашборд и отчёты, без сотрудников и уведомлений");
   await p.goto(`${s.base}/#/overview`, { waitUntil: "networkidle" });
   ok(await p.getByRole("heading", { name: "Дашборд руководителя" }).waitFor({ timeout: 8000 }).then(() => true, () => false)
     && await p.getByText("Собираемость").isVisible() && await p.getByText("ARPU").isVisible() && await p.locator(".chart svg").count() === 1,
@@ -427,15 +459,15 @@ async function smsConfirm(p: any, phone: string) {
   // one portal: demo / demo sees billing, OSS tech accounting and УТО in one menu; the role switcher re-signs in
   await p.locator(".login__card", { hasText: "demo / demo" }).click();
   await p.getByRole("button", { name: "Профиль" }).waitFor({ timeout: 8000 });
-  const demoMenu = await p.locator(".w-nav").innerText();
-  ok(/Лицевые счета/.test(demoMenu) && /Диспетчерская/.test(demoMenu) && /Сеть/.test(demoMenu) && /Мой день/.test(demoMenu) && /УТО/.test(demoMenu), "портал demo/demo: биллинг, OSS и УТО в одном меню");
+  const demoMenu = (await p.locator(".w-nav").textContent()) ?? "";
+  ok(/Лицевые счета/.test(demoMenu) && /Диспетчерская/.test(demoMenu) && /Сеть/.test(demoMenu) && !/Мой день/.test(demoMenu) && /Оборудование/.test(demoMenu), "портал demo/demo: биллинг, OSS и УТО в одном меню; «Мой день» инсталлятора — только в его приложении (15.12)");
   await p.goto(`${s.base}/#/uto`, { waitUntil: "networkidle" });
   ok(await p.locator("iframe.tech__f, .tech .empty, .tech").first().waitFor({ timeout: 8000 }).then(() => true, () => false), "портал: раздел УТО открывается внутри сайта (модуль техучёта или честное сообщение)");
   await p.screenshot({ path: join(OUT, "portal-1-uto.png") });
   await p.getByRole("combobox", { name: "Сменить роль" }).selectOption("sklad");
   await p.waitForFunction(() => /Кладовщик/.test(document.querySelector(".umenu")?.textContent ?? ""), null, { timeout: 8000 });
-  const skladMenu = await p.locator(".w-nav").innerText();
-  ok(/УТО/.test(skladMenu) && !/Лицевые счета/.test(skladMenu) && !/Диспетчерская/.test(skladMenu) && !/Мой день/.test(skladMenu), "смена роли: кладовщик видит только УТО");
+  const skladMenu = (await p.locator(".w-nav").textContent()) ?? "";
+  ok(/Оборудование/.test(skladMenu) && !/Лицевые счета/.test(skladMenu) && !/Диспетчерская/.test(skladMenu) && !/Мой день/.test(skladMenu), "смена роли: кладовщик видит только УТО");
   await p.getByRole("button", { name: "Профиль" }).click();
   await p.getByRole("button", { name: "Выйти" }).click();
   await p.context().close();

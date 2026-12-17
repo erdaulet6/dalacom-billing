@@ -1,0 +1,4 @@
+/* the app styles in one module: the base (app.css) first, the redesign over it, the Liquid Glass system last — so the build cannot put the base after the redesign when /map/ shares app.css */
+@import "./app.css";
+@import "./redesign.css";
+@import "./glass.css";

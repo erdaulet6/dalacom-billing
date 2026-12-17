@@ -11,7 +11,7 @@ import { randomUUID } from "node:crypto";
 import { TestServer } from "./helpers.ts";
 
 const s = new TestServer();
-before(async () => { await s.start(); await s.reset(); await s.setDate("2027-01-11"); });
+before(async () => { await s.start(); await s.reset(); await s.setDate("2027-02-17"); });
 after(() => s.dispose());
 
 const D = "/dalacom/v1";
@@ -49,29 +49,20 @@ const woOf = async (orderId: string) => ((await s.get(`${T.wo}/workOrder`)).body
 const msgs = async (acc: string) => (await s.get(`${D}/messages?accountId=${acc}`)).body as any[];
 const kinds = (m: any[]) => m.map((x) => x.characteristic.find((c: any) => c.name === "notificationKind").value);
 
-test("сетка «2026 BSS v1» в TMF620: цены с НДС, пакеты — bundle из интернета и опций, срочный контракт; линейка GPON снята с продажи; опция отдельно не заказывается", async () => {
+test("линейка Dalacom в TMF620: цены с НДС, конвергентный пакет — bundle из интернета и опций; старых предложений в каталоге нет; опция отдельно не заказывается", async () => {
   const PO = "/tmf-api/productCatalogManagement/v4";
-  for (const [id, price] of [["NET-200", 5990], ["NET-500", 7990], ["TV-100", 5490], ["TV-500", 9990], ["ALL-200", 10380], ["ALL-500", 12880], ["OPT-SIM", 2890], ["NET-1", 0]] as const) {
+  for (const [id, price] of [["PO-DAL100-NONE", 5799], ["PO-DAL200-12M", 7999], ["PO-DAL500-36M", 9999], ["PO-MOB-SIM", 2890], ["PO-TV-PLUS", 1500], ["NET-1", 0]] as const) {
     const o = ok(await s.get(`${PO}/productOffering/${id}`), 200);
     const pop = ok(await s.get(`${PO}/productOfferingPrice/${o.productOfferingPrice[0].id}`), 200);
     // blueprint №1, №26: price WITHOUT VAT in the catalog, VAT 16 % on top — the customer pays the round sum
     assert.equal(Math.round((pop.price.value + pop.tax[0].taxAmount.value) * 100), price * 100, id);
     assert.equal(pop.tax[0].taxRate, 16);
   }
-  // 3 990 ₸ с НДС 16 % не представима ценой без НДС в тиынах: к оплате 3 989,99 ₸ (не выше объявленной)
-  const t100 = ((await s.get(`${D}/tariffs`)).body as any[]).find((t) => t.id === "NET-100");
-  assert.equal(t100.versions[0].amountMinor, 398999);
-  const all = ok(await s.get(`${PO}/productOffering/ALL-100`), 200);
-  assert.equal(all.isBundle, true);
-  assert.deepEqual(all.bundledProductOffering.map((b: any) => b.id), ["NET-100", "OPT-TV", "OPT-SIM"]);
-  assert.ok(all.productOfferingTerm.some((t: any) => t.name === "Срочный контракт" && /12 \/ 24 \/ 36/.test(t.description) && /12\s389/.test(t.description)));
-  for (const id of ["PO-GPON-100", "PO-GPON-300", "PO-GPON-500"]) {
-    const o = ok(await s.get(`${PO}/productOffering/${id}`), 200);
-    assert.equal(o.lifecycleStatus, "Retired");
-    assert.equal(o.isSellable, false);
-  }
-  assert.equal(ok(await s.get(`${PO}/productOffering/MOB-PRO`), 200).lifecycleStatus, "In design");
-  const opt = await app("Тест Опция", "+7 700 111 22 99", "OPT-TV", "ADDR-MNS-050", { slot: 6 });
+  const bndl = ok(await s.get(`${PO}/productOffering/PO-BNDL-CONV`), 200);
+  assert.equal(bndl.isBundle, true);
+  assert.ok(["PO-DAL100-NONE", "PO-MOB-SIM", "PO-TV-PLUS"].every((id) => bndl.bundledProductOffering.some((b: any) => b.id === id)));
+  for (const id of ["NET-100", "TV-200", "ALL-500", "OPT-TV", "MOB-PRO", "PO-GPON-100", "PO-GPON-500", "PO-HOME-100", "PO-HOME-300", "PO-HOME-500TV", "PO-MOBILE-20", "PO-BIZ-1000", "PO-PILOT-TEST"]) assert.equal((await s.get(`${PO}/productOffering/${id}`)).status, 404, `${id}: старых предложений в каталоге нет`);
+  const opt = await app("Тест Опция", "+7 700 111 22 99", "PO-TV-PLUS", "ADDR-MNS-050", { slot: 6 });
   assert.equal(opt.order.status, 422);
   assert.equal(opt.order.body.code, "OPTION_NEEDS_TARIFF");
   const spec = ok(await s.get("/tmf-api/productCatalogManagement/v4/productSpecification/PS-GPON"), 200);
@@ -80,14 +71,12 @@ test("сетка «2026 BSS v1» в TMF620: цены с НДС, пакеты —
   for (const c of prod.productCharacteristic) assert.ok(declared.includes(c.name), `характеристика ${c.name} не объявлена в TMF620`);
 });
 
-test("четыре тарифа связаны: Welcome; срок договора 0 лет — цена без договора в заказе и подписке; пакеты пересчитываются от цены частей", async () => {
+test("Welcome; срок договора 0 лет — та же цена в заказе и подписке; новая цена опции с даты", async () => {
   const list = (await s.get(`${D}/tariffs`)).body as any[];
   const t = (id: string) => list.find((x) => x.id === id);
   assert.equal(t("NET-1").name, "Welcome");
-  assert.equal(t("NET-WIFI100").isSellable, false, "Wi-Fi 100 снят: дублировал Старт 100");
   // decision 09.12: without a contract the price is the same as with one — no separate «без договора» price
-  assert.equal(t("NET-100").noContract, null);
-  assert.equal(t("ALL-100").noContract, null);
+  assert.equal(t("PO-DAL100-NONE").noContract, null);
   assert.equal(t("NET-1").noContract, null);
   // срок договора из приложения: 0 → подписка по той же цене, что и с договором
   const r = await app("Без Договора", "+7 700 123 45 67", "PO-DAL100-NONE", "ADDR-MNS-016", { slot: 5, chars: [{ name: "contractTermMonths", value: 0 }] });
@@ -100,15 +89,13 @@ test("четыре тарифа связаны: Welcome; срок договор
   const bad = await app("Срок Неверный", "+7 700 123 45 68", "PO-DAL100-NONE", "ADDR-MNS-022", { slot: 5, chars: [{ name: "contractTermMonths", value: 7 }] });
   assert.equal(bad.order.status, 422);
   assert.equal(bad.order.body.code, "CONTRACT_TERM");
-  // новая цена опции ТВ с даты → новые версии цен всех пакетов с ней с той же даты (сумма частей с НДС)
-  const tv = ok(await s.post(`${D}/tariffs/OPT-TV/prices`, { amount: 1379.31, validFrom: "2030-01-01" }), 200);
+  // новая цена опции ТВ+ с даты: новая версия цены, текущая остаётся до этой даты
+  const tv = ok(await s.post(`${D}/tariffs/PO-TV-PLUS/prices`, { amount: 1379.31, validFrom: "2030-01-01" }), 200);
   assert.equal(tv.amountMinor, 160000);
-  assert.deepEqual(tv.bundles.map((b: any) => b.offeringId).sort(), ["ALL-100", "ALL-200", "TV-100", "TV-200"]);
   const after = (await s.get(`${D}/tariffs`)).body as any[];
-  const v = (id: string) => after.find((x) => x.id === id).versions.at(-1);
-  assert.deepEqual([v("TV-100").amountMinor, v("TV-100").from], [558999, "2030-01-01"]);
-  assert.equal(v("ALL-200").amountMinor, 599000 + 160000 + 289000);
-  assert.equal(v("TV-500").from, "2026-12-01", "ТВ Расширенный — другая опция, Турбо 500 + ТВ не меняется");
+  const vs = after.find((x) => x.id === "PO-TV-PLUS").versions;
+  assert.deepEqual([vs.at(-1).amountMinor, vs.at(-1).from], [160000, "2030-01-01"]);
+  assert.equal(vs.at(-2).amountMinor, 150000);
 });
 
 test("TM Forum поток приложения: Party → Customer → SQ → визит → заказ; подписка, наряд TMF697 с инсталлятором-PartyRole, визит подтверждён", async () => {
@@ -150,8 +137,9 @@ test("TM Forum поток приложения: Party → Customer → SQ → в
   assert.equal(apt.status, "confirmed");
   assert.deepEqual(apt.relatedEntity.map((e: any) => e["@referredType"]).sort(), ["ProductOrder", "WorkOrder"]);
   const t = ok(await s.get(`${D}/orders/${o.id}`), 200);
-  assert.deepEqual(t.steps.map((x: any) => x.done), [true, true, false, false, false]);
-  assert.deepEqual(t.steps.map((x: any) => x.key).slice(-3), ["visit", "paid", "activated"], "аванс: оплата за интернет — перед «Интернет подключён»");
+  // 13.12: аванс — монтаж → техготовность → счёт на предоплату → оплата → тариф в OSS → начисления
+  assert.deepEqual(t.steps.map((x: any) => x.key), ["accepted", "assigned", "visit", "ready", "invoice", "paid", "activated", "charges"]);
+  assert.deepEqual(t.steps.map((x: any) => x.done), [true, true, false, false, false, false, false, false]);
 });
 
 test("клиент — TMF629 Customer: повторный заказ того же Customer не создаёт второго клиента; Individual без роли получает роль Customer один раз", async () => {
@@ -172,6 +160,7 @@ test("TMF697: инсталлятор закрыл наряд → OSS актив�
   const r = await app("Тест Монтаж", "+7 700 222 33 44", "PO-DAL200-NONE", "ADDR-MNS-046", { slot: 2 });
   const o = ok(r.order);
   const w = await woOf(o.id);
+  ok(await s.topup(o.billingAccount.id, 20000), 201);   // аванс внесён заранее: после техготовности тариф включается сразу (13.12)
   const done = ok(await s.patch(`${T.wo}/workOrder/${w.id}`, { state: "completed" }), 200);
   assert.equal(done.state, "completed");
   assert.equal(done.workOrderItem[0].work.state, "completed");
@@ -179,7 +168,7 @@ test("TMF697: инсталлятор закрыл наряд → OSS актив�
   const order = ok(await s.get(`${T.order}/productOrder/${o.id}`), 200);
   assert.equal(order.state, "completed");
   const p = ok(await s.get(`${T.inv}/product/${o.productOrderItem[0].product.id}`), 200);
-  assert.match(p.startDate, /^2027-01-11T/);
+  assert.match(p.startDate, /^2027-02-17T/);
   assert.equal(ok(await s.get(`${T.apt}/appointment/${r.apt.id}`), 200).status, "completed");
   const share = ok(await s.get(`${D}/installer-rewards?account=${o.billingAccount.id}`), 200)[0];
   assert.equal(share.workOrder, w.id);
@@ -207,16 +196,16 @@ test("TMF622 cancelProductOrder: до наряда — подписка, нар�
   assert.equal((await s.patch(`${T.order}/productOrder/${o.id}`, { state: "completed" })).status, 422);
 });
 
-test("Revenue Sharing: модель TMF738 и алгоритмы TMF736; отчёт TMF737 за ноябрь — формирует оператор, согласует руководитель (не автор), затем выплата", async () => {
+test("Revenue Sharing: модель TMF738 и алгоритмы TMF736; отчёт TMF737 за январь — формирует оператор, согласует руководитель (не автор), затем выплата", async () => {
   const model = ok(await s.get(`${T.rsm}/partyRevSharingModel/RSM-GPON-INSTALLERS`), 200);
   assert.equal(model.partyRevSharingModelItem.length, 7);   // 3 с октября + 4 нанятых 01.12
   const partner = model.partyRevSharingModelItem.find((i: any) => i.id === "INST-P01");
   assert.ok(partner.sharingModelItemInvolvement[0].offeringPrice[0].partyRevSharingAlgorithm.some((a: any) => a.id === "RSA-GPON-PARTNER"));
   assert.equal(partner.partyAccount["@referredType"], "SettlementAccount");
   assert.equal(ok(await s.get(`${T.rsa}/partyRevSharingAlgorithm/RSA-GPON-INSTALL`), 200).actionVariable[0].value, "5000");
-  const req = { "@type": "PartyRevSharingReport", money: { unit: "KZT", value: 0 }, partyRevSharingModel: { id: "RSM-GPON-INSTALLERS", "@type": "PartyRevSharingModelRef" }, partyRevSharingReportItem: [{ "@type": "PartyRevSharingReportItem", billPeriod: { startDateTime: "2026-11-01T00:00:00+05:00" } }] };
+  const req = { "@type": "PartyRevSharingReport", money: { unit: "KZT", value: 0 }, partyRevSharingModel: { id: "RSM-GPON-INSTALLERS", "@type": "PartyRevSharingModelRef" }, partyRevSharingReportItem: [{ "@type": "PartyRevSharingReportItem", billPeriod: { startDateTime: "2027-01-01T00:00:00+05:00" } }] };
   const rep = ok(await s.post(`${T.rsr}/partyRevSharingReport`, req, as("buh")));
-  // ноябрь: 3 наряда по 6 000 (заказы техучёта); демо-абонентов Маншука на старте нет
+  // январь: 3 наряда по 6 000 (заказы техучёта); демо-абонентов Маншука на старте нет
   assert.equal(rep.money.value, 18000);
   assert.ok(rep.partyRevSharingReportItem.every((i: any) => i.status === "draft" && i.sharingReportItemIDetail.every((d: any) => d.id.startsWith("WO-"))));
   const set = (status: string) => ({ partyRevSharingReportItem: rep.partyRevSharingReportItem.map((i: any) => ({ id: i.id, status })) });
@@ -226,8 +215,8 @@ test("Revenue Sharing: модель TMF738 и алгоритмы TMF736; отч�
   const paid = ok(await s.patch(`${T.rsr}/partyRevSharingReport/${rep.id}`, set("paid"), as("buh")), 200);
   assert.ok(paid.partyRevSharingReportItem.every((i: any) => i.status === "paid"));
   assert.equal((await s.post(`${T.rsr}/partyRevSharingReport`, req, as("buh"))).status, 422, "второй отчёт за тот же период пуст");
-  const jan = ok(await s.post(`${T.rsr}/partyRevSharingReport`, { ...req, partyRevSharingReportItem: [{ "@type": "PartyRevSharingReportItem", billPeriod: { startDateTime: "2027-01-01T00:00:00+05:00" } }] }, as("admin")));
-  assert.equal((await s.patch(`${T.rsr}/partyRevSharingReport/${jan.id}`, { partyRevSharingReportItem: jan.partyRevSharingReportItem.map((i: any) => ({ id: i.id, status: "approved" })) }, as("admin"))).status, 403, "автор не согласует свой отчёт");
+  const feb = ok(await s.post(`${T.rsr}/partyRevSharingReport`, { ...req, partyRevSharingReportItem: [{ "@type": "PartyRevSharingReportItem", billPeriod: { startDateTime: "2027-02-01T00:00:00+05:00" } }] }, as("admin")));
+  assert.equal((await s.patch(`${T.rsr}/partyRevSharingReport/${feb.id}`, { partyRevSharingReportItem: feb.partyRevSharingReportItem.map((i: any) => ({ id: i.id, status: "approved" })) }, as("admin"))).status, 403, "автор не согласует свой отчёт");
   assert.equal((await s.patch(`${T.rsr}/partyRevSharingReport/${rep.id}`, { money: { unit: "KZT", value: 1 } }, as("boss-bill"))).status, 422, "сумма не редактируется");
 });
 
@@ -280,7 +269,7 @@ test("автоплатёж: в расчётный день не хватает �
   const a = await s.acc360(acc);
   const debit = a.walletOps.find((w: any) => w.kind === "period_debit");
   assert.equal(debit.status, "completed");
-  assert.equal(debit.amount_minor, 799900 - 399950, "1-й месяц по акции PROMO-001: 7 999 − 50 %");
+  assert.equal(debit.amount_minor, 399900, "1-й месяц по акции PROMO-001: 7 999 − 50 % = 3 999 ₸ (вниз до тенге, решение 13.12)");
   assert.ok(a.journal.some((j: any) => j.entry === "AUTOPAY"));
   assert.equal(a.accessState, "active");
   assert.equal(a.balances.wallet, 0);
@@ -288,28 +277,29 @@ test("автоплатёж: в расчётный день не хватает �
 });
 
 test("TMF681: счёт, напоминание за 3 дня до срока, минимальный доступ и возврат — по одному сообщению на факт", async () => {
-  await s.setDate("2027-02-01");
-  const acc = await s.account("Тест Уведомлений", "postpaid", "PO-HOME-100", "2027-02-01");
-  await s.setDate("2027-03-01");
+  await s.noPromo();
+  await s.setDate("2029-02-01");
+  const acc = await s.account("Тест Уведомлений", "postpaid", "PO-DAL100-NONE", "2029-02-01");
+  await s.setDate("2029-03-01");
   await s.run(acc);
   const bill = (await s.acc360(acc)).bills[0].id;
-  await s.setDate("2027-03-07");                              // срок 10.03 — напоминание за 3 дня
+  await s.setDate("2029-03-07");                              // срок 10.03 — напоминание за 3 дня
   await s.post(`${D}/tick`);
   await s.post(`${D}/tick`);
   let m = await msgs(acc);
   assert.equal(kinds(m).filter((k) => k === "bill_issued").length, 1);
   assert.equal(kinds(m).filter((k) => k === "due_reminder").length, 1, "напоминание один раз");
   assert.match(m.find((x) => kinds([x])[0] === "due_reminder").content, new RegExp(bill));
-  await s.setDate("2027-03-25");                              // 10.03 + 15 дней — минимальный доступ
+  await s.setDate("2029-03-25");                              // 10.03 + 15 дней — минимальный доступ
   await s.settle(400);
   assert.ok(kinds(await msgs(acc)).includes("restricted"));
-  await s.pay(acc, 6000);
+  await s.pay(acc, 5799);
   await s.settle(400);
   m = await msgs(acc);
   assert.ok(kinds(m).includes("payment_received") && kinds(m).includes("restored"));
   const one = ok(await s.get(`${T.cm}/communicationMessage/${m[0].id}`), 200);
   assert.equal(one.state, "completed");
-  assert.equal(one.receiver[0].phoneNumber, "+7 700 000 00 00");
+  assert.equal(one.receiver[0].phoneNumber, "+77000000000", "контактный телефон хранится в +7XXXXXXXXXX (решение 13.12.2026)");
 });
 
 test("приложение абонента: вход по телефону, кабинет с заказом, нарядом и визитом", async () => {
@@ -321,7 +311,8 @@ test("приложение абонента: вход по телефону, к�
   assert.match(cab.orders[0].workOrder.id, /^WO-/);
   assert.match(cab.orders[0].appointment.id, /^APT-/);
   // a new phone signs in too (registration without a connection): no customer and no billing account yet
-  const fresh = ok(await appLogin("+7 000 000 00 00"), 200);
+  assert.equal((await s.post(`${D}/app/otp`, { phone: "+7 000 000 00 00" })).status, 422, "несуществующий казахстанский номер — нет");
+  const fresh = ok(await appLogin("+7 708 000 00 90"), 200);
   assert.equal(fresh.account, null);
   assert.equal(fresh.customer, null);
   assert.equal((await s.post(`${D}/app/login`, { login: "8 (776) 000-99-09" })).status, 401, "без SMS-кода не входит");

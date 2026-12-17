@@ -3,16 +3,20 @@ import { clock } from "../clock.ts";
 import { nextCounter } from "../db.ts";
 import { repo } from "../engine/repo.ts";
 import { money, quantity, toMinor } from "../money.ts";
-import { assertNoDebtByIin, connectTariff, createCustomer } from "./accounts.ts";
+import { assertNoDebtByIin, connectTariff, getCustomer } from "./accounts.ts";
+import { identifyCustomer } from "./identity.ts";
+import { customerRef } from "./parties.ts";
 import { C } from "./common.ts";
 import { bucketId } from "./prepaid.ts";
 
 export async function createAccount(inp: { customer: { kind?: string; name: string; iin?: string; phone?: string; email?: string }; paymentType: string; offeringId?: string; startDate?: string; techOrderId?: string }) {
   assertNoDebtByIin(inp.customer.iin);
-  const cust = createCustomer(inp.customer);
+  // the same identification as the app, the site and the CRM: an existing customer is found by the login phone of his cabinet
+  // or by ИИН/БИН; the same phone with another ИИН goes to a manual check (409 IDENTITY_REVIEW), nothing is merged automatically
+  const cust = getCustomer(identifyCustomer({ ...inp.customer, channel: "console" }))!;
   const doc = await repo.create(C.account[0], C.account[1], {
     name: inp.customer.name, accountType: inp.paymentType,
-    relatedParty: [{ id: cust.id, name: cust.name, role: "customer", "@referredType": cust.kind === "organization" ? "Organization" : "Individual" }],
+    relatedParty: [customerRef(cust.id)],             // TMF666 relatedParty → TMF629 Customer (role Customer), not the party itself
   });
   let product: any;
   if (inp.offeringId) product = connectTariff(doc.id, inp.offeringId, inp.startDate ?? clock.today(), inp.techOrderId || undefined);

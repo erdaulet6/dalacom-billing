@@ -115,7 +115,7 @@ const CREATE: Record<string, (api: string) => any> = {
   "TMF620 /exportJob": () => ({ url: "https://catalog.example.kz/export/", query: "lifecycleStatus=Launched" }),
   "TMF671 /promotion": () => ({ name: "Conformance promotion", lifecycleStatus: "In design", promotionType: "Discount" }),
   "TMF620 /productOfferingPrice": () => ({ name: "Conformance price", priceType: "recurring", price: { unit: "KZT", value: 1000 } }),
-  "TMF637 /product": () => ({ status: "created", productOffering: { id: "PO-MOBILE-20" }, billingAccount: { id: "LS-100006" } }),
+  "TMF637 /product": () => ({ status: "created", productOffering: { id: "PO-DAL100-NONE" }, billingAccount: { id: "LS-100006" } }),
   "TMF622 /productOrder": () => ({ productOrderItem: [{ id: "1", action: "add" }], relatedParty: party }),
   "TMF632 /individual": () => ({ givenName: "Conformance", familyName: "Individual" }),
   "TMF632 /organization": () => ({ tradingName: "Conformance Organization" }),

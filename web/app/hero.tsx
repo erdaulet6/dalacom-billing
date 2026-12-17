@@ -9,6 +9,7 @@
  */
 import { useEffect, useRef } from "react";
 import { Icon } from "../icons.tsx";
+import { Skeleton } from "./skeleton.tsx";
 
 /** the road (right lane) from the far bend to the foreground, in panorama pixels */
 const ROAD = "M1365 460 C1379 463 1426 470 1450 476 C1474 482 1507 491 1512 498 C1517 505 1498 512 1478 518 C1458 524 1422 531 1395 536 C1368 541 1337 544 1318 550 C1299 556 1288 562 1282 570 C1276 578 1278 587 1281 598 C1284 609 1291 623 1300 638 C1309 653 1324 672 1334 686 C1344 700 1356 718 1360 724";
@@ -17,7 +18,7 @@ const KEY = "dalacom-aul-intro-v1";
 const easeIn = (t: number) => t * t * (1.2 - 0.2 * t);            // accelerates towards the viewer
 const clamp = (t: number) => Math.max(0, Math.min(1, t));
 
-export function Hero({ speed, fee, onCheck }: { speed: number | null; fee: number | null; onCheck: () => void }) {
+export function Hero({ speed, fee, loading, onCheck }: { speed: number | null; fee: number | null; loading?: boolean; onCheck: () => void }) {
   const road = useRef<SVGPathElement>(null), trail = useRef<SVGPathElement>(null), glow = useRef<SVGPathElement>(null), head = useRef<SVGCircleElement>(null);
   useEffect(() => {
     let seen = false;
@@ -59,21 +60,22 @@ export function Hero({ speed, fee, onCheck }: { speed: number | null; fee: numbe
           <picture><source srcSet="/app/img/aul-1086.webp 1086w, /app/img/aul.webp 2172w" sizes="(max-width: 600px) 900px, 1400px" type="image/webp" /><img src="/app/img/aul.jpg" alt="" width={2172} height={724} decoding="async" fetchPriority="high" /></picture>
           <svg className="ah__light" viewBox="0 0 2172 724" preserveAspectRatio="none">
             <defs><filter id="aulGlow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="9" /></filter>
-              <radialGradient id="aulHead"><stop offset="0" stopColor="#F4FFF7" /><stop offset=".35" stopColor="#5DF0A0" /><stop offset="1" stopColor="#12C46A" stopOpacity="0" /></radialGradient></defs>
+              <radialGradient id="aulHead"><stop offset="0" stopColor="#F6F4FF" /><stop offset=".35" stopColor="#5DA7F0" /><stop offset="1" stopColor="#4A24B2" stopOpacity="0" /></radialGradient></defs>
             <path ref={road} d={ROAD} fill="none" stroke="none" />
-            <path ref={glow} d={ROAD} fill="none" stroke="#2BE38A" strokeOpacity=".55" strokeLinecap="round" filter="url(#aulGlow)" style={{ opacity: 0 }} />
-            <path ref={trail} d={ROAD} fill="none" stroke="#7CF5B6" strokeLinecap="round" style={{ opacity: 0 }} />
+            <path ref={glow} d={ROAD} fill="none" stroke="#2B87E3" strokeOpacity=".55" strokeLinecap="round" filter="url(#aulGlow)" style={{ opacity: 0 }} />
+            <path ref={trail} d={ROAD} fill="none" stroke="#7CB9F5" strokeLinecap="round" style={{ opacity: 0 }} />
             <circle ref={head} r="9" fill="url(#aulHead)" style={{ opacity: 0 }} />
           </svg>
         </div>
       </div>
       <div className="ah__facts">
-        {speed ? <div className="ah__sp"><small>до</small><b>{speed}</b><small>Мбит/с</small></div> : null}
+        {speed ? <div className="ah__sp skel-in"><small>до</small><b>{speed}</b><small>Мбит/с</small></div> : loading ? <Skeleton w={168} h={52} r={12} className="ah__sk" /> : null}
         <span className="ah__div" aria-hidden="true" />
         <span className="ah__fiber">Оптика<br />до дома</span>
       </div>
       <button className="b ah__go" onClick={onCheck}>Проверить адрес<Icon name="arrow" /></button>
-      {fee != null && <div className="ah__row"><span>Подключение</span><b className="num">{fee === 0 ? "0 ₸" : `${new Intl.NumberFormat("ru-RU").format(fee / 100)} ₸`}</b></div>}
+      {fee != null ? <div className="ah__row"><span>Подключение</span><b className="num skel-in">{fee === 0 ? "0 ₸" : `${new Intl.NumberFormat("ru-RU").format(fee / 100)} ₸`}</b></div>
+        : loading ? <div className="ah__row" aria-hidden="true"><span>Подключение</span><Skeleton w={64} h={22} /></div> : null}
     </section>
   );
 }

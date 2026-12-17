@@ -43,7 +43,7 @@ const server = new McpServer(
       "Вопрос «почему такая сумма?» → explain_bill / explain_charge: формула, дни, версия цены (без НДС + НДС 16 %), дни минимального доступа не начисляются.",
       "Платёж и пополнение идемпотентны по external_ref (номер банковской транзакции): повтор не проведёт деньги дважды.",
       "Минимальный доступ (1 Мбит/с + белый список) решает биллинг заказом TMF622 modify, применяет OSS (техучёт DALACOM или симулятор). Решение и факт показываются отдельно.",
-      "Постоплата: расчётный месяц от дня подключения (13.12–12.01), счёт на следующий день (13.01), оплатить за 9 дней (до 22.01), минимальный доступ через 15 дней после срока, через 45 дней минимального доступа без оплаты договор закрывается (долг — во взыскание). Аванс: месяц вперёд в расчётный день, при нехватке — минимальный доступ без долга.",
+      "Постоплата: расчётный месяц от дня подключения (13.12–12.01), счёт на следующий день (13.01), оплатить за 9 дней (до 22.01), минимальный доступ через 15 дней после срока, через 45 дней минимального доступа без оплаты — исключение сотруднику: он подтверждает отключение или оставляет договор (автоматическое расторжение выключено решением 13.12.2026; долг сохраняется). Аванс: месяц вперёд в расчётный день, при нехватке — минимальный доступ без долга.",
       "Ручных корректировок начислений нет. Платёж с неизвестным лицевым счётом — в очередь unidentified_payments.",
     ].join("\n"),
   },
@@ -86,7 +86,7 @@ server.registerTool("get_account", {
 }, wrap(async ({ account_id }) => {
   const a = await http("GET", `${D}/accounts/${encodeURIComponent(account_id)}`);
   return {
-    account_id: a.id, customer: a.customer, payment_type: a.paymentType, access_decision: a.accessState, access_fact: a.accessFact,
+    account_id: a.id, customer: a.customer, payment_type: a.paymentType, service_state: a.service?.label, network_access: a.service?.network, access_decision: a.accessState, access_fact: a.accessFact,
     balances_kzt: Object.fromEntries(Object.entries(a.balances).filter(([, v]) => typeof v === "number").map(([k, v]) => [k, kzt(v as number)])),
     products: a.products.map((p: any) => ({ id: p.id, name: p.name, status: p.status, activation: p.startDate ?? "ждёт подтверждения OSS", end: p.terminationDate ?? null })),
     bills: a.bills.slice(0, 6).map((b: any) => ({ id: b.id, period: b.period, amount_kzt: kzt(b.amount_minor), outstanding_kzt: kzt(b.outstanding), due: b.due_date, overdue: b.overdue, state: b.state })),
@@ -108,7 +108,7 @@ server.registerTool("why_no_access", {
 server.registerTool("explain_bill", {
   title: "Объяснить счёт",
   description: "Счёт TMF678: период, сумма, срок оплаты, оплаты и остаток; каждая строка начисления с формулой (дни/месяц, версия цены, разовая плата, НДС, дни минимального доступа).",
-  inputSchema: { bill_id: z.string().min(3).describe("Номер счёта, например INV-202610-000002") }, annotations: RO,
+  inputSchema: { bill_id: z.string().min(3).describe("Номер счёта, например INV-202701-000002") }, annotations: RO,
 }, wrap(async ({ bill_id }) => { const x = await http("GET", `${D}/bills/${encodeURIComponent(bill_id)}/explain`); return { summary: x.text, lines: x.lines }; }));
 
 server.registerTool("explain_charge", {

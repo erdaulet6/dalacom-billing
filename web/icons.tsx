@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 /** The DALACOM mark (one source for the headers, the side menu, the splash and the language picker), drawn after the user's logo
- *  (10.12): a green ribbon folded into a D — the top band with a diagonal fold on the left, the lower band sweeping under it, the
+ *  (10.12; colours 12.12: lavender-purple top band, blue lower band): a ribbon folded into a D — the top band with a diagonal fold on the left, the lower band sweeping under it, the
  *  dark side of the band showing at the right. Square 468-unit box. .dm__glint / .dm__sheen run along the top edge of the band
  *  (drawn on a 48-unit grid inside, so the splash and the header flash keep their dash numbers). */
 const SIL = "M18 18H262C370 18 453 110 453 235C453 340 400 420 305 441C220 450 70 455 18 473V346C50 318 110 306 165 303L18 135Z";
@@ -12,12 +12,12 @@ export function Mark({ className, title }: { className?: string; title?: string 
   return (
     <svg className={`dm ${className ?? ""}`} viewBox="1 11 468 468" role={title ? "img" : undefined} aria-label={title} aria-hidden={title ? undefined : true} focusable="false">
       <defs>
-        <linearGradient id={`${id}t`} x1="18" y1="0" x2="453" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stopColor="#3C704E" /><stop offset=".3" stopColor="#4D8A5E" /><stop offset=".55" stopColor="#457E58" /><stop offset=".8" stopColor="#2C5A3C" /><stop offset="1" stopColor="#1A3D27" /></linearGradient>
-        <linearGradient id={`${id}f`} x1="30" y1="40" x2="178" y2="260" gradientUnits="userSpaceOnUse"><stop offset="0" stopColor="#3A6E4B" /><stop offset=".55" stopColor="#28553A" /><stop offset="1" stopColor="#173A25" /></linearGradient>
-        <linearGradient id={`${id}l`} x1="18" y1="0" x2="412" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stopColor="#244D33" /><stop offset=".25" stopColor="#376648" /><stop offset=".55" stopColor="#4C875F" /><stop offset=".8" stopColor="#4A855D" /><stop offset="1" stopColor="#346647" /></linearGradient>
+        <radialGradient id={`${id}t`} cx="130" cy="30" r="400" gradientUnits="userSpaceOnUse"><stop offset="0" stopColor="#B58CFA" /><stop offset=".35" stopColor="#9168F5" /><stop offset=".65" stopColor="#6C44E6" /><stop offset=".85" stopColor="#4A42D6" /><stop offset="1" stopColor="#2E48C4" /></radialGradient>
+        <linearGradient id={`${id}f`} x1="30" y1="40" x2="178" y2="260" gradientUnits="userSpaceOnUse"><stop offset="0" stopColor="#7A5CC8" /><stop offset=".55" stopColor="#5E40A6" /><stop offset="1" stopColor="#4B2E83" /></linearGradient>
+        <radialGradient id={`${id}l`} cx="200" cy="320" r="270" gradientUnits="userSpaceOnUse"><stop offset="0" stopColor="#2DB2FB" /><stop offset=".4" stopColor="#1C92F2" /><stop offset=".75" stopColor="#1475E2" /><stop offset="1" stopColor="#0B4FB2" /></radialGradient>
         <clipPath id={`${id}c`}><path clipRule="evenodd" d={SIL + HOLE} /></clipPath>
       </defs>
-      <path fill="#183A25" fillRule="evenodd" d={SIL + HOLE} />
+      <path fill="#1B3A9E" fillRule="evenodd" d={SIL + HOLE} />
       <path fill={`url(#${id}t)`} d="M18 18H262C370 18 453 110 453 235L384 239C352 196 300 165 215 160L178 157Z" />
       <path fill={`url(#${id}f)`} d="M18 18L178 157V302L165 303L18 135Z" />
       <path fill={`url(#${id}l)`} d="M18 346C50 318 110 306 200 302C300 296 350 270 384 239C405 265 416 300 412 340C409 370 400 388 388 400C360 425 330 437 305 441C220 450 70 455 18 473Z" />
@@ -36,6 +36,18 @@ export function Wordmark({ className, alt = "DALACOM" }: { className?: string; a
 }
 
 const P: Record<string, string> = {
+  /* console side menu (14.12): outline icons after Lucide (lucide.dev, ISC licence © Lucide Contributors), one 24-unit grid, drawn with the same stroke */
+  "lc-house": "M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+  "lc-users": "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75",
+  "lc-clipboard": "M9 2h6a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zM16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M12 11h4M12 16h4M8 11h.01M8 16h.01",
+  "lc-card": "M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM2 10h20",
+  "lc-network": "M17 16h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1zM3 16h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1zM10 2h4a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zM5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3M12 12V8",
+  "lc-truck": "M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2M15 18H9M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14M19 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0M9 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0",
+  "lc-package": "M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73zM12 22V12M3.3 7l7.703 4.734a2 2 0 0 0 1.994 0L20.7 7M7.5 4.27l9 5.15",
+  "lc-settings": "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
+  "lc-chev": "M9 18l6-6-6-6",
+  "lc-collapse": "M11 17l-5-5 5-5M18 17l-5-5 5-5",
+  "lc-search": "M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0M21 21l-4.3-4.3",
   dash: "M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z",
   users: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-6 9a6 6 0 0 1 12 0M16 4a4 4 0 0 1 0 7M18 14a6 6 0 0 1 3 6",
   catalog: "M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z",
@@ -82,6 +94,11 @@ const P: Record<string, string> = {
   chat: "M4 5h16v11H9l-5 4V5Zm4 5h.01M12 10h.01M16 10h.01",
   bell: "M6 16V11a6 6 0 1 1 12 0v5l2 2H4l2-2Zm4 4a2 2 0 0 0 4 0",
   // the console side menu after the user's picture (10.12); shapes after Lucide (ISC), one 24 px stroke style with the rest
+  trend: "M5 20v-4M10 20v-7M15 20v-5M20 20v-9M4 11l5-4 4 3 7-6M16 4h4v4",
+  link: "M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.5-1.5",
+  mappin: "M3 6l6-2 5 1.7M21 13v5l-6 2-6-2-6 2V6M9 4v14M15 10v10M18 2.5a2.8 2.8 0 0 1 2.8 2.8C20.8 7.4 18 10 18 10s-2.8-2.6-2.8-4.7A2.8 2.8 0 0 1 18 2.5ZM18 5.3h.01",
+  terminal: "M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM7 10l3 2-3 2M12 15h5",
+  walletc: "M3 7a2 2 0 0 1 2-2h12v2M3 7v11a2 2 0 0 0 2 2h15V7H3ZM16 13.5h.01",
   chart: "M4 20h16M7 20v-8M12 20V5M17 20v-5",
   layers: "M12 3 2 8l10 5 10-5-10-5ZM2 12.5l10 5 10-5M2 17l10 5 10-5",
   coins: "M14 8a6 6 0 1 1-12 0 6 6 0 0 1 12 0ZM18.1 10.4a6 6 0 1 1-7.7 7.6M7 6h1v4M16.7 13.9l.7.7-2.8 2.8",
@@ -97,12 +114,37 @@ const P: Record<string, string> = {
   filter: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4",
   navigate: "M3 11.5 21 3l-8.5 18-2.2-7.3z",
   calendar: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
+  sim: "M8 3h7l4 4v13a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM10 12h4.5v5H10z",
+  /* 15.12: Hold sheet — pause (circle with two bars) and a suitcase (the reason), drawn on the same 24-unit grid */
+  pausec: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M10 9v6M14 9v6",
+  /* 15.12: disconnect sheet — Wi-Fi off and a router */
+  wifioff: "M3 3l18 18M8.5 16.4a5 5 0 0 1 6.9-.6M5 12.9a10 10 0 0 1 4.3-2.5M12.6 9.7A10 10 0 0 1 19 12.9M1.5 9.3a15 15 0 0 1 4.2-2.7M10 6.1A15 15 0 0 1 22.5 9.3M12 20h.01",
+  routerc: "M4.5 11.5h15a2.5 2.5 0 0 1 2.5 2.5v3a2.5 2.5 0 0 1-2.5 2.5h-15A2.5 2.5 0 0 1 2 17v-3a2.5 2.5 0 0 1 2.5-2.5zM8 15.5h.01M12 15.5h.01M16 15.5h.01M7 11.5L5.5 4.5M17 11.5l1.5-7",
+  suitcase: "M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7M4 7h16v12H4zM8 7v12M16 7v12",
 };
 
 export function Icon({ name }: { name: string }) {
   return (
     <svg className="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
       <path d={P[name] ?? P.dash} />
+    </svg>
+  );
+}
+
+/** «Модем DALACOM уже дома?» — the DALACOM QR mark: three violet finder squares, blue data modules and the sky scan line
+ *  (the line sweeps once when the card is pressed — .qrs--go, app/glass.css) */
+export function QrScanMark({ className }: { className?: string }) {
+  return (
+    <svg className={`qrs ${className ?? ""}`} viewBox="0 0 48 48" aria-hidden="true">
+      <defs>
+        <linearGradient id="qrs-v" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#8B5CF6" /><stop offset="1" stopColor="#5B2FC9" /></linearGradient>
+        <linearGradient id="qrs-b" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#5BAFF9" /><stop offset="1" stopColor="#1579E6" /></linearGradient>
+      </defs>
+      <g fill="none" stroke="url(#qrs-v)" strokeWidth="4.2">
+        <rect x="5" y="5" width="15" height="15" rx="4" /><rect x="28" y="5" width="15" height="15" rx="4" /><rect x="5" y="28" width="15" height="15" rx="4" />
+      </g>
+      <g fill="url(#qrs-b)"><rect x="28" y="28" width="6.5" height="6.5" rx="1.8" /><rect x="36.5" y="28" width="6.5" height="6.5" rx="1.8" /><rect x="28" y="36.5" width="6.5" height="6.5" rx="1.8" /><rect x="36.5" y="36.5" width="6.5" height="6.5" rx="1.8" /></g>
+      <g className="qrs__line"><line x1="3" y1="24" x2="45" y2="24" stroke="#38BDF8" strokeWidth="1.8" strokeLinecap="round" /><circle cx="2.6" cy="24" r="2.3" fill="#38BDF8" /><circle cx="45.4" cy="24" r="2.3" fill="#38BDF8" /></g>
     </svg>
   );
 }

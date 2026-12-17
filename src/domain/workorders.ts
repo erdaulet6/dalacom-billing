@@ -249,8 +249,11 @@ export function serviceTestOf(productId: string) {
  * Simulator channel: the test is simulated here; the demo switch «проверка не пройдёт» (default on, as in the prompt) makes the
  * first round fail 3 times with a diagnosis; «Исправил — повторить тест» runs a new round, which passes.
  * Tech / TMF channel: the DALACOM tech module tests the line itself when the job is closed — the installer app shows that. */
-export const CHECKLIST: [string, string][] = [["portQr", "Скан QR порта на коробке"], ["ontQr", "Скан QR модема (ONT)"], ["photoBefore", "Фото до монтажа"],
-  ["photoAfter", "Фото после монтажа"], ["signature", "Подпись абонента"], ["materials", "Материалы списаны"]];
+// 14.12 (решение пользователя): QR порта и подпись убраны во всех версиях — порт из брони, монтаж подтверждает абонент SMS-кодом
+export const CHECKLIST: [string, string][] = [["ontQr", "Скан QR модема (ONT)"], ["photoBefore", "Фото до монтажа"],
+  ["photoAfter", "Фото после монтажа"], ["materials", "Материалы списаны"], ["customerSms", "Абонент подтвердил монтаж SMS-кодом"]];
+/** пункты, которые ставит сама система, а не инсталлятор */
+export const SYSTEM_ITEMS = ["customerSms"];
 export const SYSTEM_CHECK = "Система подтвердила: услуга работает";
 const ATTEMPT_MS = 1500, MAX_ATTEMPTS = 3;
 const charV = (w: any, name: string) => workOf(w)?.workCharacteristic?.find((c: any) => c.name === name)?.value;
@@ -273,6 +276,7 @@ function mine(woId: string, installerId: string) {
 export function markChecklist(woId: string, installerId: string, item: string, done = true) {
   const w = mine(woId, installerId);
   if (stageOf(w) !== "onSite") throw new TmfError(409, "Чек-лист заполняется на месте: сначала «На месте»", "Conflict", "NOT_ON_SITE");
+  if (SYSTEM_ITEMS.includes(item)) throw new TmfError(403, "Монтаж подтверждается только SMS-кодом абонента: «Отправить SMS-код»", "Forbidden", "USE_SMS_CODE");
   if (!CHECKLIST.some(([k]) => k === item)) throw new TmfError(422, `Пункт ${item}: ${CHECKLIST.map(([k]) => k).join(" | ")}`, "Unprocessable Entity", "INVALID_ITEM");
   if (testView(w)?.state === "running" || testView(w)?.state === "passed") throw new TmfError(409, "Проверка услуги уже идёт", "Conflict", "TEST_STARTED");
   const list = checklistOf(w).filter((k) => k !== item).concat(done ? [item] : []);
@@ -281,6 +285,19 @@ export function markChecklist(woId: string, installerId: string, item: string, d
   if (item === "ontQr") next = setChar(next, "ontSerial", done && w.place?.id ? ontSerialOf(w.place.id) : null, "string");
   repo.upsert(WO[0], WO[1], next);
   return { workOrder: woId, checklist: list };
+}
+
+/** own WFM: the code was right — the system marks «Абонент подтвердил монтаж SMS-кодом» (the code itself is not stored on the job) */
+export function markCustomerSms(woId: string, installerId: string) {
+  const w = mine(woId, installerId);
+  const list = [...new Set([...checklistOf(w), "customerSms"])];
+  repo.upsert(WO[0], WO[1], setChar(w, "checklist", CHECKLIST.map(([k]) => k).filter((k) => list.includes(k)), "array"));
+}
+/** own WFM: what is still missing before the code can be sent (everything but the SMS itself) */
+export function ownMissingForCode(woId: string, installerId: string) {
+  const w = mine(woId, installerId);
+  if (stageOf(w) !== "onSite") throw new TmfError(409, "Код — на месте, после монтажа", "Conflict", "NOT_ON_SITE");
+  return { w, missing: CHECKLIST.filter(([k]) => !SYSTEM_ITEMS.includes(k) && !checklistOf(w).includes(k)).map(([, n]) => n), confirmed: checklistOf(w).includes("customerSms") };
 }
 
 /** «Не могу исправить» (handoff2: WFM brief §1 p.5, OSS brief §10): the cause is on the network side — the job goes held
@@ -346,7 +363,7 @@ export function testView(w: any) {
     if (ok) return { ...base, state: "passed", attempts: Number(c?.attempt ?? 1), wfm: true, title: "Услуга работает — можно уходить", checks: ok.measures ? [{ name: "OSS", value: String(ok.measures), norm: "услуга работает", ok: true }] : [] };
     if (c?.state === "fail" || c?.state === "cant_fix") {
       const d = c.diagnosis ?? {};
-      return { ...base, state: "failed", attempts: Number(c.attempt ?? MAX_ATTEMPTS), failedAttempts: Number(c.attempt ?? MAX_ATTEMPTS), wfm: true, title: `Услуга не работает: ${c.attempt ?? MAX_ATTEMPTS} попытки не прошли`,
+      return { ...base, state: "failed", attempts: Number(c.attempt ?? MAX_ATTEMPTS), failedAttempts: Number(c.attempt ?? MAX_ATTEMPTS), wfm: true, title: `Требуется устранить неисправность · ${c.attempt ?? MAX_ATTEMPTS} попытки проверки не прошли`,
         diagnosis: { broken: d.metric ? `${d.metric}: ${d.value ?? "—"}, норма ${d.norm ?? "—"}` : "OSS не подтвердила услугу", cause: d.cause ?? "—", check: d.check ?? "—" }, checks: [] };
     }
     const n = Number(c?.attempt ?? 1);
@@ -357,7 +374,7 @@ export function testView(w: any) {
   if (t.outcome === "oss") {
     const e = pid ? one<any>("SELECT status, attempts, last_error, oss_response FROM oss_event WHERE product_id=? AND action='activate' AND command='activate' ORDER BY created DESC, id DESC LIMIT 1", pid) : null;
     if (e?.status === "confirmed") return { ...base, state: "passed", attempts: Number(e.attempts ?? 1), oss: true, title: "Услуга работает — можно уходить", checks: [{ name: "OSS", value: String(e.oss_response ?? "услуга работает"), norm: "услуга active", ok: true }] };
-    if (e?.status === "failed") return { ...base, state: "failed", attempts: Number(e.attempts ?? 0), failedAttempts: Number(e.attempts ?? 0), oss: true, title: `Услуга не работает: ${e.attempts ?? 0} попытки не прошли`,
+    if (e?.status === "failed") return { ...base, state: "failed", attempts: Number(e.attempts ?? 0), failedAttempts: Number(e.attempts ?? 0), oss: true, title: `Требуется устранить неисправность · ${e.attempts ?? 0} попытки проверки не прошли`,
       diagnosis: { broken: String(e.last_error ?? "OSS не подтвердила услугу"), cause: "по ответу OSS", check: "по диагностике OSS" }, checks: [] };
     return { ...base, state: "running", attempts: Math.max(1, Number(e?.attempts ?? 0) + 1), failedAttempts: Number(e?.attempts ?? 0), oss: true, title: "Система проверяет услугу (OSS)" };
   }
@@ -365,7 +382,7 @@ export function testView(w: any) {
   if (t.outcome === "fail") {
     const n = Math.min(MAX_ATTEMPTS, Math.floor(el / ATTEMPT_MS) + 1);
     if (el < MAX_ATTEMPTS * ATTEMPT_MS) return { ...base, state: "running", attempts: n, failedAttempts: n - 1, title: `Система проверяет услугу · попытка ${n} из ${MAX_ATTEMPTS}` };
-    return { ...base, state: "failed", attempts: MAX_ATTEMPTS, failedAttempts: MAX_ATTEMPTS, title: `Услуга не работает: ${MAX_ATTEMPTS} попытки не прошли`, generated: true,
+    return { ...base, state: "failed", attempts: MAX_ATTEMPTS, failedAttempts: MAX_ATTEMPTS, title: `Требуется устранить неисправность · ${MAX_ATTEMPTS} попытки проверки не прошли`, generated: true,
       diagnosis: { broken: `Оптический уровень ниже −27 дБм: на ONT −29,4 дБм, норма ${norm}`, cause: "Грязный или повреждённый коннектор, перегиб или обрыв дропа", check: "Коннекторы на ОРК и в розетке, дроп-кабель, при необходимости замена патч-корда" },
       checks: [{ name: "Оптический уровень Rx", value: "−29,4 дБм", norm, ok: false }] };
   }

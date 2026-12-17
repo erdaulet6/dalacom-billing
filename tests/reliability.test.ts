@@ -8,17 +8,17 @@ import { randomUUID } from "node:crypto";
 import { TestServer } from "./helpers.ts";
 
 const s = new TestServer();
-before(async () => { await s.start(); await s.reset(); await s.setDate("2027-01-01"); });
+before(async () => { await s.start(); await s.reset(); await s.noPromo(); await s.setDate("2028-01-01"); });
 after(() => s.dispose());
 
 const PAY = "/tmf-api/paymentManagement/v4/payment";
 let acc = "", billId = "", pre = "";
 
-test("подготовка: счёт на 6 000 ₸", async () => {
-  await s.setDate("2026-12-01");
-  acc = await s.account("Тест Надёжность", "postpaid", "PO-HOME-100", "2026-12-01");
-  pre = await s.account("Тест Надёжность Предоплата", "prepaid", "PO-MOBILE-20", "2026-12-01");
-  await s.setDate("2027-01-01");
+test("подготовка: счёт на 5 799 ₸ (Dalacom 100)", async () => {
+  await s.setDate("2027-12-01");
+  acc = await s.account("Тест Надёжность", "postpaid", "PO-DAL100-NONE", "2027-12-01");
+  pre = await s.account("Тест Надёжность Предоплата", "prepaid", "PO-DAL100-NONE", "2027-12-01");
+  await s.setDate("2028-01-01");
   billId = (await s.run(acc)).body.results[0].billId;
   assert.ok(billId);
 });
@@ -33,7 +33,7 @@ test("повтор платежа с тем же ключом не провод�
   assert.equal(a.body.id, b.body.id);
   const pays = (await s.get(`${PAY}?account.id=${acc}`)).body;
   assert.equal(pays.length, 1);
-  assert.equal((await s.acc360(acc)).balances.outstanding, 500000);
+  assert.equal((await s.acc360(acc)).balances.outstanding, 479900);
 });
 
 test("повтор по correlatorId (TMF676, спец. 1.2.1 D-07) → 409 DUPLICATE_PAYMENT, в сверку; конфликт Idempotency-Key → 409", async () => {
@@ -51,7 +51,7 @@ test("повтор по correlatorId (TMF676, спец. 1.2.1 D-07) → 409 DUPL
   const d = await s.pay(acc, 200, key);
   assert.equal(d.status, 409);
   assert.equal(d.body.code, "IDEMPOTENCY_KEY_REUSED");
-  assert.equal((await s.acc360(acc)).balances.outstanding, 600000 - 100000 - 50000 - 10000);
+  assert.equal((await s.acc360(acc)).balances.outstanding, 579900 - 100000 - 50000 - 10000);
 });
 
 test("непроводимый платёж — rejected; неизвестный ЛС — в очередь разбора; платёж на аванс — на баланс (blueprint №13, №5)", async () => {
@@ -112,7 +112,7 @@ test("одновременные пополнения и запуски цикл
   const a = await s.acc360(pre);
   // аванс: месяц списывается один раз в расчётный день, повторы и одновременные пополнения не дают второго списания
   const debits = a.walletOps.filter((w: any) => w.kind === "period_debit" && w.status === "completed");
-  const since = debits.filter((w: any) => w.period >= "2027-01-01");
+  const since = debits.filter((w: any) => w.period >= "2028-01-01");
   assert.equal(since.length, 1, JSON.stringify(debits.map((w: any) => w.period)));
   assert.equal(a.accessState, "active");
   const runsPost = await Promise.all(Array.from({ length: 4 }, () => s.run(acc)));

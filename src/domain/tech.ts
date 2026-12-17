@@ -6,6 +6,7 @@
  *    A pending "activate" OSS command for that order is confirmed with the real activation date → charging starts (TMFS005).
  *  - commands to the module are sent by the OSS queue (access.ts, channel "tech").
  */
+import { charOf } from "./accounts.ts";
 import { OSS } from "../config.ts";
 import { localDate } from "../clock.ts";
 import { getSetting, one, run, setSetting, tx } from "../db.ts";
@@ -15,7 +16,9 @@ import { assignInstaller, createInstallationWO, isTechMirror, workOrderOfProduct
 import { getAccount } from "./accounts.ts";
 import { installerView } from "./parties.ts";
 import { repo } from "../engine/repo.ts";
+import { notifyOutage } from "./tmfoss.ts";
 import { C } from "./common.ts";
+import { refreshTechLines } from "./techLines.ts";
 
 export const techState = { online: false, checkedAt: "", lastError: "" as string | null, lastPoll: "", received: 0, applied: 0, url: OSS.techUrl };
 
@@ -32,11 +35,19 @@ export async function techHealth() {
   return techState;
 }
 
-/** read new activation results from the tech module's bus and confirm matching activation commands */
+/** 15.12: one poll at a time — a slow answer must not let the next round read later offsets and apply them out of order */
+let polling = false;
 export async function pollTechBus() {
+  if (polling) return;
+  polling = true;
+  try { await pollTechBusOnce(); } finally { polling = false; }
+}
+/** read new activation results from the tech module's bus and confirm matching activation commands */
+async function pollTechBusOnce() {
   if (OSS.mode !== "tech") return;
   await techHealth();
   if (!techState.online) return;
+  await refreshTechLines();   // the lines OSS holds for orders — the map must not offer an address that is already connected
   let feed: any;
   try {
     const r = await fetch(`${OSS.techUrl}/api/bus/dalacom.service.inventory?group=billing&commit=true&limit=100`, { signal: AbortSignal.timeout(4000) });
@@ -51,8 +62,25 @@ export async function pollTechBus() {
       const ev = m.event ?? {};
       const res = ev.event?.resource ?? {};
       if (ev.title === "terminal_issued" && res.order_id && res.installer) await tx(() => setSetting(`tech.installer.${String(res.order_id).toUpperCase()}`, String(res.installer)));
+      // 13.12: the ONT of a disconnected subscriber — dismantle work order, removed by the installer, received, diagnosed (the stand and CRM see it)
+      if (["dismantle_requested", "terminal_dismantled", "terminal_received_back", "terminal_diagnosed"].includes(ev.title)) {
+        const serial = String(res.id ?? res.ont_serial ?? "").toUpperCase();
+        const p = serial ? repo.list(C.product[0], C.product[1], (x: any) => String(charOf(x, "ontSerial") ?? "").toUpperCase() === serial).at(-1) : undefined;
+        if (p?.billingAccount?.id) await tx(() => journal(p.billingAccount.id, "DISMANTLE", `ТЕХУЧЁТ DALACOM: ${ev.description ?? ev.title}`, { refType: "Product", refId: p.id }));
+      }
     }
   } catch { /* resource topic is optional for billing */ }
+  // a mass outage (TMF656 on dalacom.service.problem): OSS asks CRM to tell the subscribers behind the failed element — and later that it is over
+  try {
+    const pr = await fetch(`${OSS.techUrl}/api/bus/dalacom.service.problem?group=billing&commit=true&limit=100`, { signal: AbortSignal.timeout(4000) });
+    const pf: any = await pr.json();
+    for (const m of pf?.messages ?? pf?.data?.messages ?? []) {
+      const ev = m.event ?? {};
+      if (ev.title !== "problem_customer_notice") continue;
+      const sp = ev.event?.serviceProblem?.serviceProblem ?? ev.event?.serviceProblem;
+      if (sp?.id) await notifyOutage(sp);
+    }
+  } catch { /* the problem topic is optional: no outage news this round */ }
   const messages = feed?.messages ?? feed?.data?.messages ?? [];
   for (const m of messages) {
     techState.received++;

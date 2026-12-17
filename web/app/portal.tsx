@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import { Emblem, Icon } from "../icons.tsx";
 import { api, D, TA, TMF, gridTariffs, priceOf, speedOf, store, TariffPicker, tgm, uid } from "./shared.tsx";
 import { ApplePay, OfferText, PasswordInput, PhoneConfirm } from "./connect.tsx";
+import { LoadError, SkeletonBlock, SkeletonCard, SkeletonList } from "./skeleton.tsx";
 
 type Scene = "settings" | "joining" | "portal" | "signup" | "cabinet" | "wifi" | "speed" | "rejoin";
 const KEY = "dalacom-portal";
@@ -52,11 +53,14 @@ export function WifiPortal() {
         <div className="duo__cap"><b>Телефон жильца</b><span>подключается к Wi-Fi своего ONT</span><button className="lnk" onClick={reset}>заново</button></div>
         <div className="phone pt__phone">
           <div className="os"><span>9:41</span><span className="os__r">{scene === "settings" ? "" : <><Icon name="wifi" />{ssid}</>}<i className="os__bat" /></span></div>
-          {err && <div className="err" style={{ margin: 16 }}>{err}</div>}
+          {err && !ont && <div style={{ margin: 16 }}><LoadError text="Не удалось найти свободный ONT для демонстрации. Попробуйте ещё раз." onRetry={() => { setErr(undefined); freeOnt().then((o) => { setOnt(o); setSsid(`DALACOM-${o.serial.slice(-3)}`); }, (e) => setErr(e.message)); }} /></div>}
+          {err && ont && <div className="err" style={{ margin: 16 }}>{err}</div>}
+          {!ont && !err && <SkeletonBlock label="Загружаем" className="pt__skel"><SkeletonList count={4} lines={1} /></SkeletonBlock>}
           {ont && scene === "settings" && <Settings ssid={ssid} onJoin={join} />}
           {scene === "joining" && <div className="pt__join"><span className="spin" /><b>Подключение к «{ssid}»…</b><span>Wi-Fi ONT {ont?.serial}</span></div>}
           {ont && scene === "portal" && <Captive ssid={ssid}><Portal ont={ont} onSignup={() => setScene("signup")} /></Captive>}
           {ont && scene === "signup" && <Captive ssid={ssid}><Signup ont={ont} onDone={(acc) => { setAccount(acc); setScene("cabinet"); }} onBack={() => setScene("portal")} /></Captive>}
+          {scene === "cabinet" && !a && <SkeletonBlock label="Загружаем кабинет" className="pt__skel"><SkeletonCard lines={3} action /><SkeletonList count={2} lines={1} /></SkeletonBlock>}
           {scene === "cabinet" && a && <Captive ssid={ssid}><Cabinet a={a} speed={speed} onWifi={() => setScene("wifi")} onSpeed={() => setScene("speed")} /></Captive>}
           {scene === "wifi" && a && <Captive ssid={ssid}><WifiForm a={a} ssid={ssid} onDone={(s) => { setSsid(s); setScene("rejoin"); }} onBack={() => setScene("cabinet")} /></Captive>}
           {scene === "speed" && a && <Captive ssid={ssid}><Speed a={a} onDone={() => { load(); setScene("cabinet"); }} onBack={() => setScene("cabinet")} /></Captive>}
@@ -156,7 +160,7 @@ function Signup({ ont, onDone, onBack }: { ont: any; onDone: (acc: string) => vo
       <h2 className="pt__h">Регистрация</h2>
       <label className="lbl" htmlFor="p-name">Имя и фамилия</label><input id="p-name" className="in" value={name} onChange={(e) => setName(e.target.value)} placeholder="Как к вам обращаться" />
       <PhoneConfirm phone={phone} onPhone={(v) => { setPhone(v); setOtp(undefined); }} confirmed={otp} onConfirmed={setOtp} />
-      <label className="chk"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /><OfferText /></label>
+      <label className="chk"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /><OfferText onAccept={() => setAgree(true)} /></label>
       {err && <div className="err">{err}</div>}
       <button className="b" disabled={busy || !otp || name.trim().length < 2 || !agree} onClick={go}>{busy ? "Регистрируем…" : "Войти в кабинет"}</button>
     </div>
@@ -208,7 +212,7 @@ function Speed({ a, onDone, onBack }: { a: any; onDone: () => void; onBack: () =
   const [pay, setPay] = useState(false);
   const [done, setDone] = useState(false);
   const [key] = useState(uid);
-  useEffect(() => { api("GET", `${D}/tariffs`).then((x: any[]) => { const g = gridTariffs(x).filter((y) => y.category === "Интернет"); setTariffs(g); setT(g.find((y) => y.id === "NET-200") ?? g[0]); }); }, []);
+  useEffect(() => { api("GET", `${D}/tariffs`).then((x: any[]) => { const g = gridTariffs(x).filter((y) => y.category === "Интернет"); setTariffs(g); setT(g.find((y) => y.id === "PO-DAL200-NONE") ?? g[0]); }); }, []);
   const free = !a.products?.[0]?.price;
   const payNow = async () => {
     const need = Math.max(0, priceOf(t) - (a.balances?.wallet ?? 0));

@@ -10,6 +10,7 @@ import { clock } from "../clock.ts";
 import { one, run, seqId } from "../db.ts";
 import { repo, TmfError } from "../engine/repo.ts";
 import { C, ref } from "./common.ts";
+import { identifyCustomer } from "./identity.ts";
 
 export interface CustomerView { id: string; kind: "individual" | "organization"; name: string; iin: string | null; phone: string | null; email: string | null; created: string; partyId: string | null; partyType: "Individual" | "Organization" }
 
@@ -93,20 +94,11 @@ export function customerView(id: string): CustomerView | undefined {
   };
 }
 
-/** TMF666/TMF622 relatedParty → existing Customer, or an existing party (Customer role is added), or a new party + Customer */
-export function resolveCustomer(party: any, fallback: { name?: string; phone?: string | null; iin?: string | null; email?: string | null } = {}): string {
-  const pid = party?.id ? String(party.id) : undefined;
-  if (pid && ensureCustomerLink(pid)) return pid;
-  if (pid) {
-    const t = party["@referredType"] === "Organization" ? "Organization" : "Individual";
-    const pd = partyDoc(t, pid);
-    if (pd) {
-      const existing = one<any>("SELECT id FROM customer WHERE party_id=?", pid);
-      return existing?.id ?? createCustomerRole({ type: t, id: pid, name: partyName(pd) });
-    }
-  }
-  const p = createParty({ kind: party?.["@referredType"] === "Organization" ? "organization" : "individual", name: party?.name ?? fallback.name ?? "", phone: fallback.phone, iin: fallback.iin, email: fallback.email });
-  return createCustomerRole(p);
+/** TMF666/TMF622 relatedParty → the customer, by the one server-side identification of every channel (identity.ts):
+ *  the signed-in cabinet, an explicit Customer/party reference, the login phone of a cabinet, the ИИН/БИН — or a new party + Customer */
+export function resolveCustomer(party: any, fallback: { name?: string; phone?: string | null; iin?: string | null; email?: string | null } = {}, channel = "api"): string {
+  return identifyCustomer({ party, name: party?.name ?? fallback.name, phone: fallback.phone, iin: fallback.iin, email: fallback.email,
+    kind: party?.["@referredType"] === "Organization" ? "organization" : "individual", channel });
 }
 
 export function customerRef(id: string) {

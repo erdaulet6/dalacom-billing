@@ -7,7 +7,7 @@
  *   «out_of_zone» — «не в зоне шкафа» on the scheme → waiting list;
  *   «social»      — school, ФАП, akimat: connected by the operator through its ОРК.
  * One subscription per private house: a house with an active or ordered subscription is not offered again.
- * The old illustrated village map (public/map/manshuk, ids MNS-h…) is no longer a source: old records stay readable,
+ * The 3D village map (public/map/manshuk, scripts/import-map.ts) now draws these same ВПТС houses (ids ADDR-MNS-…); its old demo houses (MNS-h…) are no longer a source: old records stay readable,
  * src/domain/places.ts migrateAddresses() moves their references to the scheme addresses at start.
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { ROOT } from "../config.ts";
 import { repo } from "../engine/repo.ts";
 import { C } from "./common.ts";
+import { techOrderAt } from "./techLines.ts";
 
 export interface Address {
   id: string; name: string; city: string; feasibility: "confirmed" | "unverified" | "out_of_zone" | "social";
@@ -163,9 +164,11 @@ export function verdict(a: Address, live: Map<string, any[]> = liveByPlace()) {
   // the ports of the cabinet: its capacity on the scheme minus the live subscriptions of the other houses it serves
   const used = a.boxId ? allAddresses().filter((x) => x.boxId === a.boxId && x.id !== a.id).reduce((n, x) => n + (live.get(x.id)?.length ?? 0), 0) : 0;
   const free = Math.max(0, a.freePorts - used);
-  const busy = taken.length > 0;
+  // OSS holds the line: the house is on a line with an order in the tech module even if billing has no subscription for it (14.12)
+  const ossOrder = !taken.length ? techOrderAt(a.id) : undefined;
+  const busy = taken.length > 0 || !!ossOrder;
   const available = a.feasibility === "confirmed" && free > 0 && !busy;
-  const text = busy ? (taken.some((p) => p.status === "pendingActive") ? "По этому дому уже оформлена заявка — инсталлятор приедет в назначенный день" : "Дом уже подключён к DALACOM")
+  const text = ossOrder ? "Дом уже подключён к DALACOM" : busy ? (taken.some((p) => p.status === "pendingActive") ? "По этому дому уже оформлена заявка — инсталлятор приедет в назначенный день" : "Дом уже подключён к DALACOM")
     : a.feasibility === "confirmed" ? (free > 0 ? a.ontPreinstalled ? "ONT уже установлен в доме — подключение без инсталлятора, по QR-коду" : `Подключение доступно${a.route ? ` · шкаф ${shortCab(a.route.cabinetName)}` : ""}${a.route?.dropM != null ? ` · ввод ${Math.round(a.route.dropM)} м` : ""}` : "Нет свободных портов в шкафу — заявка в лист ожидания")
       : a.feasibility === "out_of_zone" ? "Нет техвозможности: дом не в зоне шкафа по исполнительной схеме — оставьте заявку, сеть расширяется"
         : a.feasibility === "social" ? "Социальный объект — подключается оператором через ОРК"

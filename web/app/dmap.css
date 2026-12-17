@@ -1,0 +1,97 @@
+/* ═══ The DALACOM map (dmap.tsx) — a vector map in the manner of 2ГИС, light and dark ═══
+   Palette of the user's brief (14.12): ground, buildings, roads, green, labels; the roof carries the DALACOM status. */
+.dmap {
+  --dm-bg: #F3F2EE; --dm-bld: #DCDDE2; --dm-wall: #C8CAD2; --dm-edge: rgba(70, 76, 92, .16); --dm-road: #FFFFFF; --dm-road-c: #E2E0D8;
+  --dm-green: #DCEBD9; --dm-plot: rgba(120, 118, 104, .22); --dm-plot-fill: rgba(255, 255, 255, .28); --dm-lbl: #454950; --dm-halo: #FFFFFF; --dm-shadow: rgba(40, 44, 60, .10);
+  --dm-on: #45B96F; --dm-on-w: #2F9455; --dm-can: #F3C94A; --dm-can-w: #CFA42A; --dm-none: #E4E5EA; --dm-none-w: #C3C6D0;
+  --dm-soc: #9DBBE3; --dm-soc-w: #7395C2; --dm-wait: #F2A33A; --dm-wait-w: #C97F1E; --dm-srv: #F6E6BE; --dm-srv-w: #D2B67A;
+  --dm-sel: #7C55E6; --dm-sel-w: #5B36C4; --dm-cover: rgba(108, 68, 217, .10); --dm-cover-e: rgba(108, 68, 217, .32);
+  --dm-ui: #FFFFFF; --dm-ui-ink: #22252E; --dm-ui-line: rgba(20, 24, 40, .08);
+  position: absolute; inset: 0; overflow: hidden; background: var(--dm-bg); touch-action: none; user-select: none; -webkit-user-select: none;
+  cursor: grab; -webkit-tap-highlight-color: transparent;
+}
+.dmap--dark {
+  --dm-bg: #192229; --dm-bld: #303A42; --dm-wall: #252E35; --dm-edge: rgba(0, 0, 0, .35); --dm-road: #454D58; --dm-road-c: #2C343C;
+  --dm-green: #20372F; --dm-plot: rgba(216, 222, 231, .12); --dm-plot-fill: rgba(255, 255, 255, .02); --dm-lbl: #D8DEE7; --dm-halo: #192229; --dm-shadow: rgba(0, 0, 0, .32);
+  --dm-on: #2E9B5A; --dm-on-w: #1F6F40; --dm-can: #C9A23A; --dm-can-w: #977827; --dm-none: #3A454E; --dm-none-w: #2B343C;
+  --dm-soc: #4C6E9C; --dm-soc-w: #354F73; --dm-wait: #C47D25; --dm-wait-w: #8F5A17; --dm-srv: #5B5034; --dm-srv-w: #443B26;
+  --dm-sel: #8A66F0; --dm-sel-w: #6343CF; --dm-cover: rgba(150, 113, 246, .14); --dm-cover-e: rgba(150, 113, 246, .38);
+  --dm-ui: #26313A; --dm-ui-ink: #E6EAF0; --dm-ui-line: rgba(255, 255, 255, .08);
+}
+.dmap:active { cursor: grabbing; }
+.dmap--still { cursor: default; pointer-events: none; }
+.dm__svg { position: absolute; inset: 0; display: block; opacity: 0; transition: opacity 500ms ease-out; }
+.dmap--ready .dm__svg { opacity: 1; }
+.dm__bg { fill: var(--dm-bg); }
+.dm__roads polyline { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.dm__road-c { stroke: var(--dm-road-c); }
+.dm__road { stroke: var(--dm-road); }
+.dm__plots polygon { fill: var(--dm-plot-fill); stroke: var(--dm-plot); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.dm__cover circle { fill: var(--dm-cover); stroke: var(--dm-cover-e); stroke-width: 1; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+.dm__shadow { fill: var(--dm-shadow); }
+.dm__wall { fill: var(--dm-wall); stroke: var(--dm-edge); stroke-width: .6; vector-effect: non-scaling-stroke; }
+.dm__roof { fill: var(--dm-bld); stroke: var(--dm-edge); stroke-width: .8; vector-effect: non-scaling-stroke; transition: fill .3s ease; }
+.dm__b--on .dm__roof { fill: var(--dm-on); } .dm__b--on .dm__wall { fill: var(--dm-on-w); }
+.dm__b--can .dm__roof { fill: var(--dm-can); } .dm__b--can .dm__wall { fill: var(--dm-can-w); }
+.dm__b--none .dm__roof { fill: var(--dm-none); } .dm__b--none .dm__wall { fill: var(--dm-none-w); }
+.dm__b--soc .dm__roof, .dm__b--soc.dm__b--soc .dm__roof { fill: var(--dm-soc); } .dm__b--soc .dm__wall { fill: var(--dm-soc-w); }
+.dm__b--wait .dm__roof { fill: var(--dm-wait); } .dm__b--wait .dm__wall { fill: var(--dm-wait-w); }
+.dm__b--srv .dm__roof { fill: var(--dm-srv); } .dm__b--srv .dm__wall { fill: var(--dm-srv-w); }
+.dm__b--sel .dm__roof { fill: var(--dm-sel); stroke: #fff; stroke-width: 1.6; } .dm__b--sel .dm__wall { fill: var(--dm-sel-w); }
+.dm__b--sel { filter: drop-shadow(0 0 6px rgba(124, 85, 230, .55)); }
+.dm__ont { fill: #11A35A; stroke: #fff; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.dm__order { fill: #F2A33A; stroke: #fff; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.dm__job { fill: none; stroke: var(--dm-sel); stroke-width: 2; stroke-dasharray: 3 2; vector-effect: non-scaling-stroke; }
+.dm__cables polyline { fill: none; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.dm__cb--trunk { stroke: #6C44D9; stroke-width: 2.6; } .dm__cb--dist { stroke: #8E6CF0; stroke-width: 1.8; } .dm__cb--drop { stroke: #B9A6F5; stroke-width: 1.1; }
+.dmap--dark .dm__cb--trunk { stroke: #A88BFF; } .dmap--dark .dm__cb--dist { stroke: #8C72E8; } .dmap--dark .dm__cb--drop { stroke: #6B5AB0; }
+.dm__pole { fill: #8A8F9E; stroke: var(--dm-bg); stroke-width: .8; vector-effect: non-scaling-stroke; }
+.dm__pole--manhole { fill: #6F7586; } .dm__pole--closure { fill: #6C44D9; }
+.dm__cab { fill: #0D3E7C; stroke: #fff; stroke-width: 1.2; vector-effect: non-scaling-stroke; } .dm__cab--ork { fill: #1579E6; }
+.dm__site { fill: #4B2E83; stroke: #fff; stroke-width: 1.4; vector-effect: non-scaling-stroke; }
+.dm__pt circle:first-child { fill: rgba(220, 38, 38, .18); stroke: #DC2626; stroke-width: 1.5; } .dm__pt circle:last-child { fill: #DC2626; }
+.dm__pin path { fill: var(--dm-sel); stroke: #fff; stroke-width: 2; } .dm__pin circle { fill: #fff; } .dm__pin-sh { fill: rgba(30, 20, 60, .25); }
+.dm__pin { animation: dmPin .38s cubic-bezier(.2, .9, .3, 1.25) both; }
+@keyframes dmPin { from { opacity: 0; transform-box: fill-box; translate: 0 -10px; } to { opacity: 1; translate: 0 0; } }
+
+/* labels: text in screen pixels with a halo, so they read over roads and roofs */
+.dm__lb { font: 500 11px/1 var(--font, "Golos Text", system-ui, sans-serif); fill: var(--dm-lbl); text-anchor: middle; dominant-baseline: central;
+  paint-order: stroke; stroke: var(--dm-halo); stroke-width: 3px; stroke-linejoin: round; transition: opacity .25s ease; pointer-events: none; }
+.dm__lb--st { font-size: 12px; font-weight: 500; letter-spacing: .01em; }
+.dm__lb--main { font-size: 13px; font-weight: 600; }
+.dm__lb--no { font-size: 10.5px; font-weight: 600; opacity: .9; }
+.dm__lb--soc { font-size: 11px; font-weight: 600; fill: #3F5F8A; } .dmap--dark .dm__lb--soc { fill: #AFC6E6; }
+.dm__lb--sel { font-size: 13px; font-weight: 700; fill: var(--dm-sel-w); stroke-width: 4px; } .dmap--dark .dm__lb--sel { fill: #CDBEFF; }
+.dm__lb--cab { font-size: 10px; font-weight: 600; fill: #0D3E7C; } .dmap--dark .dm__lb--cab { fill: #9CC3F5; }
+
+/* the skeleton of the same geometry; it dissolves (600 ms) when the map is drawn */
+.dm__skel { position: absolute; inset: 0; z-index: 1; transition: opacity 650ms ease-out; }
+.dm__skel--off { opacity: 0; pointer-events: none; }
+.dmap--dark .dm__skel .skel-map { background: #192229; } .dmap--dark .skel-map__roads line { stroke: #2E3741; } .dmap--dark .skel-map__blds rect { fill: #252E36; }
+.dm__err { position: absolute; left: 16px; right: 16px; top: 50%; transform: translateY(-50%); }
+
+/* compact controls, right side, like 2ГИС: layers / zoom / 2D-3D */
+.dm__ui { position: absolute; z-index: 2; }
+.dmap > .dm__ui:not(.dm__panel) { right: 10px; top: calc(var(--dm-pt, 0px) + (100% - var(--dm-pt, 0px) - var(--dm-pb, 0px)) / 2); transform: translateY(-50%); display: grid; gap: 8px; }
+.dm__grp { display: grid; background: var(--dm-ui); border-radius: 14px; box-shadow: 0 4px 16px -6px rgba(20, 24, 40, .28), 0 0 0 1px var(--dm-ui-line); overflow: hidden; }
+.dm__btn { width: 40px; height: 40px; display: grid; place-items: center; border: 0; background: transparent; color: var(--dm-ui-ink); font: 600 20px/1 system-ui, sans-serif; cursor: pointer; }
+.dm__btn + .dm__btn { border-top: 1px solid var(--dm-ui-line); }
+.dm__btn--t { font-size: 13px; font-weight: 700; letter-spacing: .02em; }
+.dm__btn.on, .dm__btn[aria-pressed="true"] { color: #6C44D9; } .dmap--dark .dm__btn.on, .dmap--dark .dm__btn[aria-pressed="true"] { color: #B9A3FF; }
+.dm__btn:active { background: rgba(108, 68, 217, .08); }
+.dm__btn:focus-visible { outline: 2px solid #6C44D9; outline-offset: -2px; }
+.dm__panel { right: 58px; top: calc(var(--dm-pt, 0px) + (100% - var(--dm-pt, 0px) - var(--dm-pb, 0px)) / 2); transform: translateY(-50%); width: min(264px, calc(100% - 76px)); max-height: 70%; overflow: auto; padding: 12px 12px 10px;
+  background: var(--dm-ui); color: var(--dm-ui-ink); border-radius: 16px; box-shadow: 0 10px 30px -10px rgba(20, 24, 40, .35), 0 0 0 1px var(--dm-ui-line);
+  animation: dmPanel .2s ease-out both; }
+@keyframes dmPanel { from { opacity: 0; translate: 6px 0; } to { opacity: 1; translate: 0 0; } }
+.dm__ph { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; } .dm__ph b { font: 700 15px var(--display, system-ui); }
+.dm__x { border: 0; background: transparent; color: inherit; font-size: 22px; line-height: 1; width: 32px; height: 32px; cursor: pointer; }
+.dm__panel ul { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 2px; }
+.dm__panel label { display: flex; gap: 10px; align-items: flex-start; padding: 7px 4px; font-size: 14px; cursor: pointer; }
+.dm__panel input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: #6C44D9; flex: none; }
+.dm__panel li.off label { cursor: default; opacity: .55; }
+.dm__panel small { display: block; font-size: 12px; opacity: .8; margin-top: 2px; line-height: 1.3; }
+.dm__seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px; border-radius: 12px; background: rgba(120, 120, 140, .12); }
+.dm__seg button { border: 0; background: transparent; color: inherit; padding: 8px 0; border-radius: 9px; font: 600 13px system-ui, sans-serif; cursor: pointer; }
+.dm__seg button.on { background: var(--dm-ui); box-shadow: 0 1px 4px rgba(20, 24, 40, .18); }
+@media (prefers-reduced-motion: reduce) { .dm__svg, .dm__skel, .dm__roof, .dm__lb { transition: none; } .dm__pin, .dm__panel { animation: none; } }

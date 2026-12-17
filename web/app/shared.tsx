@@ -26,16 +26,25 @@ export const appToken = {
   get: (r: AppRole = role) => { try { return localStorage.getItem(TOKEN_KEY(r)); } catch { return null; } },
   set: (t: string | null, r: AppRole = role) => { try { t ? localStorage.setItem(TOKEN_KEY(r), t) : localStorage.removeItem(TOKEN_KEY(r)); } catch { /* private mode */ } },
 };
-export async function api<X = any>(method: string, path: string, body?: any, key?: string): Promise<X> {
-  const tok = appToken.get();
-  const r = await fetch(path, { method, headers: { "content-type": method === "PATCH" ? "application/merge-patch+json" : "application/json", ...(tok ? { Authorization: `Bearer ${tok}` } : {}), ...(key ? { "Idempotency-Key": key } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+/** a refused request: the TMF630 error with its HTTP status, code and details (e.g. 409 SLOT_UNAVAILABLE + details.availableTimeSlot) */
+export class ApiError extends Error {
+  constructor(message: string, public status: number, public code?: string, public details?: any) { super(message); }
+}
+export async function api<X = any>(method: string, path: string, body?: any, key?: string, extra?: { headers?: Record<string, string>; onHeaders?: (h: Headers) => void }): Promise<X> {
+  const who = role, tok = appToken.get(who);
+  const r = await fetch(path, { method, headers: { "content-type": method === "PATCH" ? "application/merge-patch+json" : "application/json", ...(tok ? { Authorization: `Bearer ${tok}` } : {}), ...(key ? { "Idempotency-Key": key } : {}), ...(extra?.headers ?? {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+  extra?.onHeaders?.(r.headers);
   const t = await r.text();
   const j = t ? JSON.parse(t) : undefined;
-  if (!r.ok) throw new Error(j?.message ?? `HTTP ${r.status}`);
+  // the sign-in is gone (the portal restarted, the session ended): forget it and go back to the sign-in screen, not a dead screen
+  if (r.status === 401 && j?.code === "INVALID_TOKEN" && tok && appToken.get(who) === tok) {
+    appToken.set(null, who); window.dispatchEvent(new CustomEvent("dalacom:signed-out", { detail: who }));
+  }
+  if (!r.ok) throw new ApiError(j?.message ?? `HTTP ${r.status}`, r.status, j?.code, j?.details);
   return j;
 }
-/** the public offer (договор-оферта) the subscriber accepts; for now the AUYL TELECOM document (the user, 10.12) */
-export const OFFER_URL = "https://auyltelecom.kz/assets/docs/public-offer.pdf";
+/** the public offer (договор-оферта) the subscriber accepts: «Публичный_договор_Dalacom..pdf» (the user, 11.12.2026) */
+export const OFFER_URL = "/docs/public-offer-dalacom.pdf";
 /** money: whole tenge without decimals, otherwise always two digits (2 899,50 ₸, not 2 899,5 ₸) */
 export const tg = (v?: number | null) => (v == null ? "—" : `${new Intl.NumberFormat("ru-RU", { minimumFractionDigits: Math.round(v * 100) % 100 ? 2 : 0, maximumFractionDigits: 2 }).format(v)} ₸`);
 export const tgm = (minor?: number | null) => (minor == null ? "—" : tg(minor / 100));
@@ -65,14 +74,14 @@ export function QrSvg({ text, size = 168 }: { text: string; size?: number }) {
   const d = m.flatMap((row, y) => row.map((v, x) => (v ? `M${x + 4} ${y + 4}h1v1h-1z` : ""))).join("");
   return (
     <svg className="qr" width={size} height={size} viewBox={`0 0 ${n} ${n}`} shapeRendering="crispEdges" role="img" aria-label={`QR-код: ${text}`}>
-      <rect width={n} height={n} fill="#fff" /><path d={d} fill="#0A2E33" />
+      <rect width={n} height={n} fill="#fff" /><path d={d} fill="#0A1F44" />
     </svg>
   );
 }
 
-/** the tariff grid «2026 BSS v1» (TMF620 categories) — what the app sells */
-export const GRID = ["Интернет", "Интернет + ТВ", "Всё в одном"] as const;
-export const GRID_SHORT: Record<string, string> = { "Интернет": "Интернет", "Интернет + ТВ": "+ ТВ", "Всё в одном": "Всё в одном" };
+/** the tariff line (TMF620 category) — what the app sells: Dalacom 100 / 200 / 500; TV+ and SIM are options in the same order */
+export const GRID = ["Интернет"] as const;
+export const GRID_SHORT: Record<string, string> = { "Интернет": "Интернет" };
 /** paid, sellable offerings of the grid (Welcome is free and switches on by itself — it is not ordered) */
 /** the storefront: sellable offerings of the grid, without those already withdrawn from sale on a date (TMF620 validFor.endDateTime) */
 export const gridTariffs = (list: any[]) => list.filter((t) => t.isSellable && !t.saleEnds && (GRID as readonly string[]).includes(t.category) && (priceOf(t) ?? 0) > 0);
@@ -94,8 +103,8 @@ export function TariffPicker({ tariffs, value, onChange, cats = GRID as unknown 
       <div className="tariffs">{list.map((t) => <button key={t.id} className={`tariff ${value?.id === t.id ? "on" : ""}`} onClick={() => onChange(t)}>
         <span className="tariff__s">{speedOf(t.profile) ?? "—"}<small>Мбит/с</small></span>
         <span className="tariff__p">{tgm(priceOf(t))}<small>/мес</small></span>
-        <span className="tariff__d"><b>{planName(t)}</b>{extrasOf(t).length ? ` · ${extrasOf(t).join(" · ")}` : t.id === "NET-WIFI100" ? " · без ТВ и SIM" : t.id === "NET-1" ? " · бесплатно, без срока" : ""}</span></button>)}</div>
-      {list.some(hasContract) && <div className="hint">Роутер Wi-Fi (ONT){cat !== "Интернет" ? " и ТВ-приставка 4K" : ""} в комплекте. Цена фиксирована на срок контракта 12 / 24 / 36 мес.</div>}
+        <span className="tariff__d"><b>{planName(t)}</b>{extrasOf(t).length ? ` · ${extrasOf(t).join(" · ")}` : t.id === "NET-1" ? " · бесплатно, без срока" : ""}</span></button>)}</div>
+      {list.some(hasContract) && <div className="hint">{cat !== "Интернет" ? "ТВ-приставка 4K в комплекте. " : ""}Цена фиксирована на срок контракта 12 / 24 / 36 мес.</div>}
     </div>
   );
 }
@@ -110,3 +119,7 @@ export function DayMon({ iso }: { iso?: string | null }) {
   return <>{Number(iso.slice(8, 10))} <span>{MGEN[Number(iso.slice(5, 7)) - 1]}</span></>;
 }
 
+
+/** a tap on the DALACOM logo in a header: back to the main screen (the subscriber — «Главная», the installer — «Мой день»).
+ *  The screens listen for the event; the logo itself knows nothing about where it sits. */
+export const goHome = (e?: { preventDefault: () => void }) => { e?.preventDefault(); window.dispatchEvent(new CustomEvent("dalacom:home")); };

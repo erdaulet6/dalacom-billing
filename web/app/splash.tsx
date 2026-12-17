@@ -122,7 +122,7 @@ export function Splash() {
   if (!on) return null;
   const road = (c: Comp, cls: string) => (
     <svg className={`sp__svg ${cls}`} viewBox={`0 0 ${c.w} ${c.h}`} preserveAspectRatio="none" aria-hidden="true">
-      <defs><radialGradient id={`sp-head-${cls}`}><stop offset="0" stopColor="#FFFFFF" /><stop offset=".28" stopColor="#D9FFE9" /><stop offset=".6" stopColor="#34E08A" stopOpacity=".55" /><stop offset="1" stopColor="#10B860" stopOpacity="0" /></radialGradient>
+      <defs><radialGradient id={`sp-head-${cls}`}><stop offset="0" stopColor="#FFFFFF" /><stop offset=".28" stopColor="#E1D9FF" /><stop offset=".6" stopColor="#348AE0" stopOpacity=".55" /><stop offset="1" stopColor="#4A24B2" stopOpacity="0" /></radialGradient>
         <filter id={`sp-blur-${cls}`} x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation={c.wNear * 0.3} /></filter></defs>
       <path className="sp__guide" d={c.road} fill="none" stroke="none" />
       <g className="sp__glow" filter={`url(#sp-blur-${cls})`}>{Array.from({ length: SEG }, (_, i) => <path key={i} className="sp__tg" d={c.road} fill="none" strokeLinecap="round" style={{ opacity: 0 }} />)}</g>
@@ -145,7 +145,7 @@ export function Splash() {
       </div>
       <div className="sp__brand">
         <Wordmark className="sp__wm" />
-        <p>Домашний интернет по оптике</p>
+        <p>Интернет для каждого дома</p>
       </div>
     </div>
   );

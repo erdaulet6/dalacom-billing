@@ -5,8 +5,8 @@
  * houses at their scheme points, street names at their houses (the scheme has no street lines), cable routes, poles,
  * manholes, cabinets (ОРКСПн / ОРК) and the АТС50 node. House colour = TMF645 feasibility + TMF637 subscriptions (no
  * personal data). One finger or the mouse moves the map, two fingers or the wheel zoom; a tap on a house → onHouse.
- * Used by the app «Карта» tab, the address step and the gate pin of the connection flow, the installer's plan of the house,
- * the public map /map/ and the console «Схема села».
+ * Used by the installer's plan of the house, the tariff step's plan, the public map /map/ and the console «Схема села».
+ * The subscriber's «Карта» tab, the address step and the gate pin show the 3D village (map3d.tsx) with the same houses.
  */
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from "react";
 import "./vmap.css";

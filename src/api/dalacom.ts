@@ -2,6 +2,11 @@
  * Internal project operations (not part of any TMF API), under /dalacom/v1.
  * Writes run in the same serialized transaction as the TMF endpoints and accept an Idempotency-Key header.
  */
+import { internetOfferings, optionTargets } from "../domain/promoAdmin.ts";
+import { offering as offeringOf } from "../domain/catalog.ts";
+const optUse = (id: string, n: string) => (offeringOf(id)?.prodSpecCharValueUse ?? []).find((u: any) => u.name === n)?.productSpecCharacteristicValue?.[0]?.value;
+const optMax = (id: string) => Number(optUse(id, "maxQuantity") ?? 1), optMode = (id: string) => String(optUse(id, "fulfilmentMode") ?? "none");
+const inBundleList = () => internetOfferings().map((o) => o.id).filter((id) => !!offeringOf("PO-BNDL-CONV")?.bundledProductOffering?.some((b: any) => b.id === id));
 import { dashboard } from "../domain/dashboard.ts";
 import { ossSession, ossSignIn, ossSignOut } from "../techProxy.ts";
 import express, { type Request, type Response } from "express";
@@ -15,7 +20,10 @@ import { generateLoad } from "../domain/load.ts";
 import { techHealth, techState } from "../domain/tech.ts";
 import { tmfState } from "../domain/tmfoss.ts";
 import { demoAccounts, login, logout, me, staffList, rightsMatrix } from "../domain/staff.ts";
-import { appSessionByToken, closeAppSession, customersOfPhone, openAppSession, phoneDigits } from "../appAuth.ts";
+import { appSessionByToken, closeAppSession, openAppSession, phoneDigits } from "../appAuth.ts";
+import { identityRoutes, signInByOtp } from "./identityRoutes.ts";
+import { customersOfIdentity, identityById, identityView } from "../domain/identity.ts";
+import { nationalOf, toE164Kz } from "../domain/phone.ts";
 import { closePeriod, dueDateOf, planLines, postCycleOf, runView, startBillingRun } from "../domain/billing.ts";
 import { assignUnidentified } from "../domain/hooks.ts";
 import { cycleOf, liveProducts, monthlyNeed, monthlyOf, prepaidRevenue, prepaidTariffChange, promoState, upgradeFromFree } from "../domain/cycle.ts";
@@ -26,6 +34,7 @@ import { ossPause, processOss, retryCommand, simulator, confirmedAccess, syncToT
 import { pay } from "../domain/service.ts";
 import { clock, isPeriod, periodOf, prevPeriod, periodStart, periodEnd, addDays, localDate } from "../clock.ts";
 import { all, one, tx } from "../db.ts";
+import { OUTAGE_TEXT } from "../domain/tmfoss.ts";
 import { bus, recentEvents } from "../engine/events.ts";
 import { idemCheck, idemStore } from "../engine/idempotency.ts";
 import { repo, TmfError } from "../engine/repo.ts";
@@ -34,16 +43,17 @@ import { traffic } from "../engine/router.ts";
 import { fmt } from "../money.ts";
 import { balances, billsOf, changeTariff, connectTariff, getAccount, getCustomer, lastChargedDate, mustAccount, productsOf, walletBalance } from "../domain/accounts.ts";
 import { ossDoc, tick } from "../domain/access.ts";
-import { runDailyJobs, resetJobsMark, jobsMark } from "../domain/jobs.ts";
+import { runDailyJobs, resetJobsMark, jobsMark, autoCloseView, setAutoClose, nonPaymentDecision } from "../domain/jobs.ts";
 import { attentionList, resolveAttention } from "../domain/attention.ts";
 import { chargeDoc } from "../domain/billing.ts";
-import { consumeOtp, otpPhone, sendOtp, verifyOtp } from "../domain/otp.ts";
-import { addPriceVersion, mustOffering, offering, priceOn, productPriceOn, profileOf, tariffsView } from "../domain/catalog.ts";
+import { consumeOtp, otpRow, sendOtp, verifyOtp } from "../domain/otp.ts";
+import { addPriceVersion, contractOf, mustOffering, offering, priceOn, productPriceOn, profileOf, tariffsView } from "../domain/catalog.ts";
 import { helperQuote } from "../domain/quote.ts";
 import { C, journal } from "../domain/common.ts";
 import { createAccount } from "../domain/service.ts";
-import { seedDemo, seedEmpty } from "../domain/seed.ts";
+import { seedDemo, seedEmpty, seedStand } from "../domain/seed.ts";
 import { linkedProducts, orderTracker, ordersOf, WO_STAGES } from "../domain/orders.ts";
+import { serviceStatus } from "../domain/status.ts";
 import { algorithmsView, installersSummary, MODEL_ID, RS, sharesView } from "../domain/revshare.ts";
 import { attachOnt, cantFixWO, CHECKLIST, checklistOf, declineWO, installerOfWO, isTechMirror, markChecklist, productOfWO, rejectedOf, setFieldStage, setTestFailsFirst, stageOf, startServiceTest, SYSTEM_CHECK, testFailsFirst, testView, workOrderOfProduct, workOrders } from "../domain/workorders.ts";
 import { notify } from "../domain/notify.ts";
@@ -52,8 +62,10 @@ import { allAddresses, flatsOf, ontBySerial, ontSerialOf } from "../domain/cover
 import { AP, slotLabel } from "../domain/appointments.ts";
 import { messagesOf } from "../domain/notify.ts";
 import { autopayMethod, methodsOf } from "../domain/paymethods.ts";
-import { insideView } from "../domain/inside.ts";
-import { bookFixVisit, fileDir, installerAct, installerDay, installerMaterials, installerShift, saveFile, visitRequestOfAccount, wfmInfo, wfmTech, wfmView } from "../domain/wfmTech.ts";
+import { accountEvents, insideView } from "../domain/inside.ts";
+import { houseCard } from "../domain/housecard.ts";
+import { bookFixVisit, fileDir, installerAct, installerDay, installerAvailability, installerDemoIssue, installerMaterials, installerShift, installerUto, installerUtoAccept, installerUtoReject, installerUtoReturn, saveFile, visitRequestOfAccount, wfmInfo, wfmTech, wfmView } from "../domain/wfmTech.ts";
+import { demoInstallSms, sendInstallCode, verifyInstallCode } from "../domain/installCode.ts";
 import { charOf, setChars } from "../domain/accounts.ts";
 
 const h = (fn: (req: Request, res: Response) => any) => async (req: Request, res: Response, next: any) => {
@@ -86,12 +98,37 @@ function accountRow(a: any) {
     // spec v1.2.1 §3: access_mode = the last CONFIRMED mode; status OPEN | CLOSED
     accessMode: a.access_state === "restricted" ? "MIN" : "FULL", status: a.status, closedAt: a.closed_at, minStart: a.min_start, retryTarget: a.retry_target, switchRequest: a.switch_request, postStart: a.post_start,
     modeOrder: one<any>("SELECT id, to_mode, status, series, attempts, product_order_id FROM access_mode_change WHERE account_id=? AND status IN ('REQUESTED','QUEUED') ORDER BY requested_at LIMIT 1", a.id) ?? null,
-    accessFact: confirmedAccess(a.id).state,
+    // before OSS confirmed any activation the line gives nothing — never «полный доступ» (LS-100006, 13.12)
+    accessFact: (() => { const st = serviceStatus(a.id); return st.network === "none" ? "none" : confirmedAccess(a.id).state; })(),
+    service: serviceStatus(a.id),
     ossPending: one<any>("SELECT id, action, command, status, attempts, last_error FROM oss_event WHERE account_id=? AND status<>'confirmed' ORDER BY created DESC LIMIT 1", a.id) ?? null,
     customer: { id: c.id, name: c.name, kind: c.kind, iin: c.iin, phone: c.phone, email: c.email, partyId: c.partyId, partyType: c.partyType },
-    tariffs: prods.map((p) => ({ productId: p.id, offeringId: p.productOffering?.id, name: p.name, status: p.status, startDate: p.startDate, terminationDate: p.terminationDate })),
+    tariffs: prods.map((p) => ({ productId: p.id, offeringId: p.productOffering?.id, name: p.name, status: p.status, startDate: p.startDate, terminationDate: p.terminationDate,
+      // the contract term of the subscriber (TMF637 productCharacteristic contractTermMonths) and its end — counted from the confirmed activation
+      contractMonths: contractOf(p) ?? 0, contractUntil: (() => { const m = contractOf(p); if (!m || !p.startDate) return null; const d = new Date(String(p.startDate).slice(0, 10) + "T00:00:00Z"); d.setUTCMonth(d.getUTCMonth() + m); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); })() })),
     balances: b, oldestOverdue: b.oldestOverdue ? { id: b.oldestOverdue.id, due: b.oldestOverdue.due_date, outstanding: b.oldestOverdue.outstanding } : null,
+    summary: accountSummary(a.id, a.payment_type, prods),
   };
+}
+/** 15.12 (макет карточки счёта): что подключено, цена без скидки, скидка акции, списано за текущий оплаченный месяц, оплачено по — из тех же
+ *  правил, что и списания (cycle.monthlyOf: цена версии − акция), без отдельного пересчёта на клиенте */
+function accountSummary(accountId: string, payType: string, prods: any[]) {
+  const live = prods.filter((p) => p.startDate && ["active", "suspended"].includes(p.status));
+  const today = clock.today();
+  const full = live.reduce((s, p) => s + (productPriceOn(p, p.productOffering?.id, today)?.amountMinor ?? 0), 0);
+  const net = live.reduce((s, p) => s + monthlyOf(p, today), 0);
+  const inet = live.find((p) => !(p.productRelationship ?? []).some((r: any) => r.relationshipType === "reliesOn"));
+  const opts = new Map<string, number>();
+  for (const p of live) if (p !== inet) opts.set(p.name, (opts.get(p.name) ?? 0) + 1);
+  const word = (n: string, k: number) => k === 1 ? n : /^SIM-карта$/.test(n) ? `${k} SIM-карт${k < 5 ? "ы" : ""}` : `${n} × ${k}`;
+  const title = [inet?.name, ...[...opts].map(([n, k]) => word(n, k))].filter(Boolean).join(" + ");
+  const cycles = live.map((p) => one<any>("SELECT next_date FROM prepaid_cycle WHERE product_id=?", p.id)?.next_date).filter(Boolean) as string[];
+  const nextDate = cycles.length ? cycles.sort()[0] : null;
+  const paidUntil = payType === "prepaid" && nextDate ? addDays(nextDate, -1) : null;
+  // списано за текущий оплаченный месяц (аванс): списания абонплаты, период которых ещё идёт
+  const debited = payType === "prepaid" ? Number(one<any>("SELECT COALESCE(SUM(amount_minor),0) s FROM wallet_op WHERE account_id=? AND kind='period_debit' AND status='completed' AND period>?", accountId, nextDate ? addDays(nextDate, -32) : "0000")?.s ?? 0) : null;
+  const contractUntil = (() => { const p = inet; const m = p ? contractOf(p) : 0; if (!m || !p?.startDate) return null; const d = new Date(String(p.startDate).slice(0, 10) + "T00:00:00Z"); d.setUTCMonth(d.getUTCMonth() + m); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); })();
+  return { title: title || null, fullMinor: full, promoOffMinor: full - net, monthMinor: net, debitedMinor: debited, paidUntil, nextDate, contractUntil };
 }
 
 function walletOps(accountId?: string) {
@@ -259,9 +296,10 @@ export function dalacomRouter() {
   }));
 
   /* tariffs and subscriptions */
-  r.get("/tariffs", h(() => tariffsView()));
+  // 15.12: у опций — на каких тарифах они доступны (null — тарифы конвергентного пакета); приложение не предлагает опцию там, где её нет
+  r.get("/tariffs", h(() => tariffsView().map((t: any) => (t.category === "Опции" ? { ...t, addOnFor: optionTargets(t.id) ?? inBundleList(), maxQuantity: t.id === "PO-MOB-SIM" ? null : optMax(t.id), fulfilment: optMode(t.id) } : t))));
   // the Helper price (Speed Boost line): internet + SIM × price + ТВ+, from the catalog; the order recomputes the same
-  r.get("/quote", h((req) => helperQuote({ offeringId: String(req.query.offering ?? ""), sims: Number(req.query.sims ?? 0), tv: req.query.tv === "1" || req.query.tv === "true" })));
+  r.get("/quote", h((req) => helperQuote({ offeringId: String(req.query.offering ?? ""), sims: Number(req.query.sims ?? 0), tv: req.query.tv === "1" || req.query.tv === "true", extras: String(req.query.extras ?? "").split(",").filter(Boolean).map((x) => { const [offeringId, n] = x.split(":"); return { offeringId, quantity: Number(n ?? 1) }; }) })));
   r.post("/tariffs/:id/prices", write("price", (req) => addPriceVersion(req.params.id as string, req.body?.amount, String(req.body?.validFrom ?? ""))));
   r.get("/subscriptions", h(() => repo.list(C.product[0], C.product[1]).map((p) => {
     const a = p.billingAccount?.id ? getAccount(p.billingAccount.id) : undefined;
@@ -353,6 +391,10 @@ export function dalacomRouter() {
   r.get("/accounts/:id/access-modes", h((req) => all<any>("SELECT * FROM access_mode_change WHERE account_id=? ORDER BY requested_at, id", req.params.id)));
   r.get("/accounts/:id/switch-quote", h((req) => switchQuote(mustAccount(String(req.params.id)).id)));
   r.post("/accounts/:id/payment-model", write("payment-model", (req) => changePaymentModel(String(req.params.id), String(req.body?.model ?? "") as any)));
+  /* Financial Hold, day N+1 (decision 13.12.2026): automatic termination behind a switch; off → exception for an employee */
+  r.get("/settings/postpaid-auto-close", h(() => autoCloseView()));
+  r.post("/settings/postpaid-auto-close", write("postpaid-auto-close", (req) => setAutoClose(req.body ?? {}, actor().id)));
+  r.post("/accounts/:id/nonpayment-decision", write("nonpayment-decision", (req) => nonPaymentDecision(String(req.params.id), req.body ?? {}, actor().id)));
   r.post("/accounts/:id/termination", write("termination", (req) => terminateAccount(String(req.params.id), String(req.body?.reason ?? "расторжение по заявлению"))));
   r.get("/debt-by-iin/:iin", h((req) => debtByIin(String(req.params.iin))));
   r.get("/reports/long-minimal-access", h(() => longMinimalAccess()));
@@ -476,8 +518,16 @@ export function dalacomRouter() {
   r.get("/orders/:id", h((req) => orderTracker(req.params.id as string)));
 
   /* installers (BP-13): read-only views over TMF669 PartyRole, TMF697 WorkOrder, TMF736/TMF738/TMF737 — all changes go through those APIs */
+  /* one rule for both: the TMF669 characteristic, and with WFM_MODE=tech the tech WFM (away = not auto-assigned, his jobs reassigned); if WFM refuses, the old status is put back */
+  const setAvail = async (id: string, value: string, from: string | null, by: string) => {
+    const prev = installerView(id);
+    const v = await setAvailability(id, value, { from, by });   // checks the value and the return day
+    if (wfmTech()) try { await installerAvailability(id, { availability: v.availability, available_from: v.availableFrom, by }); }
+    catch (e) { if (prev) await setAvailability(id, prev.availability, { from: prev.availableFrom, by: prev.availabilityBy ?? by }).catch(() => {}); throw e; }
+    return v;
+  };
   /* the office sets an installer's availability (TMF669 PartyRole characteristic, the same one the installer sets in his app) */
-  r.post("/installers/:id/availability", h(async (req) => setAvailability(String(req.params.id), String(req.body?.availability ?? ""), { from: req.body?.availableFrom ?? null, by: `${actor().name} (офис)` })));
+  r.post("/installers/:id/availability", h(async (req) => setAvail(String(req.params.id), String(req.body?.availability ?? ""), req.body?.availableFrom ?? null, `${actor().name} (офис)`)));
   r.get("/installers", h(() => ({ installers: installersSummary().map((i) => ({ ...i, worksToday: worksOn(i, clock.today()) })), availabilities: AVAILABILITY, algorithms: algorithmsView(), model: MODEL_ID, reports: repo.list(RS.report[0], RS.report[1]).reverse() })));
   r.get("/installer-rewards", h((req) => sharesView({ installer: req.query.installer as string | undefined, period: req.query.period as string | undefined, account: req.query.account as string | undefined })));
 
@@ -485,14 +535,16 @@ export function dalacomRouter() {
   r.get("/messages", h((req) => (req.query.accountId ? messagesOf(String(req.query.accountId)) : repo.list(C.message[0], C.message[1]).reverse()).slice(0, Number(req.query.limit ?? 200))));
 
   /* SMS confirmation of the phone (2026 BSS v1: договор подписывается SMS-кодом) */
-  r.post("/app/otp", h((req) => tx(() => sendOtp(String(req.body?.phone ?? "")))));
-  // a confirmed code opens the app session of this phone (TMF691-style answer): the subscriber may act on his own accounts
-  // and place an order for this phone; the token replaces the shared app token the bundle used to carry
-  r.post("/app/otp/verify", h(async (req) => {
-    const out = verifyOtp(String(req.body?.id ?? ""), String(req.body?.code ?? ""));
-    const phone = otpPhone(out.id);
-    return { ...out, token: await tx(() => openAppSession("phone", phone)) };
-  }));
+  r.post("/app/otp", h((req) => tx(() => sendOtp(String(req.body?.phone ?? ""), { purpose: "login", client: String(req.ip ?? "").slice(0, 64) || undefined }))));
+  // a confirmed code opens the session of the TMF720 DigitalIdentity of this number (created at the first confirmation);
+  // a number that already owns connections signs in on a new device only after a second factor (решение 13.12.2026)
+  r.post("/app/otp/verify", h((req) => tx(() => {
+    const o = otpRow(String(req.body?.id ?? ""));
+    // an installer's work phone opens his work app by /app/login, not a subscriber cabinet
+    if (o && installers().some((i: any) => i.status === "active" && toE164Kz(i.phone) === o.phone)) return verifyOtp(String(req.body?.id ?? ""), String(req.body?.code ?? ""));
+    return signInByOtp(req, String(req.body?.id ?? ""), String(req.body?.code ?? ""));
+  })));
+  identityRoutes(r, h, appSessionOf);
   r.post("/auth/app/logout", h(async (req) => { const t = String(req.body?.token ?? ""); if (t) await tx(() => { closeAppSession(t); }); return { ok: true }; }));
   // demo only (DEMO_LOGINS): the installer phone opened by link /app/?installer=INST-xx next to the subscriber phone
   r.post("/app/session/demo-installer", h(async (req) => {
@@ -517,21 +569,30 @@ export function dalacomRouter() {
       return { staff: { token, installer: { id: inst.id, name: inst.name },
         userinfo: { sub: inst.id, name: inst.name, role: "Инсталлятор", phone_number: inst.phone, userAssets: [{ entityType: "PartyRole", entityId: inst.id, role: "Installer", assetType: "WorkOrder" }] } } };
     }
-    const ids = customersOfPhone(digits);
+    // the code must have passed /app/otp/verify (and the second factor, if this device needed one)
+    const ctx = (() => { try { return JSON.parse(otpRow(String(req.body.otp))?.context ?? "{}") ?? {}; } catch { return {}; } })();
+    if (ctx.stepUp !== "passed" || !ctx.identityId) throw new TmfError(401, "Подтвердите, что кабинет ваш (второй шаг входа)", "Unauthorized", "STEP_UP_REQUIRED");
+    const o = consumeOtp(String(req.body.otp), q);
+    const di = identityById(ctx.identityId);
+    if (!di || di.status !== "active" || di.login_phone !== o.phone) throw new TmfError(401, "Войдите заново", "Unauthorized", "AUTH_REQUIRED");
+    const ids = customersOfIdentity(di.id);
     const acc = ids.length ? one<any>(`SELECT * FROM account WHERE customer_id IN (${ids.map(() => "?").join(",")}) ORDER BY created DESC LIMIT 1`, ...ids) : undefined;
-    // a confirmed phone without a connection signs in too: it registers as a TMF632 Individual + TMF629 Customer (status Prospective)
-    // and orders later; the cabinet of a prospect has no billing account yet
-    consumeOtp(String(req.body.otp), q);
-    const token = await tx(() => openAppSession("phone", digits));
-    return { account: acc?.id ?? null, accounts: ids.length ? accountsOfCustomers(ids) : [], token, customer: prospectOf(ids),
-      userinfo: { sub: `tel:+7${digits}`, phone_number: `+7${digits}`, userAssets: ids.map((c) => ({ entityType: "Customer", entityId: c, role: "Customer" })) } };
+    // the session opened by /app/otp/verify (or the second factor) is kept: one sign-in — one session in «Активные сеансы»
+    const cur = appSessionOf(req);
+    const bearer = String(req.header("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
+    const token = cur?.identityId === di.id ? bearer : await tx(() => openAppSession("phone", nationalOf(di.login_phone), di.id));
+    return { account: acc?.id ?? null, accounts: ids.length ? accountsOfCustomers(ids) : [], token, customer: prospectOf(ids), identity: { id: di.id },
+      userinfo: { sub: di.id, phone_number: di.login_phone, userAssets: ids.map((c) => ({ entityType: "Customer", entityId: c, role: "Customer" })) } };
   }));
-  /* the signed-in subscriber (phone session): TMF629 Customer of the confirmed phone and its billing accounts — also before any connection */
+  /* the signed-in subscriber: his TMF720 DigitalIdentity → TMF632 party → TMF629 Customer → TMF666 billing accounts («Мои подключения») */
   r.get("/app/me", h((req) => {
     const s = appSessionOf(req);
     if (!s || s.kind !== "phone") throw new TmfError(401, "Войдите по номеру телефона", "Unauthorized", "AUTH_REQUIRED");
-    const ids = customersOfPhone(s.subject);
-    return { phone: `+7${s.subject}`, customer: prospectOf(ids), accounts: ids.length ? accountsOfCustomers(ids) : [], ...cabinetOf(ids) };
+    const di = s.identityId ? identityById(s.identityId) : undefined;
+    const ids = customersOfIdentity(di?.id);
+    const passkeys = di ? Number(one<any>("SELECT COUNT(*) n FROM di_credential WHERE identity_id=? AND type='passkey' AND status='active'", di.id)?.n ?? 0) : 0;
+    return { phone: di?.login_phone ?? `+7${s.subject}`, identity: di ? { id: di.id, status: di.status, passkeys, nickname: identityView(di).nickname } : null,
+      customer: prospectOf(ids), accounts: ids.length ? accountsOfCustomers(ids) : [], ...cabinetOf(ids) };
   }));
   r.get("/app/accounts/:id", h((req) => {
     const acc = mustAccount(req.params.id as string, 404);
@@ -542,16 +603,19 @@ export function dalacomRouter() {
       id: acc.id, paymentType: acc.payment_type, customer: { id: c.id, name: c.name, phone: c.phone },
       /** one month of every live service of the account (internet + SIM + ТВ+, the promotion counted): what «оплата за 1 месяц» pays */
       monthMinor: monthlyNeed(acc.id),
-      accounts: accountsOfCustomers(all<any>("SELECT id FROM customer").map((x) => customerView(x.id)).filter((x) => x && (x.id === c.id || (!!c.phone && String(x.phone ?? "").replace(/\D/g, "").slice(-10) === String(c.phone).replace(/\D/g, "").slice(-10)))).map((x) => x!.id)),
+      // the other connections of the same cabinet (TMF720 identity of the party), not every customer with the same contact phone
+      accounts: accountsOfCustomers((() => { const p = one<any>("SELECT d.id FROM customer c JOIN digital_identity d ON d.party_id=c.party_id AND d.status='active' WHERE c.id=?", c.id); return p ? customersOfIdentity(p.id) : [c.id]; })()),
       access: explainAccess(acc.id), balances: b,
       products: prods.map((p) => ({ id: p.id, name: p.name, status: p.status, offeringId: p.productOffering?.id, profile: charOf(p, "bandwidthProfile"), tariffProfile: profileOf(offering(p.productOffering?.id ?? "")) ?? null, accessProfile: charOf(p, "accessProfile"),
-        activationDate: charOf(p, "activationDate") ?? null, ontSerial: charOf(p, "ontSerial") ?? null, wifiSsid: charOf(p, "wifiSsid") ?? null, wifiPasswordSet: !!charOf(p, "wifiPasswordSet"), requestedStartDate: charOf(p, "requestedStartDate") ?? null, price: p.productOffering?.id ? productPriceOn(p, p.productOffering.id, clock.today())?.amountMinor ?? null : null, contractTermMonths: charOf(p, "contractTermMonths") ?? null,
+        activationDate: charOf(p, "activationDate") ?? null, ontSerial: charOf(p, "ontSerial") ?? null, activationState: charOf(p, "activationState") ?? null, fulfilError: charOf(p, "fulfilError") || null,
+        // 15.12: ONT поставил инсталлятор DALACOM (не предустановлен застройщиком по адресу) — при отключении его заберут (демонтаж, правило 13.12)
+        ontReturn: !!charOf(p, "ontSerial") && !ontBySerial(String(charOf(p, "ontSerial"))), wifiSsid: charOf(p, "wifiSsid") ?? null, wifiPasswordSet: !!charOf(p, "wifiPasswordSet"), lineReady: charOf(p, "activationState") === "techReady" && !p.startDate, prepayNeedMinor: charOf(p, "prepayNeedMinor") ?? null, prepayPaid: !!charOf(p, "prepayPaidAt"), requestedStartDate: charOf(p, "requestedStartDate") ?? null, price: p.productOffering?.id ? productPriceOn(p, p.productOffering.id, clock.today())?.amountMinor ?? null : null, contractTermMonths: charOf(p, "contractTermMonths") ?? null,
         // TMF671 promotion still running on this product (its TMF637 productPriceAlteration): the next month's price and which month it is
         promo: (() => { const g = p.productOffering?.id ? productPriceOn(p, p.productOffering.id, clock.today())?.amountMinor : undefined;
           return g ? promoState(p, g, acc.payment_type === "postpaid") : null; })() })),
       bills: billsOf(acc.id).reverse().slice(0, 6),
       orders: ordersOf(acc.id).map((o) => orderTracker(o.id)),
-      messages: messagesOf(acc.id).slice(0, 20),
+      messages: messagesOf(acc.id).slice(0, 20), installSms: appSessionOf(req)?.kind === "phone" ? demoInstallSms(acc.id) : null,   // демо-стенд, только сам абонент (не CRM): входящее SMS с кодом подтверждения монтажа (только приложению абонента)
       paymentMethods: methodsOf(acc.id), autopay: autopayMethod(acc.id)?.id ?? null,
       next: nextCharge(acc.id, acc.payment_type),
       /** Hold (7–90 days, ≤ 90 per 365) now, or whether one can be taken */
@@ -575,24 +639,61 @@ export function dalacomRouter() {
   r.post("/app/demo/presenter", h(async (req) => {
     if (!ACCESS.demoLogins) throw new TmfError(404, "Недоступно", "Not Found", "NOT_FOUND");
     if (req.body?.failsFirst !== undefined) setTestFailsFirst(!!req.body.failsFirst);
-    if (req.body?.restart) { await seedDemo(); return { failsFirst: testFailsFirst(), restarted: true, today: clock.today() }; }
+    if (req.body?.restart) { await seedStand(); return { failsFirst: testFailsFirst(), restarted: true, today: clock.today() }; }
     return { failsFirst: testFailsFirst() };
   }));
   /* «Что происходит внутри» — the centre column of the wide screen: CRM / OSS / WFM / Биллинг lanes and the log (prompt «демо-стенд», §2, §6) */
   r.get("/app/accounts/:id/inside", h((req) => insideView(String(req.params.id))));
-  r.post("/app/accounts/:id/wifi", h((req) => tx(() => {
+  /* the full house card of the CRM map (13.12 §4): staff with the «account» read right; personal and financial data — never public */
+  r.get("/houses/:id/card", h((req) => houseCard(String(req.params.id))));
+  r.get("/app/accounts/:id/events", h((req) => accountEvents(String(req.params.id), Math.max(0, Number(req.query.after ?? 0) || 0))));
+  // a mass outage on this account's line right now (TMF656 from OSS → TMF681 sent): the app shows a banner until «связь восстановлена»
+  r.get("/app/accounts/:id/outage", h((req) => {
+    const acc = mustAccount(req.params.id as string, 404);
+    const last = one<any>("SELECT kind, created FROM notification WHERE account_id=? AND kind IN ('outage','outage_over') ORDER BY created DESC, rowid DESC LIMIT 1", acc.id);
+    return last?.kind === "outage" ? { active: true, since: last.created, text: OUTAGE_TEXT.outage } : { active: false };
+  }));
+  /* Wi-Fi name and password → ONT via OSS (ACS / TR-069). The password is never stored in BSS, the journal or notifications;
+     the app shows «сохранено» only after OSS confirms (tech module), or the ACS simulator — labelled as such. ONT offline → 409 ONT_OFFLINE. */
+  r.post("/app/accounts/:id/wifi", h(async (req) => {
     const acc = mustAccount(req.params.id as string, 404);
     const p = productsOf(acc.id).find((x) => x.status === "active" || x.status === "created");
     if (!p) throw new TmfError(422, "Нет подключённой услуги", "Unprocessable Entity", "NO_PRODUCT");
     const ssid = String(req.body?.ssid ?? "").trim(), pw = String(req.body?.password ?? "");
     if (!ssid || ssid.length > 32) throw new TmfError(422, "Имя сети: от 1 до 32 символов", "Unprocessable Entity", "WIFI_SSID");
     if (pw.length < 8 || pw.length > 63) throw new TmfError(422, "Пароль Wi-Fi: от 8 до 63 символов", "Unprocessable Entity", "WIFI_PASSWORD");
-    // the password goes to the ONT (OSS / ACS TR-069); BSS keeps the network name and the fact only
-    repo.upsert(C.product[0], C.product[1], { ...p, productCharacteristic: setChars(p.productCharacteristic, { wifiSsid: ssid, wifiPasswordSet: true }) });
-    journal(acc.id, "ORDER", `Wi-Fi «${ssid}»: абонент сменил пароль в приложении — передан на ONT ${charOf(p, "ontSerial") ?? ""} (TR-069), в BSS не хранится`, { refType: "Product", refId: p.id });
-    notify(acc.id, "wifi_changed", `wifi:${Date.now()}`, `Пароль Wi-Fi сети «${ssid}» изменён. Если это были не вы — позвоните 7799.`);
-    return { ssid, passwordSet: true };
-  })));
+    const order = charOf(p, "techOrderId"), ont = charOf(p, "ontSerial") ?? "";
+    let source: "tech" | "simulator", confirmedAt: string, reply: string;
+    if (OSS.mode === "tech" && order) {
+      let r: globalThis.Response;
+      try {
+        r = await fetch(`${OSS.techUrl}/api/integration/service-events`, { method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${OSS.techToken}` },
+          body: JSON.stringify({ event_id: `WIFI-${p.id}-${Date.now()}`, order_id: order, type: "wifi_config", ssid, password: pw, occurred_at: new Date().toISOString() }), signal: AbortSignal.timeout(8000) });
+      } catch (err: any) {
+        throw new TmfError(503, "Техучёт сейчас недоступен — настройки не отправлены, попробуйте позже", "Service Unavailable", "OSS_UNAVAILABLE");
+      }
+      const j: any = await r.json().catch(() => ({}));
+      if (!r.ok || j.ok === false || j.applied === false) {
+        const code = j?.error?.code ?? `HTTP ${r.status}`;
+        if (code === "ONT_OFFLINE") throw new TmfError(409, "Роутер сейчас не в сети — настройки не применены. Проверьте питание роутера и повторите.", "Conflict", "ONT_OFFLINE");
+        throw new TmfError(r.status >= 500 ? 503 : 409, `Роутер не подтвердил настройки: ${j?.error?.message ?? code}`, "Conflict", "WIFI_NOT_APPLIED");
+      }
+      source = "tech"; confirmedAt = j.confirmed_at ?? new Date().toISOString(); reply = `техучёт ${order}: ${j.message ?? "настройки применены"}`;
+    } else {
+      // simulator: honest about the line — an open outage on this account means the ONT cannot be reached
+      const last = one<any>("SELECT kind FROM notification WHERE account_id=? AND kind IN ('outage','outage_over') ORDER BY created DESC, rowid DESC LIMIT 1", acc.id);
+      if (last?.kind === "outage") throw new TmfError(409, "Роутер сейчас не в сети (авария на линии) — настройки не применены. Повторите после восстановления связи.", "Conflict", "ONT_OFFLINE");
+      if (OSS_SIM_DELAY_MS > 0) await new Promise((res) => setTimeout(res, Math.min(OSS_SIM_DELAY_MS, 1500)));
+      source = "simulator"; confirmedAt = new Date().toISOString(); reply = `СИМУЛЯТОР ACS: Wi-Fi «${ssid}» применён на ONT ${ont} (TR-069 SetParameterValues), команда на оборудование не отправлялась`;
+    }
+    await tx(() => {
+      const cur: any = repo.get(C.product[0], C.product[1], p.id) ?? p;
+      repo.upsert(C.product[0], C.product[1], { ...cur, productCharacteristic: setChars(cur.productCharacteristic, { wifiSsid: ssid, wifiPasswordSet: true, wifiConfirmedAt: confirmedAt }) });
+      journal(acc.id, "ORDER", `Wi-Fi «${ssid}»: абонент задал имя и пароль в приложении — ${reply}; пароль в BSS не хранится`, { refType: "Product", refId: p.id });
+      notify(acc.id, "wifi_changed", `wifi:${Date.now()}`, `Wi-Fi сети «${ssid}» обновлён. Если это были не вы — позвоните 7799.`);
+    });
+    return { ssid, passwordSet: true, applied: true, confirmedAt, source, message: reply };
+  }));
   /* payment model in the app: prepaid ↔ postpaid (D-06, only at zero debt) */
   r.post("/app/accounts/:id/visit", h((req) => { mustAccount(req.params.id as string, 404); return bookFixVisit(String(req.params.id), req.body ?? {}); }));
   r.post("/app/accounts/:id/payment-model", h((req) => tx(() => changePaymentModel(String(req.params.id), String(req.body?.model ?? "") as any))));
@@ -669,7 +770,7 @@ export function dalacomRouter() {
       const stage = stageOf(w);
       return { id: w.id, state: w.state, stage, created: w.note?.[0]?.date ?? w.stateChangeDate, slot: w.workOrderItem?.[0]?.work?.deliveryTimeSlot ?? null, requestedStartDate: w.requestedStartDate ?? null,
         address: w.place?.name ?? null, addressId: w.place?.id ?? null, customer: cust ? { name: cust.name, phone: cust.phone } : null, account: w.billingAccount?.id ?? null,
-        order: w.order?.[0]?.id ?? null, tariff: p?.name ?? null, profile: p ? profileOf(offering(p.productOffering?.id ?? "")) ?? null : null, productStatus: p?.status ?? null,
+        order: w.order?.[0]?.id ?? null, tariff: p?.name ?? null, profile: p ? profileOf(offering(p.productOffering?.id ?? "")) ?? null : null, productStatus: p?.status ?? null, lineReady: charOf(p, "activationState") === "techReady",
         geo: p ? charOf(p, "geoLocation") ?? null : null, geoAccuracyM: p ? charOf(p, "geoAccuracyM") ?? null : null,
         activationDate: p ? charOf(p, "activationDate") ?? null : null, completionDate: w.completionDate ?? null, note: w.note?.text ?? null,
         declinedBy: rejectedOf(w).map((x: any) => x.description),
@@ -684,7 +785,11 @@ export function dalacomRouter() {
      the same TMF669 PartyRole characteristic the office changes in the console; WFM and the visit windows read it at once */
   r.post("/app/installers/:id/availability", h(async (req) => {
     const i = installerView(String(req.params.id));
-    return setAvailability(String(req.params.id), String(req.body?.availability ?? ""), { from: req.body?.availableFrom ?? null, by: i ? `${i.name} (сам)` : "инсталлятор" });
+    // WFM №18 (аудит 13.12): отсутствие инсталлятор не ставит себе сам — его работы ушли бы другим без руководителя.
+    // Из приложения — только «На смене»; отпуск, больничный, командировка, выходной — заявкой «Сообщить об отсутствии» (подтверждает руководитель полевой службы).
+    if (String(req.body?.availability ?? "") !== "onShift")
+      throw new TmfError(422, "Отсутствие оформляется заявкой «Сообщить об отсутствии» — её подтверждает руководитель полевой службы", "Unprocessable Entity", "ABSENCE_NEEDS_LEAD");
+    return setAvail(String(req.params.id), String(req.body?.availability ?? ""), req.body?.availableFrom ?? null, i ? `${i.name} (сам)` : "инсталлятор");
   }));
 
   /* the installer reports a step (TMF697 Work.workCharacteristic fieldStage); "done" closes the work order → OSS activation */
@@ -728,7 +833,18 @@ export function dalacomRouter() {
      every step of the work (scan, photo, signature, materials, «Не выполнено», «Абонента нет», «Нужна информация»), the shift
      («Начать смену», «Не выйду», «Не могу продолжить») and the materials on hand (получил / сдал на склад) */
   const needWfm = () => { if (!wfmTech()) throw new TmfError(404, "WFM техучёта не подключён (WFM_MODE=own)", "Not Found", "WFM_OFF"); };
-  r.post("/app/installers/:id/jobs/:wo/act", h((req) => { needWfm(); const { installer_id: _x, ...b } = req.body ?? {}; return installerAct(String(req.params.id), String(req.params.wo), b); }));
+  /* 14.12: монтаж подтверждает абонент одноразовым SMS-кодом (installCode.ts); инсталлятор видит только маску телефона и таймеры */
+  r.post("/app/installers/:id/jobs/:wo/confirm-code", h((req) => { return sendInstallCode(String(req.params.id), String(req.params.wo)); }));
+  r.post("/app/installers/:id/jobs/:wo/confirm-code/verify", h((req) => { return verifyInstallCode(String(req.params.id), String(req.params.wo), String(req.body?.code ?? "")); }));
+  r.post("/app/installers/:id/jobs/:wo/act", h((req) => { needWfm(); const { installer_id: _x, ...b } = req.body ?? {};
+    if (b.action === "customer_confirmed" || b.action === "signature") throw new TmfError(403, "Монтаж подтверждается только SMS-кодом абонента: «Отправить SMS-код»", "Forbidden", "USE_SMS_CODE");
+    return installerAct(String(req.params.id), String(req.params.wo), b); }));
+  r.post("/app/installers/:id/jobs/:wo/demo-issue", h(async (req) => {
+    needWfm();
+    const v = await wfmView(String(req.params.wo));
+    if (v?.assignment?.installer_id !== String(req.params.id)) throw new TmfError(409, `Наряд ${req.params.wo} назначен другому инсталлятору`, "Conflict", "NOT_YOUR_JOB");
+    return installerDemoIssue(String(req.params.wo));
+  }));
   r.post("/app/installers/:id/jobs/:wo/file", h((req) => {
     needWfm();
     const w = repo.get("TMF697", "/workOrder", String(req.params.wo));
@@ -736,7 +852,16 @@ export function dalacomRouter() {
     return saveFile(w.id, String(req.body?.kind ?? ""), String(req.body?.dataUrl ?? ""));
   }));
   r.post("/app/installers/:id/shift", h((req) => { needWfm(); return installerShift(String(req.params.id), req.body); }));
-  r.post("/app/installers/:id/materials/:kind", h((req) => { needWfm(); const k = String(req.params.kind); if (k !== "receive" && k !== "return") throw new TmfError(404, "receive | return", "Not Found", "NOT_FOUND"); return installerMaterials(String(req.params.id), k, req.body?.items); }));
+  // 14.12 (решение 4): самостоятельное «Получил на складе» без документа склада убрано — получение только приёмкой документа ДП (/uto/accept)
+  r.post("/app/installers/:id/materials/:kind", h((req) => { needWfm(); const k = String(req.params.kind);
+    if (k === "receive") throw new TmfError(403, "Получение материалов — только приёмкой документа выдачи склада (ДП) в «Материалах».", "Forbidden", "RECEIVE_BY_DOCUMENT_ONLY");
+    if (k !== "return") throw new TmfError(404, "return", "Not Found", "NOT_FOUND"); return installerMaterials(String(req.params.id), "return", req.body?.items); }));
+  /* 14.12: склад УТО техучёта — документы выдачи на подтверждение («Подтвердить получение», частичный приём, недостача, отказ с причиной),
+     «Моё оборудование», сдать на склад; решает УТО (/api/integration/wfm/installer/:id/uto…) */
+  r.get("/app/installers/:id/uto", h((req) => { needWfm(); return installerUto(String(req.params.id)); }));
+  r.post("/app/installers/:id/uto/accept", h((req) => { needWfm(); const b = req.body ?? {}; return installerUtoAccept(String(req.params.id), { document: String(b.document ?? ""), accept_serials: Array.isArray(b.accept_serials) ? b.accept_serials.map(String) : null, materials: Array.isArray(b.materials) ? b.materials : null, reason: b.reason ? String(b.reason) : null }); }));
+  r.post("/app/installers/:id/uto/reject", h((req) => { needWfm(); return installerUtoReject(String(req.params.id), { document: String(req.body?.document ?? ""), reason: String(req.body?.reason ?? "") }); }));
+  r.post("/app/installers/:id/uto/return", h((req) => { needWfm(); const b = req.body ?? {}; return installerUtoReturn(String(req.params.id), { warehouse_id: String(b.warehouse_id ?? ""), serials: Array.isArray(b.serials) ? b.serials.map(String) : [], basis: b.basis ? String(b.basis) : null }); }));
   /* photos and signatures of WFM jobs (staff only) */
   r.get("/wfm-files/:wo/:name", (req, res) => {
     const wo = String(req.params.wo), name = String(req.params.name);
@@ -775,14 +900,15 @@ async function wfmInstallerView(i: any) {
     return { id: v?.id ?? w.id, state: v?.state ?? w.state, stage: w ? stageOf(w) : "assigned", created: v?.order_date ?? w?.stateChangeDate, slot: w?.workOrderItem?.[0]?.work?.deliveryTimeSlot ?? null,
       requestedStartDate: w?.requestedStartDate ?? v?.requested_start_date ?? null, address: w?.place?.name ?? v?.address?.name ?? null, addressId: w?.place?.id ?? null,
       customer: { name: cust?.name ?? v?.customer ?? null, phone: cust?.phone ?? v?.contact ?? null }, account: w?.billingAccount?.id ?? null, order: w?.order?.[0]?.id ?? null,
-      tariff: p?.name ?? null, profile: p ? profileOf(offering(p.productOffering?.id ?? "")) ?? null : null, productStatus: p?.status ?? null,
+      tariff: p?.name ?? null, profile: p ? profileOf(offering(p.productOffering?.id ?? "")) ?? null : null, productStatus: p?.status ?? null, lineReady: charOf(p, "activationState") === "techReady",
       geo: p ? charOf(p, "geoLocation") ?? null : null, geoAccuracyM: p ? charOf(p, "geoAccuracyM") ?? null : null, activationDate: p ? charOf(p, "activationDate") ?? null : null,
       completionDate: w?.completionDate ?? v?.completion_date ?? null, note: v?.state_reason ?? w?.note?.text ?? null, declinedBy: [], checklist: [], systemCheck: SYSTEM_CHECK, test: w ? testView(w) : null, wfm: v ?? null };
   };
   const seen = new Set(views.map((v: any) => v.id));
   const jobs = [...views.map((v: any) => jobOf(repo.get("TMF697", "/workOrder", v.id), v)),
     ...workOrders((w) => isTechMirror(w) && installerOfWO(w) === i.id && !seen.has(w.id) && w.state !== "cancelled").map((w) => jobOf(w, null))]
-    .sort((a, b) => Number(a.state === "completed") - Number(b.state === "completed") || String(a.requestedStartDate ?? "").localeCompare(String(b.requestedStartDate ?? "")));
+    // 14.12 (the user): the newest assigned job is on top; finished ones go to the end
+    .sort((a, b) => Number(a.state === "completed") - Number(b.state === "completed") || String(b.created ?? "").localeCompare(String(a.created ?? "")));
   return { wfm: "tech", installer: { id: i.id, name: i.name, phone: i.phone, rating: i.rating, kind: i.kind, availability: i.availability, availableFrom: i.availableFrom },
     availabilities: AVAILABILITY, today: localDate(new Date()), jobs, shift: d.shift ?? null, materials: d.materials ?? null };
 }

@@ -15,7 +15,7 @@ GET /dalacom/v1/spec/invariants            # проверка инвариант
 
 | Параметр | Значение | Где | Статус |
 |---|---|---|---|
-| TARIFF_NET | 300000 тиын | `SPEC.tariffNetMinor`, тариф `PO-PILOT-TEST` | OPEN №1 — тестовая цена |
+| TARIFF_NET | 300000 тиын | `SPEC.tariffNetMinor` (параметр спецификации); приёмочные тесты считают от нашего тарифа Dalacom 100 (`PO-DAL100-NONE`, 4 999,14 ₸ без НДС) | OPEN №1 — тестовая цена |
 | VAT_RATE | 0.16 | `SPEC.vatRate` | решено |
 | POSTPAID_DUE_DAY | 10 | `SPEC.postpaidDueDay` | решено |
 | POSTPAID_GRACE_DAYS | 15 | env `POSTPAID_GRACE_DAYS` | **OPEN №26** — параметр |

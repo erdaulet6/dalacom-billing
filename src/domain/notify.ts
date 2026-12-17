@@ -22,12 +22,12 @@ export const NOTIFY = {
   lowBalanceDays: Number(env.LOW_BALANCE_DAYS ?? 5),
 };
 
-export type NotifyKind = "order_accepted" | "activated" | "bill_issued" | "due_reminder" | "restricted" | "restored" | "payment_received" | "topup" | "low_balance" | "autopay" | "wifi_changed" | "support_reply" | "hold" | "disconnected" | "takeover";
+export type NotifyKind = "order_accepted" | "activated" | "bill_issued" | "due_reminder" | "restricted" | "restored" | "payment_received" | "topup" | "low_balance" | "autopay" | "wifi_changed" | "support_reply" | "hold" | "disconnected" | "takeover" | "outage" | "outage_over" | "prepay_request";
 
 export const KIND_RU: Record<NotifyKind, string> = {
-  order_accepted: "Заказ принят", wifi_changed: "Пароль Wi-Fi изменён", activated: "Интернет подключён", bill_issued: "Новый счёт", due_reminder: "Напоминание об оплате",
+  order_accepted: "Заказ принят", wifi_changed: "Пароль Wi-Fi изменён", activated: "Интернет работает!", bill_issued: "Новый счёт", due_reminder: "Напоминание об оплате",
   restricted: "Доступ ограничен", restored: "Доступ восстановлен", payment_received: "Платёж получен", topup: "Баланс пополнен",
-  low_balance: "Пополните баланс", autopay: "Автоплатёж", support_reply: "Ответ поддержки", hold: "Hold", disconnected: "Интернет отключён", takeover: "Смена жильца",
+  low_balance: "Пополните баланс", autopay: "Автоплатёж", support_reply: "Ответ поддержки", hold: "Hold", disconnected: "Интернет отключён", takeover: "Смена жильца", outage: "Авария на линии", outage_over: "Связь восстановлена", prepay_request: "Счёт на предоплату",
 };
 
 /** record a message for the account's customer; returns the message id or undefined when it was already sent */
@@ -42,7 +42,7 @@ export function notify(accountId: string, kind: NotifyKind, dedupKey: string, co
   const subject = opts.subject ?? KIND_RU[kind];
   repo.upsert(C.message[0], C.message[1], {
     id, subject, content, description: `${KIND_RU[kind]} · ${accountId}`,
-    messageType: cust.phone ? "SMS" : "email", priority: opts.priority ?? (kind === "restricted" || kind === "due_reminder" ? "high" : "normal"),
+    messageType: cust.phone ? "SMS" : "email", priority: opts.priority ?? (kind === "restricted" || kind === "due_reminder" || kind === "outage" ? "high" : "normal"),
     scheduledSendTime: now, sendTime: now, sendTimeComplete: now, tryTimes: 1, logFlag: true, state: "completed",
     receiver: [{
       id: cust.id, name: cust.name, ...(cust.phone ? { phoneNumber: cust.phone } : {}), ...(cust.email ? { email: cust.email } : {}), appUserId: accountId,

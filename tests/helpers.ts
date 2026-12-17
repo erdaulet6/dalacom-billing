@@ -26,7 +26,7 @@ export class TestServer {
   async start() {
     if (!this.port) this.port = await freePort();
     this.proc = spawn(process.execPath, ["--import", "tsx", join(ROOT, "src", "server.ts")], {
-      cwd: ROOT, env: { ...process.env, PORT: String(this.port), PUBLIC_URL: `http://127.0.0.1:${this.port}`, DB_FILE: this.db, TICK_MS: "0", OSS_SIM_DELAY_MS: "30", ACCESS_CONTROL: "off", OSS_RETRY_BASE_MS: "200", NODE_NO_WARNINGS: "1", ...this.extraEnv },
+      cwd: ROOT, env: { ...process.env, PORT: String(this.port), PUBLIC_URL: `http://127.0.0.1:${this.port}`, DB_FILE: this.db, TICK_MS: "0", OSS_SIM_DELAY_MS: "30", ACCESS_CONTROL: "off", OSS_RETRY_BASE_MS: "200", NODE_NO_WARNINGS: "1", IDENTITY_STEP_UP: "off", OTP_RESEND_SEC: "0", OTP_PER_PHONE_HOUR: "1000", OTP_PER_CLIENT_HOUR: "100000", ...this.extraEnv },
       stdio: ["ignore", "pipe", "pipe"],
     });
     this.proc.stdout!.on("data", (d) => (this.log += d));
@@ -79,6 +79,8 @@ export class TestServer {
     return must(await this.post("/tmf-api/productOrderingManagement/v4/productOrder", { notificationContact: phone, relatedParty: [{ id: cust.id, name, role: "Customer", "@referredType": "Customer" }],
       productOrderItem: [{ id: "1", action: "add", productOffering: { id: offering }, appointment: { id: apt.id }, product: { place: [place], productCharacteristic: [{ name: "paymentType", value: "prepaid" }] } }] }));
   }
+  /** the test checks the billing mechanics without the launch promotion: PROMO-001 is retired in the TEST database (TMF671 PATCH) */
+  async noPromo(off = true) { const r = await this.patch("/tmf-api/promotionManagement/v4/promotion/PROMO-001", { lifecycleStatus: off ? "Retired" : "Active" }); if (r.status !== 200) throw new Error(JSON.stringify(r.body)); }
   async setDate(date: string) { const r = await this.post("/dalacom/v1/clock", { date, allowPast: true }); if (r.status !== 200) throw new Error(JSON.stringify(r.body)); await this.settle(); }
   async account(name: string, paymentType: "postpaid" | "prepaid", offeringId: string, startDate: string) {
     const r = await this.post("/dalacom/v1/accounts", { customer: { name, phone: "+7 700 000 00 00" }, paymentType, offeringId, startDate });

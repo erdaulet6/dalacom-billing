@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { TestServer } from "./helpers.ts";
 
 const s = new TestServer();
-before(async () => { await s.start(); await s.reset(); await s.setDate("2027-01-11"); });
+before(async () => { await s.start(); await s.reset(); await s.setDate("2027-02-17"); });
 after(() => s.dispose());
 
 const D = "/dalacom/v1";
@@ -64,22 +64,22 @@ test("TMF620: 12 предложений «тариф × срок» — цена 
   const b = ok(await s.get(`${PC}/productOffering/PO-BNDL-CONV`), 200);
   assert.equal(b.isBundle, true);
   assert.deepEqual(b.bundledProductOffering.find((x: any) => x.id === "PO-MOB-SIM").bundledProductOfferingOption, { numberRelOfferLowerLimit: 0, numberRelOfferUpperLimit: 9, numberRelOfferDefault: 2 });
-  // сетка «2026 BSS v1» снята с продажи с запуском новой линейки; Welcome остаётся
-  for (const id of ["NET-100", "TV-200", "ALL-500", "OPT-SIM"]) assert.equal(list.find((x) => x.id === id).isSellable, false, id);
+  // в каталоге только линейка Dalacom: старой сетки «2026 BSS v1» нет; Welcome остаётся
+  for (const id of ["NET-100", "TV-200", "ALL-500", "OPT-SIM"]) assert.equal(list.find((x) => x.id === id), undefined, id);
   assert.equal(list.find((x) => x.id === "NET-1").isSellable, true);
 });
 
-test("единый расчёт: контроль из «Dalacom_Тарифы_TMForum с учетам акции» (Dalacom 100, 36 мес, 1 SIM, ТВ+, PROMO-001) — 10 189 ₸/мес, 1-й месяц 5 789,50 ₸, 2–3-й 7 289,50 ₸, за срок 356 605,50 ₸", async () => {
+test("единый расчёт: контроль из «Dalacom_Тарифы_TMForum с учетам акции» (Dalacom 100, 36 мес, 1 SIM, ТВ+, PROMO-001) — 10 189 ₸/мес, 1-й месяц 5 789 ₸, 2–3-й 7 289 ₸, за срок 356 604 ₸", async () => {
   const q = ok(await quote("PO-DAL100-36M", 1, true), 200);
   assert.equal(q.totalMinor, 1018900, "обычная абонплата: 5 799 + 2 890 + 1 500");
-  assert.equal(q.firstMonthMinor, 578950, "1-й месяц: ТВ+ бесплатно и −50 % на интернет");
-  assert.equal(q.promoMonthMinor, 728950, "2–3-й месяц: −50 % на интернет");
-  assert.equal(q.termTotalMinor, 35660550, "за 36 мес с акцией");
+  assert.equal(q.firstMonthMinor, 578900, "1-й месяц: ТВ+ бесплатно и −50 % на интернет");
+  assert.equal(q.promoMonthMinor, 728900, "2–3-й месяц: −50 % на интернет");
+  assert.equal(q.termTotalMinor, 35660400, "за 36 мес с акцией");
   assert.equal(q.termTotalMinor + q.promotion.savingMinor, 36530400, "без акции было бы 365 304 ₸");
   assert.deepEqual([q.promotion.id, q.promotion.percentage, q.promotion.months, q.promotion.offMinor, q.promotion.internetMinor, q.promotion.savingMinor, q.promotion.popId],
-    ["PROMO-001", 50, 3, 289950, 289950, 869850, "POP-PROMO-001-DAL100"]);
-  // витрина акции: 2 899,50 / 3 999,50 / 4 999,50 ₸ первые 3 мес — на любом сроке договора
-  for (const [off, now] of [["PO-DAL100-NONE", 289950], ["PO-DAL200-12M", 399950], ["PO-DAL500-24M", 499950], ["PO-DAL500-36M", 499950]] as const)
+    ["PROMO-001", 50, 3, 290000, 289900, 870000, "POP-PROMO-001-DAL100-V2"]);
+  // витрина акции (решение 13.12: вниз до целого тенге в пользу абонента): 2 899 / 3 999 / 4 999 ₸ первые 3 мес — на любом сроке договора
+  for (const [off, now] of [["PO-DAL100-NONE", 289900], ["PO-DAL200-12M", 399900], ["PO-DAL500-24M", 499900], ["PO-DAL500-36M", 499900]] as const)
     assert.equal(ok(await quote(off), 200).promotion?.internetMinor, now, off);
   assert.equal(q.refPriceMinor, 699900, "рекламная цена — фикс заказчика 6 999 ₸");
   assert.equal(q.refSavingMinor, 120000);
@@ -95,11 +95,13 @@ test("единый расчёт: контроль из «Dalacom_Тарифы_TM
   const t0 = ok(await quote("PO-DAL200-NONE"), 200), t36 = ok(await quote("PO-DAL200-36M"), 200);
   assert.equal(t0.totalMinor, t36.totalMinor);
   assert.deepEqual([t0.offering.speed, t36.offering.speed], [200, 500]);
-  assert.equal(t0.termTotalMinor, 799900 * 12 - 399950 * 3, "без контракта — на горизонт 12 мес, из них 3 по акции");
+  assert.equal(t0.termTotalMinor, 799900 * 12 - 400000 * 3, "без контракта — на горизонт 12 мес, из них 3 по акции");
   // ограничения из каталога
   assert.equal((await quote("PO-DAL100-12M", 10)).body.code, "SIM_LIMIT");
   assert.equal((await quote("NET-1", 1)).body.code, "OPTIONS_NOT_ALLOWED", "к бесплатному 1 Мбит/с опции не подключаются");
-  assert.equal((await quote("NET-200")).body.code, "OFFERING_NOT_SELLABLE");
+  // TMF620 lifecycle: снятое с продажи (Retired) в тестовой базе предложение не считается
+  assert.equal((await s.patch("/tmf-api/productCatalogManagement/v4/productOffering/PO-DAL500-NONE", { lifecycleStatus: "Retired" })).status, 200);
+  assert.equal((await quote("PO-DAL500-NONE")).body.code, "OFFERING_NOT_SELLABLE");
 });
 
 test("TMF622: интернет + ТВ+ + 2 SIM — отдельные подписки TMF637 (reliesOn); сумма проверяется сервером; срок задан предложением", async () => {
@@ -134,15 +136,15 @@ test("TMF622: интернет + ТВ+ + 2 SIM — отдельные подпи
   const tvId = o.productOrderItem.find((i: any) => i.productOffering.id === "PO-TV-PLUS").product.id;
   const tvp = ok(await s.get(`${T.inv}/product/${tvId}`), 200);
   assert.equal(tvp.status, "active");
-  assert.equal(tvp.productCharacteristic.find((c: any) => c.name === "chargeFrom").value, "2027-02-10");
+  assert.equal(tvp.productCharacteristic.find((c: any) => c.name === "chargeFrom").value, "2027-03-19");
   const charged = () => s.get(`${D}/charges?accountId=${acc}`).then((r) => (r.body as any[]).filter((c) => c.kind === "recurring"));
   const first = await charged();
   assert.equal(first.reduce((a, c) => a + c.amount_minor, 0), 579900 + 2 * 289000, "1-й месяц: интернет и SIM, ТВ+ бесплатно");
   assert.ok(!first.some((c) => c.product_id === tvId));
-  const opt = await s.post(`${D}/products/${tvId}/tariff-change`, { offeringId: "PO-DAL200-NONE", effectiveDate: "2027-01-20" });
+  const opt = await s.post(`${D}/products/${tvId}/tariff-change`, { offeringId: "PO-DAL200-NONE", effectiveDate: "2027-02-26" });
   assert.equal(opt.status, 422);
   assert.equal(opt.body.code, "OPTION_NO_TARIFF", "у опции нет своего тарифа");
-  await s.setDate("2027-02-10");
+  await s.setDate("2027-03-19");
   const tvCharges = (await charged()).filter((c) => c.product_id === tvId);
   assert.equal(tvCharges.length, 1);
   assert.equal(tvCharges[0].amount_minor, 150000);
@@ -163,4 +165,21 @@ test("новая цена в каталоге: действует для нов�
   assert.equal(ok(await quote("PO-DAL200-24M"), 200).totalMinor, 899900, "Helper берёт актуальную версию");
   const sub = ((await s.get(`${D}/subscriptions`)).body as any[]).find((p) => p.id === o.productOrderItem[0].product.id);
   assert.equal(sub.currentPrice.amountMinor, 799900, "действующий договор на 24 мес — по цене на день подключения");
+});
+
+test("Контрольный пример ТЗ 13.12: Dalacom 200 на 36 мес (500 Мбит/с) + 2 SIM, без ТВ+, PROMO-001 → интернет 3 999 ₸, SIM 5 780 ₸, первые 3 месяца 9 779 ₸, с 4-го — 13 779 ₸; все цифры — из серверного расчёта", async () => {
+  await s.setDate("2027-02-17");
+  const q = ok(await quote("PO-DAL200-36M", 2, false), 200);
+  assert.equal(q.offering.speed, 500, "36 мес → 500 Мбит/с");
+  assert.equal(q.offering.termMonths, 36);
+  assert.equal(q.promotion?.internetMinor, 399900, "интернет по акции 3 999 ₸ (вниз до тенге)");
+  const sim = q.quoteItem.find((i: any) => i.productOffering.id === "PO-MOB-SIM");
+  assert.equal(sim.quantity, 2);
+  assert.equal(sim.quoteItemPrice[0].price.taxIncludedAmount.value, 5780, "SIM 2 × 2 890 = 5 780 ₸");
+  assert.equal(q.firstMonthMinor, 977900, "1-й месяц 9 779 ₸");
+  assert.equal(q.promoMonthMinor, 977900, "2–3-й месяц 9 779 ₸");
+  assert.equal(q.totalMinor, 1377900, "с 4-го месяца 13 779 ₸");
+  // та же цифра — в любом тарифе линейки: 2 899 / 3 999 / 4 999
+  for (const [off, now] of [["PO-DAL100-12M", 289900], ["PO-DAL200-NONE", 399900], ["PO-DAL500-36M", 499900]] as const)
+    assert.equal(ok(await quote(off), 200).promotion?.internetMinor, now, off);
 });

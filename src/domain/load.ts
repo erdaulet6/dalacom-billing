@@ -12,7 +12,7 @@ import { seqId } from "../db.ts";
 
 const FIRST = ["Айдар", "Алия", "Нурлан", "Динара", "Ержан", "Сауле", "Бахыт", "Камила", "Руслан", "Жанна", "Марат", "Айжан", "Берик", "Асем", "Данияр", "Гаухар"];
 const LAST = ["Касымов", "Ахметова", "Бекова", "Жумабаев", "Сериков", "Нурланова", "Оспанов", "Абдрахманова", "Каримов", "Тулегенова", "Исаев", "Муканова"];
-const OFFERS = ["PO-HOME-100", "PO-HOME-300", "PO-HOME-500TV", "PO-HOME-100", "PO-HOME-300"];
+const OFFERS = ["PO-DAL100-NONE", "PO-DAL200-12M", "PO-DAL500-24M", "PO-DAL100-36M", "PO-DAL200-NONE"];
 
 export async function generateLoad(count: number) {
   if (!(count >= 1 && count <= 20000)) throw new TmfError(400, "count: 1..20000", "Bad Request", "INVALID_COUNT");

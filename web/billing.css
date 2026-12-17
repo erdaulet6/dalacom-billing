@@ -25,17 +25,17 @@ tr.adj td { background: #FAF8FF; }
 .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
 .filters select { min-width: 160px; }
 .search { position: relative; flex: 1 1 280px; display: flex; align-items: center; gap: 8px; height: 42px; padding: 0 14px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line); color: var(--muted); }
-.search:focus-within { background: #fff; border-color: var(--brand-light); box-shadow: 0 0 0 4px rgba(64, 200, 75, .18); }
+.search:focus-within { background: #fff; border-color: var(--brand-light); box-shadow: 0 0 0 4px rgba(108, 68, 217, .18); }
 .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; height: auto; padding: 0; box-shadow: none !important; }
 .check { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; }
 .check input { height: 18px; width: 18px; padding: 0; }
 .inline-field { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
-.seg { display: inline-flex; gap: 4px; padding: 4px; border-radius: 999px; background: rgba(10, 30, 28, .05); flex-wrap: wrap; }
+.seg { display: inline-flex; gap: 4px; padding: 4px; border-radius: 999px; background: rgba(10, 31, 68, .05); flex-wrap: wrap; }
 .seg button { height: 32px; padding: 0 14px; border: 0; border-radius: 999px; background: none; font-weight: 600; font-size: 13px; color: var(--muted); cursor: pointer; }
 .seg button.on { background: var(--brand); color: #fff; }
 .banner { display: flex; gap: 12px; align-items: flex-start; padding: 14px 18px; border-radius: 16px; border: 1px solid var(--line); background: #fff; font-size: 14px; }
 .banner .ico { margin-top: 2px; }
-.banner.info { background: #F6FAF2; border-color: #D3EBD6; color: #004B59; }
+.banner.info { background: #EAF6FF; border-color: #B9DEFF; color: #0D3E7C; }
 .banner.bad { background: var(--bad-soft); border-color: #F5C2C4; color: #7A1D21; }
 .form-err { display: flex; gap: 8px; align-items: flex-start; padding: 10px 14px; border-radius: 12px; background: var(--bad-soft); color: #8A1C21; font-size: 14px; font-weight: 500; }
 .ok-box { display: flex; gap: 8px; align-items: center; padding: 12px 14px; border-radius: 12px; background: var(--ok-soft); color: #0B6B3B; }
@@ -43,14 +43,14 @@ tr.adj td { background: #FAF8FF; }
 .field__l { font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .field__h { font-size: 12px; color: var(--muted); }
 .field input, .field select { width: 100%; }
-.overlay { position: fixed; inset: 0; z-index: 60; background: rgba(10, 30, 28, .38); backdrop-filter: blur(3px); display: grid; place-items: start center; padding: 6vh 16px; overflow-y: auto; animation: kpiIn .2s var(--ease); }
+.overlay { position: fixed; inset: 0; z-index: 60; background: rgba(10, 31, 68, .38); backdrop-filter: blur(3px); display: grid; place-items: start center; padding: 6vh 16px; overflow-y: auto; animation: kpiIn .2s var(--ease); }
 .modal { width: min(640px, 100%); padding: 22px 24px; }
 .modal__h { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .modal__h h3 { margin: 0 !important; }
 .modal .card { box-shadow: none; border: 0; padding: 0; }
 .toasts { position: fixed; right: 20px; bottom: 20px; z-index: 80; display: flex; flex-direction: column; gap: 8px; max-width: min(480px, calc(100vw - 40px)); }
 .toasts .toast { position: static; max-width: none; }
-.toast.info { background: #004B59; }
+.toast.info { background: #0D3E7C; }
 .feed { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .feed__i { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px dashed var(--line); }
 .feed__i:last-child { border-bottom: 0; }
@@ -124,7 +124,7 @@ tr.rejected td { background: #FFF8F8; }
 /* rights matrix (Сотрудники и права) */
 .matrix th, .matrix td.matrix__c { text-align: center; white-space: nowrap; }
 .matrix th:first-child { text-align: left; }
-.matrix__g { text-align: left !important; background: var(--surface-2, rgba(6, 69, 47, .06)); font-size: 12px; letter-spacing: .04em; text-transform: uppercase; }
+.matrix__g { text-align: left !important; background: var(--surface-2, rgba(108, 68, 217, .06)); font-size: 12px; letter-spacing: .04em; text-transform: uppercase; }
 .matrix__w { color: var(--ok, #1f8a3b); }
 .matrix__r { color: var(--ok, #1f8a3b); }
 

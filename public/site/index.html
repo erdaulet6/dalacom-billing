@@ -12,7 +12,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/brand/icon-32.png" type="image/png" sizes="32x32">
 <link rel="apple-touch-icon" href="/brand/icon-180.png">
-<meta name="theme-color" content="#FBF0E0">
+<meta name="theme-color" content="#6C44D9">
 <script src="/brand/intro-boot.js"></script>
 <!-- <link rel="canonical" href="https://[домен DALACOM]/"> — когда домен будет известен -->
 <meta name="site-kind" content="other">
@@ -28,11 +28,12 @@
 <link rel="stylesheet" href="assets/icons/icon.css">
 <style>
 :root {
-  --p-bg: #FBF0E0; --p-surface: #FDE1C0; --p-ink: #004B59; --p-muted: #36656F;
-  --p-accent: #06452F; --p-accent-ink: #FBF0E0; --p-action: #06452F; --p-action-ink: #FBF0E0;
-  --p-inv-bg: #06452F; --p-inv-surface: #12553C; --p-inv-ink: #FBF0E0; --p-inv-muted: #BFCDBF;
-  --p-inv-accent: #FBF0E0; --p-inv-accent-ink: #06452F; --p-inv-action: #FBF0E0; --p-inv-action-ink: #06452F;
-  --brand-glass: #40C84B; --brand-peach: #FFD2A0;
+  --p-bg: #FFFFFF; --p-surface: #F5F2FF; --p-ink: #111318; --p-muted: #4A5068;
+  --p-accent: #6C44D9; --p-accent-ink: #FFFFFF; --p-action: #6C44D9; --p-action-ink: #FFFFFF;
+  --p-inv-bg: #0A1F44; --p-inv-surface: #0D3E7C; --p-inv-ink: #FFFFFF; --p-inv-muted: #B9DEFF;
+  --p-inv-accent: #BCA6FF; --p-inv-accent-ink: #0A1F44; --p-inv-action: #FFFFFF; --p-inv-action-ink: #4B2E83;
+  --brand-grad: linear-gradient(135deg, #9671F6 0%, #6C44D9 30%, #1579E6 72%, #5BAFF9 100%);
+  --brand-glass: #9671F6; --brand-peach: #DDD0FF;
   --font-display: "Hanken Grotesk", system-ui, sans-serif;
   --font-text: "Hanken Grotesk", system-ui, sans-serif;
   --display-weight: 400;
@@ -49,12 +50,15 @@
 <link rel="modulepreload" href="assets/moments/picture-develops/moment.js">
 <!-- page CSS: inside visuals only (the phone frame round the app's own screens, the develop frame, the map frame) -->
 <style>
-  .tariff-promo { margin: 0 0 var(--s-5); padding: var(--s-3) var(--s-4); border-radius: var(--r-md, 12px); background: #E3F0E1; color: #0B3A2A; max-width: 56ch; }
+  .tariff-promo { margin: 0 0 var(--s-5); padding: var(--s-3) var(--s-4); border-radius: var(--r-md, 12px); background: #F5F2FF; color: #4B2E83; max-width: 56ch; }
   .tariff-promo[hidden] { display: none; }
-  .rows__promo { display: block; margin-top: 2px; font-size: .85em; font-weight: 600; color: #0F7A43; }
+  .rows__promo { display: block; margin-top: 2px; font-size: .85em; font-weight: 600; color: #6C44D9; }
   .tariff-rows .rows__value { grid-row: 1 / span 2; align-self: start; }
   .rows__promo[hidden] { display: none; }
   .brand-logo { display: block; height: 32px; width: auto; }
+  /* the key button carries the brand gradient (12.12) */
+  .btn--primary, .btn--primary:hover { background: var(--brand-grad); color: #fff; }
+  .btn--primary:hover { filter: brightness(.93); }
   .nav__logo:has(.brand-logo) { display: inline-flex; align-items: center; }
   .device { margin: 0; aspect-ratio: 390 / 844; border: 8px solid var(--p-ink); border-radius: 40px; overflow: hidden; background: var(--p-ink); }
   .device > img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
@@ -126,7 +130,7 @@
 <body>
 <!-- type: service (site-kind other): домашний интернет GPON
      deal: hero photo (data-calm left), nav nav-split, close close-type, footer footer-columns, rhythm surface-pairs,
-           buttons arrow, mark stack; palette: фирменная палитра DALACOM (start.mjs brand: кремовый #FBF0E0 / бирюзовый #004B59 / изумрудный #06452F, персиковый #FFD2A0, стекло #40C84B),
+           buttons arrow, mark stack; palette: фирменная палитра DALACOM 12.12 (Lavender #6C44D9 / #4B2E83, Glacier Blue #0A1F44 / #1579E6, белый фон, текст #111318, градиент #9671F6→#6C44D9→#1579E6→#5BAFF9),
            type hanken (единственная из трёх пар с кириллицей)
      moments: picture-develops (#tariffs, оптический патч-корд), pinned-chapters (#how, четыре шага заказа) -->
 
@@ -174,9 +178,9 @@
         </div>
         <p class="tariff-promo" data-promo><b>Акция для новых подключений:</b> <span data-promo-text>скидка 50% на интернет первые 3 месяца, на любом сроке договора.</span></p>
         <ul class="rows tariff-rows" data-tariffs>
-          <li data-offering="PO-DAL100-NONE" data-boost="PO-DAL100-36M"><span class="rows__name">Dalacom 100</span><p>100 Мбит/с, по договору на 3 года — <span data-speed>300</span> Мбит/с</p><span class="rows__value"><span data-price>5 799 ₸ в месяц</span><small class="rows__promo" data-promo-price>2 899,50 ₸ первые 3 мес</small></span></li>
-          <li data-offering="PO-DAL200-NONE" data-boost="PO-DAL200-36M"><span class="rows__name">Dalacom 200</span><p>200 Мбит/с, по договору на 3 года — <span data-speed>500</span> Мбит/с</p><span class="rows__value"><span data-price>7 999 ₸ в месяц</span><small class="rows__promo" data-promo-price>3 999,50 ₸ первые 3 мес</small></span></li>
-          <li data-offering="PO-DAL500-NONE" data-boost="PO-DAL500-36M"><span class="rows__name">Dalacom 500</span><p>500 Мбит/с, по договору на 3 года — <span data-speed>700</span> Мбит/с</p><span class="rows__value"><span data-price>9 999 ₸ в месяц</span><small class="rows__promo" data-promo-price>4 999,50 ₸ первые 3 мес</small></span></li>
+          <li data-offering="PO-DAL100-NONE" data-boost="PO-DAL100-36M"><span class="rows__name">Dalacom 100</span><p>100 Мбит/с, по договору на 3 года — <span data-speed>300</span> Мбит/с</p><span class="rows__value"><span data-price>5 799 ₸ в месяц</span><small class="rows__promo" data-promo-price>2 899 ₸ первые 3 мес</small></span></li>
+          <li data-offering="PO-DAL200-NONE" data-boost="PO-DAL200-36M"><span class="rows__name">Dalacom 200</span><p>200 Мбит/с, по договору на 3 года — <span data-speed>500</span> Мбит/с</p><span class="rows__value"><span data-price>7 999 ₸ в месяц</span><small class="rows__promo" data-promo-price>3 999 ₸ первые 3 мес</small></span></li>
+          <li data-offering="PO-DAL500-NONE" data-boost="PO-DAL500-36M"><span class="rows__name">Dalacom 500</span><p>500 Мбит/с, по договору на 3 года — <span data-speed>700</span> Мбит/с</p><span class="rows__value"><span data-price>9 999 ₸ в месяц</span><small class="rows__promo" data-promo-price>4 999 ₸ первые 3 мес</small></span></li>
           <li data-offering="PO-MOB-SIM"><span class="rows__name">SIM-карта</span><p>К интернету, до 9 SIM на лицевой счёт, eSIM или пластик</p><span class="rows__value"><span data-price>2 890 ₸ в месяц</span></span></li>
           <li data-offering="PO-TV-PLUS"><span class="rows__name">ТВ+</span><p>До 150 каналов, первые 30 дней бесплатно</p><span class="rows__value"><span data-price>1 500 ₸ в месяц</span></span></li>
         </ul>

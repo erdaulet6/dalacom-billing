@@ -7,12 +7,13 @@
  * The Helper shows this result instantly; the TMF622 order recomputes it on the server before anything is created.
  * The result is shaped like a TMF648 Quote (quoteItem with action = add, quoteTotalPrice); there is no separate TMF648 API.
  */
+import { optionAllowed } from "./promoAdmin.ts";
 import { BILLING } from "../config.ts";
 import { clock, localDate } from "../clock.ts";
 import { repo, TmfError } from "../engine/repo.ts";
 import { money } from "../money.ts";
 import { C } from "./common.ts";
-import { isSellable, offering, priceOn, promotionFor, refPriceOn, speedOf, termOf, trialDaysOf } from "./catalog.ts";
+import { isOption, isSellable, offering, priceOn, promoOffMinor as promoOff, promotionFor, refPriceOn, speedOf, termOf, trialDaysOf } from "./catalog.ts";
 
 export const SB_BUNDLE = "PO-BNDL-CONV", SB_SIM = "PO-MOB-SIM", SB_TV = "PO-TV-PLUS";
 const unprocessable = (msg: string, code: string) => new TmfError(422, msg, "Unprocessable Entity", code);
@@ -32,14 +33,18 @@ function baseSpeedOf(o: any): number | undefined {
   return speedOf(twin ?? o);
 }
 
-export interface QuoteInput { offeringId: string; sims?: number; tv?: boolean; date?: string }
+/** extras — 15.12: options of the catalog other than SIM and ТВ+ (created in the CRM), each with its quantity */
+export interface QuoteInput { offeringId: string; sims?: number; tv?: boolean; date?: string; extras?: { offeringId: string; quantity: number }[] }
+const maxQty = (o: any) => Number((o?.prodSpecCharValueUse ?? []).find((u: any) => u.name === "maxQuantity")?.productSpecCharacteristicValue?.[0]?.value ?? 1);
 
 export function helperQuote(q: QuoteInput) {
   const o = offering(String(q.offeringId ?? ""));
   if (!o) throw unprocessable(`Предложение ${q.offeringId} не найдено`, "OFFERING_NOT_FOUND");
   if (!isSellable(o)) throw unprocessable(`«${o.name}» сейчас не продаётся`, "OFFERING_NOT_SELLABLE");
   const sims = Number(q.sims ?? 0), tv = q.tv === true;
-  if ((sims || tv) && !inBundle(o.id)) throw unprocessable(`К «${o.name}» SIM-карты и ТВ+ не подключаются`, "OPTIONS_NOT_ALLOWED");
+  // 15.12: на каких тарифах доступна каждая опция — задаёт сотрудник в консоли (promoAdmin.optionAllowed); не задано — тарифы конвергентного пакета
+  if (sims && !optionAllowed(SB_SIM, o.id)) throw unprocessable(`К «${o.name}» SIM-карты не подключаются`, "OPTIONS_NOT_ALLOWED");
+  if (tv && !optionAllowed(SB_TV, o.id)) throw unprocessable(`К «${o.name}» ТВ+ не подключается`, "OPTIONS_NOT_ALLOWED");
   const lim = optionLimits(SB_SIM);
   if (!Number.isInteger(sims) || sims < lim.min || sims > Math.max(lim.max, 0)) throw unprocessable(`SIM-карт: от ${lim.min} до ${lim.max} на лицевой счёт`, "SIM_LIMIT");
   const from = dateOf(o.validFor?.startDateTime) ?? "1970-01-01";
@@ -55,22 +60,38 @@ export function helperQuote(q: QuoteInput) {
   if (sims) { const p = priced(SB_SIM); items.push({ offeringId: SB_SIM, name: offering(SB_SIM).name, quantity: sims, unitMinor: p.amountMinor, netMinor: p.netMinor }); }
   const trialDays = tv ? trialDaysOf(SB_TV) : 0;
   if (tv) { const p = priced(SB_TV); items.push({ offeringId: SB_TV, name: offering(SB_TV).name, quantity: 1, unitMinor: p.amountMinor, netMinor: p.netMinor }); }
+  // 15.12: the other options of the catalog — on sale, allowed on this tariff, within their quantity; a trial moves the first month like ТВ+
+  let extraTrialOff = 0;
+  const seenX = new Set<string>();
+  for (const x of q.extras ?? []) {
+    const xo = offering(String(x.offeringId ?? "")), n = Number(x.quantity ?? 1);
+    if (!xo || !isOption(xo) || [SB_SIM, SB_TV].includes(xo.id)) throw unprocessable(`Опция ${x.offeringId} не найдена`, "OPTION_NOT_FOUND");
+    if (seenX.has(xo.id)) throw unprocessable(`«${xo.name}» указана дважды`, "OPTION_LIMIT");
+    seenX.add(xo.id);
+    if (!isSellable(xo)) throw unprocessable(`«${xo.name}» сейчас не продаётся`, "OFFERING_NOT_SELLABLE");
+    if (!optionAllowed(xo.id, o.id)) throw unprocessable(`К «${o.name}» «${xo.name}» не подключается`, "OPTIONS_NOT_ALLOWED");
+    if (!Number.isInteger(n) || n < 1 || n > maxQty(xo)) throw unprocessable(`«${xo.name}»: от 1 до ${maxQty(xo)} на лицевой счёт`, "OPTION_LIMIT");
+    const p = priced(xo.id);
+    items.push({ offeringId: xo.id, name: xo.name, quantity: n, unitMinor: p.amountMinor, netMinor: p.netMinor });
+    const td = trialDaysOf(xo.id);
+    if (td) extraTrialOff += td >= 30 ? p.amountMinor * n : Math.round(p.amountMinor * n * td / 30);
+  }
 
   const totalMinor = items.reduce((a, i) => a + i.unitMinor * i.quantity, 0);
   const netMinor = items.reduce((a, i) => a + i.netMinor * i.quantity, 0);
   // ТВ+ free for the first 30 days: the first month is paid without it (30 days = the first billing month)
   const tvMinor = tv ? items.find((i) => i.offeringId === SB_TV)!.unitMinor : 0;
-  const firstMonthMinor = totalMinor - (trialDays >= 30 ? tvMinor : Math.round(tvMinor * trialDays / 30));
+  const firstMonthMinor = totalMinor - (trialDays >= 30 ? tvMinor : Math.round(tvMinor * trialDays / 30)) - extraTrialOff;
   // TMF671 promotion for a new connection (PROMO-001: −50 % of the internet for the first 3 months), the same rule as the debit (cycle.promoOff)
   const pr = promotionFor(o.id, date, term);
-  const promoOffMinor = pr ? Math.round(net.amountMinor * pr.percentage / 100) : 0;
+  const promoOffMinor = pr ? promoOff(net.amountMinor, pr.percentage) : 0;
   const promoMonths = pr ? Math.min(pr.months, term || 12) : 0;
   const speed = speedOf(o), baseSpeed = baseSpeedOf(o);
   const refMinor = refPriceOn(o.id, date);
   return {
     "@type": "Quote", quoteDate: clock.nowIso(), effectiveDate: date, availableFrom: from,
     offering: { id: o.id, name: o.name, speed: speed ?? null, baseSpeed: baseSpeed ?? null, boost: speed && baseSpeed ? speed - baseSpeed : 0, termMonths: term },
-    sims, tv, trialDays,
+    sims, tv, trialDays, extras: (q.extras ?? []).map((x) => ({ offeringId: String(x.offeringId), quantity: Number(x.quantity ?? 1) })),
     quoteItem: items.map((i, k) => ({
       id: String(k + 1), action: "add", quantity: i.quantity, productOffering: { id: i.offeringId, name: i.name, "@referredType": "ProductOffering" },
       quoteItemPrice: [{ priceType: "recurring", recurringChargePeriod: "month",

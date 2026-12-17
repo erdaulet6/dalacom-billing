@@ -79,8 +79,9 @@ try {
   const sts = must(await bill.post("/tmf-api/appointment/v4/searchTimeSlot", { relatedPlace: place }), "searchTimeSlot");
   const s0 = sts.availableTimeSlot?.[0];
   const durMin = s0 ? (Date.parse(s0.validFor.endDateTime) - Date.parse(s0.validFor.startDateTime)) / 60000 : 0;
-  ok("1. TMF646 searchTimeSlot → WFM техучёта: точное время, конец = начало + норматив, инсталлятор этого времени", s0 && durMin === 120 && s0.relatedParty?.[0]?.role === "performer",
-    s0 ? `${sts.availableTimeSlot.length} вариантов; первый ${s0.validFor.startDateTime} – ${s0.validFor.endDateTime.slice(11, 16)} (${durMin} мин), ${s0.relatedParty[0].name} (${s0.relatedParty[0].id})` : JSON.stringify(sts).slice(0, 300));
+  // имя инсталлятора в публичном поиске не показывается (персональные данные) — исполнителя закрепляет бронь времени
+  ok("1. TMF646 searchTimeSlot → WFM техучёта: точное время, конец = начало + норматив, без имени инсталлятора", s0 && durMin === 120 && !s0.relatedParty,
+    s0 ? `${sts.availableTimeSlot.length} вариантов; первый ${s0.validFor.startDateTime} – ${s0.validFor.endDateTime.slice(11, 16)} (${durMin} мин)` : JSON.stringify(sts).slice(0, 300));
   const day = s0.validFor.startDateTime.slice(0, 10);
   const daySlots = must(await bill.post("/tmf-api/appointment/v4/searchTimeSlot", { relatedPlace: place, requestedTimeSlot: [{ validFor: { startDateTime: `${day}T00:00:00Z`, endDateTime: `${day}T23:59:59Z` } }] }), "day").availableTimeSlot;
   ok("   день целиком (календарь приложения): все точные времена дня", daySlots.length >= 1 && daySlots.every((s: any) => s.validFor.startDateTime.startsWith(day)), `${day}: ${daySlots.map((s: any) => s.validFor.startDateTime.slice(11, 16)).join(", ")}`);
@@ -91,7 +92,7 @@ try {
   const ind = must(await bill.post("/tmf-api/party/v4/individual", { givenName: "Абонент", familyName: "WFM-проверки", contactMedium }), "individual");
   const cust = must(await bill.post("/tmf-api/customerManagement/v4/customer", { name, engagedParty: { id: ind.id, name, "@referredType": "Individual" }, contactMedium }), "customer");
   const slot = daySlots.find((s: any) => s.validFor.startDateTime === s0.validFor.startDateTime) ?? s0;
-  const apt = must(await bill.post("/tmf-api/appointment/v4/appointment", { validFor: slot.validFor, relatedPlace: place, relatedParty: [{ id: cust.id, role: "Customer", "@referredType": "Customer" }, ...slot.relatedParty] }), "appointment");
+  const apt = must(await bill.post("/tmf-api/appointment/v4/appointment", { validFor: slot.validFor, relatedPlace: place, relatedParty: [{ id: cust.id, role: "Customer", "@referredType": "Customer" }, ...(slot.relatedParty ?? [])] }), "appointment");
   const order = must(await bill.post("/tmf-api/productOrderingManagement/v4/productOrder", { notificationContact: phone, relatedParty: [{ id: cust.id, name, role: "Customer", "@referredType": "Customer" }],
     productOrderItem: [{ id: "1", action: "add", productOffering: { id: "PO-DAL100-NONE" }, appointment: { id: apt.id }, product: { place: [place], productCharacteristic: [{ name: "paymentType", value: "postpaid" }] } }] }), "productOrder");
   const acc = order.billingAccount.id;
@@ -137,17 +138,28 @@ try {
   const sh = await bill.post(`${I}/shift`, { action: "start", lat: view0.address.lat, lon: view0.address.lon });
   ok("   «Начать смену» (с геоотметкой) → WFM", sh.status === 200 || /нет смены/i.test(JSON.stringify(sh.body)), sh.body?.message ?? JSON.stringify(sh.body).slice(0, 160));
   const norm = view0.spec.norm as Record<string, number>;
-  const rec = await bill.post(`${I}/materials/receive`, { items: Object.entries(norm).map(([code, qty]) => ({ code, qty })) });
-  ok("   «Материалы»: получил на складе (скан) → остаток в WFM", rec.status === 200, rec.body?.message ?? JSON.stringify(rec.body).slice(0, 200));
+  // 14.12 (решение 4): «Получил на складе» без документа убран — склад выдаёт расходники документом ДП, инсталлятор принимает его в приложении
+  const selfRcv = await bill.post(`${I}/materials/receive`, { items: Object.entries(norm).map(([code, qty]) => ({ code, qty })) });
+  ok("   «Получил на складе» без документа склада — отказ 403", selfRcv.status === 403, selfRcv.body?.message);
+  const login = await fetch(`${TECH}/api/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ login: "admin", password: "admin" }) });
+  const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0];
+  const techPost = async (path: string, body: any) => { const r = await fetch(`${TECH}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: JSON.stringify(body) }); return { status: r.status, body: await r.json().catch(() => ({})) as any }; };
+  const whId = (tdb.prepare("SELECT id FROM warehouses ORDER BY id LIMIT 1").get() as any)?.id as string;
+  const mats = Object.entries(norm).map(([code, qty]) => ({ material_id: String(code).replace(/^DALACOM:MAT:/i, ""), qty: Number(qty) })).filter((x) => x.qty > 0);
+  const inv = await techPost("/api/uto/materials/receive", { warehouse_id: whId, items: mats, invoice_no: "НК-WFM-CHECK" });
+  const dp = await techPost("/api/uto/issue_bulk", { installer_id: inst, warehouse_id: whId, materials: mats });
+  const uAcc = await bill.post(`${I}/uto/accept`, { document: dp.body?.document });
+  ok("   «Материалы»: склад выдал документом ДП → инсталлятор подтвердил получение в приложении → остаток в WFM", inv.status === 200 && dp.status === 200 && uAcc.status === 200,
+    `${dp.body?.document ?? JSON.stringify(dp.body).slice(0, 160)}: ${uAcc.body?.message ?? JSON.stringify(uAcc.body).slice(0, 200)}`);
   const act = async (b: any) => bill.post(`${I}/jobs/${wo.id}/act`, b);
   const steps: [string, any][] = [];
   steps.push(["Принять", await bill.post(`${I}/jobs/${wo.id}/stage`, { stage: "accepted" })]);
   steps.push(["Выехал", await bill.post(`${I}/jobs/${wo.id}/stage`, { stage: "enRoute" })]);
   steps.push(["На месте (геоотметка)", await bill.post(`${I}/jobs/${wo.id}/stage`, { stage: "onSite", lat: view0.address.lat, lon: view0.address.lon, accuracyM: 12 })]);
   steps.push(["Начать", await act({ action: "start" })]);
-  steps.push(["Скан порта", await act({ action: "scan_port", value: `DALACOM:PORT:${port}` })]);
+  // 14.12: порт ОРК берётся из брони — QR порта не сканируется
   steps.push(["Скан ONT", await act({ action: "scan_ont", value: ont })]);
-  for (const k of ["photo_before", "photo_after", "signature"]) {
+  for (const k of ["photo_before", "photo_after"]) {
     const f = await bill.post(`${I}/jobs/${wo.id}/file`, { kind: k, dataUrl: PNG });
     steps.push([`${k} (файл ${f.body?.url ? "сохранён" : "—"})`, f.status === 200 ? await act({ action: k, url: f.body.url }) : f]);
   }
@@ -157,9 +169,29 @@ try {
   const early = await bill.post(`${I}/jobs/${wo.id}/stage`, { stage: "done" });
   ok("   «Выполнено» до проверки услуги — отказ 409 SERVICE_NOT_CONFIRMED", early.status === 409 && early.body?.code === "SERVICE_NOT_CONFIRMED", early.body?.message);
 
-  // 5. «Монтаж готов» → 3 failed attempts → diagnosis
-  const ready = await bill.post(`${I}/jobs/${wo.id}/test`, {});
-  ok("5. «Монтаж готов» → OSS включает и проверяет услугу", ready.status === 200, ready.body?.message ?? JSON.stringify(ready.body).slice(0, 200));
+  // 5. 14.12: абонент подтверждает монтаж SMS-кодом (вместо подписи) → OSS сам включает и проверяет услугу → 3 failed attempts → diagnosis
+  const sign = await act({ action: "signature", url: "/x.png" });
+  ok("5. Подпись абонента больше не принимается", sign.status !== 200, sign.body?.message);
+  const self = await act({ action: "customer_confirmed", value: "X" });
+  ok("   инсталлятор не может сам отметить «абонент подтвердил» — 403 USE_SMS_CODE", self.status === 403 && self.body?.code === "USE_SMS_CODE", self.body?.message);
+  const sent = await bill.post(`${I}/jobs/${wo.id}/confirm-code`, {});
+  ok("   «Отправить SMS-код» → код ушёл на телефон абонента (маска), срок 5 мин, повтор через 60 с", sent.status === 200 && sent.body?.sent && sent.body.expiresInSec === 300 && sent.body.resendInSec === 60 && !/\d{6}/.test(JSON.stringify(sent.body)), JSON.stringify(sent.body).slice(0, 200));
+  const again = await bill.post(`${I}/jobs/${wo.id}/confirm-code`, {});
+  ok("   повторная отправка раньше 60 с — 429 CODE_TOO_OFTEN", again.status === 429 && again.body?.code === "CODE_TOO_OFTEN", again.body?.message);
+  const otp = must(await bill.post("/dalacom/v1/app/otp", { phone }), "otp");
+  const tok = must(await bill.post("/dalacom/v1/app/otp/verify", { id: otp.id, code: /(\d{4,6})/.exec(otp.demoSms)![1] }), "otp verify").token as string;
+  const cab = must(await bill.call("GET", `/dalacom/v1/app/accounts/${acc}`, undefined, { Authorization: `Bearer ${tok}` }), "cabinet");
+  const code = /(\d{6})/.exec(String(cab.installSms?.text ?? ""))?.[1];
+  ok("   демо: входящее SMS с кодом — только в приложении абонента этого счёта", !!code, cab.installSms?.text);
+  const instDay = JSON.stringify(must(await bill.get(I), "day"));
+  const jr = JSON.stringify((await bill.get(`/dalacom/v1/accounts/${acc}`)).body?.journal ?? "");
+  ok("   кода нет у инсталлятора и в журнале", !!code && !instDay.includes(code!) && !jr.includes(code!), "проверено: «Мой день» и журнал счёта");
+  const wrong = await bill.post(`${I}/jobs/${wo.id}/confirm-code/verify`, { code: code === "000000" ? "111111" : "000000" });
+  ok("   неверный код — 422 CODE_WRONG, осталось попыток", wrong.status === 422 && wrong.body?.code === "CODE_WRONG", wrong.body?.message);
+  const ready = await bill.post(`${I}/jobs/${wo.id}/confirm-code/verify`, { code });
+  ok("   верный код → «Абонент подтвердил монтаж», OSS включает и проверяет услугу автоматически", ready.status === 200 && ready.body?.confirmed, JSON.stringify(ready.body).slice(0, 200));
+  const reuse = await bill.post(`${I}/jobs/${wo.id}/confirm-code/verify`, { code });
+  ok("   код одноразовый — повтор отклонён", reuse.status >= 400, reuse.body?.message);
   const seen = new Set<number>();
   const failed = await waitFor(async () => {
     const j = must(await bill.get(I), "day").jobs.find((x: any) => x.id === wo.id);
@@ -186,7 +218,7 @@ try {
   ok("   абоненту: «инсталлятор выехал» и «интернет подключён» (TMF681 от CRM)", msgs.some((m: any) => /выехал/.test(m.content)) && msgs.some((m: any) => /подключён/.test(m.content)), msgs.map((m: any) => m.content).slice(0, 4).join(" | "));
   const inside = (await bill.get(`/dalacom/v1/app/accounts/${acc}/inside`)).body;
   const wfmLane = inside?.lanes?.find((l: any) => l.key === "wfm");
-  ok("   «Что происходит внутри»: дорожка WFM из зеркал", wfmLane?.steps?.every((s: any) => s.state === "done"), wfmLane?.steps?.map((s: any) => `${s.state === "done" ? "✓" : "·"} ${s.title}`).join(" | "));
+  ok("   «Что происходит внутри»: дорожка WFM из зеркал", wfmLane?.steps?.every((s: any) => s.state === "completed"), wfmLane?.steps?.map((s: any) => `${s.state === "completed" ? "✓" : "·"} ${s.title}`).join(" | "));
 
   // 7. no visit, 3 failed autotests → visit_required → the subscriber picks the time → WFM job
   const ORD2 = "ORD-WFM-VR-1";

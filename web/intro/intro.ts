@@ -4,7 +4,7 @@
  *   0–1 s     the Kazakh village appears on a warm cream ground
  *   1–2 s     one long camera push-in; trees sway, the sunlight comes up
  *   2–3 s     the telecom tower lights up and sends soft signal waves
- *   2.7–4.5 s an emerald glass ribbon (MeshPhysicalMaterial transmission) wraps the village in exactly one turn
+ *   2.7–4.5 s a glass ribbon in the brand gradient (lavender → purple → blue → sky) (MeshPhysicalMaterial transmission) wraps the village in exactly one turn
  *   3.7–5 s   the village recedes, the ribbon rises to face the viewer and draws itself into the D outline
  *   5–6 s     the D fills with glass, DALACOM rises, one light sweep
  * Every motion is a smootherstep of t. ?introT=4.6 on any page with intro-boot.js renders that one moment.
@@ -16,7 +16,9 @@ import D_SHAPE from "./d-contour.json" with { type: "json" };
 
 const BRAND = "/brand";
 const PLATE = { w: 1536, h: 1024, tower: [1012, 62], village: [800, 470] };   // village plate pixels (the client's 1536×1024 art)
-const C = { cream: "#FBF0E0", peach: "#FCD0A0", emerald: "#06452F", glass: "#40C84B", teal: "#004B59" };
+const C = { cream: "#FBF0E0", peach: "#FCD0A0", purple: "#6C44D9", lavender: "#9671F6", blue: "#1579E6", sky: "#5BAFF9", navy: "#0A1F44" };
+/** the brand gradient 135° #9671F6 0 % → #6C44D9 30 % → #1579E6 72 % → #5BAFF9 100 %, laid along the ribbon */
+const GRAD = [[0, C.lavender], [0.3, C.purple], [0.72, C.blue], [1, C.sky]] as const;
 
 const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const seg = (t: number, a: number, b: number) => clamp((t - a) / (b - a));
@@ -81,11 +83,11 @@ function groundMaterial(plate: THREE.Texture) {
   });
 }
 
-/** one soft signal ring (screen-facing ellipse, alpha only, emerald) */
+/** one soft signal ring (screen-facing ellipse, alpha only, brand blue) */
 function waveMaterial() {
   return new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, depthTest: false,
-    uniforms: { uP: { value: 0 }, uCol: { value: new THREE.Color("#2FAE5A") }, uK: { value: 1 } },
+    uniforms: { uP: { value: 0 }, uCol: { value: new THREE.Color(C.blue) }, uK: { value: 1 } },
     vertexShader: /* glsl */`varying vec2 vUv; void main(){ vUv = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: /* glsl */`
       uniform float uP, uK; uniform vec3 uCol; varying vec2 vUv;
@@ -204,22 +206,24 @@ export async function renderIntro() {
   rGeo.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
   rGeo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
   const glass = new THREE.MeshPhysicalMaterial({
-    color: "#1A9E40", roughness: 0.12, metalness: 0, transmission: 0.28, thickness: 26, ior: 1.45,
-    attenuationColor: new THREE.Color("#05602B"), attenuationDistance: 5, clearcoat: 0.55, clearcoatRoughness: 0.08,
-    specularIntensity: 0.3, specularColor: new THREE.Color("#CFFFD8"), envMapIntensity: 0.38,
-    emissive: new THREE.Color("#0E7434"), emissiveIntensity: 1.0,
+    color: C.purple, roughness: 0.12, metalness: 0, transmission: 0.28, thickness: 26, ior: 1.45,
+    attenuationColor: new THREE.Color("#4B2E83"), attenuationDistance: 5, clearcoat: 0.55, clearcoatRoughness: 0.08,
+    specularIntensity: 0.3, specularColor: new THREE.Color("#DDD0FF"), envMapIntensity: 0.38,
+    emissive: new THREE.Color(C.purple), emissiveIntensity: 1.0,
     side: THREE.DoubleSide, transparent: true, opacity: 1,
   });
-  const flowU = { uFlow: { value: 0 }, uGlow: { value: 0 } };
+  const flowU = { uFlow: { value: 0 }, uGlow: { value: 0 }, uG0: { value: new THREE.Color(GRAD[0][1]) }, uG1: { value: new THREE.Color(GRAD[1][1]) }, uG2: { value: new THREE.Color(GRAD[2][1]) }, uG3: { value: new THREE.Color(GRAD[3][1]) } };
   glass.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, flowU);
     sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 vRib;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvRib = uv;");
     sh.fragmentShader = sh.fragmentShader
-      .replace("#include <common>", "#include <common>\nvarying vec2 vRib; uniform float uFlow, uGlow;")
+      .replace("#include <common>", "#include <common>\nvarying vec2 vRib; uniform float uFlow, uGlow; uniform vec3 uG0, uG1, uG2, uG3;\nvec3 brandGrad(float x) { return x < 0.3 ? mix(uG0, uG1, x / 0.3) : x < 0.72 ? mix(uG1, uG2, (x - 0.3) / 0.42) : mix(uG2, uG3, (x - 0.72) / 0.28); }")
+      // the ribbon glows in the brand gradient along its length (the emissive term carries the colour, like the old single emerald)
+      .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance = brandGrad(clamp(vRib.x, 0.0, 1.0)) * 0.55;")
       .replace("#include <opaque_fragment>", `
         float edge = smoothstep(0.78, 1.0, abs(vRib.y * 2.0 - 1.0));
         float run = pow(max(0.0, sin(vRib.x * 6.2831 * 3.0 - uFlow)), 28.0);
-        outgoingLight += vec3(0.78, 1.0, 0.82) * (run * 0.55 + edge * 0.22) * uGlow;
+        outgoingLight += vec3(0.87, 0.84, 1.0) * (run * 0.55 + edge * 0.22) * uGlow;
         #include <opaque_fragment>`);
   };
   const ribbon = new THREE.Mesh(rGeo, glass); ribbon.renderOrder = 10; ribbon.frustumCulled = false; scene.add(ribbon);

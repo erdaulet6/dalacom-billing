@@ -9,6 +9,9 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Icon } from "../icons.tsx";
 import { api, D, dd, fmtPhone, TA, tgp } from "./shared.tsx";
 import { qualify, whyNot } from "./connect.tsx";
+import { OfferScreen } from "./offer.tsx";
+import { Security } from "./identity.tsx";
+import { keep, kept, LoadError, SkeletonBlock, SkeletonCard, SkeletonList } from "./skeleton.tsx";
 import { lang, setLang, type Lang } from "./i18n.ts";
 
 const ORDER_STATE: Record<string, string> = { acknowledged: "Принят", inProgress: "В работе", completed: "Выполнен", cancelled: "Отменён", failed: "Не выполнен", held: "Отложен", pending: "Ждёт" };
@@ -18,7 +21,7 @@ const VERSION = "1.0.0";
 /** the support line shown in the app (demo: the real number is being agreed) */
 const SUPPORT_PHONE = "7799";
 
-type Page = "orders" | "places" | "inbox" | "notify" | "profile" | "support" | "docs" | "call" | null;
+type Page = "orders" | "places" | "inbox" | "notify" | "profile" | "security" | "support" | "docs" | "call" | null;
 
 function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   return (
@@ -32,10 +35,14 @@ function Sheet({ title, onClose, children }: { title: string; onClose: () => voi
 }
 
 export function ProfileMenu({ onLogout, onInbox, onConnect, tracker }: { onLogout: () => void; onInbox?: () => void; onConnect?: () => void; tracker?: ReactNode }) {
-  const [me, setMe] = useState<any>();
+  const [me, setMe] = useState<any>(() => kept("me"));     // kept for the session: the menu and its pages never blank on a refresh
+  const [meErr, setMeErr] = useState(false);
   const [page, setPage] = useState<Page>(null);
   const [l, setL] = useState<Lang>(lang());
-  const load = () => api("GET", `${D}/app/me`).then(setMe, () => undefined);
+  const load = () => api("GET", `${D}/app/me`).then((x) => { keep("me", x); setMe(x); setMeErr(false); }, () => setMeErr(true));
+  /** a page that needs the profile: its silhouette until the first answer, a plain error with «Повторить» if there is none */
+  const need = (node: () => ReactNode, skel: ReactNode = <SkeletonList count={3} lines={2} />) =>
+    me ? node() : meErr ? <LoadError onRetry={load} /> : <SkeletonBlock label="Загружаем данные">{skel}</SkeletonBlock>;
   useEffect(() => { load(); const on = (e: Event) => setL((e as CustomEvent<Lang>).detail); addEventListener("dalacom:lang", on); return () => removeEventListener("dalacom:lang", on); }, []);
   const close = () => { setPage(null); load(); };
   const n = (x?: any[]) => (x?.length ? <span className="pm__n">{x.length}</span> : null);
@@ -51,6 +58,7 @@ export function ProfileMenu({ onLogout, onInbox, onConnect, tracker }: { onLogou
           {item(onInbox ?? "inbox", "bell", "Уведомления")}
           {item("notify", "edit", "Настройки уведомлений")}
           {item("profile", "users", "Профиль")}
+          {item("security", "lock", "Вход и безопасность", me?.identity?.passkeys ? <span className="pm__hint">Face ID</span> : undefined)}
         </div>
         <div className="pm__g">
           <div className="pm__i pm__i--static"><Icon name="globe" /><span className="pm__l">Язык</span>
@@ -64,14 +72,15 @@ export function ProfileMenu({ onLogout, onInbox, onConnect, tracker }: { onLogou
         <button className="pm__out" onClick={onLogout}><span>Выйти из профиля</span><Icon name="logout" /></button>
         <div className="pm__ver">Версия приложения {VERSION}</div>
       </nav>
-      {page === "orders" && <Sheet title="Мои заказы" onClose={close}>{tracker}<Orders me={me} onConnect={onConnect} /></Sheet>}
-      {page === "places" && <Sheet title="Мои адреса" onClose={close}><Places me={me} onSaved={load} onConnect={onConnect} /></Sheet>}
+      {page === "orders" && <Sheet title="Мои заказы" onClose={close}>{tracker}{need(() => <Orders me={me} onConnect={onConnect} />)}</Sheet>}
+      {page === "places" && <Sheet title="Мои адреса" onClose={close}>{need(() => <Places me={me} onSaved={load} onConnect={onConnect} />, <SkeletonList count={2} lines={1} />)}</Sheet>}
       {page === "inbox" && <Sheet title="Уведомления" onClose={close}><Empty icon="bolt" text="Уведомлений пока нет. Здесь появятся визит инсталлятора, оплата и ответы поддержки." /></Sheet>}
-      {page === "notify" && <Sheet title="Настройки уведомлений" onClose={close}><NotifySettings me={me} onSaved={load} /></Sheet>}
-      {page === "profile" && <Sheet title="Профиль" onClose={close}><Profile me={me} onSaved={() => { load(); }} /></Sheet>}
-      {page === "support" && <Sheet title="Поддержка" onClose={close}><Support me={me} onSent={load} /></Sheet>}
+      {page === "notify" && <Sheet title="Настройки уведомлений" onClose={close}>{need(() => <NotifySettings me={me} onSaved={load} />, <SkeletonList count={3} lines={0} />)}</Sheet>}
+      {page === "profile" && <Sheet title="Профиль" onClose={close}>{need(() => <Profile me={me} onSaved={() => { load(); }} />, <SkeletonCard lines={4} action />)}</Sheet>}
+      {page === "support" && <Sheet title="Поддержка" onClose={close}>{need(() => <Support me={me} onSent={load} />, <SkeletonCard lines={3} action />)}</Sheet>}
       {page === "call" && <Sheet title="Позвонить" onClose={close}><Call /></Sheet>}
-      {page === "docs" && <Sheet title="Документы" onClose={close}><Docs me={me} /></Sheet>}
+      {page === "docs" && <Sheet title="Документы" onClose={close}>{need(() => <Docs me={me} />, <SkeletonList count={2} lines={2} />)}</Sheet>}
+      {page === "security" && <Sheet title="Вход и безопасность" onClose={close}><Security onPhoneChanged={load} /></Sheet>}
     </>
   );
 }
@@ -82,7 +91,7 @@ function Empty({ icon, text, children }: { icon: string; text: string; children?
 
 /* TMF622: the orders of this customer, newest first */
 function Orders({ me, onConnect }: { me: any; onConnect?: () => void }) {
-  if (!me) return <div className="muted">Загрузка…</div>;
+  if (!me) return null;
   if (!me.orders.length) return me.accounts?.length
     ? <Empty icon="order" text="Ваше подключение оформлено до приложения, поэтому здесь его нет. Новые заказы появятся в этом списке.">{onConnect && <button className="b" onClick={onConnect}>Подключить ещё адрес</button>}</Empty>
     : <Empty icon="order" text="Заказов пока нет. Подключение оформляется за пару минут — выберите услуги и время визита.">{onConnect && <button className="b" onClick={onConnect}>Подключить интернет</button>}</Empty>;
@@ -191,7 +200,7 @@ function Support({ me, onSent }: { me: any; onSent: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
   const [sent, setSent] = useState<string>();
-  if (!me?.profile) return <div className="muted">Загрузка…</div>;
+  if (!me?.profile) return null;
   const send = async (e: any) => {
     e.preventDefault(); setBusy(true); setErr(undefined);
     try {
@@ -229,13 +238,15 @@ function Call() {
 
 /* TMF651 Agreement: contracts the customer signed (by the SMS code) and the public offer itself */
 function Docs({ me }: { me: any }) {
-  if (!me) return <div className="muted">Загрузка…</div>;
+  const [offer, setOffer] = useState(false);
+  if (!me) return null;
   return <div className="stack">
     {me.agreements.length ? <ul className="pm-list">{me.agreements.map((a: any) => (
       <li key={a.id}><div className="pm-list__h"><b>{a.name}</b><span className="pm-chip pm-chip--ok">{a.status === "validated" ? "подписан" : a.status}</span></div>
         <div className="small">{a.items.filter(Boolean).join(" + ")}</div>
         <div className="muted small"><span className="mono">{a.id}</span>{a.documentNumber ? ` · заказ ${a.documentNumber}` : ""}{a.initialDate ? ` · ${dd(String(a.initialDate).slice(0, 10))}` : ""}</div></li>))}</ul>
       : <Empty icon="docs" text={me.accounts?.length ? "Ваш договор оформлен до приложения — его копию выдаст поддержка. Новые договоры появятся здесь." : "Подписанных договоров пока нет. Договор-оферта подписывается SMS-кодом при оформлении подключения."} />}
-    <a className="pm-doc" href="/docs/oferta.html" target="_blank" rel="noopener"><Icon name="docs" /><span>Договор-оферта DALACOM</span><Icon name="arrow" /></a>
+    <button type="button" className="pm-doc" onClick={() => setOffer(true)}><Icon name="docs" /><span>Договор-оферта DALACOM</span><Icon name="arrow" /></button>
+    {offer && <OfferScreen onClose={() => setOffer(false)} />}
   </div>;
 }

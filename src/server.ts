@@ -1,3 +1,4 @@
+import { fulfilmentDue, fulfilmentTick } from "./domain/fulfilment.ts";
 import { runDailyJobs } from "./domain/jobs.ts";
 import express from "express";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -16,6 +17,7 @@ import { confirm, processOss, tick } from "./domain/access.ts";
 import { handleTmfEvent, linkServices, onTmfFacts, subscribeHubs, tmfState } from "./domain/tmfoss.ts";
 import { pollTechBus, techHealth } from "./domain/tech.ts";
 import { pollWfm } from "./domain/wfmTech.ts";
+import { expireVisitHolds } from "./domain/appointments.ts";
 import { TmfError } from "./engine/errors.ts";
 import { techAssets, techProxy } from "./techProxy.ts";
 import { gate } from "./gate.ts";
@@ -23,6 +25,7 @@ import { seedStaff } from "./domain/staff.ts";
 import { ensureCrew } from "./domain/revshare.ts";
 import { seedPromotions } from "./domain/seed.ts";
 import { migrateAddresses } from "./domain/places.ts";
+import { migrateIdentities } from "./domain/identity.ts";
 import { repo } from "./engine/repo.ts";
 
 /** Text files of the built front end (console, subscriber app, public site) sent gzipped when the browser accepts it;
@@ -66,9 +69,9 @@ app.use((req, res, next) => {
   // CORS: only this host and the allowed sites (CORS_ORIGINS); by default localhost / 127.0.0.1 on any port (the demo portals)
   const origin = req.header("origin");
   if (origin && (ACCESS.corsOrigins.length ? ACCESS.corsOrigins.includes(origin) : /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin))) { res.setHeader("Access-Control-Allow-Origin", origin); res.setHeader("Vary", "Origin"); }
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Idempotency-Key, Accept, X-Operator, Authorization");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Idempotency-Key, Accept, X-Operator, Authorization, X-Visit-Hold, X-Hold-Key");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS");
-  res.setHeader("Access-Control-Expose-Headers", "X-Total-Count, X-Result-Count, Location, Idempotent-Replayed");
+  res.setHeader("Access-Control-Expose-Headers", "X-Total-Count, X-Result-Count, Location, Idempotent-Replayed, X-Hold-Key");
   if (req.method === "OPTIONS") return res.status(204).end();
   next();
 });
@@ -112,13 +115,23 @@ await tx(() => {
   const m = migrateAddresses();
   if (m.upserted || m.moved || m.unmatched.length) console.log(`Адреса ВПТС: обновлено ${m.upserted}, перенесено записей ${m.moved}${m.unmatched.length ? `, без пары на схеме (остались как были): ${m.unmatched.join(", ")}` : ""}`);
 });
+// TMF720 (решение 13.12.2026): existing subscribers get a cabinet where the link number — customer is unambiguous; disputed ones go
+// to a manual check (/dalacom/v1/identity/reviews). Idempotent; nothing existing is changed or deleted.
+await tx(() => {
+  const m = migrateIdentities();
+  if (m.created || m.reviews) console.log(`Учётные записи (TMF720): создано ${m.created}, на проверку ${m.reviews}`);
+});
 await tx(() => tick());
 await runDailyJobs().catch((e) => console.error("daily jobs:", e));   // spec v1.2.1 §5: catch up missed 00:00 / 23:59 jobs
 void processOss();
 setInterval(() => { void processOss(); }, 1000).unref();
+// 15.12: предоставление и отключение технических опций (демо-симуляция по профилям активации)
+setInterval(() => { try { if (!fulfilmentDue()) return; } catch { return; } void tx(() => fulfilmentTick()).catch((e) => console.error("option fulfilment:", e)); }, 1000).unref();
 if (TICK_MS > 0) setInterval(() => { runDailyJobs().then(() => tx(() => tick())).catch((e) => console.error("tick:", e)); }, TICK_MS).unref();
 if (OSS.mode === "tech") setInterval(() => { void pollTechBus().catch((e) => console.error("tech poll:", e)); }, OSS.pollMs).unref();
 // WFM_MODE=tech: WFM work orders and OSS «нужен визит» from the tech module (consumer group billing-wfm) → billing mirrors, TMF681 to the subscriber
+// 14.12 (решение 3): брони времени визита без заказа отменяются по сроку в любом режиме WFM
+setInterval(() => { void tx(() => expireVisitHolds()).catch((e) => console.error("visit holds:", e)); }, 60_000).unref();
 if (WFM.mode === "tech") setInterval(() => { void pollWfm().catch((e) => console.error("wfm poll:", e)); }, WFM.pollMs).unref();
 else if (OSS.mode === "tmf") {
   await tx(() => linkServices());

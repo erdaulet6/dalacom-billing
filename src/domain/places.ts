@@ -135,6 +135,10 @@ export function checkServiceQualification(doc: any) {
         { name: "ontInstalled", value: !!q.address.ontPreinstalled, valueType: "boolean" },
         { name: "installationType", value: q.address.ontPreinstalled ? "selfInstall" : "technicianVisit", valueType: "string" },
         ...(q.address.flats ? [{ name: "flatCount", value: q.address.flats, valueType: "number" }] : []),
+        // DALACOM extension (15.12): free capacity behind the serving cabinet — ports of the ОРК (or free flats with a developer ONT)
+        ...(q.verdict && (q.verdict as any).freePorts != null ? [{ name: "freePorts", value: (q.verdict as any).freePorts, valueType: "number" }] : []),
+        ...(q.verdict && (q.verdict as any).freeFlats != null ? [{ name: "freeFlats", value: (q.verdict as any).freeFlats, valueType: "number" }] : []),
+        ...(q.address.route?.cabinetName ? [{ name: "servingCabinet", value: q.address.route.cabinetName, valueType: "string" }] : []),
         ...(q.verdict?.available && q.address.route?.dropM != null ? [{ name: "dropLength", value: Math.round(q.address.route.dropM), valueType: "number" }, ...(q.address.route.via ? [{ name: "dropPole", value: q.address.route.via, valueType: "string" }] : [])] : []),
       ] } : {}),
     };

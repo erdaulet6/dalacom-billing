@@ -19,12 +19,13 @@
  * continuously running billing). The last moment done is kept in settings.jobs_mark ("YYYY-MM-DD HH:MM").
  */
 import { SPEC } from "../config.ts";
+import { TmfError } from "../engine/repo.ts";
 import { addDays, clock, diffDays, isoWithOffset } from "../clock.ts";
 import { all, getSetting, one, run, setSetting, tx } from "../db.ts";
 import { fmt } from "../money.ts";
 import { balances, getAccount, syncAccount, syncProductStatuses, productsOf, dateOf } from "./accounts.ts";
 import { activeModeOrder, drainOss, ossPause, modeOf, pastDueBills, postpaidDunning, requestMode, restrictableOverdue, restrictionDateOf } from "./access.ts";
-import { resolveAttention } from "./attention.ts";
+import { openAttention, resolveAttention } from "./attention.ts";
 import { billPostpaid, cycleAt, postAnchorDate } from "./billing.ts";
 import { journal } from "./common.ts";
 import { prepaidMidnight, prepaidNeededMode, prepaidRecheck } from "./cycle.ts";
@@ -145,27 +146,81 @@ function job0000() {
   journal(null, "DAILY_JOB", `Задача ${MIDNIGHT} ${today}: счетов ${bills}, списаний ${debits}, заказов на мин. доступ ${mins}, новых серий ${rechecks}, договоров закрыто за неуплату ${closed}; ЛС на минимальном доступе ${minAccounts}`);
 }
 
-/** postpaid on minimal access since min_start (day 1) with an unpaid overdue bill: closed at 00:00 of day 46 (NON_PAYMENT);
- *  a payment that clears the overdue bills returns full access (postpaidReturn) and min_start is reset, so the count stops */
+/** automatic termination for debt (Financial Hold, day N+1): the console setting postpaid_auto_close, else SPEC (env, default off).
+ *  Business decision 13.12.2026: off until the business confirms the rule; the mechanism stays behind this switch. */
+export function autoCloseOn(): boolean {
+  const v = getSetting("postpaid_auto_close");
+  return v === "on" ? true : v === "off" ? false : SPEC.postpaidAutoClose;
+}
+export function autoCloseView() {
+  const log = all<any>("SELECT sim_time, text, actor FROM journal WHERE entry='SETTING' AND ref_id='postpaid_auto_close' ORDER BY id DESC LIMIT 20").map((r) => ({ at: r.sim_time, text: r.text, by: r.actor }));
+  return { enabled: autoCloseOn(), source: getSetting("postpaid_auto_close") ? "console" : "env", afterDays: SPEC.postpaidCloseAfterMinDays, history: log };
+}
+/** switch automatic termination: administrator, with the basis and the number of the approving document (both required) */
+export function setAutoClose(input: { enabled?: unknown; reason?: unknown; approvalRef?: unknown }, by: string) {
+  const enabled = input?.enabled === true || input?.enabled === "on";
+  const reason = String(input?.reason ?? "").trim(), approval = String(input?.approvalRef ?? "").trim();
+  if (!reason || !approval) throw new TmfError(422, "Укажите основание и номер документа, которым бизнес утвердил правило", "Unprocessable Entity", "APPROVAL_REQUIRED");
+  setSetting("postpaid_auto_close", enabled ? "on" : "off");
+  journal(null, "SETTING", `Автоматическое расторжение за неуплату ${enabled ? "ВКЛЮЧЕНО" : "выключено"} (${by}): ${reason}; документ ${approval}`, { refType: "Setting", refId: "postpaid_auto_close" });
+  return autoCloseView();
+}
+
+/** closes the contract for non-payment (TMF622 delete, terminationReason NON_PAYMENT); the debt stays for collection */
+function closeForNonPayment(accountId: string, debt: number, by: "system" | "operator", note: string) {
+  const acc = getAccount(accountId)!;
+  journal(accountId, "TERMINATION", `${SPEC.postpaidCloseAfterMinDays} дн. минимального доступа (с ${acc.min_start}) без оплаты долга ${fmt(debt)} — ${note} (NON_PAYMENT); долг остаётся на лицевом счёте и передаётся во взыскание`);
+  disconnect(accountId, { reason: "NON_PAYMENT", by });
+  const left = balances(accountId).outstanding;
+  if (left > 0) journal(accountId, "COLLECTION", `Долг ${fmt(left)} передан во взыскание (договор закрыт за неуплату)`, { book: "AR", amount: 0 });
+  notify(accountId, "disconnected", `nonpay-closed:${accountId}`, `Договор закрыт: ${SPEC.postpaidCloseAfterMinDays} дней без оплаты долга. Долг ${fmt(left)} остаётся к оплате — счета и оплата доступны в приложении DALACOM`);
+}
+
+/** postpaid on minimal access since min_start (day 1) with an unpaid overdue bill. Day N+1 (N = POSTPAID_CLOSE_AFTER_MIN_DAYS):
+ *  automatic termination on → closed at 00:00 (NON_PAYMENT); off (decision 13.12.2026) → an exception NONPAYMENT_REVIEW for a
+ *  responsible employee; the contract stays on minimal access, the debt and its reminders stay. A payment that clears the overdue
+ *  bills returns full access (postpaidReturn), min_start is reset, the count stops and the exception closes */
 function nonPaymentClosure(accountId: string): boolean {
   const acc = getAccount(accountId)!;
   if (acc.status !== "OPEN" || acc.payment_type !== "postpaid" || modeOf(acc) !== "MIN" || !acc.min_start) return false;
   const debt = restrictableOverdue(accountId).amount;
   if (debt <= 0) return false;
-  const today = clock.today();
+  const today = clock.today(), auto = autoCloseOn();
   const closeOn = addDays(acc.min_start, SPEC.postpaidCloseAfterMinDays);
   if (today < closeOn) {
     const left = diffDays(today, closeOn);
     if ([7, 3, 1].includes(left))
-      notify(accountId, "disconnected", `nonpay-warn:${acc.min_start}:${left}`, `Долг ${fmt(debt)} не оплачен ${SPEC.postpaidCloseAfterMinDays - left} дн. — через ${left} дн. (${closeOn.slice(8, 10)}.${closeOn.slice(5, 7)}) договор будет закрыт. Оплатите долг в приложении DALACOM, чтобы сохранить договор и вернуть скорость тарифа`);
+      notify(accountId, "disconnected", `nonpay-warn:${acc.min_start}:${left}`, auto
+        ? `Долг ${fmt(debt)} не оплачен ${SPEC.postpaidCloseAfterMinDays - left} дн. — через ${left} дн. (${closeOn.slice(8, 10)}.${closeOn.slice(5, 7)}) договор будет закрыт. Оплатите долг в приложении DALACOM, чтобы сохранить договор и вернуть скорость тарифа`
+        : `Долг ${fmt(debt)} не оплачен ${SPEC.postpaidCloseAfterMinDays - left} дн., интернет работает на минимальной скорости. Оплатите долг в приложении DALACOM, чтобы вернуть скорость тарифа`);
     return false;
   }
-  journal(accountId, "TERMINATION", `${SPEC.postpaidCloseAfterMinDays} дн. минимального доступа (с ${acc.min_start}) без оплаты долга ${fmt(debt)} — договор закрывается автоматически (NON_PAYMENT); долг остаётся на лицевом счёте и передаётся во взыскание`);
-  disconnect(accountId, { reason: "NON_PAYMENT", by: "system" });
-  const left = balances(accountId).outstanding;
-  if (left > 0) journal(accountId, "COLLECTION", `Долг ${fmt(left)} передан во взыскание (договор закрыт за неуплату)`, { book: "AR", amount: 0 });
-  notify(accountId, "disconnected", `nonpay-closed:${accountId}`, `Договор закрыт: ${SPEC.postpaidCloseAfterMinDays} дней без оплаты долга. Долг ${fmt(left)} остаётся к оплате — счета и оплата доступны в приложении DALACOM`);
+  if (!auto) {
+    const ref = `${accountId}:${acc.min_start}`;
+    if (!one("SELECT 1 FROM attention_item WHERE type='NONPAYMENT_REVIEW' AND ref=?", ref))
+      openAttention(accountId, "NONPAYMENT_REVIEW", ref, `${SPEC.postpaidCloseAfterMinDays} дн. минимального доступа (с ${acc.min_start}) без оплаты долга ${fmt(debt)}. Автоматическое расторжение выключено (решение 13.12.2026): подтвердите отключение или оставьте договор`);
+    return false;
+  }
+  closeForNonPayment(accountId, debt, "system", "договор закрывается автоматически");
   return true;
+}
+
+/** the responsible employee's decision on NONPAYMENT_REVIEW: close (confirm the disconnection) or keep the contract on minimal access */
+export function nonPaymentDecision(accountId: string, input: { decision?: unknown; reason?: unknown }, by: string) {
+  const acc = getAccount(accountId);
+  if (!acc) throw new TmfError(404, `Лицевой счёт ${accountId} не найден`, "Not Found", "NOT_FOUND");
+  const item = one<any>("SELECT * FROM attention_item WHERE account_id=? AND type='NONPAYMENT_REVIEW' AND resolved_at IS NULL", accountId);
+  if (!item) throw new TmfError(409, "Нет открытого исключения по неуплате: долг оплачен или срок ограниченного доступа не истёк", "Conflict", "NO_REVIEW");
+  const decision = String(input?.decision ?? ""), reason = String(input?.reason ?? "").trim();
+  if (!/^(close|keep)$/.test(decision)) throw new TmfError(422, "decision: close (подтвердить отключение) или keep (оставить договор)", "Unprocessable Entity", "INVALID_DECISION");
+  if (!reason) throw new TmfError(422, "Укажите основание решения", "Unprocessable Entity", "REASON_REQUIRED");
+  const debt = restrictableOverdue(accountId).amount;
+  if (decision === "close") {
+    if (debt <= 0 || modeOf(acc) !== "MIN") throw new TmfError(409, "Долг уже оплачен — отключать нельзя", "Conflict", "DEBT_PAID");
+    closeForNonPayment(accountId, debt, "operator", `отключение подтвердил сотрудник ${by}: ${reason}`);
+  } else journal(accountId, "ATTENTION", `Сотрудник ${by} оставил договор на минимальном доступе (долг ${fmt(debt)} сохраняется): ${reason}`, { refType: "AttentionItem", refId: item.id });
+  resolveAttention({ accountId, type: "NONPAYMENT_REVIEW" }, by, decision === "close" ? `отключение подтверждено: ${reason}` : `договор оставлен: ${reason}`);
+  return { accountId, attentionId: item.id, decision, debtMinor: debt, status: getAccount(accountId)!.status };
 }
 
 function job2359() {

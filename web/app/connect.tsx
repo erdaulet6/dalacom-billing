@@ -9,12 +9,19 @@
  */
 import { useLang } from "./lang.tsx";
 import { useEffect, useRef, useState } from "react";
-import { Icon, Wordmark } from "../icons.tsx";
+import { Emblem, Icon, Wordmark } from "../icons.tsx";
+import { Scanner } from "./scanner.tsx";
+import { SmsBanner } from "./smsbanner.tsx";
 import { Builder, SIM_ID, TV_ID, yearsLabel, type Promo, type Sel } from "./builder.tsx";
 import { MiniMap } from "./installer.tsx";
-import { VMap, houseLabel, toLatLon, toXY, useSubs, useVpts, type VMapApi } from "./vmap.tsx";
+import { houseLabel, toLatLon, toXY, useVpts } from "./vmap.tsx";
+import { Map3D, type Map3DApi } from "./map3d.tsx";
 import { freeOnt } from "./portal.tsx";
-import { api, appToken, OFFER_URL, D, TA, TMF, addDays, DayMon, dd, gridTariffs, initials, MONTHS, MONTHS_FULL, planName, priceOf, QrSvg, slotLabel, speedOf, tg, tgm, tgp, toTop, uid, wdOf } from "./shared.tsx";
+import { deviceToken, QuickLoginOffer, StepUp } from "./identity.tsx";
+import { api, ApiError, appToken, goHome, D, TA, TMF, addDays, DayMon, dd, gridTariffs, initials, MGEN, MONTHS, MONTHS_FULL, planName, priceOf, QrSvg, slotLabel, speedOf, tg, tgm, tgp, toTop, uid, wdOf } from "./shared.tsx";
+import { OFFER_PDF, OfferScreen } from "./offer.tsx";
+import { ConnectionCard } from "./connection.tsx";
+import { Appear, LoadError, Skeleton, SkeletonAvatar, SkeletonBlock, SkeletonCalendar, SkeletonCard, SkeletonSlots, SkeletonText } from "./skeleton.tsx";
 
 const placeRef = (a: any) => ({ id: a.id, href: a.href, name: a.name, role: "installationAddress", "@referredType": "GeographicAddress" });
 const SERVICE = { id: "CFS_InternetAccess_GPON", name: "Домашний интернет GPON", "@referredType": "ServiceSpecification" };
@@ -27,9 +34,32 @@ export async function qualify(a: any) {
   const ok = it.qualificationResult === "qualified";
   const route = charOf(it.service, "routeLengthToCabinet");
   const cab = it.service?.supportingResource?.[0]?.id;
-  return { ...a, available: ok, ont: !!charOf(it.service, "ontInstalled"), flats: Number(charOf(it.service, "flatCount") ?? 0) || undefined, sq: r.id,
+  // 15.12: the points of the TMF645 answer for the demo stand — only what the answer really carries; the equipment state is not part of it
+  const why = it.eligibilityUnavailabilityReason?.[0]?.code as string | undefined;
+  const fp = charOf(it.service, "freePorts"), ff = charOf(it.service, "freeFlats"), sc = charOf(it.service, "servingCabinet");
+  const checks: SqCheck[] = [
+    { k: "Адрес в техучёте", v: why === "ADDRESS_NOT_FOUND" ? "не найден" : "найден", s: why === "ADDRESS_NOT_FOUND" ? "bad" : "ok" },
+    { k: "Покрытие GPON", v: why === "OUT_OF_COVERAGE" ? "вне зоны" : why === "SURVEY_REQUIRED" ? "не подтверждено" : "есть", s: why === "OUT_OF_COVERAGE" || why === "SURVEY_REQUIRED" ? "bad" : "ok" },
+    { k: "Обслуживающая ОРК", v: sc ? String(sc) : "не назначена", s: sc ? "ok" : "bad" },
+    { k: ff != null ? "Свободные квартиры" : "Свободные порты", v: String(ff ?? fp ?? "—"), s: Number(ff ?? fp ?? 0) > 0 ? "ok" : "bad" },
+    { k: "Состояние оборудования", v: "не проверяется", s: "skip" },
+    { k: "ONT в доме", v: charOf(it.service, "ontInstalled") ? "есть — без выезда" : "нет — визит инсталлятора", s: "ok" },
+    { k: "Услуга", v: ok ? "можно подключить" : "сейчас нельзя", s: ok ? "ok" : "bad" },
+  ];
+  return { ...a, available: ok, ont: !!charOf(it.service, "ontInstalled"), flats: Number(charOf(it.service, "flatCount") ?? 0) || undefined, sq: r.id, checks,
     verdict: ok ? (route != null ? `${route} м до шкафа ${String(cab ?? "").replace(/^.*\((\d)\)\/(\d+)$/, "$1/$2")}` : "") : it.eligibilityUnavailabilityReason?.[0]?.label ?? "Подключение недоступно" };
 }
+
+/** the demo stand (web/stand) shows the subscriber's way as a business process: each step of this screen is told to the parent page.
+ *  Nothing is sent outside the page; a normal tab (no parent) does nothing. */
+export type SqCheck = { k: string; v: string; s: "ok" | "bad" | "skip" };
+export const tell = (step: string, text: string, state: "done" | "bad" | "run" | "wait" = "done", checks?: SqCheck[]) => {
+  if (parent !== window) parent.postMessage({ type: "dalacom:journey", step, text, state, at: new Date().toISOString(), ...(checks ? { checks } : {}) }, "*");
+};
+/** the stand's WFM lane follows the calendar (14.12): open → date → time (WFM checks) → held (time + installer) | conflict; released / left */
+export const tellWfm = (phase: "open" | "date" | "time" | "held" | "conflict" | "released" | "left", extra: { date?: string; time?: string } = {}) => {
+  if (parent !== window) parent.postMessage({ type: "dalacom:wfm", phase, ...extra, at: new Date().toISOString() }, "*");
+};
 
 /** why an address cannot be connected right now: a clear title per reason, not one generic refusal */
 export function whyNot(v: string = "") {
@@ -47,8 +77,8 @@ const FLOW: Record<string, Step[]> = { self: ["addr", "qr", "self"], visit: ["ad
 /** the heading of each step (the user's mockup «Четыре экрана DALACOM»: Ваш адрес → Ваш тариф → Визит инсталлятора → Проверьте заявку) */
 const TITLE: Record<Step, string> = { addr: "Ваш адрес", qr: "Быстрое подключение", self: "Быстрое подключение", activating: "Подключаем", tariff: "Ваш тариф", date: "Визит инсталлятора", contacts: "Проверьте заявку", booked: "Заявка принята" };
 
-export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOnt, preMonths, preSims, preTv, me, qr }: {
-  onBack: () => void; onDone: (acc: string) => void; onInstaller: (id: string, account?: string) => void; preAddr?: string | null; preTariff?: string; preOnt?: string | null; preMonths?: number; preSims?: number; preTv?: boolean;
+export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOnt, preMonths, preSims, preTv, preExtras, me, qr }: {
+  onBack: () => void; onDone: (acc: string) => void; onInstaller: (id: string, account?: string) => void; preAddr?: string | null; preTariff?: string; preOnt?: string | null; preMonths?: number; preSims?: number; preTv?: boolean; preExtras?: Record<string, number>;
   /** «Подключиться по QR модема» (the user, 10.12): start at the scanner — the address comes from the ONT */
   qr?: boolean;
   /** signed in: the new connection opens one more billing account (ЛС) of the same customer — no name, phone or SMS again */
@@ -57,6 +87,7 @@ export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOn
   const [step, setStep] = useState<Step>(qr && !preOnt ? "qr" : "addr");
   const [dir, setDir] = useState<"fwd" | "back">("fwd");          // which way the next screen slides in
   useEffect(() => { toTop(); }, [step]);
+  useEffect(() => { tell("start", qr ? "Подключение по QR модема" : "Нажал «Подключить интернет»"); }, []);
   const [addr, setAddr] = useState<any>();
   const [checking, setChecking] = useState(false);
   const [ont, setOnt] = useState<any>();
@@ -64,6 +95,13 @@ export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOn
   const [tko, setTko] = useState<any>();
   const [tariff, setTariff] = useState<any>();
   const [slot, setSlot] = useState<any>();
+  /** the visit time held in WFM the moment it is picked (TMF646 initialized, installer fixed; no work order before the order).
+   *  key: the release key of this hold (X-Hold-Key) — only this screen can let it go */
+  const hold = useRef<{ apt: any; key: string; at: number; start: string } | null>(null);
+  const holdSeq = useRef(0);
+  const [holding, setHolding] = useState(false);
+  const [conflict, setConflict] = useState<{ msg: string; alt: any[]; n: number }>();
+  const [holdErr, setHoldErr] = useState<string>();
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("+7 ");
   const [agree, setAgree] = useState(false);
@@ -71,25 +109,32 @@ export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOn
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
   const [key] = useState(uid);
+  /** one booking attempt = its own idempotency keys: a retry after a refused order is a new request (TMF idempotency) */
+  const attempt = useRef(0);
   const [account, setAccount] = useState<string>();
+  // the demo stand (web/stand) follows this account from the moment the order exists, before the cabinet is opened
+  useEffect(() => { if (account && parent !== window) parent.postMessage({ type: "dalacom:account", account }, "*"); }, [account]);
   const [pay, setPay] = useState(false);
   const [allT, setAllT] = useState<any[]>([]);
   // SIM cards and ТВ+ ordered with the internet (TMF622 items reliesOn it); undefined until the Helper reports — then its catalog defaults apply
   const [sims, setSims] = useState<number | undefined>(preSims);
   const [tv, setTv] = useState<boolean | undefined>(preTv);
+  const [xs, setXs] = useState<Record<string, number>>(preExtras ?? {});   // 15.12: other options of the catalog
   const [months, setMonths] = useState<number>(preMonths ?? 0);    // contract term of the chosen offering: 0 / 12 / 24 / 36
   const [monthly, setMonthly] = useState<number>();               // the Helper total per month (tiyn), the server recomputes it
   const [firstMonth, setFirstMonth] = useState<number>();         // the first month (ТВ+ free for 30 days, the promotion)
   const [action, setAction] = useState<Promo>();                 // TMF671 promotion of a new connection (shown; the server writes it on the product)
   const [editPlan, setEditPlan] = useState(false);                 // the Helper opened under the tariff card
-  const pickPlan = (s: Sel) => { setTariff(s.offering); setSims(s.sims); setTv(s.tv); setMonths(s.months); setMonthly(s.totalMinor); setFirstMonth(s.firstMonthMinor); setAction(s.promo); };
+  const pickPlan = (s: Sel) => { setTariff(s.offering); setSims(s.sims); setTv(s.tv); setXs(s.extras ?? {}); setMonths(s.months); setMonthly(s.totalMinor); setFirstMonth(s.firstMonthMinor); setAction(s.promo); };
   const priceNow = tariff ? monthly ?? priceOf(tariff) : 0;
   const payNow = tariff ? firstMonth ?? priceNow : 0;
-  const extras = [tv ? "ТВ+" : "", sims ? `${sims} SIM` : ""].filter(Boolean).join(" и ");
+  const extras = [tv ? "ТВ+" : "", sims ? `${sims} SIM` : "", ...Object.entries(xs).map(([id, n]) => `${allT.find((t: any) => t.id === id)?.name ?? id}${n > 1 ? ` × ${n}` : ""}`)].filter(Boolean).join(" и ");
   const [otp, setOtp] = useState<string>();                 // confirmed SMS code of the phone
   const [ptype, setPtype] = useState<"prepaid" | "postpaid">("prepaid");   // TMF666 accountType of the new ЛС
-  const [geo, setGeo] = useState<Geo>();                    // the point the subscriber marked on the village map (for the installer)
-  const [geoOpen, setGeoOpen] = useState(false);
+  // the house was chosen on the village map at the first step: its id and coordinates (TMF673 geographicLocation) go with the
+  // order to CRM, OSS, УТО and WFM — the phone's geolocation is not asked again (13.12); a new house = back to the map
+  const houseGeo = (a: any): Geo | undefined => { const b = a?.geographicLocation?.bbox; return Array.isArray(b) && b.length >= 2 && Number.isFinite(+b[0]) && Number.isFinite(+b[1]) ? { lat: +b[1], lon: +b[0] } as Geo : undefined; };
+  const geo = houseGeo(addr);
   const [ssid, setSsid] = useState("");
 
   useEffect(() => {
@@ -107,8 +152,10 @@ export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOn
   const asked = useRef(0);
   const pick = async (a: any, auto = false) => {
     const n = ++asked.current;
-    setChecking(true); setAddr({ ...a, checking: true }); setGeo(undefined);
-    try { const v = await qualify(a); if (n !== asked.current) return; setAddr(v); if (auto && v.available) go(v.ont ? "qr" : "tariff"); }
+    setChecking(true); setAddr({ ...a, checking: true });
+    tell("house", `Выбрал дом: ${String(a.name ?? "").replace(/^(с\.\s*)?Маншук,\s*/, "")}`); tell("sq", "Проверяем, можно ли подключить", "run");
+    try { const v = await qualify(a); if (n !== asked.current) return; setAddr(v);
+      tell("sq", v.available ? `Подключение доступно${v.verdict ? ` · ${v.verdict}` : ""}` : `Нельзя подключить сейчас: ${whyNot(v.verdict).title}`, v.available ? "done" : "bad", v.checks); if (auto && v.available) go(v.ont ? "qr" : "tariff"); }
     catch { if (n === asked.current) setAddr({ ...a, available: false, verdict: "", failed: true }); }
     finally { if (n === asked.current) setChecking(false); }
   };
@@ -127,6 +174,28 @@ export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOn
   const idx = flow.indexOf(step);
   /** move to a step; the screen slides in from the side it comes from */
   function go(s: Step) { setErr(undefined); setDir(flow.indexOf(s) >= 0 && flow.indexOf(s) < idx ? "back" : "fwd"); setStep(s); }
+  // the stand: the step the subscriber has just finished (forward only)
+  const prevStep = useRef<Step>(step);
+  // the stand (14.12): the screen the subscriber is on is the CURRENT step (outline + pulse, no check yet); leaving it back — upcoming again
+  const RUN: Partial<Record<Step, [string, string]>> = { addr: ["house", "выбирает дом на карте"], tariff: ["tariff", "выбирает тариф"], date: ["slot", "выбирает время визита инсталлятора"], contacts: ["phone", "подтверждает телефон по SMS"] };
+  const running = useRef<string | null>(null);
+  const runNow = (key: string | null, text = "") => {
+    if (running.current && running.current !== key) tell(running.current, "", "wait");
+    running.current = key;
+    if (key) tell(key, text, "run");
+  };
+  useEffect(() => {
+    const was = prevStep.current; prevStep.current = step;
+    if (dir !== "back") {
+      if (was === "tariff" && step === "date" && tariff) { running.current = null; tell("tariff", `Тариф: ${tariff.name}${months ? ` на ${months / 12} ${months === 12 ? "год" : "года"}` : " без договора"}${extras ? ` + ${extras}` : ""}`); }
+      if (was === "date" && step === "contacts" && slot) { running.current = null; tell("slot", `Визит: ${dd(slot.validFor.startDateTime.slice(0, 10))}, ${slotLabel(slot)}`); }
+      if (step === "qr") { running.current = null; tell("tariff", "Модем уже дома — подключение без выезда"); }
+    }
+    const r = RUN[step];
+    if (r && !(step === "contacts" && otp)) runNow(r[0], r[1]);
+    else if (!r) runNow(null);
+  }, [step]);
+  useEffect(() => { if (otp) { running.current = null; tell("phone", "Телефон подтверждён по SMS"); runNow("order", "проверяет и оформляет заявку"); } }, [otp]);
   const back = () => { setErr(undefined); if (idx > 0) { setDir("back"); setStep(flow[idx - 1]); } else onBack(); };
 
   const contactsOk = me ? agree : name.trim().length >= 2 && !!otp && agree;
@@ -145,17 +214,18 @@ export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOn
     notificationContact: me?.phone ?? phone, channel: [{ id: "APP", name: "app", "@referredType": "SalesChannel" }],
     relatedParty: [{ id: cust.id, name: cust.name, role: "Customer", "@referredType": "Customer" }],
     note: [{ text: "Абонент принял договор-оферту в приложении DALACOM" }, ...(me ? [{ text: `Ещё один лицевой счёт абонента ${me.name}: вход в кабинет по SMS-коду` }] : otp ? [{ id: otp, author: "SMS", text: `Телефон ${phone} подтверждён SMS-кодом — договор-оферта подписан` }] : []),
-      ...(geo ? [{ text: `Точка для инсталлятора отмечена на карте села${geo.near ? `: рядом с домом ${geo.near}` : ""}` }] : []),
+      ...(geo ? [{ text: `Дом выбран на карте села: ${addr.name} (${addr.geographicLocation?.name ?? addr.id}), координаты из справочника адресов` }] : []),
       ...(promo ? [{ text: "Абонент согласился получать специальные предложения DALACOM" }] : [])],
     productOrderItem: [{ id: "1", action: "add", productOffering: { id: tariff.id, name: tariff.name }, ...extra,
       product: { place: [placeRef(addr)], productCharacteristic: [{ name: "paymentType", value: priceOf(tariff) > 0 ? ptype : "prepaid" }, ...(priceOf(tariff) > 0 ? [{ name: "contractTermMonths", value: months }] : []),
         ...(geo ? [{ name: "geoLocation", value: `${geo.lat.toFixed(6)},${geo.lon.toFixed(6)}` }] : []), ...chars] } },
       // options of the internet: each one its own item related to it (TMF622 productOrderItemRelationship reliesOn)
       ...(tv ? [{ id: "tv", action: "add", productOffering: { id: TV_ID }, productOrderItemRelationship: [{ id: "1", relationshipType: "reliesOn" }] }] : []),
-      ...Array.from({ length: sims ?? 0 }, (_, k) => ({ id: `sim${k + 1}`, action: "add", productOffering: { id: SIM_ID }, productOrderItemRelationship: [{ id: "1", relationshipType: "reliesOn" }] }))],
+      ...Array.from({ length: sims ?? 0 }, (_, k) => ({ id: `sim${k + 1}`, action: "add", productOffering: { id: SIM_ID }, productOrderItemRelationship: [{ id: "1", relationshipType: "reliesOn" }] })),
+      ...Object.entries(xs).flatMap(([oid, n]) => Array.from({ length: n }, (_, k) => ({ id: `x-${oid}-${k + 1}`, action: "add", productOffering: { id: oid }, productOrderItemRelationship: [{ id: "1", relationshipType: "reliesOn" }] })))],
     // the monthly sum shown in the Helper: the server recomputes it and refuses the order if the catalog price changed
     ...(monthly != null ? { orderTotalPrice: [{ priceType: "recurring", recurringChargePeriod: "month", price: { taxIncludedAmount: { unit: "KZT", value: monthly / 100 } } }] } : {}),
-  }, `${key}-order`);
+  }, `${key}-order-${attempt.current}`);
 
   /** ONT branch: order without a visit, then Apple Pay tops the balance up with the first month — OSS switches the line on */
   const paySelf = async () => {
@@ -167,17 +237,71 @@ export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOn
       description: "Apple Pay · Kaspi Gold ··4417 — первый месяц (тестовый платёж)" }, `${key}-topup`);
     setAccount(acc);
   };
-  /** visit branch: book the window, order, WFM picks the installer */
+  /** TMF646 POST appointment without a work order: WFM checks the time and fixes the installer in one step (409 SLOT_UNAVAILABLE → fresh times) */
+  const postHold = async (s: any, cust?: { id: string; name: string }) => {
+    let k = "";
+    const apt = await api("POST", TA.appointment, { validFor: s.validFor, relatedPlace: placeRef(addr), category: "installation",
+      // WFM: the installer of that exact time (role performer) comes with the slot
+      relatedParty: [...(cust ? [{ id: cust.id, name: cust.name, role: "Customer", "@referredType": "Customer" }] : []), ...(s.relatedParty ?? [])] },
+      `${key}-hold-${uid()}`, { headers: { "X-Visit-Hold": "1" }, onHeaders: (h) => { k = h.get("X-Hold-Key") ?? ""; } });
+    return { apt, key: k, at: Date.now(), start: s.validFor.startDateTime as string };
+  };
+  /** let the held time go (another time, back, a new house, the screen closed): TMF646 PATCH cancelled with the hold's key */
+  const release = (why: "released" | "left" = "released") => {
+    holdSeq.current++;
+    const h = hold.current; hold.current = null;
+    if (h?.key) api("PATCH", `${TA.appointment}/${h.apt.id}`, { status: "cancelled" }, undefined, { headers: { "X-Hold-Key": h.key } }).catch(() => {});
+    if (h) tellWfm(why);
+  };
+  const visitWords = (s: any) => ({ date: dd(s.validFor.startDateTime.slice(0, 10)), time: slotLabel(s) });
+  /** the subscriber picked a time: hold it in WFM at once — the stand shows «Время визита ✓, Инсталлятор назначен ✓» only after WFM's answer */
+  const pickSlot = async (s: any) => {
+    release(); setConflict(undefined); setHoldErr(undefined); setSlot(s);
+    if (!s) return;
+    const n = holdSeq.current;
+    tellWfm("time", visitWords(s)); setHolding(true);
+    try {
+      const h = await postHold(s);
+      if (n !== holdSeq.current) { if (h.key) api("PATCH", `${TA.appointment}/${h.apt.id}`, { status: "cancelled" }, undefined, { headers: { "X-Hold-Key": h.key } }).catch(() => {}); return; }
+      hold.current = h;
+      tellWfm("held", visitWords(s)); tell("slot", `Визит: ${dd(s.validFor.startDateTime.slice(0, 10))}, ${slotLabel(s)} · время закреплено`);
+    } catch (e: any) {
+      if (n !== holdSeq.current) return;
+      if (e instanceof ApiError && e.status === 409) {
+        setSlot(undefined); setConflict((c) => ({ msg: e.message, alt: e.details?.availableTimeSlot ?? [], n: (c?.n ?? 0) + 1 }));
+        tellWfm("conflict", visitWords(s));
+      } else { setHoldErr("Не удалось закрепить это время. Проверьте связь и выберите время ещё раз."); setSlot(undefined); tellWfm("released"); }
+    } finally { if (n === holdSeq.current) setHolding(false); }
+  };
+  // a new house or back to the tariff: the held time is let go; the screen closed: let go too
+  useEffect(() => { if ((step === "addr" || step === "tariff") && hold.current) { release(); setSlot(undefined); tell("slot", "", "wait"); } }, [step]);
+  useEffect(() => { if (step === "date") { if (hold.current && slot) tellWfm("held", visitWords(slot)); else tellWfm("open"); } }, [step]);
+  useEffect(() => () => { if (hold.current) release("left"); }, []);
+
+  /** visit branch: the held time (or a new hold), the order; WFM gives the work order to the installer of the hold */
   const book = async () => {
-    setBusy(true); setErr(undefined);
+    setBusy(true); setErr(undefined); tell("order", "Нажал «Оформить заявку»", "run");
+    let fresh: { apt: any; key: string } | null = null;
     try {
       const cust = await party();
-      const apt = await api("POST", TA.appointment, { validFor: slot.validFor, relatedPlace: placeRef(addr), category: "installation",
-        // WFM: the installer of that exact time (role performer) comes with the slot
-        relatedParty: [{ id: cust.id, name: cust.name, role: "Customer", "@referredType": "Customer" }, ...(slot.relatedParty ?? [])] }, `${key}-appointment`);
-      const o = await order(cust, { appointment: { id: apt.id, "@referredType": "Appointment" } }, []);
+      // a hold older than 20 minutes may be past WFM's hold time (DALACOM_SLOT_HOLD_MIN, 30 by default): hold again before the order
+      let h = hold.current && hold.current.start === slot.validFor.startDateTime && Date.now() - hold.current.at < 20 * 60_000 ? hold.current : null;
+      if (!h) { release(); h = fresh = await postHold(slot, cust); hold.current = h; }
+      const o = await order(cust, { appointment: { id: h.apt.id, "@referredType": "Appointment" } }, []);
+      hold.current = null;                                                // the order took the hold: nothing to release any more
       setAccount(o.billingAccount.id); setStep("booked");
-    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+    } catch (e: any) {
+      attempt.current++;
+      if (e instanceof ApiError && e.status === 409 && e.code === "SLOT_UNAVAILABLE") {
+        // the time was taken meanwhile: back to the calendar with WFM's current times
+        hold.current = null; setSlot(undefined); setConflict((c) => ({ msg: e.message, alt: e.details?.availableTimeSlot ?? [], n: (c?.n ?? 0) + 1 }));
+        tell("order", `Заявка не прошла: ${e.message}`, "bad"); tellWfm("conflict", visitWords(slot)); setDir("back"); setStep("date");
+      } else {
+        setErr(e.message); tell("order", `Заявка не прошла: ${e.message}`, "bad");
+        // the order was refused after a new hold: free the installer's time (TMF646 status cancelled)
+        if (fresh) release();
+      }
+    } finally { setBusy(false); }
   };
 
   /** Welcome — no payment: the ONT goes live at 1 Mbit/s right away */
@@ -193,7 +317,7 @@ export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOn
     <div className={`screen cx ${step === "addr" ? "cx--map" : ""}`}>
       <header className="cxh">
         <button type="button" className="cxh__b" onClick={back} aria-label="Назад"><Icon name="back" /></button>
-        <Wordmark className="cxh__wm" />
+        <a className="cxh__home" href="/app/" onClick={goHome} aria-label="DALACOM — на главную"><Wordmark className="cxh__wm" /></a>
         <span className="cxh__n">{`${Math.max(0, idx) + 1} из ${flow.length}`}</span>
         <div className="cxh__bar" role="progressbar" aria-label="Шаги заявки" aria-valuemin={1} aria-valuemax={flow.length} aria-valuenow={Math.max(0, idx) + 1}>
           {flow.map((s, i) => <i key={s} className={i <= idx ? "on" : ""} />)}
@@ -209,12 +333,12 @@ export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOn
       {step === "self" && ont && <div className="body cx__body">
         <div className="ont-ok"><span className="verdict__ic"><Icon name="check" /></span><div><b>ONT {ont.serial} найден</b><span>{ont.address.name}{ont.flat ? `, кв. ${ont.flat}` : ""}</span></div></div>
         <label className="lbl">Услуга</label>
-        {allT.length > 0 && <Builder all={allT} free initial={tariff?.id} initialSims={sims} initialTv={tv} onChange={pickPlan} />}
+        {allT.length > 0 ? <Builder all={allT} free initial={tariff?.id} initialSims={sims} initialTv={tv} initialExtras={xs} onChange={pickPlan} />
+          : <SkeletonBlock label="Загружаем тарифы"><SkeletonCard lines={4} action /></SkeletonBlock>}
         <div className="hint"><Icon name="lock" /> 1 Мбит/с работает всегда, пока ONT дома: приложение, Kaspi, банки и eGov.{extras ? ` Интернет включится сразу после оплаты, ${extras} — вместе с ним.` : ""}</div>
         {!free && <PayType v={ptype} onChange={setPtype} />}
         <Who me={me} name={name} setName={setName} phone={phone} setPhone={(v) => { setPhone(v); setOtp(undefined); }} otp={otp} setOtp={setOtp} />
-        <GeoRow geo={geo} onOpen={() => setGeoOpen(true)} onClear={() => setGeo(undefined)} />
-        <label className="chk2"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /><i aria-hidden="true" /><span><OfferText /></span></label>
+        <label className="chk2"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /><i aria-hidden="true" /><span><OfferText onAccept={() => setAgree(true)} /></span></label>
         {err && <div className="err">{err}</div>}
         {free || ptype === "postpaid" ? <button className="b" disabled={busy || !contactsOk || !tariff} onClick={connectFree}>{busy ? "Подключаем…" : free ? "Подключить бесплатно · 1 Мбит/с" : "Подключить · оплата по счёту"}</button>
           : <button className="b b--apple" disabled={!contactsOk || !tariff} onClick={() => setPay(true)}><span className="apple">Apple Pay</span>Оплатить {tariff ? tgm(payNow) : ""}</button>}
@@ -224,12 +348,13 @@ export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOn
       {step === "tariff" && <div className="body cx__body">
         <AddrCard addr={addr} house={house} onChange={() => go("addr")} />
         <h1 className="cx__t">{TITLE.tariff}</h1>
-        {tariff && <PlanCard t={tariff} price={priceNow} first={firstMonth} promo={action} sims={sims ?? 0} tv={!!tv} months={months} />}
+        {tariff ? <Appear><PlanCard t={tariff} price={priceNow} first={firstMonth} promo={action} sims={sims ?? 0} tv={!!tv} months={months} /></Appear>
+          : <SkeletonBlock label="Загружаем тариф"><SkeletonCard lines={5} action /></SkeletonBlock>}
         <button type="button" className={`cx__more ${editPlan ? "on" : ""}`} aria-expanded={editPlan} onClick={() => setEditPlan(!editPlan)}>
           <span>{editPlan ? "Свернуть" : "Изменить тариф, срок, SIM и ТВ+"}</span><Icon name="chev" /></button>
         {/* the Helper is always mounted (it reports the catalog defaults to the card), shown under the card on «Изменить» */}
         <div className={`cx__fold ${editPlan ? "cx__fold--on" : ""}`} inert={!editPlan}><div>
-          {allT.length > 0 && <Builder all={allT} initial={tariff?.id} initialSims={sims} initialTv={tv} onChange={pickPlan} />}
+          {allT.length > 0 && <Builder all={allT} initial={tariff?.id} initialSims={sims} initialTv={tv} initialExtras={xs} onChange={pickPlan} />}
         </div></div>
         <button className="b cx__go" disabled={!tariff} onClick={() => { setEditPlan(false); go("date"); }}>Выбрать время</button>
       </div>}
@@ -237,7 +362,9 @@ export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOn
       {step === "date" && <div className="body cx__body">
         <AddrCard addr={addr} house={house} onChange={() => go("addr")} />
         <h1 className="cx__t">{TITLE.date}</h1>
-        <DateStep addr={addr} slot={slot} from={tariff?.availableFrom ?? undefined} onSlot={setSlot} onNext={() => go("contacts")} />
+        <DateStep addr={addr} slot={slot} from={tariff?.availableFrom ?? undefined} onSlot={pickSlot} onNext={() => go("contacts")}
+          onDate={(d) => { release(); setSlot(undefined); setConflict(undefined); setHoldErr(undefined); tellWfm("date", { date: dd(d) }); }}
+          holding={holding} conflict={conflict} holdErr={holdErr} />
       </div>}
 
       {step === "contacts" && <div className="body cx__body">
@@ -249,16 +376,14 @@ export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOn
         </div>
         <PayType v={ptype} onChange={setPtype} />
         <Who me={me} name={name} setName={setName} phone={phone} setPhone={(v) => { setPhone(v); setOtp(undefined); }} otp={otp} setOtp={setOtp} />
-        <GeoRow geo={geo} onOpen={() => setGeoOpen(true)} onClear={() => setGeo(undefined)} />
         <label className="chk2"><input type="checkbox" checked={promo} onChange={(e) => setPromo(e.target.checked)} /><i aria-hidden="true" /><span>Хочу получать специальные предложения от DALACOM</span></label>
-        <label className="chk2"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /><i aria-hidden="true" /><span><OfferText /></span></label>
+        <label className="chk2"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /><i aria-hidden="true" /><span><OfferText onAccept={() => setAgree(true)} /></span></label>
         {err && <div className="err">{err}</div>}
         <button className="b cx__go" disabled={busy || !contactsOk} onClick={book}>{busy ? "Оформляем…" : "Оформить заявку"}</button>
         <div className="hint cx__hint">Инсталлятора назначит система. {ptype === "postpaid" ? "Месяц считается от дня подключения: счёт — на следующий день после месяца, оплатить за 9 дней." : "Первый месяц — в приложении до визита или в день подключения."}</div>
       </div>}
       </div>
 
-      {geoOpen && addr && <GeoSheet addr={addr} geo={geo} onClose={() => setGeoOpen(false)} onPick={(g) => { setGeo(g); setGeoOpen(false); }} />}
       {pay && tariff && <ApplePay amount={payNow} label={`DALACOM · ${tariff.name}`} onCancel={() => setPay(false)} onPay={paySelf} onDone={() => { setPay(false); setStep("activating"); }} />}
     </div>
   );
@@ -270,8 +395,6 @@ export const shortAddr = (n: string = "") => n.replace(/^(с\.\s*)?Маншук,
 /** step 1 (the mockup's first screen): the village map, and a sheet with the search, the chosen house and its verdict.
  *  A tap on a house of the map or a found address asks TMF645; the button goes on only for a house that can be connected. */
 function AddrStep({ addr, checking, onHouse, onAddr, onClear, onNext }: { addr: any; checking: boolean; onHouse: (id: string) => void; onAddr: (a: any) => void; onClear: () => void; onNext: () => void }) {
-  const data = useVpts();
-  const subs = useSubs();
   const [q, setQ] = useState("");
   const [found, setFound] = useState<any[]>();
   const [open, setOpen] = useState(false);
@@ -294,7 +417,7 @@ function AddrStep({ addr, checking, onHouse, onAddr, onClear, onNext }: { addr: 
   const tone = !addr ? "idle" : busy ? "wait" : addr.failed ? "warn" : addr.available ? (addr.ont ? "ont" : "ok") : u && ["connected", "pending"].includes(u.kind) ? "info" : "warn";
   return (
     <div className="cxm">
-      <div className="cxm__map">{data ? <VMap data={data} subs={subs} selected={addr?.id} focus={addr?.id} network="light" onHouse={(h) => { if (h.id !== here.current) onHouse(h.id); }} label="Карта села Маншук: выберите свой дом" /> : <div className="vm" aria-busy="true" />}</div>
+      <div className="cxm__map"><Map3D selected={addr?.id} onHouse={(id) => { if (id !== here.current) onHouse(id); }} label="Карта села Маншук: выберите свой дом" /></div>
       <section className="cxs" aria-label="Ваш адрес">
         <i className="cxs__grip" aria-hidden="true" />
         <h1 className="cxs__t">Ваш адрес</h1>
@@ -312,7 +435,7 @@ function AddrStep({ addr, checking, onHouse, onAddr, onClear, onNext }: { addr: 
         {addr ? <div className={`cxs__h cxs__h--${tone}`} aria-live="polite">
           <span className="cxs__hi"><Icon name="pin" /></span>
           <div className="grow"><b>{shortAddr(addr.name)}</b>
-            <span className="cxs__st"><i aria-hidden="true" />{busy ? "Проверяем сеть у дома…" : addr.failed ? "Не удалось проверить дом. Попробуйте ещё раз." : addr.available ? (addr.ont ? "Роутер уже стоит — быстрое подключение" : "Подключение доступно") : u!.title}</span></div>
+            <span className="cxs__st">{busy ? <span className="cxs__sk" role="status" aria-busy="true"><span className="sr-only">Проверяем сеть у дома</span><Skeleton w={170} h={12} /></span> : <i aria-hidden="true" />}{busy ? null : addr.failed ? "Не удалось проверить дом. Попробуйте ещё раз." : addr.available ? (addr.ont ? "Роутер уже стоит — быстрое подключение" : "Подключение доступно") : u!.title}</span></div>
           <button type="button" className="cxs__chg" onClick={clear} aria-label="Выбрать другой дом"><Icon name="close" /></button>
         </div> : <p className="cxs__idle">Нажмите на свой дом на карте или найдите его по адресу. Например: <button type="button" className="lnk" onClick={() => { setQ("Победы 11"); setOpen(true); }}>Победы, 11</button>; ЖК, ONT в каждой квартире: <button type="button" className="lnk" onClick={() => { setQ("Атамекен 8а"); setOpen(true); }}>Атамекен, 8а</button></p>}
         {u && <p className="cxs__why">{u.text}</p>}
@@ -359,7 +482,7 @@ function PlanCard({ t, price, first, promo, sims, tv, months }: { t: any; price:
 }
 const SimIcon = () => <svg className="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"><path d="M7 3h7.5L18 6.5V21H7Z" /><path d="M10 11.5h5v6h-5zM12.5 11.5v6M10 14.5h5" strokeWidth="1.4" /></svg>;
 
-type Geo = { lat: number; lon: number; x: number; y: number; near?: string };
+type Geo = { lat: number; lon: number };
 /** prepaid (аванс) or postpaid (по счёту): the TMF666 accountType of the new ЛС — two segments and one line about the chosen one */
 function PayType({ v, onChange }: { v: "prepaid" | "postpaid"; onChange: (v: "prepaid" | "postpaid") => void }) {
   const OPTS = [["prepaid", "Аванс", "Оплата за месяц вперёд. Не хватило — 1\u00a0Мбит/\u2060с, без долга"], ["postpaid", "Постоплата", "Месяц от дня подключения, счёт после него, 9 дней на оплату"]] as const;
@@ -379,66 +502,6 @@ function Who({ me, name, setName, phone, setPhone, otp, setOtp }: { me?: { name:
     <PhoneConfirm phone={phone} onPhone={setPhone} confirmed={otp} onConfirmed={setOtp} />
   </>;
 }
-/** «Геопозиция · необязательно» (the mockup): opens the village map to mark the gate; once marked — where, and «убрать» */
-function GeoRow({ geo, onOpen, onClear }: { geo?: Geo; onOpen: () => void; onClear: () => void }) {
-  return <div className={`grw ${geo ? "grw--ok" : ""}`}>
-    <button type="button" className="grw__b" onClick={onOpen}>
-      <Icon name="navigate" />
-      <span className="grw__t"><b>Геопозиция</b>{geo ? <span> · {geo.near ?? "точка отмечена"}</span> : <span className="muted"> · необязательно</span>}</span>
-      <Icon name="chev" />
-    </button>
-    {geo && <button type="button" className="lnk grw__x" onClick={onClear}>убрать</button>}
-  </div>;
-}
-
-/** Where exactly the installer should come — on our village map, not the phone's GPS (the user's rule, 10.12):
- *  the map opens on the chosen house, one finger moves it under a fixed pin, the card says which house the pin is at.
- *  «Я здесь» uses the phone's position only to move the map there. The point becomes WGS 84 (vmap.tsx toLatLon). */
-function GeoSheet({ addr, geo, onClose, onPick }: { addr: any; geo?: Geo; onClose: () => void; onPick: (g: Geo) => void }) {
-  const data = useVpts();
-  const map = useRef<VMapApi>(null);
-  const [pt, setPt] = useState<{ x: number; y: number } | null>(null);
-  const [moving, setMoving] = useState(false);
-  const [note, setNote] = useState<string>();
-  useEffect(() => { const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }; document.addEventListener("keydown", esc); return () => document.removeEventListener("keydown", esc); }, [onClose]);
-  const me = data && addr ? data.houses.find((h) => h.id === addr.id) : null;
-  const start = geo && data ? toXY(data, geo.lat, geo.lon) : me ? me.p : null;
-  useEffect(() => { if (data && start) { map.current?.fly(start[0], start[1], 160); setPt({ x: start[0], y: start[1] }); } }, [data]);
-  // the house nearest to the pin, and how far the pin is from the chosen address (metres: the map is in metres)
-  const near = pt && data ? data.houses.reduce((b: any, h) => { const d = Math.hypot(h.p[0] - pt.x, h.p[1] - pt.y); return !b || d < b.d ? { h, d } : b; }, null) : null;
-  const far = pt && me ? Math.round(Math.hypot(me.p[0] - pt.x, me.p[1] - pt.y)) : null;
-  const nearTxt = near && near.d < 40 ? houseLabel(near.h) : undefined;
-  const locate = () => {
-    setNote(undefined);
-    if (!("geolocation" in navigator)) { setNote("Телефон не даёт геопозицию — передвиньте карту сами"); return; }
-    navigator.geolocation.getCurrentPosition((p) => {
-      if (!data) return;
-      const [x, y] = toXY(data, p.coords.latitude, p.coords.longitude), [x0, y0, x1, y1] = data.bounds;
-      if (x < x0 - 200 || x > x1 + 200 || y < y0 - 200 || y > y1 + 200) { setNote("Вы сейчас не в Маншуке — передвиньте карту к своему дому"); return; }
-      map.current?.fly(x, y, 160);
-    }, () => setNote("Нет доступа к геопозиции — передвиньте карту сами"), { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
-  };
-  return (
-    <div className="gs" role="dialog" aria-modal="true" aria-label="Геопозиция для инсталлятора">
-      <header className="gs__h">
-        <button type="button" className="cxh__b" onClick={onClose} aria-label="Закрыть"><Icon name="close" /></button>
-        <div><h2>Где вас найти</h2><p>Передвиньте карту: метка покажет, куда подойти инсталлятору</p></div>
-      </header>
-      <div className="gs__map">
-        {data && <VMap ref={map} data={data} focus={addr?.id} span={160} network="none" label="Карта села: отметьте точку"
-          onMove={(c) => { setMoving(c.moving); if (!c.moving) setPt({ x: c.x, y: c.y }); }} />}
-        <div className={`gs__pin ${moving ? "gs__pin--up" : ""}`} aria-hidden="true"><svg viewBox="-12 -30 24 32"><path d="M0 0C-2.6-5-10-11-10-18.5a10 10 0 0 1 20 0C10-11 2.6-5 0 0Z" /><circle cy="-18.5" r="3.6" /></svg><i /></div>
-        <button type="button" className="gs__me" onClick={locate}><Icon name="navigate" />Я здесь</button>
-      </div>
-      <div className="gs__card" aria-live="polite">
-        <b translate={nearTxt ? "no" : undefined}>{moving ? "Отпустите карту…" : nearTxt ?? (pt ? "Точка на карте" : "Передвиньте карту к своему дому")}</b>
-        <span>{note ?? (far != null && !moving ? (far < 25 ? "Это ваш дом" : `До вашего дома: ${far} м`) : " ")}</span>
-        <button type="button" className="b" disabled={!pt || moving || !data} onClick={() => { if (!pt || !data) return; const w = toLatLon(data, pt.x, pt.y); onPick({ ...w, x: pt.x, y: pt.y, near: nearTxt }); }}>Готово</button>
-      </div>
-    </div>
-  );
-}
-
 /** QR step: the sticker of the ONT in the house. A phone scans it with its camera (the QR opens this app with ?ont=) or connects this ONT with one tap. */
 function QrStep({ addr, onScan, err }: { addr: any; onScan: (serial: string) => void; err?: string }) {
   const [cam, setCam] = useState(false);
@@ -496,7 +559,7 @@ function FlatPick({ addr, onScan, err }: { addr: any; onScan: (serial: string) =
     <div className="body">
       <div className="flats__a"><Icon name="pin" /><span translate="no">{String(addr.name ?? "").replace(/^Маншук,\s*/, "")}</span></div>
       <p className="lead">В доме ONT уже стоит в каждой квартире. Выберите свою — или отсканируйте QR-код на ONT.</p>
-      {!list ? <div className="muted">Загрузка квартир…</div> : <>
+      {!list ? <SkeletonBlock label="Загружаем квартиры" className="flats-skel">{[0, 1, 2].map((k) => <div key={k} className="flats-skel__e"><Skeleton h={14} w="60%" />{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} h={52} r={12} />)}</div>)}</SkeletonBlock> : <>
         {(() => {
           const btn = (f: any) => <button key={f.flat} type="button" role="radio" aria-checked={sel?.flat === f.flat} disabled={f.taken}
             className={`flats__i ${sel?.flat === f.flat ? "on" : ""} ${f.taken ? `is-${f.state}` : ""}`} title={f.taken ? (f.state === "pending" ? "Заявка уже оформлена" : "Уже подключена") : `Квартира ${f.flat}`}
@@ -524,31 +587,13 @@ function FlatPick({ addr, onScan, err }: { addr: any; onScan: (serial: string) =
   );
 }
 
-function Scanner({ onCode, onClose }: { onCode: (text: string) => void; onClose: () => void }) {
-  const v = useRef<HTMLVideoElement>(null);
-  const [err, setErr] = useState<string>();
-  useEffect(() => {
-    let stream: MediaStream | undefined, timer: any, stop = false;
-    (async () => {
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
-        if (stop) return;
-        v.current!.srcObject = stream; await v.current!.play();
-        const det = new (window as any).BarcodeDetector({ formats: ["qr_code"] });
-        const loop = async () => { if (stop) return; try { const r = await det.detect(v.current); if (r[0]?.rawValue) { onCode(r[0].rawValue); return; } } catch { /* next frame */ } timer = setTimeout(loop, 250); };
-        loop();
-      } catch { setErr("Нет доступа к камере. Разрешите доступ к камере в настройках телефона."); }
-    })();
-    return () => { stop = true; clearTimeout(timer); stream?.getTracks().forEach((t) => t.stop()); };
-  }, []);
-  return <div className="scanner"><video ref={v} muted playsInline /><i className="scanner__frame" />{err && <div className="err">{err}</div>}<button className="ib ib--light scanner__x" onClick={onClose} aria-label="Закрыть камеру"><Icon name="close" /></button></div>;
-}
-
 /** Month calendar for a year ahead (TMF646 searchTimeSlot, asked month by month) and the hourly visit times of the chosen day */
 const WDAY_FULL = ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"];
-export function DateStep({ addr, slot, from = "", onSlot, onNext, spec, next = "К оформлению" }: { addr: any; slot: any; from?: string; onSlot: (s: any) => void; onNext: () => void;
+export function DateStep({ addr, slot, from = "", onSlot, onNext, spec, next = "К оформлению", onDate, holding, conflict, holdErr }: { addr: any; slot: any; from?: string; onSlot: (s: any) => void; onNext: () => void;
   /** the kind of work (TMF713 WorkSpecification of WFM): its norm sets the length of the visit */
-  spec?: string; next?: string }) {
+  spec?: string; next?: string;
+  /** a day picked (the stand's WFM lane); holding: WFM is checking the picked time; conflict: the time was taken — WFM's current times */
+  onDate?: (d: string) => void; holding?: boolean; conflict?: { msg: string; alt: any[]; n: number }; holdErr?: string }) {
   // the offering is sold from its launch (TMF620 validFor.startDateTime): earlier visit days are not offered
   const sold = (s: any) => s.validFor.startDateTime.slice(0, 10) >= from;
   const [today, setToday] = useState<string>();
@@ -560,25 +605,32 @@ export function DateStep({ addr, slot, from = "", onSlot, onNext, spec, next = "
   /** WFM of the tech module answers exact times (start, end = start + the norm of the work, the installer of that time) */
   const [exact, setExact] = useState(false);
   const [dayExact, setDayExact] = useState<Record<string, any[]>>({});
+  const [failed, setFailed] = useState(false);                            // a failed ask: plain words and «Повторить»
+  const [round, setRound] = useState(0);
   useEffect(() => {                                                        // first ask: today from the search date, the nearest free day
+    if (today) return;
     api("POST", TA.slots, { relatedPlace: placeRef(addr), ...work }).then((r) => {
       setExact((r.relatedEntity ?? []).some((e: any) => e?.["@referredType"] === "WorkSpecification"));
       const first = (r.availableTimeSlot ?? []).find(sold)?.validFor.startDateTime as string | undefined;
       const off = first ? /([+-]\d\d):(\d\d)$/.exec(first) : null;
       const t = new Date(Date.parse(r.searchDate) + (off ? (Number(off[1]) * 60 + Math.sign(Number(off[1])) * Number(off[2])) * 60000 : 0)).toISOString().slice(0, 10);
       setToday(t); setYm((first ?? (from > t ? from : t)).slice(0, 7)); setDate((d) => d || (first?.slice(0, 10) ?? ""));
-    });
-  }, []);
+    }, () => setFailed(true));
+  }, [round]);
   useEffect(() => {
     if (!ym || slots[ym]) return;
     const end = addDays(`${nextYm(ym)}-01`, -1);
-    ask(`${ym}-01`, end).then((r) => setSlots((m) => ({ ...m, [ym]: (r.availableTimeSlot ?? []).filter(sold) })));
-  }, [ym]);
+    ask(`${ym}-01`, end).then((r) => setSlots((m) => ({ ...m, [ym]: (r.availableTimeSlot ?? []).filter(sold) })), () => setFailed(true));
+  }, [ym, round]);
   useEffect(() => {                                                        // exact times: the whole chosen day from WFM
     if (!exact || !date || dayExact[date]) return;
-    ask(date, date).then((r) => setDayExact((m) => ({ ...m, [date]: (r.availableTimeSlot ?? []).filter(sold) })), () => setDayExact((m) => ({ ...m, [date]: [] })));
-  }, [exact, date]);
-  if (!today || !ym) return <div className="muted cx__wait"><span className="spin" />Смотрим загрузку инсталляторов…</div>;
+    ask(date, date).then((r) => setDayExact((m) => ({ ...m, [date]: (r.availableTimeSlot ?? []).filter(sold) })), () => setFailed(true));
+  }, [exact, date, round]);
+  const retry = () => { setFailed(false); setRound((r) => r + 1); };
+  // the time was taken: the shown free times are stale — ask WFM again (the month and the chosen day)
+  useEffect(() => { if (!conflict) return; setSlots({}); setDayExact({}); setRound((r) => r + 1); }, [conflict?.n]);
+  const failBox = failed && <LoadError text="Не удалось получить свободное время визита. Проверьте связь и попробуйте ещё раз." onRetry={retry} />;
+  if (!today || !ym) return failBox || <SkeletonBlock label="Загружаем свободное время" className="cal cal--skel"><SkeletonCalendar rows={5} /></SkeletonBlock>;
   const last = addDays(today, 365);
   const ms = slots[ym];
   const has = new Set((ms ?? []).map((s) => s.validFor.startDateTime.slice(0, 10)));
@@ -599,27 +651,34 @@ export function DateStep({ addr, slot, from = "", onSlot, onNext, spec, next = "
           <span>{MONTHS_FULL[Number(ym.slice(5, 7)) - 1]} {ym.slice(0, 4)}</span>
           <button type="button" className="cal__nav cal__nav--r" disabled={!canNext} onClick={() => go(nextYm(ym))} aria-label="Следующий месяц"><Icon name="back" /></button></div>
         <div className="cal__w">{["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"].map((w) => <span key={w}>{w}</span>)}</div>
-        <div className="cal__g">{cells.map((c) => {
+        {!ms ? <div className="cal__g cal__g--skel" role="status" aria-busy="true"><span className="sr-only">Загружаем свободные дни</span>{cells.map((c) => <Skeleton key={c} h={38} r={12} style={c.slice(0, 7) === ym ? undefined : { visibility: "hidden" }} />)}</div>
+        : <div className="cal__g skel-in">{cells.map((c) => {
           const inM = c.slice(0, 7) === ym;
           if (!inM) return <span key={c} className="cal__d cal__d--out" aria-hidden />;
           const ok = !!ms && has.has(c) && c <= last;
           return <button key={c} type="button" role="gridcell" disabled={!ok} aria-selected={date === c} aria-label={`${Number(c.slice(8, 10))} ${MONTHS_FULL[Number(c.slice(5, 7)) - 1]}${ok ? "" : " — нет свободного времени"}`}
             className={`cal__d ${date === c ? "on" : ""} ${c === today ? "today" : ""} ${c < today ? "past" : ""}`}
-            onClick={() => { setDate(c); onSlot(undefined); }}>{Number(c.slice(8, 10))}</button>;
-        })}</div>
-        {!ms && <div className="cal__load"><span className="spin" /></div>}
+            onClick={() => { setDate(c); if (onDate) onDate(c); else onSlot(undefined); }}>{Number(c.slice(8, 10))}</button>;
+        })}</div>}
       </div>
+      {failBox}
+      {conflict && <div className="cst cst--warn slotc" role="alert"><b>Это время только что заняли</b>
+        <span>{conflict.alt.length ? "Свободно сейчас — выберите любое:" : "Выберите другое время в календаре."}</span>
+        {conflict.alt.length > 0 && <div className="slotc__alt">{conflict.alt.slice(0, 6).map((s) => <button key={`${s.validFor.startDateTime}-${s.relatedParty?.[0]?.id ?? ""}`} type="button" className="slotc__b"
+          onClick={() => { setDate(s.validFor.startDateTime.slice(0, 10)); onSlot(s); }}>{dd(s.validFor.startDateTime.slice(0, 10))}, {slotLabel(s)}</button>)}</div>}</div>}
+      {holdErr && <div className="err" role="alert">{holdErr}</div>}
       {date ? <>
         <h2 className="cx__h2"><DayMon iso={date} />{date.slice(0, 4) !== today.slice(0, 4) ? ` ${date.slice(0, 4)}` : ""}<span className="cx__h2s">{WDAY_FULL[wdOf(date)]}</span></h2>
         {exact ? <div className="slots" role="radiogroup" aria-label="Время визита">
-          {!dayExact[date] && <div className="muted cx__wait"><span className="spin" />Смотрим свободное время…</div>}
+          {!dayExact[date] && !failed && <SkeletonBlock label="Загружаем свободное время"><SkeletonSlots count={4} /></SkeletonBlock>}
           {(dayExact[date] ?? []).map((s) => {
             const on = slot?.validFor.startDateTime === s.validFor.startDateTime;
             return <label key={s.validFor.startDateTime} className={`slot ${on ? "on" : ""}`}>
               <input type="radio" name="slot" checked={on} onChange={() => onSlot(s)} /><i aria-hidden="true" />
-              <b>{s.validFor.startDateTime.slice(11, 16)} – {String(s.validFor.endDateTime ?? "").slice(11, 16)}</b>{s.relatedParty?.[0]?.name ? <span translate="no">{s.relatedParty[0].name}</span> : null}</label>;
+              <b>{s.validFor.startDateTime.slice(11, 16)} – {String(s.validFor.endDateTime ?? "").slice(11, 16)}</b>{s.relatedParty?.[0]?.name ? <span translate="no">{s.relatedParty[0].name}</span> : null}
+              {s.recommended ? <><span className="slot__br" aria-hidden="true" /><span className="slot__recw"><em className="slot__rec">Рекомендуем</em></span></> : null}</label>;
           })}
-        </div> : <div className="slots" role="radiogroup" aria-label="Время визита">
+        </div> : !slots[date.slice(0, 7)] ? <SkeletonBlock label="Загружаем свободное время"><SkeletonSlots count={4} /></SkeletonBlock> : <div className="slots" role="radiogroup" aria-label="Время визита">
           {HOURS.map((h) => {
             const s = daySlots.find((x) => Number(x.validFor.startDateTime.slice(11, 13)) === h);
             const on = !!s && slot?.validFor.startDateTime === s.validFor.startDateTime;
@@ -628,10 +687,11 @@ export function DateStep({ addr, slot, from = "", onSlot, onNext, spec, next = "
               <b>{hh(h)} – {hh(h + 1)}</b>{!s && <span>все инсталляторы заняты</span>}</label>;
           })}
         </div>}
-        {(exact ? dayExact[date]?.length === 0 : !daySlots.length) && <div className="empty">На этот день всё занято — выберите другой</div>}
+        {(exact ? dayExact[date]?.length === 0 : !!slots[date.slice(0, 7)] && !daySlots.length) && <div className="empty">На этот день всё занято — выберите другой</div>}
       </> : <div className="hint">Выберите день визита в календаре</div>}
       <div className="hint"><Icon name="users" /> {exact ? "Точное время визита. Инсталлятора назначит система: свободного именно в это время, с лучшим баллом." : "Инсталлятора назначит система: свободного в это время и с лучшим рейтингом."}</div>
-      <button type="button" className="b cx__go" disabled={!slot} onClick={onNext}>{next}</button>
+      {slot && holding !== undefined && <div className="hint slotc__st" role="status" aria-live="polite">{holding ? <><Icon name="clock" /> Проверяем, что время свободно, и закрепляем инсталлятора…</> : <><Icon name="check" /> Время закреплено за вами до оформления заявки</>}</div>}
+      <button type="button" className="b cx__go" disabled={!slot || holding} onClick={onNext}>{next}</button>
     </>
   );
 }
@@ -663,9 +723,12 @@ export function ApplePay({ amount, label, onPay, onCancel, onDone }: { amount: n
   );
 }
 
-/** after Apple Pay: OSS switches the preinstalled ONT on; the screen follows the real state of the account */
+/** after Apple Pay: OSS switches the preinstalled ONT on; the screen follows the real state of the account.
+ *  Live → «Интернет подключён!» → «Настроить Wi-Fi» (SSID + password to the ONT via OSS ACS / TR-069) or «Настроить позже». */
 function Activating({ account, wifi, onDone }: { account: string; wifi?: { ssid: string; own: boolean }; onDone: () => void }) {
   const [a, setA] = useState<any>();
+  const [view, setView] = useState<"main" | "wifi" | "ready">("main");
+  const [ready, setReady] = useState<string>("");
   useEffect(() => {
     let stop = false;
     const tick = async () => { try { const x = await api("GET", `${D}/app/accounts/${account}`); if (!stop) setA(x); } catch { /* retry */ } if (!stop) setTimeout(tick, 900); };
@@ -675,15 +738,102 @@ function Activating({ account, wifi, onDone }: { account: string; wifi?: { ssid:
   const p = a?.products?.[0];
   const live = p?.status === "active";
   const o = a?.orders?.[0];
+  if (live && view === "wifi") return <WifiSetup account={account} ontSerial={p.ontSerial} current={p.wifiSsid ?? wifi?.ssid} onBack={() => setView("main")} onSaved={(s) => { setReady(s); setView("ready"); }} />;
+  if (live && view === "ready") return <WifiReady ssid={ready} onDone={onDone} />;
+  const fee = p?.promo?.priceMinor ?? p?.price;
+  const prepaid = a?.paymentType === "prepaid";
+  const paidTo = prepaid && a?.paidUntil ? addDays(a.paidUntil, -1) : undefined;
+  const dl = (d?: string) => (d ? `${Number(d.slice(8, 10))} ${MGEN[Number(d.slice(5, 7)) - 1]}` : "—");
   return (
     <div className="screen">
       <div className={`act ${live ? "act--live" : ""}`}>
         <div className="act__ring"><span className="act__ic"><Icon name={live ? "check" : "router"} /></span></div>
-        <h2>{live ? "Интернет работает!" : "Включаем ваш ONT…"}</h2>
-        <p>{live ? <>Скорость <b>{speedOf(p.tariffProfile ?? p.profile)} Мбит/с</b>. {wifi ? <>Сеть Wi-Fi <b>{wifi.ssid}</b>{wifi.own ? ", пароль — ваш." : ", пароль — на наклейке ONT. Сменить его можно в кабинете после подключения."}</> : "Wi-Fi и пароль — на той же наклейке ONT."}</> : "Сеть регистрирует ONT и открывает порт — обычно несколько секунд."}</p>
-        {o && <ol className="trk trk--light">{o.steps.map((s: any, i: number) => <li key={s.key} className={s.done ? "done" : o.steps.findIndex((x: any) => !x.done) === i ? "cur" : ""}><i>{s.done ? <Icon name="check" /> : i + 1}</i><span>{s.title}{s.note ? <em>{s.note}</em> : null}</span></li>)}</ol>}
-        {live && <div className="act__sum"><span>{p.price && a.paymentType === "prepaid" ? "Списано за месяц" : "Абонплата"}</span><b>{p.price ? <>{tgm(p.promo?.priceMinor ?? p.price)}{a.paymentType === "postpaid" ? " в месяц · счёт после месяца" : ""}</> : "0 ₸ · без срока"}</b><span>Лицевой счёт</span><b>{a.id}</b></div>}
-        <button className="b b--white" disabled={!live} onClick={onDone}>{live ? "В личный кабинет" : "Подключаем…"}</button>
+        <h2>{live ? "Интернет подключён!" : "Включаем ваш ONT…"}</h2>
+        <p>{live ? "Ваш домашний интернет готов к работе." : "Сеть регистрирует ONT и открывает порт — обычно несколько секунд."}</p>
+        {!a && <SkeletonBlock label="Загружаем заказ" className="act__skel"><SkeletonText lines={4} h={14} gap={14} /></SkeletonBlock>}
+        {!live && o && <ol className="trk trk--light">{o.steps.map((s: any, i: number) => <li key={s.key} className={s.done ? "done" : s.bad ? "bad" : o.steps.findIndex((x: any) => !x.done) === i ? "cur" : ""}><i>{s.done ? <Icon name="check" /> : i + 1}</i><span>{s.title}{s.note ? <em>{s.note}</em> : null}</span></li>)}</ol>}
+        {live && <div className="act__sum">
+          <span>Скорость</span><b>{speedOf(p.tariffProfile ?? p.profile)} Мбит/с</b>
+          <span>Тариф</span><b>{String(p.name ?? "").replace(/^DALACOM\s+/, "")}</b>
+          <span>Абонплата</span><b>{fee ? <>{tgm(fee)}/мес{p.promo ? <small className="act__promo"> · акция −{p.promo.percentage} %</small> : null}</> : "0 ₸ · без срока"}</b>
+          {fee && prepaid && paidTo ? <><span>Оплачено по</span><b>{dl(paidTo)}</b></> : null}
+          {fee && prepaid && a?.next?.date ? <><span>Следующее списание</span><b>{dl(a.next.date)}</b></> : null}
+          {fee && !prepaid && a?.next?.kind === "bill" ? <><span>Первый счёт</span><b>{dl(a.next.date)}, оплатить до {dl(a.next.dueDate)}</b></> : null}
+          <span>Лицевой счёт</span><b>{a.id}</b>
+        </div>}
+        {live && <p className="act__hint">Теперь вы можете задать удобное название и пароль для своей сети Wi-Fi.</p>}
+        <button className="b b--white" disabled={!live} onClick={() => setView("wifi")}>{live ? "Настроить Wi-Fi →" : "Подключаем…"}</button>
+        {live && <button className="act__later" onClick={onDone}>Настроить позже</button>}
+      </div>
+    </div>
+  );
+}
+
+/** password strength for the meter — technical hint only (length and character kinds), not a policy */
+export const wifiStrength = (pw: string): 0 | 1 | 2 | 3 => {
+  if (pw.length < 8) return 0;
+  const kinds = [/[a-zа-яё]/, /[A-ZА-ЯЁ]/, /\d/, /[^\w\s]/].filter((r) => r.test(pw)).length;
+  return pw.length >= 12 && kinds >= 3 ? 3 : kinds >= 2 ? 2 : 1;
+};
+const STRENGTH = ["Слишком короткий", "Слабый", "Средний", "Надёжный"];
+const WIFI_STAGES = ["Передаём настройки", "Обновляем параметры роутера", "Проверяем результат", "Настройки успешно сохранены"];
+
+/** «Настройте свой Wi-Fi»: the name and password go to OSS (ACS / TR-069); «сохранено» only after OSS confirms — offline ONT → an error, nothing applied */
+export function WifiSetup({ account, ontSerial, current, onBack, onSaved }: { account: string; ontSerial?: string; current?: string; onBack: () => void; onSaved: (ssid: string) => void }) {
+  const [name, setName] = useState<string>(current ?? (ontSerial ? `DALACOM-${String(ontSerial).slice(-3)}` : ""));
+  const [pw, setPw] = useState(""), [pw2, setPw2] = useState(""), [show, setShow] = useState(false);
+  const [stage, setStage] = useState(-1), [err, setErr] = useState("");
+  const timers = useRef<any[]>([]);
+  useEffect(() => () => timers.current.forEach(clearTimeout), []);
+  const st = wifiStrength(pw);
+  const bad = !name.trim() ? "Введите название сети" : name.trim().length > 32 ? "Название сети — до 32 символов" : pw.length < 8 ? "Пароль — не короче 8 символов" : pw.length > 63 ? "Пароль — до 63 символов" : pw !== pw2 ? "Пароли не совпадают" : "";
+  const busy = stage >= 0 && stage < 3;
+  const save = async () => {
+    if (bad || busy) return;
+    setErr(""); setStage(0);
+    timers.current.push(setTimeout(() => setStage((x) => (x === 0 ? 1 : x)), 700));
+    try {
+      const r = await api("POST", `${D}/app/accounts/${account}/wifi`, { ssid: name.trim(), password: pw });
+      if (!r?.applied) throw new Error("Роутер не подтвердил настройки");
+      setStage(2);
+      timers.current.push(setTimeout(() => setStage(3), 450), setTimeout(() => onSaved(r.ssid ?? name.trim()), 1300));
+    } catch (e: any) { timers.current.forEach(clearTimeout); setStage(-1); setErr(e?.message ?? "Не удалось сохранить настройки"); }
+  };
+  return (
+    <div className="screen">
+      <div className="head"><button className="ib" onClick={onBack} disabled={busy} aria-label="Назад"><Icon name="back" /></button><b className="head__t">Wi-Fi</b></div>
+      <div className="body wfs">
+        <h2 className="wfs__t">Настройте свой Wi-Fi</h2>
+        <p className="muted">Придумайте название и пароль для вашей домашней сети.</p>
+        {stage < 0 ? <>
+          <label className="lbl" htmlFor="wf-ssid">Название сети (SSID)</label>
+          <input id="wf-ssid" className="in" value={name} maxLength={32} autoComplete="off" spellCheck={false} onChange={(e) => setName(e.target.value)} />
+          <label className="lbl" htmlFor="wf-pw">Пароль</label>
+          <div className="pw"><input id="wf-pw" className="in" type={show ? "text" : "password"} value={pw} maxLength={63} autoComplete="new-password" placeholder="от 8 символов" onChange={(e) => setPw(e.target.value)} />
+            <button type="button" className="pw__b" onClick={() => setShow(!show)} aria-label={show ? "Скрыть пароль" : "Показать пароль"}>{show ? "скрыть" : "показать"}</button></div>
+          <div className={`wfs__meter wfs__meter--${st}`} aria-live="polite"><i /><i /><i /><span>{pw ? STRENGTH[st] : "Надёжность пароля"}</span></div>
+          <label className="lbl" htmlFor="wf-pw2">Повторите пароль</label>
+          <input id="wf-pw2" className="in" type={show ? "text" : "password"} value={pw2} maxLength={63} autoComplete="new-password" onChange={(e) => setPw2(e.target.value)} />
+          <div className="wfs__warn"><Icon name="info" />После изменения настроек потребуется заново подключить устройства к Wi-Fi.</div>
+          {err ? <div className="err" role="alert">{err}</div> : (pw2 && bad ? <div className="muted small">{bad}</div> : null)}
+          <button className="b" disabled={!!bad} onClick={save}>Сохранить настройки</button>
+        </> : <ol className="wfs__steps" aria-live="polite">{WIFI_STAGES.map((t, i) => <li key={t} className={i < stage || stage === 3 ? "done" : i === stage ? "cur" : ""}><i>{i < stage || stage === 3 ? <Icon name="check" /> : i === stage ? <span className="spin" /> : i + 1}</i><span>{t}</span></li>)}</ol>}
+        <p className="wfs__note">Пароль уходит прямо на роутер через систему управления оборудованием (TR-069) и нигде у оператора не хранится.</p>
+      </div>
+    </div>
+  );
+}
+
+/** «Ваш Wi-Fi готов!» — shown only after OSS confirmed */
+export function WifiReady({ ssid, onDone }: { ssid: string; onDone: () => void }) {
+  return (
+    <div className="screen">
+      <div className="act act--live">
+        <div className="act__ring"><span className="act__ic"><Icon name="wifi" /></span></div>
+        <h2>Ваш Wi-Fi готов!</h2>
+        <div className="act__sum"><span>Название сети</span><b translate="no">{ssid}</b></div>
+        <p>Подключите телефон и другие устройства к новой сети с вашим паролем.</p>
+        <button className="b b--white" onClick={onDone}>Перейти в личный кабинет</button>
       </div>
     </div>
   );
@@ -707,13 +857,9 @@ function Booked({ account, slot, onDone, onInstaller }: { account: string; slot:
       <div className="fin fin--top"><div className="fin__ic"><Icon name="check" /></div><h2>Заявка {o?.id ?? ""} принята</h2>
         <p>Инсталлятор приедет <b>{dd(slot.validFor.startDateTime.slice(0, 10))}, {slotLabel(slot)}</b>. Накануне придёт SMS.</p></div>
       <div className="body">
-        {inst ? <div className="card inst">
-          <div className="inst__row"><span className="ava">{initials(inst.name)}</span><div className="grow"><b>{inst.name}</b><span className="muted small">{inst.kind === "partner" ? "Сертифицированный партнёр" : "Инсталлятор DALACOM"} · <Icon name="star" /> {inst.rating}</span></div>
-            {inst.phone && <a className="ib" href={`tel:${inst.phone.replace(/\s/g, "")}`} aria-label="Позвонить инсталлятору"><Icon name="phone" /></a>}</div>
-          <div className="inst__note"><Icon name="bolt" />Система назначила его автоматически: свободен в это окно, меньше всего заявок, высокий рейтинг. Заявка уже в его приложении.</div>
-        </div> : <div className="card muted">Назначаем инсталлятора…</div>}
-        {o && <div className="card"><div className="card__t"><Icon name="order" />Путь заявки</div>
-          <ol className="trk">{o.steps.map((s: any, i: number) => <li key={s.key} className={s.done ? "done" : o.steps.findIndex((x: any) => !x.done) === i ? "cur" : ""}><i>{s.done ? <Icon name="check" /> : i + 1}</i><span>{s.title}{s.note ? <em>{s.note}</em> : null}</span></li>)}</ol></div>}
+        {o ? <Appear><ConnectionCard o={o} onPay={onDone} /></Appear> : <SkeletonBlock label="Загружаем заявку"><SkeletonCard lines={4} /></SkeletonBlock>}
+        {o && !inst && <SkeletonBlock label="Назначаем инсталлятора"><SkeletonCard avatar lines={1} /></SkeletonBlock>}
+        <QuickLoginOffer />
         <button className="b" onClick={onDone}>Перейти в личный кабинет</button>
         <div className="hint">Абонплата начнёт считаться только со дня, когда интернет заработает. Лицевой счёт {account}.</div>
       </div>
@@ -810,9 +956,15 @@ export function PhoneConfirm({ phone, onPhone, confirmed, onConfirmed }: { phone
   };
   const verify = async (c: string) => {
     setBusy(true); setErr(undefined);
-    try { const v = await api("POST", `${D}/app/otp/verify`, { id: sent!.id, code: c }); if (v?.token) appToken.set(v.token); onConfirmed(sent!.id); setSent(undefined); } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+    try {
+      const v = await api("POST", `${D}/app/otp/verify`, { id: sent!.id, code: c, device: deviceToken() });
+      if (v?.stepUp) { setStep({ otp: sent!.id, methods: v.stepUp.methods }); return; }    // the number already owns connections: second step
+      if (v?.token) appToken.set(v.token); onConfirmed(sent!.id); setSent(undefined);
+    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
+  const [step, setStep] = useState<{ otp: string; methods: string[] }>();
   const full = phone.replace(/\D/g, "").length >= 11;
+  if (step && !confirmed) return <div className="otp"><StepUp otp={step.otp} methods={step.methods} onDone={(r) => { appToken.set(r.token); onConfirmed(step.otp); setStep(undefined); setSent(undefined); }} /></div>;
   return (
     <div className="otp">
       <label className="lbl" htmlFor="c-phone">Телефон</label>
@@ -822,7 +974,7 @@ export function PhoneConfirm({ phone, onPhone, confirmed, onConfirmed }: { phone
           : <button type="button" className="b b--sm b--soft" disabled={!full || busy || wait > 0} onClick={send}>{wait > 0 ? `${wait} с` : sent ? "Ещё раз" : "Получить код"}</button>}
       </div>
       {sent && !confirmed && <>
-        <div className="sms" role="status"><span className="sms__ic"><Icon name="phone" /></span><div><b>Сообщения · сейчас</b><span>{sent.sms}</span></div></div>
+        <SmsBanner text={sent.sms} onCode={(c) => { setCode(c); verify(c); }} />
         <label className="lbl" htmlFor="c-code">Код из SMS</label>
         <input id="c-code" className="in otp__code" inputMode="numeric" autoComplete="one-time-code" maxLength={4} value={code} placeholder="• • • •"
           onChange={(e) => { const v = e.target.value.replace(/\D/g, "").slice(0, 4); setCode(v); if (v.length === 4) verify(v); }} />
@@ -832,12 +984,17 @@ export function PhoneConfirm({ phone, onPhone, confirmed, onConfirmed }: { phone
   );
 }
 
-/** «Принимаю договор-оферту …» with the word «договор-оферта» linking to the offer (PDF); Kazakh has its own word order,
- *  so the sentence is written per language (translate="no": the page translator must not cut it) */
-export function OfferText() {
+/** «Принимаю договор-оферту …»: the word «договор-оферта» opens the offer inside the app (OfferScreen, back returns here);
+ *  «Принимаю условия» there ticks the box. Kazakh has its own word order, so the sentence is written per language
+ *  (translate="no": the page translator must not cut it) */
+export function OfferText({ onAccept }: { onAccept?: () => void }) {
   const lang = useLang();
-  const a = (w: string) => <a className="chk2__a" href={OFFER_URL} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}>{w}</a>;
-  return lang === "kk"
-    ? <span translate="no">DALACOM {a("шарт-офертасын")} және дербес деректерді өңдеуге келісімді қабылдаймын</span>
-    : <span translate="no">Принимаю {a("договор-оферту")} DALACOM и согласие на обработку персональных данных</span>;
+  const [open, setOpen] = useState(false);
+  const a = (w: string) => <a className="chk2__a" href={OFFER_PDF} onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen(true); }}>{w}</a>;
+  return <>
+    {lang === "kk"
+      ? <span translate="no">DALACOM {a("шарт-офертасын")} және дербес деректерді өңдеуге келісімді қабылдаймын</span>
+      : <span translate="no">Принимаю {a("договор-оферту")} DALACOM и согласие на обработку персональных данных</span>}
+    {open && <OfferScreen onClose={() => setOpen(false)} onAccept={onAccept} />}
+  </>;
 }

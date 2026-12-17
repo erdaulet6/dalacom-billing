@@ -116,5 +116,7 @@ export function wipe() {
     DELETE FROM attention_item; DELETE FROM payment_key; DELETE FROM payment_duplicate; DELETE FROM service_problem_log; DELETE FROM balance_refund; DELETE FROM access_mode_change;
     DELETE FROM journal; DELETE FROM oss_event; DELETE FROM billing_run; DELETE FROM prepaid_cycle; DELETE FROM unidentified_payment;
     DELETE FROM takeover; DELETE FROM disconnect_request; DELETE FROM service_hold; DELETE FROM account; DELETE FROM customer;
+    DELETE FROM di_device; DELETE FROM di_credential; DELETE FROM di_history; DELETE FROM di_review; DELETE FROM otp_code;
+    DELETE FROM app_session WHERE identity_id IS NOT NULL; DELETE FROM digital_identity;
     DELETE FROM res; DELETE FROM event_log; DELETE FROM delivery_log; DELETE FROM counters; DELETE FROM idempotency; DELETE FROM settings;`);
 }

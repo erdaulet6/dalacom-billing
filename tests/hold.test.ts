@@ -98,12 +98,17 @@ test("Hold: старт с будущей даты, продление без с�
   a = await app(acc);
   assert.equal(a.hold.from, "2028-05-10", "дата начала не сбрасывается");
   assert.equal(a.hold.until, "2028-06-14");
+  // счёт за 02.05–01.06 (8 дней до Hold, −50 % по акции = 748 ₸, срок 11.06) абонент оплатил вовремя — иначе Hold закрыт просрочкой
+  await s.setDate("2028-06-03");
+  const inv = (await s.acc360(acc)).bills[0];
+  assert.ok(inv && inv.outstanding > 0 && inv.outstanding < 149652, `счёт за 8 дней со скидкой, не отрицательный: ${inv?.outstanding}`);
+  assert.ok([200, 201].includes((await s.pay(acc, inv.outstanding / 100)).status));
   await s.setDate("2028-06-14");
   await s.settle(600);
   a = await app(acc);
   assert.equal(a.hold.state, "none");
   assert.equal(a.hold.left, 10, "за 365 дней использовано 35 из 45");
-  assert.equal(a.hold.available, true);
+  assert.equal(a.hold.available, true, `Hold недоступен: ${a.hold.reason}`);
   assert.equal((await post(acc, "hold", { days: 11 })).body.code, "HOLD_LIMIT_EXCEEDED", "остаток лимита — 10 дней");
 });
 

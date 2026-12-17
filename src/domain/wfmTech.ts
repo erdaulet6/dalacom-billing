@@ -26,7 +26,7 @@ import { customerRef, installerRef, installerView } from "./parties.ts";
 import { charOf, getAccount } from "./accounts.ts";
 import { notify } from "./notify.ts";
 import { channelState } from "./access.ts";
-import { AP } from "./appointments.ts";
+import { AP, cancelHoldOfWfm, expireVisitHolds } from "./appointments.ts";
 import { attachOnt, productOfWO, WO } from "./workorders.ts";
 
 /** the demo seed builds its history on the simulators (channelState.forceSimulator) — WFM of the tech module is not asked then */
@@ -46,7 +46,7 @@ async function call(method: string, path: string, body?: unknown, token = OSS.te
   if (!r.ok || j?.ok === false) {
     const err = j?.error ?? j ?? {};
     const status = r.status === 404 ? 404 : r.status === 409 ? 409 : r.status >= 500 ? 502 : 422;
-    throw new TmfError(status, `WFM: ${err.message ?? r.statusText}`, status === 404 ? "Not Found" : status === 409 ? "Conflict" : status === 502 ? "Bad Gateway" : "Unprocessable Entity", String(err.code ?? "WFM_ERROR"));
+    throw new TmfError(status, `WFM: ${err.message ?? r.statusText}`, status === 404 ? "Not Found" : status === 409 ? "Conflict" : status === 502 ? "Bad Gateway" : "Unprocessable Entity", String(err.code ?? "WFM_ERROR"), err.details);
   }
   return j;
 }
@@ -72,9 +72,9 @@ export async function techPlaceOf(placeId: string, flat?: string | number | null
 /* ───── TMF646 searchTimeSlot: WFM's exact times ─────
  * WFM answers the nearest free times from a moment (TMF646 requestedTimeSlot.startDateTime). The app asks a month (which days
  * have a time) or one day (all its times): a month — the first answer of each day; a day — walking the day answer by answer. */
-async function slotsFrom(place: string, spec: string, fromIso: string) {
+async function slotsFrom(place: string, spec: string, fromIso: string, toIso?: string) {
   const r = await post("/tmf-api/appointment/v4/searchTimeSlot", { relatedPlace: { id: place, "@referredType": "GeographicAddress" },
-    relatedEntity: [{ id: spec, "@referredType": "WorkSpecification" }], requestedTimeSlot: [{ validFor: { startDateTime: fromIso } }] });
+    relatedEntity: [{ id: spec, "@referredType": "WorkSpecification" }], requestedTimeSlot: [{ validFor: { startDateTime: fromIso, ...(toIso ? { endDateTime: toIso } : {}) } }] });
   return (r.availableTimeSlot ?? []) as any[];
 }
 export async function techSearchTimeSlot(doc: any) {
@@ -90,7 +90,8 @@ export async function techSearchTimeSlot(doc: any) {
   const keep = (s: any, date?: string) => {
     const start = local(s.validFor?.startDateTime)!;
     if (date && start.slice(0, 10) !== date) return false;
-    if (!out.has(start)) out.set(start, { validFor: { startDateTime: start, endDateTime: local(s.validFor?.endDateTime) }, relatedParty: (s.relatedParty ?? []).map((p: any) => ({ ...p })) });
+    // recommended (расширение WFM): рядом в этот день уже работает инсталлятор — визит ложится в его маршрут
+    if (!out.has(start)) out.set(start, { validFor: { startDateTime: start, endDateTime: local(s.validFor?.endDateTime) }, relatedParty: (s.relatedParty ?? []).map((p: any) => ({ ...p })), ...(s.recommended ? { recommended: true } : {}) });
     return true;
   };
   const dayStart = (d: string) => Math.max(now, Date.parse(`${d}T00:00:00${isoWithOffset(new Date(`${d}T12:00:00Z`)).slice(-6)}`));
@@ -99,17 +100,15 @@ export async function techSearchTimeSlot(doc: any) {
     const first = since < day0 ? day0 : since, last = until && until >= first ? until : first;
     const days: string[] = [];
     for (let d = first; d <= last && days.length < 62; d = addDays(d, 1)) days.push(d);
-    if (days.length === 1) {
-      // one day: walk it answer by answer (each answer starts from the last time + one step)
-      let from = dayStart(days[0]);
-      for (let k = 0; k < 24; k++) {
-        const got = await slotsFrom(place, spec, new Date(from).toISOString());
-        const mine = got.filter((s) => keep(s, days[0]));
-        if (!mine.length) break;
-        from = Math.max(...mine.map((s) => Date.parse(s.validFor.startDateTime))) + 60_000;
-      }
-    } else {
-      for (const d of days) { const got = await slotsFrom(place, spec, new Date(dayStart(d)).toISOString()); for (const s of got) if (keep(s, d)) break; }
+    // one request for the whole window (TMF646 requestedTimeSlot start…end): a day — all its times; several days — the first time of each day
+    const dayEnd = (d: string) => Date.parse(`${addDays(d, 1)}T00:00:00${isoWithOffset(new Date(`${d}T12:00:00Z`)).slice(-6)}`) - 60_000;
+    const got = await slotsFrom(place, spec, new Date(dayStart(days[0])).toISOString(), new Date(dayEnd(days.at(-1)!)).toISOString());
+    const firstOfDay = new Set<string>();
+    for (const s of got) {
+      const d = local(s.validFor?.startDateTime)!.slice(0, 10);
+      if (!days.includes(d)) continue;
+      if (days.length > 1) { if (firstOfDay.has(d)) continue; firstOfDay.add(d); }
+      keep(s, d);
     }
   }
   const slots = [...out.values()].sort((a, b) => a.validFor.startDateTime.localeCompare(b.validFor.startDateTime));
@@ -118,18 +117,42 @@ export async function techSearchTimeSlot(doc: any) {
     availableTimeSlot: slots.map((s, i) => ({ id: String(i + 1), ...s })) });
 }
 
-/** TMF646 POST appointment (CRM): the time must still be free in WFM; the WFM booking itself follows with the order */
+/** the WFM booking behind a CRM appointment (relatedEntity Appointment, role wfmBooking) */
+export const wfmBookingOf = (apt: any) => (apt?.relatedEntity ?? []).find((e: any) => e?.["@referredType"] === "Appointment" && e?.role === "wfmBooking")?.id as string | undefined;
+/** TMF646 POST appointment (CRM): WFM books the time at once — the performer is held from the subscriber's choice until the order (audit 13.12, fix 5).
+ *  Taken meanwhile → 409 SLOT_UNAVAILABLE with WFM's current times (details.availableTimeSlot). */
 export async function techBookAppointment(doc: any) {
   const start = doc.validFor?.startDateTime;
   if (!start) throw new TmfError(422, "validFor.startDateTime обязателен — точное время визита из searchTimeSlot", "Unprocessable Entity", "INVALID_SLOT");
   const placeId = String(doc.relatedPlace?.id ?? "");
   const performer = (doc.relatedParty ?? []).find((p: any) => /performer/i.test(p.role ?? ""))?.id;
   if (placeId) {
-    const got = await slotsFrom(await techPlaceOf(placeId), WFM.installSpec, new Date(start).toISOString());
-    const s = got.find((x) => Date.parse(x.validFor.startDateTime) === Date.parse(start) && (!performer || x.relatedParty?.some((p: any) => p.id === performer)));
-    if (!s) throw new TmfError(409, `Время ${String(start).slice(0, 16).replace("T", " ")} уже не свободно в WFM — выберите другое`, "Conflict", "SLOT_UNAVAILABLE");
-    doc.validFor = { startDateTime: local(s.validFor.startDateTime), endDateTime: local(s.validFor.endDateTime) };
-    if (!performer && s.relatedParty?.[0]) doc.relatedParty = [...(doc.relatedParty ?? []), { ...s.relatedParty[0] }];
+    const phone = doc.contactMedium?.[0]?.characteristic?.phoneNumber;
+    let h: any;
+    try {
+      h = await post("/tmf-api/appointment/v4/appointment", { relatedPlace: { id: await techPlaceOf(placeId), "@referredType": "GeographicAddress" }, validFor: { startDateTime: new Date(start).toISOString() },
+        relatedEntity: [{ id: WFM.installSpec, "@referredType": "WorkSpecification" }], ...(performer ? { relatedParty: [{ id: performer, role: "performer", "@referredType": "Individual" }] } : {}),
+        ...(phone ? { contactMedium: [{ mediumType: "phone", characteristic: { phoneNumber: phone } }] } : {}) });
+    } catch (e: any) {
+      if (e instanceof TmfError && e.status === 409) {
+        // актуальные интервалы — новым searchTimeSlot в WFM (ошибка TMF630 их не несёт): тот же день, иначе ближайшие
+        const tp = await techPlaceOf(placeId);
+        // окно — местные сутки выбранного дня (одни сутки: WFM отдаёт все времена дня, а не по одному на день)
+        const ls = local(start)!, off = ls.slice(-6), day = ls.slice(0, 10);
+        const d0 = Math.max(Date.now(), Date.parse(`${day}T00:00:00${off}`)), d1 = Date.parse(`${day}T23:59:00${off}`);
+        let got = (await slotsFrom(tp, WFM.installSpec, new Date(d0).toISOString(), new Date(d1).toISOString()).catch(() => [] as any[]))
+          .filter((x: any) => local(x.validFor?.startDateTime)?.slice(0, 10) === local(start)?.slice(0, 10));
+        if (!got.length) got = await slotsFrom(tp, WFM.installSpec, new Date(start).toISOString()).catch(() => [] as any[]);
+        const alt = got.filter((x: any) => !(Date.parse(x.validFor?.startDateTime) === Date.parse(start) && (!performer || x.relatedParty?.some((p: any) => p.id === performer))))
+          .map((x: any, i: number) => ({ id: String(i + 1), validFor: { startDateTime: local(x.validFor?.startDateTime), endDateTime: local(x.validFor?.endDateTime) }, relatedParty: x.relatedParty ?? [] }));
+        throw new TmfError(409, `Время ${String(start).slice(0, 16).replace("T", " ")} уже занято — выберите из актуальных интервалов`, "Conflict", "SLOT_UNAVAILABLE", { availableTimeSlot: alt });
+      }
+      throw e;
+    }
+    doc.validFor = { startDateTime: local(h.validFor.startDateTime), endDateTime: local(h.validFor.endDateTime) };
+    const perf = (h.relatedParty ?? []).find((p: any) => p.role === "performer");
+    doc.relatedParty = [...(doc.relatedParty ?? []).filter((p: any) => !/performer/i.test(p.role ?? "")), ...(perf ? [{ ...perf }] : [])];
+    doc.relatedEntity = [...(doc.relatedEntity ?? []).filter((e: any) => e?.role !== "wfmBooking"), { id: h.id, "@referredType": "Appointment", role: "wfmBooking" }];
   }
   doc.status = "initialized";
   doc.category ??= "installation";
@@ -152,7 +175,7 @@ export async function techCreateWorkOrder(o: { ord: string; addressId: string; p
     externalId: `${o.orderId}/${o.orderItemId}`, description: `Подключение с монтажом ONT: «${o.product.name}»`,
     place: [{ id: o.addressId, "@referredType": "GeographicAddress" }],
     workOrderItem: [{ id: "1", action: "add", work: { workSpecification: { id: WFM.installSpec, "@referredType": "WorkSpecification" } } }],
-    relatedEntity: [{ id: o.ord, "@referredType": "ServiceOrder", role: "origin" }],
+    relatedEntity: [{ id: o.ord, "@referredType": "ServiceOrder", role: "origin" }, ...(wfmBookingOf(o.apt) ? [{ id: wfmBookingOf(o.apt)!, "@referredType": "Appointment", role: "booking" }] : [])],
     relatedParty: [{ id: o.customerId, name: o.customerName, role: "customer", "@referredType": "Individual" }],
     ...(o.phone ? { notificationContact: o.phone } : {}), ...(start ? { requestedStartDate: start } : {}),
   });
@@ -171,6 +194,22 @@ export async function techCreateWorkOrder(o: { ord: string; addressId: string; p
   return { workOrder: v.id, appointment: ids.appointment ? repo.get(AP.appointment[0], AP.appointment[1], ids.appointment) : undefined };
 }
 
+/** cancel the OSS order of a cancelled CRM order — after the billing commit. The tech module cascades by the equipment model (OSS №25, №10):
+ *  before installation the port reservation is released, an ONT issued to the installer goes to «return to stock», the WFM work order and visit are cancelled;
+ *  a line already bound (developer ONT in the flat, or installed) goes back to WELCOME-1M and the ONT stays at the address. Idempotent on the tech side. */
+export async function techCancelOrder(ord: string, reason: string, woId?: string) {
+  try { await post(`/api/integration/orders/${encodeURIComponent(ord)}/cancel`, { reason }, WFM.ordersToken); if (woId) await refreshWorkOrder(woId); }
+  catch (e: any) { wfmState.lastError = `отмена ${ord}: ${e.message}`; }
+}
+
+/** the CRM appointment cancelled before the order — WFM releases the held time (TMF646 PATCH cancelled) */
+export async function techReleaseBooking(apt: any) {
+  const h = wfmBookingOf(apt);
+  if (!h) return;
+  try { await call("PATCH", `/tmf-api/appointment/v4/appointment/${encodeURIComponent(h)}`, { status: "cancelled", note: [{ text: `Визит ${apt.id} отменён в CRM` }] }); }
+  catch (e: any) { wfmState.lastError = `снятие брони ${h}: ${e.message}`; }
+}
+
 /** cancel the WFM work order (order cancelled in CRM) — after the billing commit */
 export async function techCancelWorkOrder(woId: string, reason: string) {
   try { await post("/tmf-api/workOrderManagement/v4/cancelWorkOrder", { workOrder: { id: woId }, cancellationReason: reason }); await refreshWorkOrder(woId); }
@@ -180,7 +219,7 @@ export async function techCancelWorkOrder(woId: string, reason: string) {
 /* ───── mirrors ───── */
 const STAGE_OF = (st: any): string => (st?.onsite || st?.started ? "onSite" : st?.enroute ? "enRoute" : st?.accepted ? "accepted" : "assigned");
 /** tech close items → the billing checklist keys (CHECKLIST of workorders.ts) */
-const CK: Record<string, string> = { scan_port: "portQr", scan_ont: "ontQr", photo_before: "photoBefore", photo_after: "photoAfter", signature: "signature", materials: "materials" };
+const CK: Record<string, string> = { scan_port: "portQr", scan_ont: "ontQr", photo_before: "photoBefore", photo_after: "photoAfter", signature: "signature", materials: "materials", customer_sms: "customerSms" };   // 14.12: подтверждение SMS-кодом абонента
 export const productByTechOrder = (ord?: string | null) => ord ? repo.list(C.product[0], C.product[1], (p) => String(charOf(p, "techOrderId") ?? "").toUpperCase() === String(ord).toUpperCase() && p.status !== "cancelled").at(-1) : undefined;
 
 /** write the billing TMF697 (and TMF646) mirror of a WFM work order view; returns undefined when no billing product is behind it */
@@ -278,6 +317,14 @@ export async function installerAct(installerId: string, woId: string, body: any)
   await refreshWorkOrder(woId).catch(() => undefined);
   return r;
 }
+/** demo: the storekeeper issues an ONT from the UTO warehouse for the job's order (in real life — the «Склад УТО» screen of the tech module) */
+export async function installerDemoIssue(woId: string) {
+  const r = await post(`/api/integration/wfm/workOrder/${encodeURIComponent(woId)}/demo-issue`, {});
+  await refreshWorkOrder(woId).catch(() => undefined);
+  return r;
+}
+/** the installer status (TMF669 PartyRole «availability») goes to the tech WFM: away — not auto-assigned, his jobs are reassigned */
+export const installerAvailability = (installerId: string, body: { availability: string; available_from?: string | null; by: string }) => post(`/api/integration/wfm/installer/${encodeURIComponent(installerId)}/availability`, body);
 export const installerShift = (installerId: string, body: any) => post(`/api/integration/wfm/installer/${encodeURIComponent(installerId)}/shift`, body ?? {});
 export const installerMaterials = (installerId: string, kind: "receive" | "return", items: any) => post(`/api/integration/wfm/installer/${encodeURIComponent(installerId)}/materials/${kind}`, { items });
 export const wfmView = async (woId: string) => (await get(`/api/integration/wfm/workOrder/${encodeURIComponent(woId)}`)).work_order;
@@ -343,7 +390,14 @@ async function feed(topic: string) {
   const j = await get(`/api/bus/${topic}?group=billing-wfm&commit=true&limit=200`);
   return (j.messages ?? j.data?.messages ?? []) as any[];
 }
+/** 15.12: one poll at a time (no overlapping rounds — the events of a work order are applied in their order) */
+let polling = false;
 export async function pollWfm() {
+  if (polling) return;
+  polling = true;
+  try { await pollWfmOnce(); } finally { polling = false; }
+}
+async function pollWfmOnce() {
   if (!wfmTech()) return;
   try {
     const ids = new Set<string>();
@@ -351,7 +405,10 @@ export async function pollWfm() {
       const body = m.event?.event ? Object.values(m.event.event)[0] as any : {};
       const wo = String(body?.work_order ?? (/^WO-/.test(String(body?.id ?? "")) ? body.id : "") ?? "");
       if (wo && (repo.get(WO[0], WO[1], wo) || productByTechOrder(body?.order_id))) ids.add(wo);
+      // 14.12 (решение 3): бронь времени истекла в WFM → запись визита CRM / биллинга отменяется тут же
+      if (m.event?.title === "visit_hold_expired" && body?.id) await tx(() => cancelHoldOfWfm(String(body.id)));
     }
+    await tx(() => expireVisitHolds());
     for (const m of await feed("dalacom.service.inventory")) {
       const kind = m.event?.title;
       if (kind === "visit_required") await tx(() => onVisitRequired(m.event));
@@ -365,3 +422,13 @@ export async function pollWfm() {
   } catch (e: any) { wfmState.lastError = e?.message ?? String(e); }
 }
 export const wfmInfo = () => ({ mode: WFM.mode, url: OSS.techUrl, ...wfmState });
+
+/* ───── 14.12: склад УТО в приложении инсталлятора («Материалы»): документы выдачи на подтверждение, частичный приём,
+ * недостача, отказ с причиной, «Моё оборудование», сдать на склад. Решает и хранит УТО техучёта (TMF639 + расширения DALACOM);
+ * биллинг только передаёт действие инсталлятора (его сессия) — ничего не считает сам. ───── */
+const utoPath = (installerId: string, tail = "") => `/api/integration/wfm/installer/${encodeURIComponent(installerId)}/uto${tail}`;
+export const installerUto = (installerId: string) => get(utoPath(installerId));
+export const installerUtoAccept = (installerId: string, body: { document: string; accept_serials?: string[] | null; materials?: Array<{ material_id: string; qty: number }> | null; reason?: string | null }) =>
+  post(utoPath(installerId, "/accept"), { document: body.document, accept_serials: body.accept_serials ?? null, materials: body.materials ?? undefined, reason: body.reason ?? null });
+export const installerUtoReject = (installerId: string, body: { document: string; reason: string }) => post(utoPath(installerId, "/reject"), { document: body.document, reason: body.reason });
+export const installerUtoReturn = (installerId: string, body: { warehouse_id: string; serials: string[]; basis?: string | null }) => post(utoPath(installerId, "/return"), body);

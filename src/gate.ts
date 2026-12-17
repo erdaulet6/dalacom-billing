@@ -12,6 +12,7 @@ import { loadSpecs } from "./engine/specs.ts";
 import { TmfError } from "./engine/errors.ts";
 import { FUNCTIONS, READS, principalByLogin, principalByToken, whoCan, type Principal } from "./domain/staff.ts";
 import { appSessionByToken, checkApp } from "./appAuth.ts";
+import { visitHold } from "./visitHold.ts";
 
 /** TMF API → function of its changes */
 const API_FUNCTION: Record<string, string> = {
@@ -30,10 +31,15 @@ const PUBLIC_QUERY: Record<string, RegExp> = {
 const INTERNAL: [RegExp, string | null][] = [
   [/^\/auth\//, null],
   // the app signs a person in by an SMS code: these three are public (the code is the proof); everything else in /app needs an app session
-  [/^\/app\/(otp|otp\/verify|login|session\/demo-installer|demo\/presenter)$/, null],   // demo/presenter: only with DEMO_LOGINS (checked in the route)
+  [/^\/app\/(otp|otp\/verify|otp\/step-up|otp\/step-up\/options|login|session\/demo-installer|demo\/presenter)$/, null],   // demo/presenter: only with DEMO_LOGINS (checked in the route)
+  // TMF720 identity before a session: quick sign-in with a passkey; a recycled number and a recovery request (the SMS code is the proof, access comes only after a check)
+  [/^\/app\/(passkey\/login-options|passkey\/login|identity\/recycled|identity\/recovery)$/, null],
+  [/^\/identity\/migrate$/, "access"],
+  [/^\/(identity|identities)(\/.*)?$/, "account"],    // reviews of identities, block / unblock a cabinet: the customer desk
   [/^\/(clock|tick|demo\/load|reset)$/, "simulation"],
   [/^\/accounts(\/[^/]+\/products)?$/, "account"],
-  [/^\/accounts\/[^/]+\/(payment-model|termination)$/, "account"],
+  [/^\/accounts\/[^/]+\/(payment-model|termination|nonpayment-decision)$/, "account"],
+  [/^\/settings\/postpaid-auto-close$/, "access"],     // automatic termination for debt: administrator only, with basis + approval (13.12.2026)
   [/^\/payments\/[^/]+\/relink$/, "payment"],
   [/^\/installers\/[^/]+\/availability$/, "order"],     // the office: who works (TMF669 PartyRole characteristic "availability")
   [/^\/attention\/[^/]+\/resolve$/, "unidentifiedPayment"],
@@ -41,6 +47,11 @@ const INTERNAL: [RegExp, string | null][] = [
   [/^\/products\/[^/]+\/tariff-change$/, "account"],
   [/^\/tariffs\/[^/]+\/prices$/, "catalog"],
   [/^\/tariffs$/, "catalog"],                           // a new plan from the console (TMF620 productOffering + price)
+  [/^\/promotions(\/[^/]+)?$/, "catalog"],               // 15.12: акции из консоли (TMF671 + скидочные цены TMF620)
+  [/^\/options\/[^/]+\/tariffs$/, "catalog"],            // 15.12: на каких тарифах доступна опция
+  [/^\/options(\/[^/]+(\/publish)?)?$/, "catalog"],        // 15.12: новая опция, правка, публикация
+  [/^\/activation-profiles(\/[^/]+)?$/, "catalog"],        // 15.12: профили активации опций
+  [/^\/products\/[^/]+\/(options|option-off|option-retry)$/, "account"],   // 15.12: опции абонента
   [/^\/billing-runs$/, "billingRun"],
   [/^\/periods\/[^/]+\/close$/, "periodClose"],
   [/^\/payments\/[^/]+\/reversal$/, "payment"],
@@ -62,13 +73,17 @@ const API_READ: Record<string, string> = {
 const INTERNAL_READ: [RegExp, string | null][] = [
   [/^\/(health|config|clock|tariffs|quote|stream|spec)$/, null],
   [/^\/tariffs\/plan-options$/, null],
+  [/^\/promotions\/editor$/, "catalog"],
+  [/^\/(options\/catalog|activation-profiles)$/, "catalog"],   // 15.12: редактор акций и опций — сотрудники с правом «Каталог»
   [/^\/atlas$/, "techNetwork"],
   [/^\/auth\//, null],
   // before sign-in the app reads: the QR code of an ONT (address and flat only) and the installer list (names; work phones only in the demo)
   [/^\/app\/(ont\/[^/]+|installers|addresses\/[^/]+\/flats|demo\/presenter)$/, null],
   [/^\/app\//, "account"],
+  [/^\/(identity|identities)(\/.*)?$/, "account"],
   [/^\/(overview|dashboard|journal|events|traffic|attention|reports\/long-minimal-access|spec\/invariants)$/, "dashboard"],
   [/^\/(accounts|subscriptions|debt-by-iin)(\/.*)?$/, "account"],
+  [/^\/houses\/[^/]+\/card$/, "account"],   // the CRM map house card: subscribers, money, equipment — staff only
   [/^\/(bills|charges|billing-runs|periods)(\/.*)?$/, "bill"],
   [/^\/(payments|reconciliations|reports\/reconciliation)(\/.*)?$/, "payment"],
   [/^\/(prepaid|reports\/prepaid-revenue)(\/.*)?$/, "prepayBalance"],
@@ -158,6 +173,13 @@ export function functionFor(method: string, path: string): string | null {
 export function gate(): express.RequestHandler {
   return (req, res, next) => {
     let p: Principal | undefined;
+    // the visit time held before the order (TMF646 initialized, no work order): open without sign-in, rate-limited, released only by its key
+    const vh = visitHold(req, res);
+    if (vh instanceof TmfError) return next(vh);
+    if (vh) {
+      const sys = principalByLogin("SYS-app");
+      return sys ? runAs({ ...sys, name: vh === "hold" ? "Приложение: бронь времени визита" : "Приложение: снятие брони времени визита" }, () => next()) : next();
+    }
     const auth = req.header("authorization");
     const bearer = auth && /^Bearer\s+/i.test(auth) ? auth.replace(/^Bearer\s+/i, "").trim() : "";
     // the app: a subscriber or an installer signed in by SMS code — only what appAuth.ts allows for that person
@@ -168,7 +190,8 @@ export function gate(): express.RequestHandler {
       try { checkApp(app, req.method, req.path, req.body); } catch (e) { return next(e); }
       const sys = principalByLogin("SYS-app");
       if (!sys) return next(new TmfError(500, "Нет системного пользователя приложения (SYS-app)", "Internal Server Error", "NO_APP_PRINCIPAL"));
-      return runAs({ ...sys, name: app.kind === "installer" ? `Приложение: инсталлятор ${app.subject}` : `Приложение: абонент +7 ${app.subject.slice(0, 3)} ***-**-${app.subject.slice(-2)}` }, () => next());
+      return runAs({ ...sys, name: app.kind === "installer" ? `Приложение: инсталлятор ${app.subject}` : `Приложение: абонент +7 ${app.subject.slice(0, 3)} ***-**-${app.subject.slice(-2)}`,
+        ...(app.kind === "phone" ? { identityId: app.identityId, loginPhone: `+7${app.subject}` } : {}) }, () => next());
     }
     if (bearer) {
       p = principalByToken(bearer);

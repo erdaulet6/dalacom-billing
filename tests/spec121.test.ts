@@ -1,8 +1,9 @@
 /**
  * Приёмка спецификации биллинга 1.2.1 (Dalacom_billing_package_v1.2.1): 28 тест-кейсов листа «Тест-кейсы биллинга»,
  * дополнительные сценарии A1–A8 и инварианты раздела 8 — с теми же исходными данными и ожидаемыми цифрами, что в
- * 07_test_run_report.md и эталонной модели 08_reference_model/run_scenarios.py. Тариф — тестовая цена пилота:
- * TARIFF_NET 3 000 ₸ без НДС → 3 480 ₸ с НДС 16 %. Каждый сценарий — на пустом биллинге (reset {empty: true}).
+ * 07_test_run_report.md и эталонной модели 08_reference_model/run_scenarios.py; цифры пересчитаны из цены нашего тарифа
+ * Dalacom 100 без контракта: 4 999,14 ₸ без НДС → 5 799 ₸ с НДС 16 % (акция PROMO-001 в тестовой базе выключена).
+ * Каждый сценарий — на пустом биллинге (reset {empty: true}).
  * Сеть (симулятор OSS) отвечает на ночные заказы через 3 минуты, как сеть эталонной модели.
  */
 import { test, before, after, describe } from "node:test";
@@ -10,8 +11,8 @@ import assert from "node:assert/strict";
 import { TestServer } from "./helpers.ts";
 
 const D = "/dalacom/v1";
-const TARIFF = "PO-PILOT-TEST";
-const G = 348000;                                         // TARIFF_GROSS, тиын
+const TARIFF = "PO-DAL100-NONE";
+const G = 579900;                                         // TARIFF_GROSS, тиын: Dalacom 100 — 5 799 ₸
 const s = new TestServer();
 const tg = (minor: number) => `${Math.floor(minor / 100).toLocaleString("ru-RU").replace(/\s/g, " ")},${String(minor % 100).padStart(2, "0")} ₸`;
 const iso = (dmy: string) => `${dmy.slice(6, 10)}-${dmy.slice(3, 5)}-${dmy.slice(0, 2)}`;   // 18.12.2026 → 2026-12-18
@@ -21,6 +22,7 @@ async function fresh(dmy: string) {
   const r = await s.post(`${D}/reset`, { empty: true, date: iso(dmy) });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   await s.post(`${D}/oss/simulator`, { failNext: 0, hold: false });
+  await s.noPromo();
 }
 /** move the business clock forward (the 00:00 / 23:59 jobs of every day run on the way) */
 async function at(dmy: string, time = "12:00") {
@@ -88,7 +90,7 @@ describe("Тест-кейсы биллинга (28)", () => {
     assert.equal(ds.at(-1), "2029-02-28");
   });
 
-  test("TC03 постоплата, 01.02.2027: счёт 01.03 за 28 дней 3 480,00 ₸", async () => {
+  test("TC03 постоплата, 01.02.2027: счёт 01.03 за 28 дней 5 799,00 ₸", async () => {
     await fresh("31.01.2027");
     const a = await open("postpaid", "01.02.2027");
     await at("01.03.2027");
@@ -96,7 +98,7 @@ describe("Тест-кейсы биллинга (28)", () => {
     assert.equal(b[0].amount_minor, G); assert.equal(b[0].bill_date, "2027-03-01"); assert.equal(b[0].due_date, "2027-03-10");
   });
 
-  test("TC04 постоплата, подключение 15.02.2027: 01.03 счёта нет, счёт 15.03 за 15.02–14.03 — полный месяц 3 480,00 ₸", async () => {
+  test("TC04 постоплата, подключение 15.02.2027: 01.03 счёта нет, счёт 15.03 за 15.02–14.03 — полный месяц 5 799,00 ₸", async () => {
     // решение пользователя 10.12.2026: месяц постоплаты от дня подключения — неполного первого месяца больше нет
     await fresh("14.02.2027");
     const a = await open("postpaid", "15.02.2027");
@@ -113,12 +115,12 @@ describe("Тест-кейсы биллинга (28)", () => {
     await topup(a, G);
     await at("20.01.2027", "10:00");
     await pay(a, 200000, "Kaspi", "k1");
-    assert.ok((await notes(a)).some((n) => n.date === "2027-01-20" && n.text.includes("До полного доступа не хватает 1 480,00 ₸")));
+    assert.ok((await notes(a)).some((n) => n.date === "2027-01-20" && n.text.includes("До полного доступа не хватает 3 799,00 ₸")));
     await at("20.01.2027", "15:00");
-    await pay(a, 200000, "Kaspi", "k2");
+    await pay(a, 400000, "Kaspi", "k2");
     const x = await acc(a);
     const last = (await prepaidCharges(a)).at(-1);
-    assert.equal(last.amount_minor, G); assert.equal(x.balances.wallet, 52000); assert.equal(await anchor(a), 20); assert.equal(x.accessMode, "FULL");
+    assert.equal(last.amount_minor, G); assert.equal(x.balances.wallet, 20100); assert.equal(await anchor(a), 20); assert.equal(x.accessMode, "FULL");
   });
 
   test("TC06 аванс: пополнение в расчётный день — заказов на мин. доступ 0, списание 18.03 в 10:00, расчётный день 18", async () => {
@@ -134,7 +136,7 @@ describe("Тест-кейсы биллинга (28)", () => {
     assert.equal(last.cover_start, "2027-03-18"); assert.equal(last.amount_minor, G); assert.equal(await anchor(a), 18);
   });
 
-  test("TC07 постоплата: оплата в день перевода на минимальный доступ — 11.02 → 11.02, дней мин. доступа 0, месяц 18.01–17.02 3 480,00", async () => {
+  test("TC07 постоплата: оплата в день перевода на минимальный доступ — 11.02 → 11.02, дней мин. доступа 0, месяц 18.01–17.02 5 799,00", async () => {
     // постоплата: месяц от дня подключения (решение пользователя 10.12.2026): 18.12 → счёт 18.01 за 18.12–17.01, срок 27.01, мин. доступ 11.02
     await fresh("17.12.2026");
     const a = await open("postpaid", "18.12.2026");
@@ -148,7 +150,7 @@ describe("Тест-кейсы биллинга (28)", () => {
     assert.equal((await bills(a))[1].amount_minor, G);
   });
 
-  test("TC08 аванс: минимальный доступ 7 дней — с 18.02, списано 3 480 без доплат, расчётный день 25", async () => {
+  test("TC08 аванс: минимальный доступ 7 дней — с 18.02, списано 5 799 без доплат, расчётный день 25", async () => {
     await fresh("16.01.2027");
     const a = await open("prepaid", "17.01.2027");
     await topup(a, G);
@@ -163,14 +165,14 @@ describe("Тест-кейсы биллинга (28)", () => {
     assert.equal(await anchor(a), 25); assert.equal((await acc(a)).accessMode, "FULL");
   });
 
-  test("TC09 постоплата: мин. доступ с 11.02, долг погашен 18.02 — месяц 18.01–17.02: 24 из 31 дн. = 2 694,19 ₸, режим FULL", async () => {
+  test("TC09 постоплата: мин. доступ с 11.02, долг погашен 18.02 — месяц 18.01–17.02: 24 из 31 дн. = 4 489,55 ₸, режим FULL", async () => {
     // постоплата: месяц от дня подключения (решение пользователя 10.12.2026): 18.12 → счёт 18.01 за 18.12–17.01, срок 27.01, мин. доступ 11.02
     await fresh("17.12.2026");
     const a = await open("postpaid", "18.12.2026");
     await at("18.02.2027");
     await pay(a, G, "Kaspi", "k1");
     await at("19.02.2027");
-    assert.equal((await bills(a))[1].amount_minor, 269419);
+    assert.equal((await bills(a))[1].amount_minor, 448955);
     assert.equal((await acc(a)).accessMode, "FULL");
   });
 
@@ -228,36 +230,38 @@ describe("Тест-кейсы биллинга (28)", () => {
     assert.equal((await s.get(`${D}/attention?open=1`)).body.length, 0);
   });
 
-  test("TC12 постоплата: переплата — долг 0, аванс 1 520; следующий счёт 3 480 → к оплате 1 960", async () => {
+  test("TC12 постоплата: переплата — долг 0, аванс 1 201; следующий счёт 5 799 → к оплате 4 598", async () => {
     await fresh("31.12.2026");
     const a = await open("postpaid", "01.01.2027");
-    await at("05.02.2027"); await pay(a, 500000, "Kaspi", "k1");
+    await at("05.02.2027"); await pay(a, 700000, "Kaspi", "k1");
     await at("01.03.2027");
     const b = await bills(a);
-    assert.equal(b[0].outstanding, 0); assert.equal(500000 - G, 152000);
-    assert.equal(b[1].amount_minor, G); assert.equal(b[1].outstanding, 196000);
+    assert.equal(b[0].outstanding, 0); assert.equal(700000 - G, 120100);
+    assert.equal(b[1].amount_minor, G); assert.equal(b[1].outstanding, 459800);
   });
 
-  test("TC13 постоплата: частичная оплата на минимальном доступе — долг 480,00, MIN", async () => {
-    await fresh("30.11.2026");
-    const a = await open("postpaid", "01.12.2026");
-    await at("27.01.2027"); await pay(a, 300000, "Kaspi", "k1");
-    await at("28.01.2027");
-    assert.equal((await bills(a))[0].outstanding, 48000); assert.equal((await acc(a)).accessMode, "MIN");
+  test("TC13 постоплата: частичная оплата на минимальном доступе — долг 799,00, MIN", async () => {
+    // линейка Dalacom продаётся с 09.12.2026: подключение 01.01 (месяц 01.01–31.01, счёт 01.02, срок 10.02, мин. доступ 25.02)
+    await fresh("31.12.2026");
+    const a = await open("postpaid", "01.01.2027");
+    await at("27.02.2027"); await pay(a, 500000, "Kaspi", "k1");
+    await at("28.02.2027");
+    assert.equal((await bills(a))[0].outstanding, 79900); assert.equal((await acc(a)).accessMode, "MIN");
   });
 
   test("TC14 долгий минимальный доступ 12 месяцев: аванс 0 начислений и долга, продукт активен; постоплата — через 45 дней договор закрыт, долг остаётся", async () => {
     await fresh("16.12.2026");
+    await s.post(`${D}/settings/postpaid-auto-close`, { enabled: true, reason: "TC14: проверка механизма автоматического расторжения", approvalRef: "ТЕСТ" });   // за переключателем (решение 13.12.2026)
     const a = await open("prepaid", "17.12.2026"); await topup(a, G);
     const c = await open("postpaid", "18.12.2026");
     await at("31.01.2028");
     const m = await modes(a);
     assert.equal(m[0].confirmed_at.slice(0, 10), "2027-01-18");
     assert.equal((await prepaidCharges(a)).length, 1);
-    // постоплата: счёт 18.01 (3 480) + месяц 18.01–17.02 с мин. доступом с 11.02 (24/31 = 2 694,19); дальше 0 ₸ — счетов нет;
+    // постоплата: счёт 18.01 (5 799) + месяц 18.01–17.02 с мин. доступом с 11.02 (24/31 = 4 489,55); дальше 0 ₸ — счетов нет;
     // 45 дней мин. доступа без оплаты (11.02 + 45 = 28.03; документ «Hold 45 дней», FR-X-05) → договор закрыт NON_PAYMENT (решение пользователя 10.12.2026)
     const cb = await bills(c);
-    assert.equal(cb.reduce((x: number, b: any) => x + b.outstanding, 0), G + 269419); assert.equal(cb.length, 2);
+    assert.equal(cb.reduce((x: number, b: any) => x + b.outstanding, 0), G + 448955); assert.equal(cb.length, 2);
     const xa = await acc(a), xc = await acc(c);
     assert.equal(xa.status, "OPEN"); assert.equal(xa.accessMode, "MIN");
     assert.equal(xc.status, "CLOSED"); assert.equal(xc.closedAt.slice(0, 10), "2027-03-28");
@@ -265,18 +269,19 @@ describe("Тест-кейсы биллинга (28)", () => {
     assert.equal(xa.products[0].productCharacteristic.find((ch: any) => ch.name === "accessMode").value, "minimal");
     const rep = (await s.get(`${D}/reports/long-minimal-access`)).body;
     assert.ok(rep.rows.some((r: any) => r.account === a && r.days > 300));
+    await s.post(`${D}/settings/postpaid-auto-close`, { enabled: false, reason: "TC14: возврат к решению 13.12.2026", approvalRef: "ТЕСТ" });
   });
 
-  test("TC15 повторная заявка должника: долг при расторжении 1 571,61; тот же ИИН — отказ; после погашения долг 0", async () => {
+  test("TC15 повторная заявка должника: долг при расторжении 2 618,91; тот же ИИН — отказ; после погашения долг 0", async () => {
     await fresh("17.12.2026");
     const a = await open("postpaid", "18.12.2026", "Должник", "900101300012");
     await at("31.12.2026", "18:00");
     assert.equal((await s.post(`${D}/accounts/${a}/termination`, {})).status, 200);
     await at("05.01.2027");
-    assert.equal((await s.get(`${D}/debt-by-iin/900101300012`)).body.debtMinor, 157161);
+    assert.equal((await s.get(`${D}/debt-by-iin/900101300012`)).body.debtMinor, 261891);
     const r = await s.post(`${D}/accounts`, { customer: { name: "Должник", iin: "900101300012" }, paymentType: "prepaid", offeringId: TARIFF, startDate: "2027-01-05" });
     assert.equal(r.status, 409);
-    await at("06.01.2027", "10:00"); await pay(a, 157161, "Kaspi", "k1");
+    await at("06.01.2027", "10:00"); await pay(a, 261891, "Kaspi", "k1");
     assert.equal((await s.get(`${D}/debt-by-iin/900101300012`)).body.debtMinor, 0);
   });
 
@@ -300,13 +305,13 @@ describe("Тест-кейсы биллинга (28)", () => {
     assert.equal(r.status, 409);
   });
 
-  test("TC18 аванс: раскладка выручки — декабрь 1 354,84, январь 1 645,16", async () => {
+  test("TC18 аванс: раскладка выручки — декабрь 2 257,68, январь 2 741,46", async () => {
     await fresh("17.12.2026");
     const a = await open("prepaid", "18.12.2026"); await topup(a, G);
     await at("18.12.2026");
     const dec = (await s.get(`${D}/reports/prepaid-revenue?period=2026-12`)).body.lines.find((l: any) => l.account === a);
     const jan = (await s.get(`${D}/reports/prepaid-revenue?period=2027-01`)).body.lines.find((l: any) => l.account === a);
-    assert.equal(dec.revenueMinor, 135484); assert.equal(jan.revenueMinor, 164516);
+    assert.equal(dec.revenueMinor, 225768); assert.equal(jan.revenueMinor, 274146);
   });
 
   test("TC19 платёж 31.01 в 23:59 по UTC+5 (18:59 UTC) относится к 31.01", async () => {
@@ -317,14 +322,14 @@ describe("Тест-кейсы биллинга (28)", () => {
     assert.equal(String(r.body.paymentDate).slice(0, 16), "2027-01-31T23:59");
   });
 
-  test("TC20 НДС в счёте: «3 480,00 ₸, в т. ч. НДС 16% — 480,00 ₸»", async () => {
+  test("TC20 НДС в счёте: «5 799,00 ₸, в т. ч. НДС 16% — 799,86 ₸»", async () => {
     await fresh("31.01.2027");
     const a = await open("postpaid", "01.02.2027");
     await at("01.03.2027");
     const b = (await bills(a))[0];
-    assert.equal(b.amount_minor, G); assert.equal(b.tax_minor, 48000);
+    assert.equal(b.amount_minor, G); assert.equal(b.tax_minor, 79986);
     const html = await (await fetch(`${s.base}${D}/bills/${b.id}/document`)).text();
-    assert.match(html.replace(/\s/g, " "), /3 480,00 ₸/); assert.match(html.replace(/\s/g, " "), /480,00 ₸/);
+    assert.match(html.replace(/\s/g, " "), /5 799,00 ₸/); assert.match(html.replace(/\s/g, " "), /799,86 ₸/);
   });
 
   test("TC21 режим продукта при неуплате: TMF622 modify MIN → FULL, режим только по ProductAttributeValueChangeEvent, уведомление", async () => {
@@ -407,11 +412,11 @@ describe("Тест-кейсы биллинга (28)", () => {
     await at("10.03.2027", "12:00");
     const sw = await s.post(`${D}/accounts/${B}/payment-model`, { model: "prepaid" });
     assert.equal(sw.status, 200, JSON.stringify(sw.body));
-    assert.ok((await notes(B)).some((n) => n.date === "2027-03-10" && n.text === "К переходу на аванс: начислено за 01–09.03 — 1 010,33 ₸ + месяц вперёд 3 480,00 ₸ = 4 490,33 ₸. Сумма на сегодня"));
+    assert.ok((await notes(B)).some((n) => n.date === "2027-03-10" && n.text === "К переходу на аванс: начислено за 01–09.03 — 1 683,58 ₸ + месяц вперёд 5 799,00 ₸ = 7 482,58 ₸. Сумма на сегодня"));
     assert.equal((await bills(B)).filter((b: any) => b.bill_date <= "2027-03-10").length, 1);
-    await at("15.03.2027", "13:00"); await pay(B, 505161, "Kaspi", "k2");
+    await at("15.03.2027", "13:00"); await pay(B, 841791, "Kaspi", "k2");
     const off = (await bills(B)).find((b: any) => b.run_type === "offCycle");
-    assert.equal(off.amount_minor, 157161); assert.equal(off.state, "settled");
+    assert.equal(off.amount_minor, 261891); assert.equal(off.state, "settled");
     const ch = (await prepaidCharges(B)).find((c) => c.cover_start === "2027-03-15");
     assert.ok(ch); assert.equal(await anchor(B), 15);
     assert.equal((await bills(B)).filter((b: any) => b.outstanding > 0).length, 0);
@@ -439,12 +444,12 @@ describe("Тест-кейсы биллинга (28)", () => {
     await s.post(`${D}/accounts/${E}/payment-model`, { model: "prepaid" });
     await at("12.03.2027", "12:00"); await pay(C, 300000, "Kaspi", "k2");
     assert.equal((await acc(C)).paymentType, "postpaid");
-    assert.ok((await notes(C)).some((n) => n.date === "2027-03-12" && n.text === "Для перехода на аванс не хватает 1 714,84 ₸"));
-    await at("17.03.2027", "12:00"); await pay(C, 300000, "Kaspi", "k3");
+    assert.ok((await notes(C)).some((n) => n.date === "2027-03-12" && n.text === "Для перехода на аванс не хватает 4 856,71 ₸"));
+    await at("17.03.2027", "12:00"); await pay(C, 600000, "Kaspi", "k3");
     const off = (await bills(C)).find((b: any) => b.run_type === "offCycle");
-    assert.equal(off.amount_minor, 179613); assert.equal(off.state, "settled");
+    assert.equal(off.amount_minor, 299303); assert.equal(off.state, "settled");
     const xc = await acc(C);
-    assert.equal(xc.paymentType, "prepaid"); assert.equal(await anchor(C), 17); assert.equal(xc.balances.wallet, 72387);
+    assert.equal(xc.paymentType, "prepaid"); assert.equal(await anchor(C), 17); assert.equal(xc.balances.wallet, 20797);
     await at("02.04.2027");
     const mar = (await bills(E)).find((b: any) => b.period === "2027-03");
     assert.equal(mar.amount_minor, G); assert.equal((await acc(E)).paymentType, "postpaid");
@@ -464,19 +469,19 @@ describe("Тест-кейсы биллинга (28)", () => {
 
 /* ════════════════════ дополнительные сценарии ════════════════════ */
 describe("Сценарии A1–A8", () => {
-  test("A1 сквозной пример «Айгерим»: мин. доступ с 19.02, 2 дня; остаток 1 020, день 21, следующее 21.03; напоминание 18.03", async () => {
+  test("A1 сквозной пример «Айгерим»: мин. доступ с 19.02, 2 дня; остаток 201, день 21, следующее 21.03; напоминание 18.03", async () => {
     await fresh("17.12.2026");
     const a = await open("prepaid", "18.12.2026", "Айгерим"); await topup(a, G);
     await at("15.01.2027", "09:00"); await pay(a, G, "Kaspi", "K1");
     await at("19.02.2027", "12:00"); await pay(a, 200000, "Halyk", "H1");
-    await at("21.02.2027", "10:00"); await pay(a, 250000, "Kaspi", "K2");
+    await at("21.02.2027", "10:00"); await pay(a, 400000, "Kaspi", "K2");
     await at("20.03.2027");
     const m = await modes(a);
     assert.equal(m[0].confirmed_at.slice(0, 10), "2027-02-19"); assert.equal(m[1].min_days, 2);
     const x = await acc(a);
-    assert.equal(x.balances.wallet, 102000); assert.equal(await anchor(a), 21);
+    assert.equal(x.balances.wallet, 20100); assert.equal(await anchor(a), 21);
     assert.equal(x.products[0].cycle.next_date, "2027-03-21");
-    assert.ok((await notes(a)).some((n) => n.date === "2027-03-18" && n.text === "Через 3 дня спишется 3 480,00 ₸, пополните на 2 460,00 ₸"));
+    assert.ok((await notes(a)).some((n) => n.date === "2027-03-18" && n.text === "Через 3 дня спишется 5 799,00 ₸, пополните на 5 598,00 ₸"));
   });
 
   test("A2 сеть отклонила 5 попыток две ночи подряд: FAILED, FAILED, CONFIRMED; мин. доступ с 21.01; одна запись «Требует внимания»", async () => {
@@ -508,7 +513,7 @@ describe("Сценарии A1–A8", () => {
     await at("18.02.2027");
     const m = await modes(a);
     assert.equal(m[1].requested_at.slice(0, 16), "2027-02-12T00:00"); assert.equal(m[1].confirmed_at.slice(0, 10), "2027-02-12");
-    assert.equal((await bills(a))[1].amount_minor, 280645);
+    assert.equal((await bills(a))[1].amount_minor, 467661);
   });
 
   test("A5 платёж во время заказа на MIN: MIN → FULL, уведомление «Оплата получена, полная скорость восстанавливается»", async () => {
@@ -541,15 +546,15 @@ describe("Сценарии A1–A8", () => {
     assert.equal(String(top.paid_at).slice(0, 10), "2027-01-18");
   });
 
-  test("A7 постоплата: переплата 10 000 ₸ 05.01 — счета 18.01 и 18.02 по 3 480, settled, остаток переплаты 3 040,00", async () => {
+  test("A7 постоплата: переплата 15 000 ₸ 05.01 — счета 18.01 и 18.02 по 5 799, settled, остаток переплаты 3 402,00", async () => {
     // постоплата: месяц от дня подключения (решение пользователя 10.12.2026): 18.12 → счёт 18.01 за 18.12–17.01, срок 27.01, мин. доступ 11.02
     await fresh("17.12.2026");
     const a = await open("postpaid", "18.12.2026");
-    await at("05.01.2027"); await pay(a, 1000000, "Kaspi", "k1");
+    await at("05.01.2027"); await pay(a, 1500000, "Kaspi", "k1");
     await at("19.02.2027");
     const b = (await bills(a))[1];
     assert.equal(b.amount_minor, G); assert.equal(b.state, "settled");
-    assert.equal((await acc(a)).balances.unappliedPayments, 1000000 - 2 * G);
+    assert.equal((await acc(a)).balances.unappliedPayments, 1500000 - 2 * G);
   });
 
   test("A8 аванс: расторжение с остатком — возврат 1 020,00, ЛС закрыт", async () => {
