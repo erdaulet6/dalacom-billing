@@ -19,8 +19,8 @@ const APP = { Authorization: "Bearer demo-app-token" };
 let a1 = "", a2 = "";
 
 test("подключился 13.12 → счёт 13.01 за 13.12–12.01 на полный месяц, оплатить до 22.01", async () => {
-  a1 = await s.account("Месяц от подключения", "postpaid", "PO-DAL100-NONE", "2027-12-13");
-  a2 = await s.account("Закрытие за неуплату", "postpaid", "PO-DAL100-NONE", "2027-12-13");
+  a1 = await s.account("Месяц от подключения", "postpaid", "PO-DAL100", "2027-12-13");
+  a2 = await s.account("Закрытие за неуплату", "postpaid", "PO-DAL100", "2027-12-13");
   const early = await s.run(a1, { postpaidPeriod: "2028-01" });   // месяц 13.12–12.01 — ключ по месяцу окончания (месяц счёта)
   assert.equal(early.status, 422, "месяц 13.12–12.01 ещё идёт");
   assert.equal(early.body.code, "PERIOD_NOT_CLOSED");

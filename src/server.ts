@@ -5,11 +5,11 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { extname, join, resolve, sep } from "node:path";
 import { gzipSync } from "node:zlib";
-import { ACCESS, INTERNAL_BASE, PORT, PRODUCTION, PUBLIC_URL, ROOT, TICK_MS, BILLING, OSS, WFM } from "./config.ts";
+import { ACCESS, INTERNAL_BASE, PORT, PRODUCTION, PUBLIC_URL, ROOT, SPECS_DIR, TICK_MS, BILLING, OSS, WFM } from "./config.ts";
 import { clock } from "./clock.ts";
 import { tx } from "./db.ts";
 import { tmfErrorHandler, tmfRouter } from "./engine/router.ts";
-import { loadSpecs } from "./engine/specs.ts";
+import { loadSpecs, SCHEMA_PATH } from "./engine/specs.ts";
 import { dalacomRouter } from "./api/dalacom.ts";
 import { consoleRouter } from "./api/console-extra.ts";
 import { registerHooks } from "./domain/hooks.ts";
@@ -93,6 +93,8 @@ app.use(INTERNAL_BASE, dalacomRouter());
 app.use(INTERNAL_BASE, consoleRouter());   // «Атлас сети», автотест наряда, новый тариф (console-extra.ts)
 const swaggerDir = join(createRequire(import.meta.url).resolve("swagger-ui-dist/package.json"), "..");
 app.use("/swagger-ui", express.static(swaggerDir));
+// TMF630 @schemaLocation of the Dalacom sub-classes (DalacomProductOffering, DalacomProductOfferingPrice, DalacomPartyRole)
+app.use(SCHEMA_PATH, express.static(join(SPECS_DIR, "dalacom"), { extensions: ["json"] }));
 const dist = join(ROOT, "dist");
 if (existsSync(dist)) {
   app.use(gzipStatic(dist));
@@ -107,11 +109,11 @@ app.use(tmfErrorHandler);
 
 await tx(() => { seedStaff(); ensureCrew(); });     // TMF632/TMF669 staff, TMF672 rights, system users (once)
 // TMF671 promotions + their TMF620 discount prices (idempotent): a running billing gets a new promotion without a demo reset
-await tx(() => { if (repo.get("TMF620", "/productOffering", "PO-DAL100-NONE")) seedPromotions(); });
+await tx(() => { if (repo.get("TMF620", "/productOffering", "PO-DAL100")) seedPromotions(); });
 // TMF673 follows the ВПТС scheme of Маншук (11.12): new or renamed addresses are upserted without a demo reset, and records made on
 // the old illustrated map (MNS-h…) move to the scheme address with the same street and number; old documents stay readable
 await tx(() => {
-  if (!repo.get("TMF620", "/productOffering", "PO-DAL100-NONE")) return;
+  if (!repo.get("TMF620", "/productOffering", "PO-DAL100")) return;
   const m = migrateAddresses();
   if (m.upserted || m.moved || m.unmatched.length) console.log(`Адреса ВПТС: обновлено ${m.upserted}, перенесено записей ${m.moved}${m.unmatched.length ? `, без пары на схеме (остались как были): ${m.unmatched.join(", ")}` : ""}`);
 });

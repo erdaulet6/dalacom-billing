@@ -25,7 +25,7 @@ const ok = (r: any, code = 200) => { assert.equal(r.status, code, JSON.stringify
 const ossOf = async (acc: string) => ((await s.get(`${D}/oss-events?accountId=${acc}`)).body as any[]);
 
 test("постоплата: Hold 10 дней — 1 Мбит/с (не обрыв), TMF637 suspended, сам заканчивается в дату, 10 дней не начисляются", async () => {
-  const acc = await s.account("Hold Постоплата", "postpaid", "PO-DAL100-NONE", "2028-01-13");
+  const acc = await s.account("Hold Постоплата", "postpaid", "PO-DAL100", "2028-01-13");
   await s.setDate("2028-01-15");
   assert.equal((await post(acc, "hold", { days: 5 })).body.code, "HOLD_DAYS", "меньше 7 дней — нельзя");
   assert.equal((await post(acc, "hold", { days: 46 })).body.code, "HOLD_LIMIT_EXCEEDED", "больше 45 дней — нельзя (F-07)");
@@ -60,7 +60,7 @@ test("постоплата: Hold 10 дней — 1 Мбит/с (не обрыв)
 
 test("аванс: Hold сдвигает следующее списание на дни Hold; вернуть можно в любой момент — обратно на неиспользованные дни", async () => {
   await s.setDate("2028-03-05");
-  const acc = await s.account("Hold Аванс", "prepaid", "PO-DAL100-NONE", "2028-03-05");
+  const acc = await s.account("Hold Аванс", "prepaid", "PO-DAL100", "2028-03-05");
   await s.topup(acc, 20000);
   await s.settle(600);
   let a = await app(acc);
@@ -82,7 +82,7 @@ test("аванс: Hold сдвигает следующее списание на
 
 test("Hold: старт с будущей даты, продление без сброса начала, лимит 45 дней за 365", async () => {
   await s.setDate("2028-05-02");
-  const acc = await s.account("Hold Лимит", "postpaid", "PO-DAL100-NONE", "2028-05-02");
+  const acc = await s.account("Hold Лимит", "postpaid", "PO-DAL100", "2028-05-02");
   assert.equal((await post(acc, "hold", { days: 30, start: "2028-06-10" })).body.code, "HOLD_START", "дальше 30 дней вперёд — нельзя");
   ok(await post(acc, "hold", { days: 30, start: "2028-05-10", reason: "REPAIR" }));
   let a = await app(acc);
@@ -114,7 +114,7 @@ test("Hold: старт с будущей даты, продление без с�
 
 test("смена варианта оплаты в приложении: аванс → постоплата сразу; обратно в том же оплаченном месяце — без второго списания", async () => {
   await s.setDate("2028-05-03");
-  const acc = await s.account("Смена Оплаты", "prepaid", "PO-DAL100-NONE", "2028-05-03");
+  const acc = await s.account("Смена Оплаты", "prepaid", "PO-DAL100", "2028-05-03");
   await s.topup(acc, 10000);
   await s.settle(400);
   ok(await post(acc, "payment-model", { model: "postpaid" }));
@@ -131,7 +131,7 @@ test("смена варианта оплаты в приложении: аван
 
 test("отключение: в конце оплаченного периода (аванс) — отмена до даты; сейчас — ЛС закрыт, ONT на Welcome, счета остаются", async () => {
   await s.setDate("2028-06-02");
-  const acc = await s.account("Отключение Аванс", "prepaid", "PO-DAL100-NONE", "2028-06-02");
+  const acc = await s.account("Отключение Аванс", "prepaid", "PO-DAL100", "2028-06-02");
   await s.topup(acc, 10000);
   await s.settle(400);
   assert.equal((await post(acc, "disconnect", {})).status, 422, "без подтверждения — отказ");
@@ -164,7 +164,7 @@ async function tenant(name: string, phone: string, serial: string) {
   const contactMedium = [{ mediumType: "mobile", characteristic: { phoneNumber: phone } }];
   const cust = ok(await s.post(`${T.customer}/customer`, { name, engagedParty: { id: ok(await s.post(`${T.party}/individual`, { givenName, familyName: rest.join(" "), contactMedium }), 201).id, name, "@referredType": "Individual" }, contactMedium }), 201);
   return s.post(`${T.order}/productOrder`, { notificationContact: phone, relatedParty: [{ id: cust.id, name, role: "Customer", "@referredType": "Customer" }],
-    productOrderItem: [{ id: "1", action: "add", productOffering: { id: "PO-DAL100-NONE" }, product: { place: [{ id: "ADDR-MNS-146", role: "installationAddress", "@referredType": "GeographicAddress" }],
+    productOrderItem: [{ id: "1", action: "add", productOffering: { id: "PO-DAL100" }, product: { place: [{ id: "ADDR-MNS-146", role: "installationAddress", "@referredType": "GeographicAddress" }],
       productCharacteristic: [{ name: "paymentType", value: "postpaid" }, { name: "installationType", value: "selfInstall" }, { name: "ontSerial", value: serial }] } }] });
 }
 async function phoneToken(phone: string) {

@@ -19,7 +19,9 @@ import { balances, charOf, connectTariff, dateOf, getAccount, getCustomer, never
 import { monthlyNeed, monthlyOf } from "./cycle.ts";
 import { dueDateOf, postCycleOf } from "./billing.ts";
 import { addDays } from "../clock.ts";
-import { isOption, oneTimePrices, priceOn, productPriceOn, mustOffering, profileOf, termOf, trialDaysOf } from "./catalog.ts";
+import { isOption, oneTimePrices, priceOn, productPriceOn, mustOffering, offeringTerms, profileOf, termOf, testSaleScope, trialDaysOf } from "./catalog.ts";
+import { isTestChannel } from "./offeringLifecycle.ts";
+import { requirePermission } from "../actor.ts";
 import { helperQuote, SB_SIM, SB_TV } from "./quote.ts";
 
 import { consumeOtp } from "./otp.ts";
@@ -56,6 +58,11 @@ export function registerOrderHooks() {
     const items = (doc.productOrderItem ?? []).filter((i: any) => i.action === "add" && i.productOffering?.id);
     doc.orderDate = clock.nowIso();                                          // TMF622: set by the server on creation
     if (!items.length) return;                                               // plain TMF622 resource (no billing effect)
+    // a test sale of a new tariff (channel TEST): only an employee with catalogTestSale; inside it an offering «In test» is sellable
+    if ((doc.channel ?? []).some((c: any) => isTestChannel(c))) {
+      requirePermission("catalogTestSale", "Тестовая продажа тарифа (канал TEST)");
+      testSaleScope.enterWith(true);
+    }
     // the monthly sum the customer saw (the app sends the Helper total): the server recomputes it and refuses a different one
     const seen = (doc.orderTotalPrice ?? []).find((p: any) => p.priceType === "recurring")?.price?.taxIncludedAmount?.value;
     if (items.length !== (doc.productOrderItem ?? []).length) throw unprocessable("В заказе с тарифами поддерживается только action=add для productOffering", "UNSUPPORTED_ITEM");
@@ -139,11 +146,16 @@ export function registerOrderHooks() {
       const self = c.installationType === "selfInstall";
       // the contract term chosen in the app (0 = без договора, the «без договора» price applies; 12 / 24 / 36 — the contract price)
       let term = c.contractTermMonths == null || c.contractTermMonths === "" ? undefined : Number(c.contractTermMonths);
-      // Speed Boost: the contract term is part of the offering (TMF620 productOfferingTerm) — the order cannot change it
-      const ofTerm = termOf(mustOffering(String(i.productOffering.id)));
+      // TMF620 productOfferingTerm: an offering with one term fixes it (the order cannot change it); an offering with a choice of
+      // terms (Dalacom 100 / 300 / 500, PRODUCT_CATALOG.md D1) takes the subscriber's choice from the list, «без договора» by default
+      const ofItem = mustOffering(String(i.productOffering.id));
+      const ofTerm = termOf(ofItem), allowed = offeringTerms(ofItem);
       if (ofTerm != null) {
         if (term != null && term !== ofTerm) throw unprocessable(`Срок договора ${term} мес не совпадает со сроком предложения (${ofTerm} мес)`, "CONTRACT_TERM");
         term = ofTerm;
+      } else if (allowed.length) {
+        if (term == null && allowed.includes(0)) term = 0;
+        if (term != null && !allowed.includes(term)) throw unprocessable(`Срок договора ${c.contractTermMonths}: для «${ofItem.name}» допустимо ${allowed.map((m) => (m ? `${m} мес` : "без договора")).join(", ")}`, "CONTRACT_TERM");
       }
       // the phone's location when ordering (optional): «lat,lon» in WGS 84, for the installer's navigator
       const geo = c.geoLocation == null || c.geoLocation === "" ? undefined : /^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$/.exec(String(c.geoLocation));
@@ -189,7 +201,7 @@ export function registerOrderHooks() {
         // 15.12: the other options of the catalog (created in the CRM) — checked by the same quote: on sale, allowed on the tariff, quantity
         const xs = new Map<string, number>();
         for (const k of kids) { const id = String(k.productOffering.id); if (id !== SB_SIM && id !== SB_TV) xs.set(id, (xs.get(id) ?? 0) + 1); }
-        const qt = helperQuote({ offeringId: String(i.productOffering.id), sims, tv: tvs > 0, date, extras: [...xs].map(([offeringId, quantity]) => ({ offeringId, quantity })) });
+        const qt = helperQuote({ offeringId: String(i.productOffering.id), sims, tv: tvs > 0, date, termMonths: term, extras: [...xs].map(([offeringId, quantity]) => ({ offeringId, quantity })) });
         for (const k of kids) {
           const kp = productDoc({ id: seqId("PRD"), offeringId: String(k.productOffering.id), accountId: acc.id, requestedDate: date, status: "pendingActive",
             relationship: [{ relationshipType: "reliesOn", product: ref(C.product, product.id, product.name) }] });

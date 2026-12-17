@@ -1,13 +1,14 @@
 /**
- * Prototype: a resident joins the Wi-Fi of the ONT that already works at 1 Mbit/s (Welcome, 0 ₸, always on while the ONT is
- * at home). The phone opens the captive portal of DALACOM by itself ("Вход в сеть"): the portal knows the ONT, so it knows the house.
+ * Prototype: a resident joins the Wi-Fi of the ONT that already works at 1 Mbit/s (the network profile WELCOME-1M while the ONT is
+ * at home — a state of the network, not a tariff: PO decisions R2 / Q4). The phone opens the captive portal of DALACOM by itself
+ * ("Вход в сеть"): the portal knows the ONT, so it knows the house.
  *   Wi-Fi settings → network of the ONT (password from the sticker) → captive portal → sign-up / sign-in by an SMS code →
- *   cabinet: own Wi-Fi name and password (goes to the ONT, never stored in BSS), full speed with Apple Pay → reconnect.
- * Every step is the real backend: TMF632/629 party and customer, TMF622 order (selfInstall, NET-1), TMF654 top-up, upgrade (D-04).
+ *   full speed: a tariff of the Dalacom grid with Apple Pay → cabinet: own Wi-Fi name and password (goes to the ONT, never stored in BSS) → reconnect.
+ * Every step is the real backend: TMF632/629 party and customer, TMF622 order (selfInstall on the chosen tariff), TMF654 top-up.
  */
 import { useEffect, useState } from "react";
 import { Emblem, Icon } from "../icons.tsx";
-import { api, D, TA, TMF, gridTariffs, priceOf, speedOf, store, TariffPicker, tgm, uid } from "./shared.tsx";
+import { api, D, TA, TMF, gridTariffs, defaultPlan, priceOf, speedOf, store, TariffPicker, tgm, uid } from "./shared.tsx";
 import { ApplePay, OfferText, PasswordInput, PhoneConfirm } from "./connect.tsx";
 import { LoadError, SkeletonBlock, SkeletonCard, SkeletonList } from "./skeleton.tsx";
 
@@ -16,11 +17,11 @@ const KEY = "dalacom-portal";
 const STICKER_PW = "dala-7Kq3Tz";
 
 const NARRATION: { scene: Scene[]; title: string; text: string }[] = [
-  { scene: ["settings", "joining"], title: "ONT уже раздаёт Wi-Fi", text: "В доме Маншука ONT уже стоит. Welcome — 1 Мбит/с, 0 ₸, без срока: интернет есть ещё до договора." },
+  { scene: ["settings", "joining"], title: "ONT уже раздаёт Wi-Fi", text: "В доме Маншука ONT уже стоит и даёт 1 Мбит/с — это состояние сети, не тариф: интернет есть ещё до договора." },
   { scene: ["portal"], title: "Captive portal DALACOM", text: "Сеть пускает новичка только на портал и белый список. ONT знает свой дом — адрес вводить не нужно." },
-  { scene: ["signup"], title: "Договор по SMS-коду", text: "TMF632/629 — абонент, TMF622 — заказ selfInstall на Welcome. Телефон подтверждён кодом — это подпись оферты." },
+  { scene: ["signup"], title: "Договор по SMS-коду", text: "TMF632/629 — абонент. Телефон подтверждён кодом — это подпись оферты. Заказа ещё нет: его оформит выбор скорости." },
   { scene: ["cabinet", "wifi"], title: "Свой пароль Wi-Fi", text: "Пароль уходит прямо на ONT (OSS / TR-069). В BSS — только имя сети и отметка «пароль задан»." },
-  { scene: ["speed"], title: "Полная скорость", text: "Apple Pay пополняет баланс (TMF654), биллинг сразу списывает месяц и включает выбранную скорость: OSS получает новый профиль скорости." },
+  { scene: ["speed"], title: "Полная скорость", text: "TMF622 — заказ selfInstall на выбранный тариф, Apple Pay пополняет баланс (TMF654), биллинг списывает месяц и включает скорость: OSS получает профиль тарифа." },
   { scene: ["rejoin"], title: "Новая сеть", text: "ONT перезапустил Wi-Fi с новым паролем. Телефон подключается заново — уже на выбранной скорости." },
 ];
 
@@ -32,19 +33,20 @@ export function WifiPortal() {
   const [scene, setScene] = useState<Scene>("settings");
   const [ont, setOnt] = useState<any>(saved?.ont);
   const [account, setAccount] = useState<string | undefined>(saved?.account);
+  const [me, setMe] = useState<{ id: string; name: string; phone: string } | undefined>(saved?.me);
   const [ssid, setSsid] = useState<string>(saved?.ssid ?? "");
   const [a, setA] = useState<any>();
   const [err, setErr] = useState<string>();
 
   useEffect(() => { if (!ont) freeOnt().then((o) => { setOnt(o); setSsid(`DALACOM-${o.serial.slice(-3)}`); }, (e) => setErr(e.message)); }, []);
-  useEffect(() => { store.set(KEY, JSON.stringify({ ont, account, ssid })); }, [ont, account, ssid]);
+  useEffect(() => { store.set(KEY, JSON.stringify({ ont, account, me, ssid })); }, [ont, account, me, ssid]);
   const load = () => account ? api("GET", `${D}/app/accounts/${account}`).then(setA, () => undefined) : Promise.resolve();
   useEffect(() => { load(); }, [account, scene]);
   const p = a?.products?.[0];
   const speed = p ? speedOf(p.profile) ?? "1" : "1";
   const reset = () => { store.set(KEY, null); location.reload(); };
 
-  const join = () => { setScene("joining"); setTimeout(() => setScene(account ? "cabinet" : "portal"), 1600); };
+  const join = () => { setScene("joining"); setTimeout(() => setScene(account || me ? "cabinet" : "portal"), 1600); };
   const step = NARRATION.findIndex((n) => n.scene.includes(scene));
 
   return (
@@ -59,11 +61,11 @@ export function WifiPortal() {
           {ont && scene === "settings" && <Settings ssid={ssid} onJoin={join} />}
           {scene === "joining" && <div className="pt__join"><span className="spin" /><b>Подключение к «{ssid}»…</b><span>Wi-Fi ONT {ont?.serial}</span></div>}
           {ont && scene === "portal" && <Captive ssid={ssid}><Portal ont={ont} onSignup={() => setScene("signup")} /></Captive>}
-          {ont && scene === "signup" && <Captive ssid={ssid}><Signup ont={ont} onDone={(acc) => { setAccount(acc); setScene("cabinet"); }} onBack={() => setScene("portal")} /></Captive>}
-          {scene === "cabinet" && !a && <SkeletonBlock label="Загружаем кабинет" className="pt__skel"><SkeletonCard lines={3} action /><SkeletonList count={2} lines={1} /></SkeletonBlock>}
-          {scene === "cabinet" && a && <Captive ssid={ssid}><Cabinet a={a} speed={speed} onWifi={() => setScene("wifi")} onSpeed={() => setScene("speed")} /></Captive>}
+          {ont && scene === "signup" && <Captive ssid={ssid}><Signup onDone={(c) => { setMe(c); setScene("cabinet"); }} onBack={() => setScene("portal")} /></Captive>}
+          {scene === "cabinet" && !a && !me && <SkeletonBlock label="Загружаем кабинет" className="pt__skel"><SkeletonCard lines={3} action /><SkeletonList count={2} lines={1} /></SkeletonBlock>}
+          {scene === "cabinet" && (a || (me && !account)) && <Captive ssid={ssid}><Cabinet a={a} me={me} speed={speed} onWifi={() => setScene("wifi")} onSpeed={() => setScene("speed")} /></Captive>}
           {scene === "wifi" && a && <Captive ssid={ssid}><WifiForm a={a} ssid={ssid} onDone={(s) => { setSsid(s); setScene("rejoin"); }} onBack={() => setScene("cabinet")} /></Captive>}
-          {scene === "speed" && a && <Captive ssid={ssid}><Speed a={a} onDone={() => { load(); setScene("cabinet"); }} onBack={() => setScene("cabinet")} /></Captive>}
+          {scene === "speed" && (a || me) && <Captive ssid={ssid}><Speed a={a} me={me} ont={ont} onOrdered={setAccount} onDone={() => { load(); setScene("cabinet"); }} onBack={() => setScene("cabinet")} /></Captive>}
           {scene === "rejoin" && <Settings ssid={ssid} fresh onJoin={join} />}
         </div>
       </div>
@@ -117,7 +119,7 @@ function Portal({ ont, onSignup }: { ont: any; onSignup: () => void }) {
   return (
     <div className="body">
       <div className="pt__hero"><span className="brand brand--light"><Emblem className="brand__g" /><b>DALACOM</b></span>
-        <h2>Интернет уже работает</h2><p>1 Мбит/с — бесплатно и без срока, пока ONT дома. Полная скорость — после выбора скорости и оплаты.</p></div>
+        <h2>Интернет уже работает</h2><p>1 Мбит/с работает, пока ONT дома. Полная скорость — после выбора тарифа и оплаты.</p></div>
       <div className="ont-ok"><span className="verdict__ic"><Icon name="router" /></span><div><b>ONT {ont.serial}</b><span>{ont.address.name}{ont.flat ? `, кв. ${ont.flat}` : ""}</span></div></div>
       <div className="pt__works"><span>Уже работает:</span>{["Приложение DALACOM", "Kaspi", "Halyk", "eGov", "WhatsApp"].map((x) => <i key={x}>{x}</i>)}</div>
       <button className="b" onClick={onSignup}>Войти или зарегистрироваться</button>
@@ -126,8 +128,9 @@ function Portal({ ont, onSignup }: { ont: any; onSignup: () => void }) {
   );
 }
 
-/** a new resident: name + phone (SMS) → order Welcome on this ONT, no payment. A known phone signs in. */
-function Signup({ ont, onDone, onBack }: { ont: any; onDone: (acc: string) => void; onBack: () => void }) {
+/** a new resident: name + phone (SMS) → the customer (TMF632/629), no order yet: 1 Mbit/s is the network, not a tariff (R2).
+ *  The order is placed with the tariff the resident picks (Speed). */
+function Signup({ onDone, onBack }: { onDone: (c: { id: string; name: string; phone: string }) => void; onBack: () => void }) {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("+7 ");
   const [otp, setOtp] = useState<string>();
@@ -138,20 +141,11 @@ function Signup({ ont, onDone, onBack }: { ont: any; onDone: (acc: string) => vo
   const go = async () => {
     setBusy(true); setErr(undefined);
     try {
-      const addr = await api("GET", `${TA.address}/${encodeURIComponent(ont.address.id)}`);
       const [givenName, ...rest] = name.trim().split(/\s+/);
       const contactMedium = [{ mediumType: "mobile", preferred: true, characteristic: { contactType: "mobile", phoneNumber: phone } }];
       const ind = await api("POST", TA.individual, { givenName, familyName: rest.join(" "), fullName: name.trim(), contactMedium }, `${key}-party`);
       const cust = await api("POST", TA.customer, { name: name.trim(), engagedParty: { id: ind.id, name: name.trim(), "@referredType": "Individual" }, contactMedium }, `${key}-customer`);
-      const o = await api("POST", `${TMF.order}/productOrder`, {
-        notificationContact: phone, channel: [{ id: "WIFI-PORTAL", name: "wifi portal", "@referredType": "SalesChannel" }],
-        relatedParty: [{ id: cust.id, name: cust.name, role: "Customer", "@referredType": "Customer" }],
-        note: [{ text: "Регистрация на портале Wi-Fi DALACOM" }, { id: otp, author: "SMS", text: `Телефон ${phone} подтверждён SMS-кодом — договор-оферта подписан` }],
-        productOrderItem: [{ id: "1", action: "add", productOffering: { id: "NET-1", name: "Welcome" },
-          product: { place: [{ id: addr.id, href: addr.href, name: addr.name, role: "installationAddress", "@referredType": "GeographicAddress" }],
-            productCharacteristic: [{ name: "paymentType", value: "prepaid" }, { name: "installationType", value: "selfInstall" }, { name: "ontSerial", value: ont.serial }] } }],
-      }, `${key}-order`);
-      onDone(o.billingAccount.id);
+      onDone({ id: cust.id, name: cust.name, phone });
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
   return (
@@ -167,7 +161,15 @@ function Signup({ ont, onDone, onBack }: { ont: any; onDone: (acc: string) => vo
   );
 }
 
-function Cabinet({ a, speed, onWifi, onSpeed }: { a: any; speed: string; onWifi: () => void; onSpeed: () => void }) {
+function Cabinet({ a, me, speed, onWifi, onSpeed }: { a?: any; me?: { name: string }; speed: string; onWifi: () => void; onSpeed: () => void }) {
+  if (!a) return (
+    <div className="body">
+      <div className="pt__me"><span className="muted small">Здравствуйте, {me?.name.split(" ")[0]}</span>
+        <div className="pt__speed"><b>1</b><small>Мбит/с</small></div><span>Пока ONT дома · без тарифа</span></div>
+      <button className="pt__act" onClick={onSpeed}><span className="verdict__ic"><Icon name="bolt" /></span><span><b>Включить полную скорость</b><small>Dalacom 100 / 300 / 500 от 5 799 ₸</small></span><Icon name="arrow" /></button>
+      <div className="hint">Свой пароль Wi-Fi можно задать после подключения тарифа.</div>
+    </div>
+  );
   const p = a.products?.[0];
   const free = !p?.price;
   return (
@@ -176,7 +178,7 @@ function Cabinet({ a, speed, onWifi, onSpeed }: { a: any; speed: string; onWifi:
         <div className="pt__speed"><b>{speed}</b><small>Мбит/с</small></div><span>{p?.name} · {free ? "0 ₸, без срока" : `${tgm(p.price)}/мес`}</span>
         <span className="muted small">Лицевой счёт {a.id}</span></div>
       <button className="pt__act" onClick={onWifi}><span className="verdict__ic"><Icon name="lock" /></span><span><b>Сменить пароль Wi-Fi</b><small>{p?.wifiPasswordSet ? "Свой пароль задан" : "Сейчас — пароль с наклейки ONT"}</small></span><Icon name="arrow" /></button>
-      <button className="pt__act" onClick={onSpeed}><span className="verdict__ic"><Icon name="bolt" /></span><span><b>{free ? "Включить полную скорость" : "Услуги и баланс"}</b><small>{free ? "100–700 Мбит/с от 5 799 ₸" : `Баланс ${tgm(a.balances?.wallet ?? 0)}`}</small></span><Icon name="arrow" /></button>
+      <button className="pt__act" onClick={onSpeed}><span className="verdict__ic"><Icon name="bolt" /></span><span><b>{free ? "Включить полную скорость" : "Услуги и баланс"}</b><small>{free ? "Dalacom 100 / 300 / 500 от 5 799 ₸" : `Баланс ${tgm(a.balances?.wallet ?? 0)}`}</small></span><Icon name="arrow" /></button>
       <a className="pt__act" href="/app/?login=1" target="_blank" rel="noreferrer"><span className="verdict__ic"><Icon name="users" /></span><span><b>Приложение DALACOM</b><small>Баланс, автоплатёж Kaspi, уведомления</small></span><Icon name="arrow" /></a>
     </div>
   );
@@ -206,15 +208,31 @@ function WifiForm({ a, ssid, onDone, onBack }: { a: any; ssid: string; onDone: (
   );
 }
 
-function Speed({ a, onDone, onBack }: { a: any; onDone: () => void; onBack: () => void }) {
+function Speed({ a, me, ont, onOrdered, onDone, onBack }: { a?: any; me?: { id: string; name: string; phone: string }; ont?: any; onOrdered: (acc: string) => void; onDone: () => void; onBack: () => void }) {
   const [tariffs, setTariffs] = useState<any[]>([]);
   const [t, setT] = useState<any>();
   const [pay, setPay] = useState(false);
   const [done, setDone] = useState(false);
   const [key] = useState(uid);
-  useEffect(() => { api("GET", `${D}/tariffs`).then((x: any[]) => { const g = gridTariffs(x).filter((y) => y.category === "Интернет"); setTariffs(g); setT(g.find((y) => y.id === "PO-DAL200-NONE") ?? g[0]); }); }, []);
-  const free = !a.products?.[0]?.price;
+  useEffect(() => { api("GET", `${D}/tariffs`).then((x: any[]) => { const g = gridTariffs(x).filter((y) => y.category === "Интернет"); setTariffs(g); setT(defaultPlan(x) ?? g[0]); }); }, []);
+  const free = !a || !a.products?.[0]?.price;
   const payNow = async () => {
+    if (!a) {   // R2: no free tariff — TMF622 selfInstall order on the chosen tariff (prepaid: switched on by the payment below)
+      const addr = await api("GET", `${TA.address}/${encodeURIComponent(ont.address.id)}`);
+      const o = await api("POST", `${TMF.order}/productOrder`, {
+        notificationContact: me!.phone, channel: [{ id: "WIFI-PORTAL", name: "wifi portal", "@referredType": "SalesChannel" }],
+        relatedParty: [{ id: me!.id, name: me!.name, role: "Customer", "@referredType": "Customer" }],
+        note: [{ text: "Регистрация на портале Wi-Fi DALACOM" }],
+        productOrderItem: [{ id: "1", action: "add", productOffering: { id: t.id, name: t.name },
+          product: { place: [{ id: addr.id, href: addr.href, name: addr.name, role: "installationAddress", "@referredType": "GeographicAddress" }],
+            productCharacteristic: [{ name: "paymentType", value: "prepaid" }, { name: "contractTermMonths", value: 0 }, { name: "installationType", value: "selfInstall" }, { name: "ontSerial", value: ont.serial }] } }],
+      }, `${key}-order`);
+      const acc = o.billingAccount.id;
+      await api("POST", `${TMF.prepay}/topupBalance`, { amount: { amount: priceOf(t) / 100, units: "KZT" }, usageType: "monetary", bucket: { id: `BKT-${acc}` }, partyAccount: { id: acc },
+        description: "Apple Pay · Kaspi Gold ··4417 — полная скорость с портала Wi-Fi (тестовый платёж)" }, `${key}-topup`);
+      onOrdered(acc);
+      return;
+    }
     const need = Math.max(0, priceOf(t) - (a.balances?.wallet ?? 0));
     if (need > 0) await api("POST", `${TMF.prepay}/topupBalance`, { amount: { amount: need / 100, units: "KZT" }, usageType: "monetary", bucket: { id: `BKT-${a.id}` }, partyAccount: { id: a.id },
       description: "Apple Pay · Kaspi Gold ··4417 — полная скорость с портала Wi-Fi (тестовый платёж)" }, `${key}-topup`);

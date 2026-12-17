@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { TestServer } from "./helpers.ts";
 
 const D = "/dalacom/v1";
-const TARIFF = "PO-DAL100-NONE";
+const TARIFF = "PO-DAL100";
 const G = 579900;                                         // TARIFF_GROSS, тиын: Dalacom 100 — 5 799 ₸
 const s = new TestServer();
 const tg = (minor: number) => `${Math.floor(minor / 100).toLocaleString("ru-RU").replace(/\s/g, " ")},${String(minor % 100).padStart(2, "0")} ₸`;

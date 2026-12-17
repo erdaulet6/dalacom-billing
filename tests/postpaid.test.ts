@@ -19,7 +19,7 @@ const mode = (p: any) => p.productCharacteristic.find((c: any) => c.name === "ac
 
 test("выставление счёта 5 799 ₸ за закрытый период: 1-го числа, срок оплаты до 10-го", async () => {
   await s.setDate("2027-12-01");
-  acc = await s.account("Тест Постоплата", "postpaid", "PO-DAL100-NONE", "2027-12-01");
+  acc = await s.account("Тест Постоплата", "postpaid", "PO-DAL100", "2027-12-01");
   productId = (await s.acc360(acc)).products[0].id;
   const early = await s.run(acc, { postpaidPeriod: "2027-12" });
   assert.equal(early.status, 422, "незакрытый период не выставляется");

@@ -1,5 +1,5 @@
 // Live prices: the Dalacom tariff line straight from the DALACOM billing catalogue (TMF620 via /dalacom/v1/tariffs),
-// the contract-term speed (Speed Boost) and the TMF671 promotion of new connections (PROMO-001). The page ships with the
+// and the TMF671 promotion of new connections (PROMO-001). The page ships with the
 // same values in its markup, so it reads right when the API is not reachable; with no promotion running the promo lines hide.
 const num = (minor) => new Intl.NumberFormat('ru-RU', { minimumFractionDigits: minor % 100 ? 2 : 0, maximumFractionDigits: 2 }).format(minor / 100).replace(/\s/g, ' ');
 const priceOf = (t) => { const v = t && (t.versions.find((x) => x.current) ?? t.versions[t.versions.length - 1]); return v ? v.amountMinor : null; };

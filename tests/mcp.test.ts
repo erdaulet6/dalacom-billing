@@ -70,7 +70,7 @@ test("агент: пополнение предоплаты возвращает
 });
 
 test("агент: заказ из приложения, вознаграждение инсталлятору и уведомления абоненту", async () => {
-  const placed = await s.appOrder("Агент Тест", "+7 700 900 10 10", "PO-DAL200-NONE", "ADDR-MNS-055");
+  const placed = await s.appOrder("Агент Тест", "+7 700 900 10 10", "PO-DAL300", "ADDR-MNS-055");
   const o = await call("order_status", { order_or_account: placed.billingAccount.id });
   assert.equal(o.data.ok, true, JSON.stringify(o.data));
   assert.equal(o.data.orders[0].state, "inProgress");

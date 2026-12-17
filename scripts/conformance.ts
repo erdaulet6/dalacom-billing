@@ -115,11 +115,12 @@ const CREATE: Record<string, (api: string) => any> = {
   "TMF620 /exportJob": () => ({ url: "https://catalog.example.kz/export/", query: "lifecycleStatus=Launched" }),
   "TMF671 /promotion": () => ({ name: "Conformance promotion", lifecycleStatus: "In design", promotionType: "Discount" }),
   "TMF620 /productOfferingPrice": () => ({ name: "Conformance price", priceType: "recurring", price: { unit: "KZT", value: 1000 } }),
-  "TMF637 /product": () => ({ status: "created", productOffering: { id: "PO-DAL100-NONE" }, billingAccount: { id: "LS-100006" } }),
+  "TMF637 /product": () => ({ status: "created", productOffering: { id: "PO-DAL100" }, billingAccount: { id: "LS-100006" } }),
   "TMF622 /productOrder": () => ({ productOrderItem: [{ id: "1", action: "add" }], relatedParty: party }),
   "TMF632 /individual": () => ({ givenName: "Conformance", familyName: "Individual" }),
   "TMF632 /organization": () => ({ tradingName: "Conformance Organization" }),
-  "TMF629 /customer": () => ({ name: "Conformance Customer", engagedParty: { id: "IND-0003", "@referredType": "Individual" } }),
+  // an Individual without the Customer role (the demo subscribers already have it): the staff party of the cashier
+  "TMF629 /customer": () => ({ name: "Conformance Customer", engagedParty: { id: "IND-kassir", "@referredType": "Individual" } }),
   "TMF669 /partyRole": () => ({ name: "Installer", engagedParty: { id: "IND-0001", "@referredType": "Individual" } }),
   "TMF673 /geographicAddressValidation": () => ({ provideAlternative: true, submittedGeographicAddress: { streetName: "Победы", streetNr: "11", city: "Маншук" } }),
   "TMF645 /checkServiceQualification": () => ({ serviceQualificationItem: [{ id: "1", service: { place: [{ id: "ADDR-MNS-077", role: "installationAddress", "@referredType": "GeographicAddress" }] } }] }),
@@ -132,11 +133,11 @@ const CREATE: Record<string, (api: string) => any> = {
   "TMF672 /permissionSet": () => ({ "@type": "PermissionSet", user: { "@type": "RelatedSecurityPrincipal", role: "Conformance", securityPrincipal: { "@type": "ResourceRef", id: "SYS-conformance" } }, permission: [{ "@type": "Permission", permissionSpecification: { "@type": "PermissionSpecificationRef", id: "PSP-payment-write" } }] }),
   "TMF672 /checkPermission": () => ({ "@type": "CheckPermission", user: { "@type": "RelatedSecurityPrincipal", role: "Кассир", securityPrincipal: { "@type": "PartyRoleRef", id: "PR-kassir" } }, permissionSpecification: { "@type": "PermissionSpecificationRef", id: "PSP-payment-write" } }),  "TMF736 /partyRevSharingAlgorithm": () => ({ "@type": "PartyRevSharingAlgorithm", name: "Conformance algorithm", actionVariable: [{ id: "amountKZT", value: "1", "@type": "PartyRevSharingPolicyActionVariable" }] }),
   "TMF738 /partyRevSharingModel": () => ({ "@type": "PartyRevSharingModel", name: "Conformance model", relatedParty: [{ role: "Operator", "@type": "RelatedPartyRefOrPartyRoleRef", partyOrPartyRole: { "@type": "PartyRef", id: "ORG-DALACOM", "@referredType": "Organization" } }], partyRevSharingModelItem: [{ id: "1", "@type": "PartyRevSharingModelItem" }] }),
-  "TMF737 /partyRevSharingReport": () => ({ "@type": "PartyRevSharingReport", money: { unit: "KZT", value: 0 }, partyRevSharingModel: { id: "RSM-GPON-INSTALLERS", "@type": "PartyRevSharingModelRef" }, partyRevSharingReportItem: [{ "@type": "PartyRevSharingReportItem", billPeriod: { startDateTime: "2026-11-01T00:00:00+05:00" } }] }),
+  "TMF737 /partyRevSharingReport": () => ({ "@type": "PartyRevSharingReport", money: { unit: "KZT", value: 0 }, partyRevSharingModel: { id: "RSM-GPON-INSTALLERS", "@type": "PartyRevSharingModelRef" }, partyRevSharingReportItem: [{ "@type": "PartyRevSharingReportItem", billPeriod: { startDateTime: "2027-01-01T00:00:00+05:00" } }] }),   // the demo history (to 16.02.2027) has installs in January outside a report
   "TMF622 /cancelProductOrder": () => ({ productOrder: { id: created["TMF622/productOrder"] }, cancellationReason: "Conformance" }),
   "TMF670 /paymentMethod": () => ({ name: "Conformance card", "@type": "bankCard", account: [{ id: "LS-100001" }] }),
   "TMF621 /troubleTicket": () => ({ description: "Conformance", severity: "minor", ticketType: "Вопрос", relatedParty: [{ id: "CUST-0001", role: "Customer", "@referredType": "Customer" }] }),
-  "TMF651 /agreement": () => ({ name: "Conformance agreement", agreementType: "Договор-оферта", engagedParty: [{ id: "CUST-0001", name: "Conformance Customer", "@referredType": "Customer" }], agreementItem: [{ productOffering: [{ id: "PO-DAL100-NONE", "@referredType": "ProductOffering" }] }] }),
+  "TMF651 /agreement": () => ({ name: "Conformance agreement", agreementType: "Договор-оферта", engagedParty: [{ id: "CUST-0001", name: "Conformance Customer", "@referredType": "Customer" }], agreementItem: [{ productOffering: [{ id: "PO-DAL100", "@referredType": "ProductOffering" }] }] }),
   "TMF651 /agreementSpecification": () => ({ name: "Conformance specification", attachment: [{ name: "Conformance", url: "/docs/oferta.html", mimeType: "text/html" }] }),
   "TMF681 /communicationMessage": () => ({ content: "Conformance", messageType: "SMS", receiver: [{ id: "CUST-0001", phoneNumber: "+7 700 000 00 00" }], sender: { id: "DALACOM" } }),
 };
@@ -239,6 +240,28 @@ const extRows: any[] = [];
     extRows.push({ api: "TMF669", method: "атрибут", path: "PartyRole.roleType", status: pp.status, ok: pp.status === 200 && pp.body.roleType?.name === "Conformance" && vr(pp.body), schema: vr(pp.body) ? "✔ PartyRole" : `✖ ${ajv.errorsText(vr.errors)}`,
       why: "CTK-TMF669-PartyRole 4.0.0 требует атрибут roleType (объект) в каждом PartyRole (и в ответах списка) и меняет его PATCH-запросом; в TMF669-PartyRole-v4.0.0.swagger.json атрибута нет. Сервер добавляет roleType ({name}) и разрешает его в PATCH; схема спецификации допускает дополнительные свойства." });
   }
+  {
+    // TMF620 ProductOffering: Kazakh texts and the approval route (docs/PRODUCT_CATALOG.md 5.9, 6.3) — a draft by the author, a visa by finance
+    const PC = "/tmf-api/productCatalogManagement/v4", as = (login: string) => ({ "X-Operator": login });
+    const pop = await s.post(`${PC}/productOfferingPrice`, { name: "Conformance price", priceType: "recurring", recurringChargePeriodType: "month", price: { unit: "KZT", value: 1000 } }, as("product"));
+    const po = await s.post(`${PC}/productOffering`, { name: "Conformance offering", productOfferingPrice: [{ id: pop.body?.id }] }, as("product"));
+    const kk = po.status === 201 ? await s.patch(`${PC}/productOffering/${po.body.id}`, { nameKk: "Сәйкестік тарифі", descriptionKk: "Тексеру" }, as("product")) : po;
+    const sent = kk.status === 200 ? await s.patch(`${PC}/productOffering/${po.body.id}`, { approvalStatus: "pendingReview" }, as("product")) : kk;
+    const fin = sent.status === 200 ? await s.patch(`${PC}/productOffering/${po.body.id}`, { approval: [...sent.body.approval, { role: "finance", decision: "approved" }] }, as("fin")) : sent;
+    const vo = ajv.compile({ $ref: "spec:TMF620#/definitions/ProductOffering" });
+    const good = (r: any) => r.status === 200 && vo(r.body);
+    extRows.push({ api: "TMF620", method: "атрибут", path: "ProductOffering.nameKk, descriptionKk", status: kk.status, ok: good(kk) && kk.body.nameKk === "Сәйкестік тарифі", schema: vo(kk.body) ? "✔ ProductOffering" : `✖ ${ajv.errorsText(vo.errors)}`,
+      why: "Название и описание тарифа на казахском (решения Q14, D4): name / description остаются русскими. В TMF620-ProductCatalog-v4.1.0.swagger.json второго языка нет; схема допускает дополнительные свойства." });
+    extRows.push({ api: "TMF620", method: "атрибут", path: "ProductOffering.approvalStatus, approval[]", status: fin.status, ok: good(fin) && fin.body.approvalStatus === "pendingReview" && fin.body.approval?.length === 2, schema: vo(fin.body) ? "✔ ProductOffering" : `✖ ${ajv.errorsText(vo.errors)}`,
+      why: "Маршрут согласования тарифа (PRODUCT_CATALOG.md 6.3, решения Q1, Q3, E1–E4): approvalStatus отдельно от lifecycleStatus, журнал виз approval[] (role, decision, party — TMF669 PartyRole, date, version, comment, productOrder). В TMF620 v4.1.0 согласования нет, подходящего API в specs/official/ нет; схема допускает дополнительные свойства." });
+    // E3: a new price of a tariff on sale — the author proposes it, finance gives the visa (TMF620 PATCH /productOfferingPrice)
+    const pr = await s.post("/dalacom/v1/tariffs/PO-DAL100/prices", { amount: 5172.41, validFrom: "2099-01-01" }, as("product"));
+    const cur = pr.status === 200 ? await s.get(`${PC}/productOfferingPrice/${pr.body.popId}`) : pr;
+    const pv = cur.status === 200 ? await s.patch(`${PC}/productOfferingPrice/${pr.body.popId}`, { approval: [...cur.body.approval, { role: "finance", decision: "approved" }] }, as("fin")) : cur;
+    const vp = ajv.compile({ $ref: "spec:TMF620#/definitions/ProductOfferingPrice" });
+    extRows.push({ api: "TMF620", method: "атрибут", path: "ProductOfferingPrice.approvalStatus, approval[]", status: pv.status, ok: pv.status === 200 && vp(pv.body) && pv.body.approvalStatus === "pendingFinal" && pv.body.approval?.length === 2, schema: vp(pv.body) ? "✔ ProductOfferingPrice" : `✖ ${ajv.errorsText(vp.errors)}`,
+      why: "Новая цена опубликованного тарифа — маршрут «финансы → руководитель коммерческого блока» (решение E3, PRODUCT_CATALOG.md 7.3): версия цены In design со статусом согласования и журналом виз, как у ProductOffering. В TMF620 v4.1.0 согласования нет; схема допускает дополнительные свойства." });
+  }
   extRows.push({ api: "TMF654", method: "POST", path: "/bucket", status: r.status, ok: r.status === 201 && v(r.body), schema: r.status === 201 ? (v(r.body) ? "✔ Bucket" : `✖ ${ajv.errorsText(v.errors)}`) : "—",
     why: "CTK-TMF654-PrepayBalance 4.0.0 вызывает POST /bucket, в TMF654-PrepayBalance-v4.0.0.swagger.json (и во втором файле v4.0.0 репозитория) операции нет. Создаются только немонетарные бакеты (voice/data/sms/other) без финансового эффекта; денежный бакет создаётся вместе с предоплатным лицевым счётом, POST с usageType=monetary → 409." });
 }
@@ -272,7 +295,8 @@ for (const a of sources.apis) {
 }
 md.push(`### Расширения сверх опубликованных файлов`, "", `| API | Метод | Путь | Получено | Схема ответа | Основание |`, `|---|---|---|---|---|---|`,
   ...extRows.map((r) => `| ${r.api} | ${r.method} | \`${r.path}\` | ${r.ok ? "✔" : "✖"} ${r.status} | ${r.schema} | ${r.why} |`), "",
-  "Других операций сверх спецификаций нет; тело ответа расширения валидируется по определению ресурса из оригинального файла.", "");
+  "Других операций сверх спецификаций нет; тело ответа расширения валидируется по определению ресурса из оригинального файла.", "",
+  "**Оформление атрибутов-расширений по TMF630 (подклассы).** Документ, в котором есть атрибуты из таблицы выше, — подкласс: `@type` DalacomProductOffering / DalacomProductOfferingPrice / DalacomPartyRole, `@baseType` — базовый тип (ProductOffering / ProductOfferingPrice / PartyRole), `@schemaLocation` — JSON-схема добавленных атрибутов, которую отдаёт сам сервер: `/schema/dalacom/<тип>.schema.json` (файлы в `specs/dalacom/`, схема — allOf из определения закреплённого официального файла и добавленных атрибутов). Документ без этих атрибутов остаётся базовым типом. Подкласс ставит движок при любой записи (`applySubclass` в `src/engine/repo.ts`, реестр `SUBCLASSES` в `src/engine/specs.ts`); `@type`, заданный клиентом как другой подкласс, не меняется. Проверка: `npm run check:tmf-fields` — каждый такой документ проходит по своей опубликованной схеме.", "");
 md.push(`## 3. Проверка по оригинальным схемам`, "",
   `- Запросы: каждый POST/PATCH проверяется сервером по \`#/definitions/*_Create\` / \`*_Update\` из оригинального файла (Ajv 8, \`oneOf\` не используется в v4); при несоответствии — 400 \`SCHEMA_VALIDATION\` с перечнем полей.`,
   `- Ответы: \`tests/tmf-schema.test.ts\` проверяет все ресурсы 11 коллекций после полного демо-прогона по определениям ресурсов оригинальных файлов, сверяет SHA-256 файлов; проверочный прогон выше дополнительно валидирует ответ каждой операции.`,

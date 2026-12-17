@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { TestServer } from "./helpers.ts";
 
 const D = "/dalacom/v1";
-const TARIFF = "PO-DAL100-NONE";                        // Dalacom 100: 4 999,14 ₸ без НДС = 5 799 ₸ в месяц
+const TARIFF = "PO-DAL100";                        // Dalacom 100: 4 999,14 ₸ без НДС = 5 799 ₸ в месяц
 const MONTH = 579900;
 
 const at = async (s: TestServer, date: string, time?: string) => {
@@ -102,7 +102,7 @@ describe("A · аванс (расчётный день = дата подключ
   test("№10 смена тарифа в расчётный день: заявка 17.04 на 18.04 — 18.04 списывается полная сумма нового тарифа", async () => {
     await at(s, "2031-04-17");
     const pid = (await acc(s, tc10)).products.find((p: any) => p.status === "active").id;
-    const ch = await s.post(`${D}/products/${pid}/tariff-change`, { offeringId: "PO-DAL200-NONE", effectiveDate: "2031-04-18" });
+    const ch = await s.post(`${D}/products/${pid}/tariff-change`, { offeringId: "PO-DAL300", effectiveDate: "2031-04-18" });
     assert.equal(ch.status, 200, JSON.stringify(ch.body));
     await s.topup(tc10, 8000);
     await at(s, "2031-04-18");

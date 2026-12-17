@@ -1,17 +1,15 @@
-// Helper — помощник (линейка Speed Boost, «Dalacom_Тарифы_TMForum Cloude 17.34.xlsx», 09.12.2026):
-// тариф Dalacom 100 / 200 / 500 → срок договора (цена та же, скорость растёт) → SIM-карты (0–9) → ТВ+ (30 дней бесплатно) → «Ваш выбор».
-// Всё берётся из каталога TMF620: цены, скорость по сроку, рекламная цена, лимит SIM, пробный период. Сервер пересчитывает сумму при заказе.
+// Helper — помощник (решения PO R3, R6, D1 — docs/PRODUCT_CATALOG.md; 17.12 — тарифы из каталога, без зашитой сетки):
+// тариф (любой интернет-тариф в продаже, в т.ч. новый после согласования) → срок договора (фиксирует цену, скорость не меняет) → SIM-карты (0–9) → ТВ+ (30 дней бесплатно) → «Ваш выбор».
+// Всё берётся из каталога TMF620: цены, скорость, сроки предложения (productOfferingTerm[]), лимит SIM, пробный период. Сервер пересчитывает сумму при заказе.
 import { useEffect, useRef, useState } from "react";
-import { api, D, planName, priceOf, tgm as tgc, tgp as tgm } from "./shared.tsx";
+import { api, D, defaultPlan, internetPlans, planName, priceOf, tgm as tgc, tgp as tgm } from "./shared.tsx";
 
-const PLANS = ["100", "200", "500"] as const;
-const TERMS: [number, string][] = [[0, "NONE"], [12, "12M"], [24, "24M"], [36, "36M"]];
-const HIT = "200";
+const TERMS = [0, 12, 24, 36];
 export const yearsLabel = (y: number) => (y === 0 ? "без договора" : y === 1 ? "1 год" : `${y} года`);
 const YEAR_CARD: Record<number, string> = { 0: "Без договора", 1: "1 год", 2: "2 года", 3: "3 года" };
 export const SIM_ID = "PO-MOB-SIM", TV_ID = "PO-TV-PLUS", BUNDLE_ID = "PO-BNDL-CONV";
 
-/** what the subscriber picked: the internet offering (plan × term) and its options, with the monthly total and the first month */
+/** what the subscriber picked: the internet offering, the contract term and its options, with the monthly total and the first month */
 /** promo: the TMF671 promotion of a new connection (PROMO-001: −50 % of the internet, first 3 months) — the month price while it runs */
 export type Promo = { id: string; name: string; percentage: number; months: number; offMinor: number; internetMinor: number; monthMinor: number };
 /** extras — 15.12: the other options of the catalog (created in the CRM): offering id → quantity */
@@ -45,22 +43,27 @@ function Money({ minor }: { minor: number }) {
 }
 
 /** onConnect — a standalone Helper with its own «Подключить» button; onChange — inside the checkout (the choice is reported up).
- *  free — the free 1 Mbit/s card is selectable (a preinstalled ONT); initial — the internet offering to start from (PO-DAL200-24M) */
-export function Builder({ all, onConnect, onChange, free, initial, initialSims, initialTv, initialExtras }: { all: any[]; onConnect?: (s: Sel) => void;
-  onChange?: (s: Sel) => void; free?: boolean; initial?: string; initialSims?: number; initialTv?: boolean; initialExtras?: Record<string, number> }) {
+ *  free — the free 1 Mbit/s card is selectable (a preinstalled ONT); initial — the internet offering to start from (default: the middle plan by speed) */
+export function Builder({ all, onConnect, onChange, free, initial, initialSims, initialTv, initialMonths, initialExtras }: { all: any[]; onConnect?: (s: Sel) => void;
+  onChange?: (s: Sel) => void; free?: boolean; initial?: string; initialSims?: number; initialTv?: boolean; initialMonths?: number; initialExtras?: Record<string, number> }) {
   const by = (id: string) => all.find((t) => t.id === id && t.isSellable);
   const bundle = all.find((t) => t.id === BUNDLE_ID);
   const simLim = bundle?.bundle?.find((b: any) => b.id === SIM_ID) ?? { min: 0, max: 0, default: 0 };
   const tvLim = bundle?.bundle?.find((b: any) => b.id === TV_ID);
-  const m = initial?.match(/^PO-DAL(\d+)-(NONE|12M|24M|36M)$/);
-  const [plan, setPlan] = useState<string>(m?.[1] ?? HIT);
-  const [years, setYears] = useState<number>(m ? Math.max(0, TERMS.findIndex((t) => t[1] === m[2])) : 3);
+  const plans = internetPlans(all);
+  const m = plans.find((t) => t.id === initial);
+  const [plan, setPlan] = useState<string>(m?.id ?? defaultPlan(all)?.id ?? "");
+  const [years, setYears] = useState<number>(initialMonths != null && TERMS.includes(initialMonths) ? TERMS.indexOf(initialMonths) : m ? 0 : 3);
   const [sims, setSims] = useState<number>(initialSims ?? simLim.default ?? 0);
   const [tv, setTv] = useState<boolean>(initialTv ?? !!tvLim?.default);
   const [isFree, setFree] = useState(!!free && initial === "NET-1");
-  const offOf = (p: string, y: number) => by(`PO-DAL${p}-${TERMS[y][1]}`);
+  const offOf = (id: string) => by(id);
+  /** the terms the offering allows (TMF620 productOfferingTerm[]) */
+  const termsOf = (o: any): number[] => o?.termList?.length ? o.termList : [0];
   const base = by("NET-1"), simOpt = by(SIM_ID), tvOpt = by(TV_ID);
-  const paid = offOf(plan, years);
+  const paid = offOf(plan);
+  useEffect(() => { if (paid && !termsOf(paid).includes(TERMS[years])) setYears(TERMS.indexOf(termsOf(paid)[0])); },
+    [paid?.id]);   // eslint-disable-line react-hooks/exhaustive-deps
   const offering = isFree && base ? base : paid;
   const simUnit = simOpt ? priceOf(simOpt) : 0, tvUnit = tvOpt ? priceOf(tvOpt) : 0;
   const own = offering && offering !== base ? priceOf(offering) : 0;
@@ -78,14 +81,15 @@ export function Builder({ all, onConnect, onChange, free, initial, initialSims, 
   const total = own + nSims * simUnit + (hasTv ? tvUnit : 0) + extMinor;
   const trial = hasTv ? tvOpt.trialDays ?? 0 : 0;
   // ONE price source (ТЗ биллинга 13.12, этап 3): the server quote (GET /quote = TMF648-shaped helperQuote) gives every figure of
-  // «Ваш выбор». Until it answers, the same rule shows a preview: promo price of the internet rounded DOWN to a whole tenge.
-  const key = offering && offering !== base ? `${offering.id}|${nSims}|${hasTv ? 1 : 0}|${extKey}` : "";
+  // «Ваш выбор», for the contract term picked (term). Until it answers, the same rule shows a preview: promo price of the internet rounded DOWN to a whole tenge.
+  const months = offering === base ? 0 : TERMS[years];
+  const key = offering && offering !== base ? `${offering.id}|${nSims}|${hasTv ? 1 : 0}|${extKey}|${months}` : "";
   const [q, setQ] = useState<{ key: string; v: any } | null>(null);
   useEffect(() => {
     if (!key) return;
     let live = true;
-    const [id, n, t, x] = key.split("|");
-    api("GET", `${D}/quote?offering=${encodeURIComponent(id)}&sims=${n}&tv=${t}${x ? `&extras=${encodeURIComponent(x)}` : ""}`).then((v) => { if (live) setQ({ key, v }); }).catch(() => undefined);
+    const [id, n, t, x, mo] = key.split("|");
+    api("GET", `${D}/quote?offering=${encodeURIComponent(id)}&sims=${n}&tv=${t}&term=${mo}${x ? `&extras=${encodeURIComponent(x)}` : ""}`).then((v) => { if (live) setQ({ key, v }); }).catch(() => undefined);
     return () => { live = false; };
   }, [key]);
   const sq = q && q.key === key ? q.v : null;
@@ -95,15 +99,13 @@ export function Builder({ all, onConnect, onChange, free, initial, initialSims, 
   const totalS = sq ? sq.totalMinor as number : total;
   const promo: Promo | undefined = pr ? { id: pr.id, name: pr.name, percentage: pr.percentage, months: pr.months, offMinor: off, internetMinor: sq?.promotion ? sq.promotion.internetMinor : own - off, monthMinor: sq?.promoMonthMinor ?? totalS - off } : undefined;
   const first = sq ? sq.firstMonthMinor as number : total - (trial >= 30 ? tvUnit : Math.round(tvUnit * trial / 30)) - off;
-  const months = offering === base ? 0 : TERMS[years][0];
   const sel = (): Sel => ({ offering, sims: nSims, tv: hasTv, months, totalMinor: totalS, firstMonthMinor: first, promo, extras: Object.fromEntries(extSel.map(([o, n]) => [o.id, n])) });
   useEffect(() => { if (offering) onChange?.(sel()); },
     [offering?.id, nSims, hasTv, totalS, first, off, extKey]);   // eslint-disable-line react-hooks/exhaustive-deps
   if (!paid || !offering) return null;
   const pick = <T,>(set: (v: T) => void) => (v: T) => { setFree(false); set(v); };
-  const speedAt = (p: string, y: number) => offOf(p, y)?.speed ?? 0;
-  const baseSpeed = speedAt(plan, 0), speed = paid.speed ?? 0;
-  const ref = paid.refPriceMinor as number | null;
+  const speed = paid.speed ?? 0;
+  const speeds = [...new Set(plans.map((t) => t.speed as number))];
 
   return (
     <section className={`bld card ${isFree ? "bld--off" : ""}`} aria-label="Helper — помощник">
@@ -114,21 +116,21 @@ export function Builder({ all, onConnect, onChange, free, initial, initialSims, 
         <div className={`spd ${free && base ? "spd--4" : ""}`}>
           {free && base && <button type="button" role="radio" aria-checked={isFree} className={`spd__c spd__c--free ${isFree ? "on" : ""}`} onClick={() => setFree(true)}>
             <span className="spd__k">Бесплатно</span><span className="spd__v"><b>1</b><small>Мбит/с</small></span><Meter n={1} of={4} /><span className="spd__s">{planName(base)} · 0 ₸</span></button>}
-          {PLANS.map((p, i) => { const on = !isFree && p === plan; const o = offOf(p, years); if (!o) return null; return (
-            <button key={p} type="button" role="radio" aria-checked={on} className={`spd__c ${on ? "on" : ""}`} onClick={() => pick(setPlan)(p)}>
-              <span className="spd__k">{p === HIT ? `${planName(o)} · хит` : planName(o)}</span>
-              <span className="spd__v"><b>{speedAt(p, 0)}</b><small>Мбит/с</small></span>
-              <Meter n={i + 2} of={4} />
+          {plans.map((o) => { const on = !isFree && o.id === plan; return (
+            <button key={o.id} type="button" role="radio" aria-checked={on} className={`spd__c ${on ? "on" : ""}`} onClick={() => pick(setPlan)(o.id)}>
+              <span className="spd__k">{planName(o)}</span>
+              <span className="spd__v"><b>{o.speed}</b><small>Мбит/с</small></span>
+              <Meter n={Math.min(4, speeds.indexOf(o.speed) + 2)} of={4} />
             </button>); })}
         </div>
       </div>
 
       <div className="bld__g" role="radiogroup" aria-label="Срок договора">
         <h3 className="bld__t">Срок договора</h3>
-        <span className="bld__st">Цена та же — чем дольше договор, тем выше скорость</span>
-        <div className="seg4 seg4--cards">{TERMS.map(([, suf], y) => { const on = !isFree && y === years; const sp = speedAt(plan, y); const up = sp - baseSpeed; return (
-          <button key={suf} type="button" role="radio" aria-checked={on} className={on ? "on" : ""} onClick={() => pick(setYears)(y)}>
-            <b>{YEAR_CARD[y]}</b><small>{sp} Мбит/с</small>{up > 0 && <em className="boost">+{up}</em>}</button>); })}</div>
+        <span className="bld__st">Договор фиксирует цену на весь срок</span>
+        <div className="seg4 seg4--cards">{TERMS.map((mo, y) => { const on = !isFree && y === years; if (!termsOf(paid).includes(mo)) return null; return (
+          <button key={mo} type="button" role="radio" aria-checked={on} className={on ? "on" : ""} onClick={() => pick(setYears)(y)}>
+            <b>{YEAR_CARD[y]}</b><small>{mo ? "цена фиксирована" : "помесячно"}</small></button>); })}</div>
       </div>
 
       {simOpt && (simOk || isFree) && <div className="bld__g">
@@ -172,9 +174,6 @@ export function Builder({ all, onConnect, onChange, free, initial, initialSims, 
           <div><dt>ТВ+</dt><dd>{hasTv ? "Подключено" : "Не подключено"}</dd></div>
           <div><dt>Срок договора</dt><dd>{YEAR_CARD[years]}</dd></div>
         </dl>
-        {speed > baseSpeed && <ul className="bld__ok">
-          <li>Увеличенная скорость интернета</li>
-        </ul>}
         <hr className="bld__hr" />
         {promo && <span className="bld__promo"><i aria-hidden="true" />{`Скидка ${promo.percentage}% на интернет на ${promo.months} месяца`}</span>}
         <div className="bld__row"><span>Интернет {speed} Мбит/с</span>
@@ -188,7 +187,7 @@ export function Builder({ all, onConnect, onChange, free, initial, initialSims, 
         {promo && <div className="bld__pn">{`Первые ${promo.months} месяца`}</div>}
         {hasTv && trial > 0 && <div className="bld__then">{`Первый месяц — ${tgc(first)} (ТВ+ бесплатно)`}</div>}
         {promo && <div className="bld__then">{`С ${promo.months + 1}-го месяца — ${tgm(totalS)}/мес.`}</div>}
-        {!months && <div className="hint">Без договора: помесячно, без срока.</div>}
+        <div className="hint">{months ? `Цена фиксирована на ${yearsLabel(years)}.` : "Без договора: помесячно, без срока."}</div>
         {onConnect && <button className="b" onClick={() => onConnect(sel())}>Подключить за {tgc(first)}</button>}</>}
       </div>
     </section>

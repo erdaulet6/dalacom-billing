@@ -94,7 +94,7 @@ try {
   const slot = daySlots.find((s: any) => s.validFor.startDateTime === s0.validFor.startDateTime) ?? s0;
   const apt = must(await bill.post("/tmf-api/appointment/v4/appointment", { validFor: slot.validFor, relatedPlace: place, relatedParty: [{ id: cust.id, role: "Customer", "@referredType": "Customer" }, ...(slot.relatedParty ?? [])] }), "appointment");
   const order = must(await bill.post("/tmf-api/productOrderingManagement/v4/productOrder", { notificationContact: phone, relatedParty: [{ id: cust.id, name, role: "Customer", "@referredType": "Customer" }],
-    productOrderItem: [{ id: "1", action: "add", productOffering: { id: "PO-DAL100-NONE" }, appointment: { id: apt.id }, product: { place: [place], productCharacteristic: [{ name: "paymentType", value: "postpaid" }] } }] }), "productOrder");
+    productOrderItem: [{ id: "1", action: "add", productOffering: { id: "PO-DAL100" }, appointment: { id: apt.id }, product: { place: [place], productCharacteristic: [{ name: "paymentType", value: "postpaid" }] } }] }), "productOrder");
   const acc = order.billingAccount.id;
   let a = await bill.acc360(acc);
   const prod = a.products[0];
@@ -222,7 +222,7 @@ try {
 
   // 7. no visit, 3 failed autotests → visit_required → the subscriber picks the time → WFM job
   const ORD2 = "ORD-WFM-VR-1";
-  const acc2 = must(await bill.post("/dalacom/v1/accounts", { customer: { name: "Абонент без выезда", phone: "+7 701 555 44 22" }, paymentType: "postpaid", offeringId: "PO-DAL100-NONE", techOrderId: ORD2 }), "account2").id;
+  const acc2 = must(await bill.post("/dalacom/v1/accounts", { customer: { name: "Абонент без выезда", phone: "+7 701 555 44 22" }, paymentType: "postpaid", offeringId: "PO-DAL100", techOrderId: ORD2 }), "account2").id;
   const rr = await mcp.call("register_order", { order_id: ORD2, unit_id: "LOC-U-MNS146-005", customer: "Абонент без выезда" });
   const rs = await mcp.call("simulate_activation", { order_id: ORD2, outcome: "failure", reason: "Оптический уровень на ONT −29,4 дБм" });
   ok("7. Без выезда: линия застройщика, автотест не прошёл (симулятор сети)", rr.ok && rs.ok, `${rr.data?.connection_mode}, ${rr.data?.line?.ont_serial ?? ""}`);

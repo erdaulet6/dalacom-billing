@@ -23,7 +23,7 @@ async function buy(name: string, phone: string, serial: string) {
   const contactMedium = [{ mediumType: "mobile", characteristic: { phoneNumber: phone } }];
   const cust = ok(await s.post(`${T.customer}/customer`, { name, engagedParty: { id: ok(await s.post(`${T.party}/individual`, { givenName, familyName: rest.join(" "), contactMedium })).id, name, "@referredType": "Individual" }, contactMedium }));
   return s.post(`${T.order}/productOrder`, { notificationContact: phone, relatedParty: [{ id: cust.id, name, role: "Customer", "@referredType": "Customer" }],
-    productOrderItem: [{ id: "1", action: "add", productOffering: { id: "PO-DAL100-NONE" }, product: { place: [{ id: ADDR, role: "installationAddress", "@referredType": "GeographicAddress" }],
+    productOrderItem: [{ id: "1", action: "add", productOffering: { id: "PO-DAL100" }, product: { place: [{ id: ADDR, role: "installationAddress", "@referredType": "GeographicAddress" }],
       productCharacteristic: [{ name: "paymentType", value: "postpaid" }, { name: "installationType", value: "selfInstall" }, { name: "ontSerial", value: serial }] } }] });
 }
 

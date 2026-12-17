@@ -15,7 +15,7 @@ const D = "/dalacom/v1";
 test("ошибка активации OSS: доступ «нет» (не «полный»), статус «Требуется устранение неисправности», начислений нет; повтор после устранения — «Активен», полный доступ, одно начисление", async () => {
   await s.setDate("2028-03-10");
   await s.post(`${D}/oss/simulator`, { hold: false, failNext: 99 });          // сеть отказывает на каждой попытке
-  const r = await s.post(`${D}/accounts`, { customer: { name: "Тест Сбой Активации", phone: "+7 700 000 00 00" }, paymentType: "postpaid", offeringId: "PO-DAL200-36M", startDate: "2028-03-10" });
+  const r = await s.post(`${D}/accounts`, { customer: { name: "Тест Сбой Активации", phone: "+7 700 000 00 00" }, paymentType: "postpaid", offeringId: "PO-DAL300", startDate: "2028-03-10" });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const acc = r.body.id;
   await s.settle(1500);

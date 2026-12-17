@@ -18,7 +18,7 @@ const sources = JSON.parse(readFileSync(join(ROOT, "specs/sources.json"), "utf8"
 const s = new TestServer();
 before(async () => {
   await s.start(); await s.reset();
-  for (const [i, h] of ["ADDR-MNS-031", "ADDR-MNS-043", "ADDR-MNS-051"].entries()) await s.appOrder(`Схема Тест${i}`, `+7 700 900 00 0${i}`, "PO-DAL200-NONE", h, i);
+  for (const [i, h] of ["ADDR-MNS-031", "ADDR-MNS-043", "ADDR-MNS-051"].entries()) await s.appOrder(`Схема Тест${i}`, `+7 700 900 00 0${i}`, "PO-DAL300", h, i);
 });
 after(() => s.dispose());
 
@@ -119,7 +119,7 @@ test("TMF666/TMF637 через стандартные POST: создание с�
   assert.equal(ba.status, 201, JSON.stringify(ba.body));
   assert.match(ba.body.id, /^LS-\d{6}$/);
   assert.equal(ba.headers.get("location"), ba.body.href);
-  const pr = await s.post(`${basePath.TMF637}/product`, { status: "created", productOffering: { id: "PO-DAL100-NONE" }, billingAccount: { id: ba.body.id } });
+  const pr = await s.post(`${basePath.TMF637}/product`, { status: "created", productOffering: { id: "PO-DAL100" }, billingAccount: { id: ba.body.id } });
   assert.equal(pr.status, 201, JSON.stringify(pr.body));
   assert.equal(pr.body.status, "pendingActive", "до подтверждения активации OSS начисление не идёт");
   assert.equal(pr.body.startDate, undefined);
@@ -129,8 +129,8 @@ test("TMF666/TMF637 через стандартные POST: создание с�
   assert.ok(activated.startDate, "startDate = подтверждённая дата активации");
   assert.equal(pr.body.productPrice[0].price.taxIncludedAmount.value, 5799);
   // TMF620 lifecycle: предложение снято с продажи (Retired) в тестовой базе — новая подписка на него не создаётся
-  assert.equal((await s.patch("/tmf-api/productCatalogManagement/v4/productOffering/PO-DAL500-NONE", { lifecycleStatus: "Retired" })).status, 200);
-  const retired = await s.post(`${basePath.TMF637}/product`, { status: "created", productOffering: { id: "PO-DAL500-NONE" }, billingAccount: { id: ba.body.id } });
+  assert.equal((await s.patch("/tmf-api/productCatalogManagement/v4/productOffering/PO-DAL500", { lifecycleStatus: "Retired" })).status, 200);
+  const retired = await s.post(`${basePath.TMF637}/product`, { status: "created", productOffering: { id: "PO-DAL500" }, billingAccount: { id: ba.body.id } });
   assert.equal(retired.status, 422);
   assert.equal(retired.body.code, "OFFERING_NOT_SELLABLE");
   const bod = await s.post(`${basePath.TMF678}/customerBillOnDemand`, { billingAccount: { id: "LS-100001" } });

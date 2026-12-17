@@ -21,7 +21,7 @@ test("карточка дома: без входа — 401; сотрудник �
   const ind = ok(await s.post("/tmf-api/party/v4/individual", { givenName: "Карточка", familyName: "Дома", contactMedium }, A()), 201);
   const cust = ok(await s.post("/tmf-api/customerManagement/v4/customer", { name, engagedParty: { id: ind.id, name, "@referredType": "Individual" }, contactMedium }, A()), 201);
   const o = ok(await s.post("/tmf-api/productOrderingManagement/v4/productOrder", { notificationContact: "+7 700 811 50 01", relatedParty: [{ id: cust.id, name, role: "Customer", "@referredType": "Customer" }],
-    productOrderItem: [{ id: "1", action: "add", productOffering: { id: "PO-DAL100-NONE" }, product: { place: [{ id: "ADDR-MNS-146", role: "installationAddress", "@referredType": "GeographicAddress" }],
+    productOrderItem: [{ id: "1", action: "add", productOffering: { id: "PO-DAL100" }, product: { place: [{ id: "ADDR-MNS-146", role: "installationAddress", "@referredType": "GeographicAddress" }],
       productCharacteristic: [{ name: "paymentType", value: "postpaid" }, { name: "installationType", value: "selfInstall" }, { name: "ontSerial", value: "DLCM0204" }] } }] }, A()), 201);
   await s.settle(800);
   const c = ok(await s.get(`${D}/houses/ADDR-MNS-146/card`, A()));

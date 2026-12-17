@@ -45,8 +45,31 @@ export const EXTENSIONS: Record<string, Route[]> = {
  * They are served in addition to the spec (the spec schemas allow additional properties) and listed in TMF_CONFORMANCE.md.
  */
 export const ATTRIBUTE_EXTENSIONS: Record<string, { coll: string; attribute: string; why: string }[]> = {
+  // Dalacom (docs/PRODUCT_CATALOG.md 5.9, 6.3): in TMF620 v4.1.0 ProductOffering there is no approval and no second language
+  TMF620: [
+    { coll: "/productOffering", attribute: "approvalStatus", why: "Статус согласования тарифа (draft → pendingReview → testSale → pendingFinal → approved | rejected), отдельно от lifecycleStatus (PRODUCT_CATALOG.md 6.3, Q1); меняет маршрут согласования" },
+    { coll: "/productOffering", attribute: "approval", why: "Журнал виз тарифа: role, decision, party (TMF669 PartyRole), date, version, comment, productOrder (PRODUCT_CATALOG.md 6.3); в TMF620 v4.1.0 согласования нет" },
+    { coll: "/productOffering", attribute: "nameKk", why: "Название тарифа на казахском (Q14, D4); name остаётся русским" },
+    { coll: "/productOffering", attribute: "descriptionKk", why: "Описание тарифа на казахском (Q14, D4); description остаётся русским" },
+    { coll: "/productOfferingPrice", attribute: "approvalStatus", why: "Статус согласования новой цены опубликованного тарифа (pendingReview → pendingFinal → approved | rejected), решение E3 (PRODUCT_CATALOG.md 7.3)" },
+    { coll: "/productOfferingPrice", attribute: "approval", why: "Журнал виз новой цены: автор, финансы, руководитель коммерческого блока (E3); в TMF620 v4.1.0 согласования нет" },
+  ],
   TMF669: [{ coll: "/partyRole", attribute: "roleType", why: "CTK-TMF669-PartyRole 4.0.0 требует атрибут roleType (объект) в каждом PartyRole и меняет его через PATCH; в TMF669-PartyRole-v4.0.0.swagger.json атрибута нет" }],
 };
+
+/**
+ * TMF630 sub-classing of the resources that carry the attributes of ATTRIBUTE_EXTENSIONS: a document that has any of them
+ * is a sub-class (@type), names its base type (@baseType) and points to the JSON schema of the added attributes
+ * (@schemaLocation, served from specs/dalacom/ at /schema/dalacom/). A document without them stays the base type.
+ */
+export const SUBCLASSES: Record<string, Record<string, { type: string; baseType: string }>> = {
+  TMF620: {
+    "/productOffering": { type: "DalacomProductOffering", baseType: "ProductOffering" },
+    "/productOfferingPrice": { type: "DalacomProductOfferingPrice", baseType: "ProductOfferingPrice" },
+  },
+  TMF669: { "/partyRole": { type: "DalacomPartyRole", baseType: "PartyRole" } },
+};
+export const SCHEMA_PATH = "/schema/dalacom";
 
 export interface ApiSpec {
   id: string; title: string; version: string; basePath: string; specBasePath: string;

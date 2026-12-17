@@ -1,0 +1,60 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "DalacomProductOffering.schema.json",
+  "title": "DalacomProductOffering",
+  "description": "Dalacom extension of TMF620 v4.1.0 ProductOffering (TMF630 sub-classing: @type DalacomProductOffering, @baseType ProductOffering). Adds the approval route of a tariff and the Kazakh name and description. docs/PRODUCT_CATALOG.md 6.3, Q14, D4.",
+  "allOf": [
+    { "$ref": "https://raw.githubusercontent.com/tmforum-apis/TMF620_ProductCatalog/24e69f3026f2b514baa27d7206540fc7b55bcb45/TMF620-ProductCatalog-v4.1.0.swagger.json#/definitions/ProductOffering" },
+    {
+      "type": "object",
+      "properties": {
+        "approvalStatus": {
+          "type": "string",
+          "enum": ["draft", "pendingReview", "testSale", "pendingFinal", "approved", "rejected"],
+          "description": "Approval stage of the tariff, separate from lifecycleStatus. Only the approval route changes it: the author sends a draft (draft | rejected → pendingReview), visas move it further."
+        },
+        "approval": {
+          "type": "array",
+          "description": "Visa journal of the tariff, append-only: one record per decision.",
+          "items": { "$ref": "#/definitions/ApprovalRecord" }
+        },
+        "nameKk": { "type": "string", "description": "Name of the tariff in Kazakh; name stays Russian." },
+        "descriptionKk": { "type": "string", "description": "Description of the tariff in Kazakh; description stays Russian." },
+        "@type": { "type": "string", "const": "DalacomProductOffering" },
+        "@baseType": { "type": "string", "const": "ProductOffering" }
+      }
+    }
+  ],
+  "definitions": {
+    "ApprovalRecord": {
+      "type": "object",
+      "required": ["role", "decision", "party", "date", "version"],
+      "properties": {
+        "role": { "type": "string", "enum": ["author", "finance", "technical", "legal", "testSale", "head"], "description": "Step of the route: author, finance, technical and legal visas, test sale, head of the commercial unit." },
+        "decision": { "type": "string", "enum": ["submitted", "approved", "rejected"] },
+        "party": { "$ref": "#/definitions/ApprovalParty" },
+        "date": { "type": "string", "format": "date-time" },
+        "version": { "type": "string", "description": "Version of the offering the decision is about." },
+        "comment": { "type": "string", "description": "Required for a rejection." },
+        "productOrder": {
+          "type": "object",
+          "description": "Test sale visa: TMF622 ProductOrder of channel TEST.",
+          "required": ["id"],
+          "properties": { "id": { "type": "string" }, "href": { "type": "string" }, "@referredType": { "type": "string", "const": "ProductOrder" } }
+        }
+      }
+    },
+    "ApprovalParty": {
+      "type": "object",
+      "description": "Employee who decided: TMF669 PartyRole.",
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "role": { "type": "string" },
+        "login": { "type": "string" },
+        "@referredType": { "type": "string", "const": "PartyRole" }
+      }
+    }
+  }
+}

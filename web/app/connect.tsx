@@ -18,7 +18,7 @@ import { houseLabel, toLatLon, toXY, useVpts } from "./vmap.tsx";
 import { Map3D, type Map3DApi } from "./map3d.tsx";
 import { freeOnt } from "./portal.tsx";
 import { deviceToken, QuickLoginOffer, StepUp } from "./identity.tsx";
-import { api, ApiError, appToken, goHome, D, TA, TMF, addDays, DayMon, dd, gridTariffs, initials, MGEN, MONTHS, MONTHS_FULL, planName, priceOf, QrSvg, slotLabel, speedOf, tg, tgm, tgp, toTop, uid, wdOf } from "./shared.tsx";
+import { api, ApiError, appToken, goHome, D, TA, TMF, addDays, DayMon, dd, gridTariffs, defaultPlan, initials, MGEN, MONTHS, MONTHS_FULL, planName, priceOf, QrSvg, slotLabel, speedOf, tg, tgm, tgp, toTop, uid, wdOf } from "./shared.tsx";
 import { OFFER_PDF, OfferScreen } from "./offer.tsx";
 import { ConnectionCard } from "./connection.tsx";
 import { Appear, LoadError, Skeleton, SkeletonAvatar, SkeletonBlock, SkeletonCalendar, SkeletonCard, SkeletonSlots, SkeletonText } from "./skeleton.tsx";
@@ -141,7 +141,7 @@ export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOn
     api("GET", `${D}/tariffs`).then((t: any[]) => {
       const g = gridTariffs(t);
       setAllT(t);
-      setTariff(g.find((x) => x.id === preTariff) ?? g.find((x) => x.id === "PO-DAL200-36M") ?? g[0]);
+      setTariff(g.find((x) => x.id === preTariff) ?? defaultPlan(t) ?? g[0]);
     });
     if (preOnt) scanned(preOnt);
     else if (preAddr) api("GET", `${TA.address}/${encodeURIComponent(preAddr)}`).then((a) => pick(a, true), () => undefined);
@@ -333,7 +333,7 @@ export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOn
       {step === "self" && ont && <div className="body cx__body">
         <div className="ont-ok"><span className="verdict__ic"><Icon name="check" /></span><div><b>ONT {ont.serial} найден</b><span>{ont.address.name}{ont.flat ? `, кв. ${ont.flat}` : ""}</span></div></div>
         <label className="lbl">Услуга</label>
-        {allT.length > 0 ? <Builder all={allT} free initial={tariff?.id} initialSims={sims} initialTv={tv} initialExtras={xs} onChange={pickPlan} />
+        {allT.length > 0 ? <Builder all={allT} free initial={tariff?.id} initialMonths={months} initialSims={sims} initialTv={tv} initialExtras={xs} onChange={pickPlan} />
           : <SkeletonBlock label="Загружаем тарифы"><SkeletonCard lines={4} action /></SkeletonBlock>}
         <div className="hint"><Icon name="lock" /> 1 Мбит/с работает всегда, пока ONT дома: приложение, Kaspi, банки и eGov.{extras ? ` Интернет включится сразу после оплаты, ${extras} — вместе с ним.` : ""}</div>
         {!free && <PayType v={ptype} onChange={setPtype} />}
@@ -354,7 +354,7 @@ export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOn
           <span>{editPlan ? "Свернуть" : "Изменить тариф, срок, SIM и ТВ+"}</span><Icon name="chev" /></button>
         {/* the Helper is always mounted (it reports the catalog defaults to the card), shown under the card on «Изменить» */}
         <div className={`cx__fold ${editPlan ? "cx__fold--on" : ""}`} inert={!editPlan}><div>
-          {allT.length > 0 && <Builder all={allT} initial={tariff?.id} initialSims={sims} initialTv={tv} initialExtras={xs} onChange={pickPlan} />}
+          {allT.length > 0 && <Builder all={allT} initial={tariff?.id} initialMonths={months} initialSims={sims} initialTv={tv} initialExtras={xs} onChange={pickPlan} />}
         </div></div>
         <button className="b cx__go" disabled={!tariff} onClick={() => { setEditPlan(false); go("date"); }}>Выбрать время</button>
       </div>}

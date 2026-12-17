@@ -44,30 +44,30 @@ test("TMF671: акция PROMO-001 в каталоге — сегмент, вс�
   assert.equal(p.validFor.startDateTime.slice(0, 10), "2026-12-09");
   const crit = p.pattern[0].criteriaGroup.flatMap((g: any) => g.criteria);
   assert.ok(crit.some((c: any) => c.criteriaParameter === "customerSegment" && c.criteriaValue === "newConnection"));
-  assert.equal(crit.filter((c: any) => c.criteriaParameter === "productOffering.id").length, 12, "3 тарифа × 4 срока");
+  assert.equal(crit.filter((c: any) => c.criteriaParameter === "productOffering.id").length, 3, "3 тарифа, сроки — внутри предложения (D1)");
   const act = p.pattern[0].action;
   assert.deepEqual(act.map((a: any) => [a.actionType, Number(a.actionValue), a.actionEntityRef.id]),
-    ["100", "200", "500"].flatMap((c) => [["discount", 50, `POP-PROMO-001-DAL${c}`], ["discount", 50, `POP-PROMO-001-DAL${c}-V2`]]));
+    ["100", "300", "500"].flatMap((c) => [["discount", 50, `POP-PROMO-001-DAL${c}`], ["discount", 50, `POP-PROMO-001-DAL${c}-V2`]]));
   // версия 1 — как в файле: −2 499,57 / −3 447,84 / −4 309,91 ₸ без НДС (с НДС −2 899,50 / −3 999,50 / −4 999,50); закрыта 12.12.2026, не удалена
-  for (const [code, net] of [["100", -2499.57], ["200", -3447.84], ["500", -4309.91]] as const) {
+  for (const [code, net] of [["100", -2499.57], ["300", -3447.84], ["500", -4309.91]] as const) {
     const pop = ok(await s.get(`${T.pc}/productOfferingPrice/POP-PROMO-001-DAL${code}`), 200);
     assert.deepEqual([pop.priceType, pop.percentage, pop.recurringChargePeriodType, pop.recurringChargePeriodLength, pop.version], ["discount", 50, "month", 3, "1"]);
     assert.equal(pop.price.value, net, `DAL${code}`);
     assert.equal(pop.validFor.endDateTime.slice(0, 10), "2026-12-13", "v1 действует по 12.12.2026 включительно");
   }
   // версия 2 с 13.12.2026 (решение руководства): скидка 2 900 / 4 000 / 5 000 ₸ с НДС — цена 2 899 / 3 999 / 4 999 ₸
-  for (const code of ["100", "200", "500"]) {
+  for (const code of ["100", "300", "500"]) {
     const pop = ok(await s.get(`${T.pc}/productOfferingPrice/POP-PROMO-001-DAL${code}-V2`), 200);
     assert.deepEqual([pop.priceType, pop.percentage, pop.version, pop.validFor.startDateTime.slice(0, 10), pop.validFor.endDateTime ?? null], ["discount", 50, "2", "2026-12-13", null]);
   }
-  const v2 = ((await s.get(`${D}/tariffs`)).body as any[]).filter((x) => /^PO-DAL\d+-NONE$/.test(x.id)).map((x) => [x.id, x.promotion?.popVersion, x.promotion?.discountMinor, x.promotion?.promoPriceMinor]);
-  assert.deepEqual(v2, [["PO-DAL100-NONE", "2", 290000, 289900], ["PO-DAL200-NONE", "2", 400000, 399900], ["PO-DAL500-NONE", "2", 500000, 499900]], "витрина получает цену акции с сервера");
-  const t = ((await s.get(`${D}/tariffs`)).body as any[]).find((x) => x.id === "PO-DAL200-24M");
+  const v2 = ((await s.get(`${D}/tariffs`)).body as any[]).filter((x) => /^PO-DAL\d+$/.test(x.id)).map((x) => [x.id, x.promotion?.popVersion, x.promotion?.discountMinor, x.promotion?.promoPriceMinor]);
+  assert.deepEqual(v2, [["PO-DAL100", "2", 290000, 289900], ["PO-DAL300", "2", 400000, 399900], ["PO-DAL500", "2", 500000, 499900]], "витрина получает цену акции с сервера");
+  const t = ((await s.get(`${D}/tariffs`)).body as any[]).find((x) => x.id === "PO-DAL300");
   assert.equal(t.promotion.id, "PROMO-001", "витрина приложения видит акцию в каталоге");
 });
 
 test("аванс: новое подключение — 3 списания по 50 % (строка скидки), с 4-го месяца полная цена; акция записана в TMF637 и TMF622", async () => {
-  const o = await order("Акция Аванс", "+7 700 600 00 01", "PO-DAL100-NONE", "ADDR-MNS-016", "prepaid");
+  const o = await order("Акция Аванс", "+7 700 600 00 01", "PO-DAL100", "ADDR-MNS-016", "prepaid");
   const it = o.productOrderItem[0];
   assert.equal(it.itemPrice[0].priceAlteration[0].priceType, "discount");
   assert.equal(it.itemPrice[0].priceAlteration[0].applicationDuration, 3);
@@ -93,7 +93,7 @@ test("аванс: новое подключение — 3 списания по 
 
 test("постоплата: скидка 50 % ровно 3 полных месяца с включения тарифа — неполные первый и последний месяцы по дням", async () => {
   await s.setDate("2027-05-03");
-  const o = await order("Акция Счёт", "+7 700 600 00 02", "PO-DAL200-12M", "ADDR-MNS-022", "postpaid", 2);
+  const o = await order("Акция Счёт", "+7 700 600 00 02", "PO-DAL300", "ADDR-MNS-022", "postpaid", 2);
   const pid = o.productOrderItem[0].product.id, acc = o.billingAccount.id;
   mine.push(pid);
   await install(o);
@@ -117,36 +117,15 @@ test("постоплата: скидка 50 % ровно 3 полных меся
   assert.ok(Math.abs(sum - 799900 * 1.5) < 80000, `скидка ${sum / 100} ₸`);
 });
 
-test("1 Мбит/с → первый платный тариф: акция начинается с первой оплаты, бесплатный период её не тратит (аванс)", async () => {
-  await s.setDate("2027-10-05");
-  const acc = await s.account("Акция Бесплатный", "prepaid", "NET-1", "2027-10-05");
-  await s.setDate("2027-10-20");                                   // две недели на 1 Мбит/с
-  const p0 = ((await s.get(`${D}/subscriptions`)).body as any[]).find((p) => p.billingAccount?.id === acc);
-  assert.equal(p0.productOffering.id, "NET-1");
-  mine.push(p0.id);
-  ok(await s.topup(acc, 10000));
-  const up = await s.post(`${D}/app/accounts/${acc}/upgrade`, { offeringId: "PO-DAL100-NONE" }, { Authorization: "Bearer demo-app-token" });
-  assert.ok([200, 201].includes(up.status), JSON.stringify(up.body));
-  const prod = ok(await s.get(`${T.inv}/product/${p0.id}`), 200);
-  const alt = prod.productPrice.find((x: any) => x.priceType === "recurring").productPriceAlteration?.[0];
-  assert.equal(alt?.productOfferingPrice.id, "POP-PROMO-001-DAL100-V2", "первый платный тариф — это подключение, акция записана");
-  const dates = ["2027-10-20", "2027-11-20", "2027-12-20", "2028-01-20"];
-  for (const [k, date] of dates.entries()) {
-    if (k) { ok(await s.topup(acc, 6000)); await s.setDate(date); }
-    const l = (await lines(acc, p0.id)).filter((c) => c.cover_start === date);
-    assert.equal(l.filter((c) => c.kind === "recurring")[0]?.amount_minor, 579900, `платёж ${k + 1}: абонплата`);
-    assert.equal(l.filter((c) => c.kind === "discount").reduce((a, c) => a + c.amount_minor, 0), k < 3 ? -290000 : 0, `платёж ${k + 1}: ${k < 3 ? "со скидкой" : "без скидки"}`);
-  }
-});
-
-test("1 Мбит/с → платный тариф на постоплате: акция на новой подписке; смена платного на платный — без акции", async () => {
-  await s.setDate("2028-02-03");
-  const acc = await s.account("Акция Бесплатный Счёт", "postpaid", "NET-1", "2028-02-03");
-  const p0 = ((await s.get(`${D}/subscriptions`)).body as any[]).find((p) => p.billingAccount?.id === acc);
-  const r = ok(await s.post(`${D}/products/${p0.id}/tariff-change`, { offeringId: "PO-DAL200-NONE", effectiveDate: "2028-02-10" }), 200);
-  const alt = r.opened.productPrice.find((x: any) => x.priceType === "recurring").productPriceAlteration?.[0];
-  assert.equal(alt?.productOfferingPrice.id, "POP-PROMO-001-DAL200-V2");
-  mine.push(r.opened.id);
+test("R2: бесплатного тарифа NET-1 больше нет — нового подключения на нём не оформить; 1 Мбит/с — профиль сети WELCOME-1M, а не тариф", async () => {
+  // переход «1 Мбит/с → первый платный тариф» с акцией остаётся в биллинге для уже действующих подписок на NET-1 (Q8);
+  // новые абоненты сразу оформляют платный тариф — акция на нём проверена выше как на новом подключении
+  const net1 = ok(await s.get(`${T.pc}/productOffering/NET-1`), 200);
+  assert.equal(net1.lifecycleStatus, "Retired");
+  assert.equal(net1.isSellable, false);
+  const r = await s.post(`${D}/accounts`, { customer: { name: "Бесплатный Тариф", phone: "+7 700 000 00 00" }, paymentType: "prepaid", offeringId: "NET-1", startDate: "2027-10-05" });
+  assert.equal(r.status, 422, JSON.stringify(r.body));
+  assert.equal(((await s.get(`${D}/tariffs`)).body as any[]).find((x) => x.id === "NET-1").isSellable, false, "витрина приложения NET-1 не показывает");
 });
 
 test("демо-абоненты, подключённые с 09.12, получили акцию; смена тарифа акцию не даёт", async () => {
@@ -158,15 +137,15 @@ test("демо-абоненты, подключённые с 09.12, получи
   for (const p of demo) if (!first.has(p.billingAccount.id)) first.set(p.billingAccount.id, p);
   assert.equal(first.size, 8);
   for (const p of first.values()) assert.ok(promo(p), `${p.id}: новое подключение с 09.12 — акция PROMO-001`);
-  // LS-100007: смена Dalacom 200 → 500 — не новое подключение, акции нет
+  // смена Dalacom 300 → 500 у демо-абонента — не новое подключение, акции нет
   const changes = demo.filter((p) => first.get(p.billingAccount.id) !== p);
   assert.ok(changes.length >= 1);
   for (const p of changes) assert.ok(!promo(p), `${p.id}: смена тарифа — без акции`);
   // смена тарифа у абонента с акцией: новый тариф без акции (акция — только новому подключению)
   const cur = subs.find((p) => p.id === mine[0]);
-  const r = await s.post(`${D}/products/${cur.id}/tariff-change`, { offeringId: "PO-DAL500-NONE", effectiveDate: "2027-09-10" });
+  const r = await s.post(`${D}/products/${cur.id}/tariff-change`, { offeringId: "PO-DAL500", effectiveDate: "2027-09-10" });
   assert.ok([200, 201].includes(r.status), JSON.stringify(r.body));
   await s.setDate("2027-09-11");
-  const after = ((await s.get(`${D}/subscriptions`)).body as any[]).filter((p) => p.productOffering?.id === "PO-DAL500-NONE" && p.billingAccount?.id === cur.billingAccount?.id);
+  const after = ((await s.get(`${D}/subscriptions`)).body as any[]).filter((p) => p.productOffering?.id === "PO-DAL500" && p.billingAccount?.id === cur.billingAccount?.id);
   for (const p of after) assert.ok(!(p.productPrice ?? []).some((x: any) => (x.productPriceAlteration ?? []).length), `${p.id}: смена тарифа — без акции`);
 });

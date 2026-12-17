@@ -90,6 +90,9 @@ function applyPendingTariff(p: any): any {
   repo.upsert(C.product[0], C.product[1], next);
   run("UPDATE prepaid_cycle SET pending_offering=NULL WHERE product_id=?", p.id);
   journal(p.billingAccount.id, "TARIFF_CHANGE", `Смена тарифа применена при списании: «${p.name}» → «${o.name}» (D-04)`, { refType: "Product", refId: p.id });
+  // the network gets the new speed the same day (TMF622 modify → OSS profile_change). On minimal access the line stays at 1 Mbit/s:
+  // the return to full access then carries the tariff profile, which is already the new one.
+  if (profileOf(o) !== charOf(p, "bandwidthProfile") && modeOf(getAccount(p.billingAccount.id)!) === "FULL") requestActivation(next, "profile_change", clock.today());
   return next;
 }
 
@@ -285,8 +288,7 @@ export function upgradeFromFree(productId: string, offeringId: string) {
     repo.upsert(C.product[0], C.product[1], { ...p, productPrice: [...(p.productPrice ?? []).filter((x: any) => x.priceType !== "recurring"), rc] });
   }
   journal(accountId, "TARIFF_CHANGE", `Переход с бесплатного «${p.name}» на «${o.name}» (${fmt(price.amountMinor)}/мес) — сразу, расчётный день ${Number(today.slice(8, 10))}-е`, { refType: "Product", refId: productId });
-  const out = charge(accountId, repo.get(C.product[0], C.product[1], productId), " (переход с Welcome на платный тариф)");
-  requestActivation(repo.get(C.product[0], C.product[1], productId), "profile_change", today);
+  const out = charge(accountId, repo.get(C.product[0], C.product[1], productId), " (переход с Welcome на платный тариф)");   // OSS gets the profile there
   after(accountId);
   return { productId, offeringId, effective: "сразу", debit: out };
 }

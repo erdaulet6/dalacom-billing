@@ -58,7 +58,7 @@ const waitFor = async (fn: () => Promise<boolean>, ms = 6000) => {
 let acc = "";
 
 test("активация приходит из шины техучёта: начисление с даты события, а не с даты заказа", async () => {
-  const r = await s.post("/dalacom/v1/accounts", { customer: { name: "Абонент из техучёта" }, paymentType: "postpaid", offeringId: "PO-DAL100-NONE", startDate: "2029-01-02", techOrderId: "ORD-7001" });
+  const r = await s.post("/dalacom/v1/accounts", { customer: { name: "Абонент из техучёта" }, paymentType: "postpaid", offeringId: "PO-DAL100", startDate: "2029-01-02", techOrderId: "ORD-7001" });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   acc = r.body.id;
   await s.settle(400);
@@ -95,7 +95,7 @@ test("просрочка → ограничение: commercial_block в тех�
 
 test("предоплата: commercial_block; отказ техучёта (409) на снятие — без повторов, с причиной", async () => {
   await s.setDate("2029-03-01");
-  const r = await s.post("/dalacom/v1/accounts", { customer: { name: "Предоплата техучёт" }, paymentType: "prepaid", offeringId: "PO-DAL200-12M", startDate: "2029-03-01", techOrderId: "ORD-7002" });
+  const r = await s.post("/dalacom/v1/accounts", { customer: { name: "Предоплата техучёт" }, paymentType: "prepaid", offeringId: "PO-DAL300", startDate: "2029-03-01", techOrderId: "ORD-7002" });
   const pre = r.body.id;
   bus.push({ eventId: "EVT-2", eventTime: "2029-03-01T05:00:00.000Z", title: "activation_succeeded", description: "ORD-7002 активирован", event: { service: { order_id: "ORD-7002" } } });
   assert.ok(await waitFor(async () => !!(await s.acc360(pre)).products[0].startDate));

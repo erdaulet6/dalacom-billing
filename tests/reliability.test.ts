@@ -16,8 +16,8 @@ let acc = "", billId = "", pre = "";
 
 test("подготовка: счёт на 5 799 ₸ (Dalacom 100)", async () => {
   await s.setDate("2027-12-01");
-  acc = await s.account("Тест Надёжность", "postpaid", "PO-DAL100-NONE", "2027-12-01");
-  pre = await s.account("Тест Надёжность Предоплата", "prepaid", "PO-DAL100-NONE", "2027-12-01");
+  acc = await s.account("Тест Надёжность", "postpaid", "PO-DAL100", "2027-12-01");
+  pre = await s.account("Тест Надёжность Предоплата", "prepaid", "PO-DAL100", "2027-12-01");
   await s.setDate("2028-01-01");
   billId = (await s.run(acc)).body.results[0].billId;
   assert.ok(billId);

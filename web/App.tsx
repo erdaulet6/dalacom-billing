@@ -368,47 +368,47 @@ function TariffChangeModal({ product, onClose }: { product: any; onClose: () => 
 }
 const addDay = (s: string) => { const x = new Date(`${s}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + 1); return x.toISOString().slice(0, 10); };
 
-/** a new internet plan (TMF620): one offering per contract term with its speed, one monthly price for all terms — every value is the operator's */
+/** a new internet plan (TMF620, D1): one offering with one speed and the list of contract terms the subscriber may pick, one monthly price */
 function NewPlanModal({ onClose }: { onClose: () => void }) {
   const { data: opt } = useData<any>(`${D}/tariffs/plan-options`);
   const { data: clk } = useData<any>(`${D}/clock`);
   const [f, setF] = useState({ code: "", name: "", price: "", from: "", description: "" });
-  const [terms, setTerms] = useState<Record<number, { on: boolean; speed: string }>>({ 0: { on: true, speed: "" }, 12: { on: false, speed: "" }, 24: { on: false, speed: "" }, 36: { on: false, speed: "" } });
+  const [terms, setTerms] = useState<Record<number, boolean>>({ 0: true, 12: true, 24: true, 36: true });
+  const [speed, setSpeed] = useState("");
   const act = useAction();
   const set = (k: keyof typeof f) => (e: any) => setF({ ...f, [k]: e.target.value });
   const gross = Math.round(Number(f.price.replace(/\s/g, "").replace(",", ".")) * 100);
   const net = (() => { if (!(gross > 0)) return null; let n = Math.round(gross / 1.16); while (n + Math.round(n * 0.16) > gross) n--; return n; })();
-  const chosen = Object.entries(terms).filter(([, t]) => t.on);
+  const chosen = Object.entries(terms).filter(([, on]) => on).map(([m]) => Number(m));
   const submit = async (e: any) => {
     e.preventDefault();
     if (!chosen.length) return act.fail("Выберите хотя бы один срок договора");
-    if (chosen.some(([, t]) => !t.speed)) return act.fail("Укажите скорость для каждого выбранного срока");
+    if (!speed) return act.fail("Укажите скорость тарифа");
     const r = await act.run((key) => post(`${D}/tariffs`, { code: f.code.trim(), name: f.name.trim(), priceWithVat: f.price, validFrom: f.from || undefined, description: f.description.trim() || undefined,
-      terms: chosen.map(([m, t]) => ({ months: Number(m), speed: Number(t.speed) })) }, key));
-    if (r) { toast(`Тариф «${r.name}» добавлен в каталог: ${r.offerings.length} ${r.offerings.length === 1 ? "предложение" : "предложения"}, ${kzt(r.priceWithVatMinor)} в месяц с ${d(r.validFrom)}`); onClose(); }
+      speed: Number(speed), terms: chosen.map((months) => ({ months })) }, key));
+    if (r) { toast(`Черновик тарифа «${r.name}» создан: ${r.speed} Мбит/с, ${kzt(r.priceWithVatMinor)} в месяц с ${d(r.validFrom)}. В продаже — после согласования: финансы, техника, юрист → тестовая продажа → руководитель`); onClose(); }
   };
   return (
     <Modal title="Новый тариф" onClose={onClose}>
       <form className="stack" onSubmit={submit}>
-        <div className="small muted">Интернет GPON: на каждый выбранный срок договора — своё предложение со своей скоростью, цена одна на все сроки. Цена вводится с НДС 16 %, в каталоге хранится без НДС. Скорость — из профилей, которые уже есть в сети.</div>
+        <div className="small muted">Интернет GPON (TMF620): одно предложение — одна скорость; абонент выбирает срок договора из отмеченных, срок фиксирует цену. Цена вводится с НДС 16 %, в каталоге хранится без НДС. Скорость — из профилей, которые уже есть в сети. Тариф создаётся черновиком: в продажу он попадает после согласования (финансы, техника, юрист → тестовая продажа → руководитель коммерческого блока).</div>
         <div className="grid g2">
           <Field label="Название" hint="как увидит абонент"><input value={f.name} onChange={set("name")} maxLength={60} required placeholder="Например, Dalacom 300" /></Field>
-          <Field label="Код тарифа" hint={f.code ? <>предложения <span className="mono">PO-DAL{f.code.toUpperCase()}-…</span></> : "латиница и цифры, 2–10 знаков"}><input value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 10) })} required pattern="[A-Z0-9]{2,10}" placeholder="300" /></Field>
+          <Field label="Код тарифа" hint={f.code ? <>предложение <span className="mono">PO-DAL{f.code.toUpperCase()}</span></> : "латиница и цифры, 2–10 знаков"}><input value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 10) })} required pattern="[A-Z0-9]{2,10}" placeholder="300" /></Field>
           <Field label="Абонплата в месяц с НДС, ₸" hint={net != null ? `без НДС ${kzt(net)} · НДС ${kzt(gross - net)}` : undefined}><input inputMode="decimal" value={f.price} onChange={set("price")} required placeholder="0,00" /></Field>
           <Field label="Начало продаж" hint="пусто — сегодня"><input type="date" value={f.from} min={clk?.today} onChange={set("from")} /></Field>
         </div>
         <fieldset className="nplan">
-          <legend>Сроки договора и скорость</legend>
-          {(opt?.terms ?? []).map((t: any) => { const x = terms[t.months] ?? { on: false, speed: "" };
-            return <div key={t.months} className={`nplan__r ${x.on ? "on" : ""}`}>
-              <label className="nplan__c"><input type="checkbox" checked={x.on} onChange={(e) => setTerms({ ...terms, [t.months]: { ...x, on: e.target.checked } })} />{t.label}</label>
-              <select value={x.speed} disabled={!x.on} required={x.on} aria-label={`Скорость: ${t.label}`} onChange={(e) => setTerms({ ...terms, [t.months]: { ...x, speed: e.target.value } })}>
-                <option value="">скорость…</option>{(opt?.profiles ?? []).map((p: any) => <option key={p.id} value={p.speed}>{p.speed} Мбит/с · {p.id}</option>)}</select>
-            </div>; })}
+          <legend>Скорость и сроки договора</legend>
+          <div className="nplan__r on"><span className="nplan__c">Скорость</span>
+            <select value={speed} required aria-label="Скорость" onChange={(e) => setSpeed(e.target.value)}>
+              <option value="">скорость…</option>{(opt?.profiles ?? []).map((p: any) => <option key={p.id} value={p.speed}>{p.speed} Мбит/с · {p.id}</option>)}</select></div>
+          {(opt?.terms ?? []).map((t: any) => <div key={t.months} className={`nplan__r ${terms[t.months] ? "on" : ""}`}>
+              <label className="nplan__c"><input type="checkbox" checked={!!terms[t.months]} onChange={(e) => setTerms({ ...terms, [t.months]: e.target.checked })} />{t.label}</label></div>)}
         </fieldset>
-        <Field label="Описание" hint="необязательно; пусто — «Интернет GPON N Мбит/с, срок; роутер Wi-Fi (ONT) в комплекте»"><input value={f.description} onChange={set("description")} maxLength={300} /></Field>
+        <Field label="Описание" hint="необязательно; пусто — «Интернет GPON N Мбит/с; роутер Wi-Fi (ONT) в комплекте»"><input value={f.description} onChange={set("description")} maxLength={300} /></Field>
         <FormError err={act.err} />
-        <div className="row"><button className="btn pri" disabled={act.busy}>{act.busy ? "Сохраняем…" : "Добавить в каталог"}</button><button type="button" className="btn" onClick={onClose}>Отмена</button></div>
+        <div className="row"><button className="btn pri" disabled={act.busy}>{act.busy ? "Сохраняем…" : "Создать черновик"}</button><button type="button" className="btn" onClick={onClose}>Отмена</button></div>
       </form>
     </Modal>
   );
@@ -419,21 +419,25 @@ function PriceModal({ tariff, onClose }: { tariff: any; onClose: () => void }) {
   const [from, setFrom] = useState("");
   const act = useAction();
   const last = tariff.versions[tariff.versions.length - 1];
+  // E3: a staff member changing the price of a tariff on sale sends it for approval (finance → head); F1: running subscribers keep theirs
+  const routed = !!auth.user && /^(launched|active)$/i.test(tariff.lifecycleStatus ?? "");
+  const tomorrow = addDay(new Date().toISOString().slice(0, 10));
   const submit = async (e: any) => {
     e.preventDefault();
     const r = await act.run((key) => post(`${D}/tariffs/${tariff.id}/prices`, { amount: Number(amount.replace(",", ".")), validFrom: from }, key));
-    if (r) { toast(`«${tariff.name}»: версия цены ${r.version} с ${d(from)}${r.bundles?.length ? ` · пакеты пересчитаны: ${r.bundles.length}` : ""}`); onClose(); }
+    if (r) { toast(r.approvalStatus ? `«${tariff.name}»: новая цена v${r.version} с ${d(from)} отправлена на согласование — финансы, затем руководитель` : `«${tariff.name}»: версия цены ${r.version} с ${d(from)}${r.bundles?.length ? ` · пакеты пересчитаны: ${r.bundles.length}` : ""}`); onClose(); }
   };
   return (
     <Modal title={`Новая цена · ${tariff.name}`} onClose={onClose}>
       <form className="stack" onSubmit={submit}>
         <div className="small muted">Действует версия {last?.version}: {kzt(last?.netMinor)} без НДС = {kzt(last?.amountMinor)} к оплате с {d(last?.from)}. Выставленные счета не меняются — в начислениях сохранена версия цены.</div>
+        {routed && <div className="hint small" role="note"><b>Новая цена — для новых подключений.</b> Действующие абоненты остаются на своей цене (решение F1). Цена вступит в силу после согласования: финансы, затем руководитель коммерческого блока; вы как автор её не согласуете.</div>}
         <div className="grid g2">
           <Field label="Цена в месяц без НДС, ₸ (НДС 16 % сверху)"><input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} required /></Field>
-          <Field label="Действует с"><input type="date" value={from} min={last ? addDay(last.from) : undefined} onChange={(e) => setFrom(e.target.value)} required /></Field>
+          <Field label="Действует с"><input type="date" value={from} min={[last ? addDay(last.from) : "", routed ? tomorrow : ""].sort().at(-1) || undefined} onChange={(e) => setFrom(e.target.value)} required /></Field>
         </div>
         <FormError err={act.err} />
-        <div className="row"><button className="btn pri" disabled={act.busy}>Сохранить версию</button><button type="button" className="btn" onClick={onClose}>Отмена</button></div>
+        <div className="row"><button className="btn pri" disabled={act.busy}>{routed ? "Отправить на согласование" : "Сохранить версию"}</button><button type="button" className="btn" onClick={onClose}>Отмена</button></div>
       </form>
     </Modal>
   );
@@ -1104,29 +1108,171 @@ function OssTable({ rows, showAccount = true }: { rows: any[]; showAccount?: boo
 /* ═══════════════════════ 3. Тарифы и подписки ═══════════════════════ */
 
 /** the four tariffs of the grid; everything else (bundles, options, archive) is linked to them */
-/** Speed Boost line (09.12.2026): Dalacom 100 / 200 / 500, one price for every contract term; the term raises the speed */
-const SB_TERMS: [string, string][] = [["NONE", "Без договора"], ["12M", "1 год"], ["24M", "2 года"], ["36M", "3 года"]];
-/** the internet plans of the catalog: Dalacom 100 / 200 / 500 and every plan added from the console (PO-DAL<code>-<term>) */
-const planCodes = (all: any[]) => [...new Set(all.map((t) => /^PO-DAL([A-Z0-9]+)-(NONE|12M|24M|36M)$/.exec(t.id)?.[1]).filter(Boolean) as string[])]
+/** the Dalacom grid (docs/PRODUCT_CATALOG.md R3, R6, D1): Dalacom 100 / 300 / 500 — one offering per speed, the contract term
+ *  (без договора / 12 / 24 / 36 мес) is the subscriber's choice in the order and fixes the price */
+const TERM_LABEL: Record<number, string> = { 0: "Без договора", 12: "Договор 1 год", 24: "Договор 2 года", 36: "Договор 3 года" };
+/** the internet plans of the catalog: Dalacom 100 / 300 / 500 and every plan added from the console (PO-DAL<code>) */
+const planCodes = (all: any[]) => [...new Set(all.map((t) => /^PO-DAL([A-Z0-9]+)$/.exec(t.id)?.[1]).filter(Boolean) as string[])]
   .sort((a, b) => (/^\d+$/.test(a) && /^\d+$/.test(b) ? Number(a) - Number(b) : /^\d+$/.test(a) ? -1 : /^\d+$/.test(b) ? 1 : a.localeCompare(b)));
+const mainTariffs = (all: any[]) => [...planCodes(all).map((p) => `PO-DAL${p}`), "PO-PILOT-TEST"];
 
-/** one card per plan: the price (shared by the four terms), the advertising price (storefront only), the speed for each term */
+/* ───── approval route of a tariff (PRODUCT_CATALOG.md 6; server rules in src/domain/offeringLifecycle.ts) ───── */
+const APPROVAL_LABEL: Record<string, string> = { draft: "Черновик", pendingReview: "На согласовании", testSale: "Тестовая продажа", pendingFinal: "Ждёт руководителя", approved: "Утверждён", rejected: "Отклонён" };
+const APPROVAL_TONE: Record<string, string> = { draft: "", pendingReview: "warn", testSale: "warn", pendingFinal: "warn", approved: "ok", rejected: "bad" };
+const VISA_ROLES: { role: string; fn: string; label: string; stage: string }[] = [
+  { role: "finance", fn: "catalogApproveFinance", label: "Финансы", stage: "pendingReview" },
+  { role: "technical", fn: "catalogApproveTechnical", label: "Техника", stage: "pendingReview" },
+  { role: "legal", fn: "catalogApproveLegal", label: "Юрист", stage: "pendingReview" },
+  { role: "testSale", fn: "catalogTestSale", label: "Тестовая продажа", stage: "testSale" },
+  { role: "head", fn: "catalogApproveHead", label: "Руководитель", stage: "pendingFinal" },
+];
+const offeringPath = (id: string) => `${T.catalog}/productOffering/${encodeURIComponent(id)}`;
+/** the tariff is still on its way to sale (a pill instead of «в продаже») */
+const onRoute = (t: any) => t?.approvalStatus && t.approvalStatus !== "approved";
+
+function TestOrderModal({ t, onClose, onDone }: { t: any; onClose: () => void; onDone: (orderId: string) => void }) {
+  const [acc, setAcc] = useState("");
+  const act = useAction();
+  const submit = async (e: any) => {
+    e.preventDefault();
+    const from = t.availableFrom && t.availableFrom > new Date().toISOString().slice(0, 10) ? t.availableFrom : undefined;
+    const r = await act.run((key) => post<any>("/tmf-api/productOrderingManagement/v4/productOrder", {
+      channel: [{ id: "TEST", name: "TEST" }], billingAccount: { id: acc.trim().toUpperCase() }, description: `Тестовая продажа тарифа ${t.id}`,
+      ...(from ? { requestedStartDate: `${from}T00:00:00+05:00` } : {}),
+      productOrderItem: [{ id: "1", action: "add", productOffering: { id: t.id }, product: { productCharacteristic: [{ name: "contractTermMonths", value: t.termList?.[0] ?? 0 }] } }] }, key));
+    if (r?.id) { toast(`Тестовый заказ ${r.id} оформлен (канал TEST)`); onDone(r.id); onClose(); }
+  };
+  return (
+    <Modal title={`Тестовая продажа · ${t.name}`} onClose={onClose}>
+      <form className="stack" onSubmit={submit}>
+        <div className="small muted">Заказ TMF622 через канал TEST на реальный лицевой счёт посёлка. Тариф «In test» продаётся только так: в приложении и на сайте его нет. Начисление по заказу реальное (E1).</div>
+        <Field label="Лицевой счёт" hint="например LS-100001"><input value={acc} onChange={(e) => setAcc(e.target.value)} required pattern="[Ll][Ss]-\d+" /></Field>
+        <FormError err={act.err} />
+        <div className="row"><button className="btn pri" disabled={act.busy}>Оформить тестовый заказ</button><button type="button" className="btn" onClick={onClose}>Отмена</button></div>
+      </form>
+    </Modal>
+  );
+}
+
+function ApprovalPanel({ t }: { t: any }) {
+  const act = useAction();
+  const [comment, setComment] = useState("");
+  const [order, setOrder] = useState("");
+  const [modal, setModal] = useState<ReactNode>(null);
+  const st = t?.approvalStatus;
+  if (!st) return null;
+  const me = auth.user?.login;
+  const ver = String(t.version ?? "1");
+  const visas = (t.approval ?? []).filter((v: any) => String(v.version ?? "1") === ver && v.role !== "author");
+  const visaOf = (role: string) => [...visas].reverse().find((v: any) => v.role === role);
+  const authors = new Set([t.author, ...(t.approval ?? []).filter((v: any) => v.role === "author").map((v: any) => v.party?.login)].filter(Boolean));
+  const iAmAuthor = !!me && authors.has(me);
+  const iVoted = !!me && visas.some((v: any) => v.party?.login === me);
+  const launched = /^(launched|active)$/i.test(t.lifecycleStatus ?? "");
+  const patch = (body: any, done: string) => act.run(() => call("PATCH", offeringPath(t.id), body)).then((r) => { if (r) { toast(done); setComment(""); setOrder(""); } });
+  const visa = (role: string, label: string, decision: "approved" | "rejected") => {
+    if (decision === "rejected" && !comment.trim()) return act.fail("Отказ — с комментарием: что исправить");
+    if (role === "testSale" && decision === "approved" && !order.trim()) return act.fail("Укажите тестовый заказ TMF622 (канал TEST)");
+    const entry: any = { role, decision, ...(comment.trim() ? { comment: comment.trim() } : {}), ...(role === "testSale" && decision === "approved" ? { productOrder: { id: order.trim() } } : {}) };
+    return patch({ approval: [...(t.approval ?? []), entry] }, `«${t.name}»: ${decision === "approved" ? `виза «${label}»` : `отказ — ${label}`}`);
+  };
+  const mine = VISA_ROLES.filter((r) => r.stage === st && can(r.fn) && !(visaOf(r.role)?.decision === "approved"));
+  const showVisas = st !== "approved" || (t.approval ?? []).length > 0;
+  return (
+    <div className="appr">
+      {showVisas && <>
+        <div className="tlink__row"><span>Согласование · версия {ver}</span><Pill tone={APPROVAL_TONE[st] ?? ""}>{APPROVAL_LABEL[st] ?? st}</Pill></div>
+        <ul className="versions appr__v">{VISA_ROLES.map((r) => { const v = visaOf(r.role); return (
+          <li key={r.role} className={v?.decision === "approved" ? "cur" : ""}><span>{v?.decision === "approved" ? "✓" : v?.decision === "rejected" ? "✗" : "·"}</span> {r.label}
+            {v ? <span className="muted">{v.party?.name} · {dt(v.date)}{v.productOrder ? ` · заказ ${v.productOrder.id}` : ""}{v.comment ? ` · «${v.comment}»` : ""}</span> : <span className="muted">ждёт</span>}</li>); })}</ul>
+        {st === "rejected" && t.statusReason && <div className="small" role="note">Причина отказа: {t.statusReason}</div>}
+      </>}
+      {(st === "draft" || st === "rejected") && can("catalog") && !/^rejected$/i.test(t.lifecycleStatus ?? "") &&
+        <div className="row"><button className="btn sm pri" disabled={act.busy} onClick={() => patch({ approvalStatus: "pendingReview" }, `«${t.name}» отправлен на согласование`)}>Отправить на согласование</button></div>}
+      {(mine.length > 0 || (launched && can("catalogApproveHead"))) && (iAmAuthor || iVoted
+        ? <div className="small muted">{iAmAuthor ? "Вы автор тарифа: согласует и публикует другой сотрудник" : "Вы уже поставили визу на эту версию: следующую ставит другой сотрудник (E2)"}</div>
+        : <div className="stack appr__a">
+            {st === "testSale" && mine.some((r) => r.role === "testSale") && <div className="row">
+              <input className="appr__in" value={order} onChange={(e) => setOrder(e.target.value)} placeholder="Заказ TEST, SO-…" aria-label="Тестовый заказ" />
+              <button className="btn sm" onClick={() => setModal(<TestOrderModal t={t} onClose={() => setModal(null)} onDone={setOrder} />)}>Тестовый заказ</button></div>}
+            <input className="appr__in" value={comment} onChange={(e) => setComment(e.target.value)} placeholder={launched ? "Причина снятия с продажи" : "Комментарий (при отказе обязателен)"} aria-label="Комментарий к решению" />
+            <div className="row">
+              {mine.map((r) => <button key={r.role} className="btn sm pri" disabled={act.busy} onClick={() => visa(r.role, r.label, "approved")}>{r.role === "head" ? "Утвердить и опубликовать" : `Одобрить · ${r.label}`}</button>)}
+              {mine.length > 0 && <button className="btn sm" disabled={act.busy} onClick={() => visa(mine[0].role, mine[0].label, "rejected")}>Отклонить</button>}
+              {launched && can("catalogApproveHead") && <button className="btn sm" disabled={act.busy} onClick={() => patch({ lifecycleStatus: "Retired", ...(comment.trim() ? { statusReason: comment.trim() } : {}) }, `«${t.name}» снят с продажи`)}>Снять с продажи</button>}
+            </div>
+          </div>)}
+      <FormError err={act.err} />
+      {modal}
+    </div>
+  );
+}
+
+/** E3: a new price of a tariff on sale on its approval route — finance, then the head of the commercial unit (TMF620 PATCH /productOfferingPrice) */
+const PRICE_LABEL: Record<string, string> = { pendingReview: "Ждёт финансы", pendingFinal: "Ждёт руководителя", approved: "Утверждена", rejected: "Отклонена" };
+const PRICE_TONE: Record<string, string> = { pendingReview: "warn", pendingFinal: "warn", approved: "ok", rejected: "bad" };
+const PRICE_VISAS = [{ role: "finance", fn: "catalogApproveFinance", label: "Финансы", stage: "pendingReview" }, { role: "head", fn: "catalogApproveHead", label: "Руководитель", stage: "pendingFinal" }];
+function PriceProposals({ t }: { t: any }) {
+  const act = useAction();
+  const [comment, setComment] = useState("");
+  const list: any[] = t?.priceProposals ?? [];
+  if (!list.length) return null;
+  const me = auth.user?.login;
+  return <>{list.map((p) => {
+    const author = (p.approval ?? []).find((v: any) => v.role === "author")?.party;
+    const visaOf = (role: string) => [...(p.approval ?? [])].reverse().find((v: any) => v.role === role);
+    const mine = PRICE_VISAS.find((r) => r.stage === p.approvalStatus && can(r.fn));
+    const iAmAuthor = !!me && author?.login === me;
+    const iVoted = !!me && (p.approval ?? []).some((v: any) => v.role !== "author" && v.party?.login === me);
+    const decide = (decision: "approved" | "rejected") => {
+      if (!mine) return;
+      if (decision === "rejected" && !comment.trim()) return act.fail("Отказ — с комментарием: почему цена не подходит");
+      const entry = { role: mine.role, decision, ...(comment.trim() ? { comment: comment.trim() } : {}) };
+      return act.run(() => call("PATCH", `${T.catalog}/productOfferingPrice/${encodeURIComponent(p.popId)}`, { approval: [...(p.approval ?? []), entry] }))
+        .then((r) => { if (r) { toast(`«${t.name}»: новая цена ${kzt(p.amountMinor)} — ${decision === "approved" ? (mine.role === "head" ? "утверждена" : "виза финансов") : "отклонена"}`); setComment(""); } });
+    };
+    return (
+      <div key={p.popId} className="appr">
+        <div className="tlink__row"><span>Новая цена <b>{kzt(p.amountMinor)}</b> с {d(p.from)} · <span className="mono">v{p.version}</span></span><Pill tone={PRICE_TONE[p.approvalStatus] ?? ""}>{PRICE_LABEL[p.approvalStatus] ?? p.approvalStatus}</Pill></div>
+        <ul className="versions appr__v">
+          {author && <li><span>·</span> Автор <span className="muted">{author.name} · {dt((p.approval ?? [])[0]?.date)}</span></li>}
+          {PRICE_VISAS.map((r) => { const v = visaOf(r.role); return (
+            <li key={r.role} className={v?.decision === "approved" ? "cur" : ""}><span>{v?.decision === "approved" ? "✓" : v?.decision === "rejected" ? "✗" : "·"}</span> {r.label}
+              {v ? <span className="muted">{v.party?.name} · {dt(v.date)}{v.comment ? ` · «${v.comment}»` : ""}</span> : <span className="muted">ждёт</span>}</li>); })}
+        </ul>
+        {p.approvalStatus === "rejected" && p.statusReason && <div className="small" role="note">Причина отказа: {p.statusReason}. Предложите цену заново кнопкой «Новая цена с даты».</div>}
+        {mine && (iAmAuthor || iVoted
+          ? <div className="small muted">{iAmAuthor ? "Вы автор новой цены: согласует другой сотрудник" : "Вы уже поставили визу на эту цену: следующую ставит другой сотрудник (E2)"}</div>
+          : <div className="stack appr__a">
+              <input className="appr__in" value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Комментарий (при отказе обязателен)" aria-label="Комментарий к решению по цене" />
+              <div className="row">
+                <button className="btn sm pri" disabled={act.busy} onClick={() => decide("approved")}>{mine.role === "head" ? "Утвердить цену" : "Одобрить · Финансы"}</button>
+                <button className="btn sm" disabled={act.busy} onClick={() => decide("rejected")}>Отклонить</button>
+              </div>
+            </div>)}
+        <FormError err={act.err} />
+      </div>
+    );
+  })}</>;
+}
+
+/** one card per plan: the price, the speed and OSS profile, the contract terms on offer */
 function PlanCard({ plan, all, onPrice }: { plan: string; all: any[]; onPrice: (t: any) => void }) {
-  const offs = SB_TERMS.map(([t, label]) => [all.find((x) => x.id === `PO-DAL${plan}-${t}`), label] as const).filter(([o]) => o);
-  const base = offs[0]?.[0];
+  const base = all.find((x) => x.id === `PO-DAL${plan}`);
   if (!base) return null;
   const v = cur(base);
   return (
     <div className="card tariff tlink">
-      <div className="tariff__h"><div><b>{base.name}</b><div className="small muted">Интернет GPON · одна цена на все сроки, срок повышает скорость</div></div>{base.availableFrom && !base.versions?.some((x: any) => x.current) ? <Pill tone="info">{`продажи с ${d(base.availableFrom)}`}</Pill> : base.isSellable ? <Pill tone="ok">в продаже</Pill> : <Pill>{base.lifecycleStatus}</Pill>}</div>
+      <div className="tariff__h"><div><b>{base.name}</b><div className="small muted">Интернет GPON {base.speed} Мбит/с{base.profile ? ` · профиль ${base.profile}` : ""} · срок договора фиксирует цену</div></div>{onRoute(base) ? <Pill tone={APPROVAL_TONE[base.approvalStatus] ?? ""}>{APPROVAL_LABEL[base.approvalStatus] ?? base.approvalStatus}</Pill> : base.availableFrom && !base.versions?.some((x: any) => x.current) ? <Pill tone="info">{`продажи с ${d(base.availableFrom)}`}</Pill> : base.isSellable ? <Pill tone="ok">в продаже</Pill> : <Pill>{base.lifecycleStatus}</Pill>}</div>
       <div className="tariff__p">{kzt(v?.amountMinor)}<span>/мес с НДС 16 % · без НДС {kzt(v?.netMinor)}</span></div>
-      {base.refPriceMinor ? <div className="tlink__row"><span>Рекламная цена (только витрина, не начисляется)</span><b><s>{kzt(base.refPriceMinor)}</s></b></div> : null}
       {base.promotion && v ? <div className="tlink__row tlink__promo" title={`${base.promotion.id} · ${base.promotion.popId}`}><span>{`Акция ${base.promotion.id}: −${base.promotion.percentage}% первые ${base.promotion.months} мес`}</span>
         <b>{kzt(base.promotion.promoPriceMinor ?? v.amountMinor)}</b></div> : null}
       {(base.discounts ?? []).filter((x: any) => /^POP-PROMO-/.test(x.popId)).length > 1 ? <ul className="versions" aria-label="Версии цены акции">{(base.discounts ?? []).filter((x: any) => /^POP-PROMO-/.test(x.popId)).map((x: any) => <li key={x.popId} className={x.popId === base.promotion?.popId ? "cur" : ""} title={x.popId}><span className="mono">акция v{x.version}</span> <span className="muted">с {d(x.from)}{x.to ? ` по ${d(x.to)}` : ""}</span>{x.popId === base.promotion?.popId && <Pill tone="info">действует</Pill>}</li>)}</ul> : null}
-      {offs.map(([o, label]) => <div key={o.id} className="tlink__row" title={o.id}><span>{label}</span><b>{o.speed} Мбит/с{o.profile ? <small className="muted"> · {o.profile}</small> : null}</b></div>)}
+      <div className="tlink__row"><span>Сроки договора</span><span className="small" style={{ textAlign: "right" }}>{(base.termList ?? []).map((m: number) => TERM_LABEL[m] ?? `${m} мес`).join(" · ") || "—"}</span></div>
       <ul className="versions">{base.versions.map((x: any) => <li key={x.popId} className={x.current ? "cur" : ""}><span className="mono">v{x.version}</span> {kzt(x.amountMinor)} <span className="muted">с {d(x.from)}{x.to ? ` по ${d(x.to)}` : ""}</span>{x.current && <Pill tone="info">действует</Pill>}</li>)}</ul>
-      <div className="row"><button hidden={!can("catalog")} className="btn sm" onClick={() => onPrice(base)}><Icon name="edit" />Новая цена с даты</button><span className="small muted">для всех сроков сразу</span></div>
+      <ApprovalPanel t={base} />
+      <PriceProposals t={base} />
+      <div className="row"><button hidden={!can("catalog")} className="btn sm" onClick={() => onPrice(base)}><Icon name="edit" />Новая цена с даты</button><span className="small muted mono">{base.id}</span></div>
     </div>
   );
 }
@@ -1138,14 +1284,16 @@ function TariffCard({ t, all, onPrice }: { t: any; all: any[]; onPrice: (t: any)
   const parts = (b: any) => b.bundle.map((x: any) => { const o = all.find((y) => y.id === x.id); return `${(o?.name ?? x.name ?? x.id).replace(/^Dala\s+/, "").replace(/ — .*/, "")} ${kzt(cur(o)?.amountMinor)}`; }).join(" + ");
   return (
     <div className="card tariff tlink">
-      <div className="tariff__h"><div><b>{t.id === "NET-1" ? "Welcome" : `GPON ${t.profile?.replace(/\D/g, "") ?? ""} Мбит/с`}</b><div className="small muted">{t.name}{t.profile ? ` · профиль ${t.profile}` : ""}</div></div>{t.isSellable ? <Pill tone="ok">в продаже</Pill> : <Pill>{t.lifecycleStatus}</Pill>}</div>
+      <div className="tariff__h"><div><b>{t.id === "PO-PILOT-TEST" ? "Пилотный тариф" : `GPON ${t.profile?.replace(/\D/g, "") ?? ""} Мбит/с`}</b><div className="small muted">{t.name}{t.profile ? ` · профиль ${t.profile}` : ""}</div></div>{t.isSellable ? <Pill tone="ok">в продаже</Pill> : <Pill>{t.lifecycleStatus}</Pill>}</div>
       <div className="tariff__p">{kzt(v?.amountMinor)}<span>/мес с НДС 16 % · без НДС {kzt(v?.netMinor)}</span></div>
       {t.id === "NET-1" ? <div className="small muted">{t.description}</div> : <>
-        <div className="tlink__row"><span>Договор 1–3 года</span><b>{kzt(v?.amountMinor)}</b></div>
+        {t.termList?.length ? <div className="tlink__row"><span>Договор 1–3 года</span><b>{kzt(v?.amountMinor)}</b></div> : <div className="tlink__row"><span>Без срока договора</span><b>{kzt(v?.amountMinor)}</b></div>}
         {t.noContract && <div className="tlink__row"><span>Без договора</span><b>{kzt(t.noContract.amountMinor)}</b></div>}
         {packs.map((b) => <div key={b.id} className="tlink__row tlink__pack" title={`= ${parts(b)}`}><span>{b.category === "Всё в одном" ? "Всё в одном (+ ТВ + SIM)" : "+ ТВ"}<small>= {parts(b)}</small></span><b>{kzt(cur(b)?.amountMinor)}</b></div>)}
       </>}
       <ul className="versions">{t.versions.map((x: any) => <li key={x.popId} className={x.current ? "cur" : ""}><span className="mono">v{x.version}</span> {kzt(x.amountMinor)} <span className="muted">с {d(x.from)}{x.to ? ` по ${d(x.to)}` : ""}</span>{x.current && <Pill tone="info">действует</Pill>}</li>)}</ul>
+      <ApprovalPanel t={t} />
+      <PriceProposals t={t} />
       <div className="row">{t.id !== "NET-1" && <button hidden={!can("catalog")} className="btn sm" onClick={() => onPrice(t)}><Icon name="edit" />Новая цена с даты</button>}<span className="small muted mono">{t.id}</span></div>
     </div>
   );
@@ -1153,7 +1301,6 @@ function TariffCard({ t, all, onPrice }: { t: any; all: any[]; onPrice: (t: any)
 
 /** TMF671 Promotion register: who gets it, on which tariffs, the discount, dates, status; 15.12 — new / edit from the console (right «Каталог») */
 const PROMO_SEGMENT: Record<string, string> = { newConnection: "Новые подключения" };
-const TERM_LABEL: Record<number, string> = { 0: "без договора", 12: "12 мес", 24: "24 мес", 36: "36 мес" };
 /** «Dalacom 100 — все сроки; Dalacom 200 — 24, 36 мес»: the chosen offerings grouped by tariff */
 function tariffSummary(ids: string[], offs: any[]) {
   const by = new Map<string, { all: number; on: number[] }>();
@@ -1294,7 +1441,7 @@ function OptionsCard({ tick, tariffs, onModal, onPrice }: { tick: number; tariff
           <div className="small muted">{t.description ?? x.description}</div>
           <div className="small"><span className="muted">Предоставление: </span>{cat?.modes?.[x.mode] ?? (x.mode === "none" ? "без технической активации" : x.mode)}{x.profile ? <span className="mono"> · {x.profile}</span> : null}</div>
           <div className="small"><span className="muted">Доступна на: </span>{t.addOnFor?.length ? tariffSummary(t.addOnFor, offs) : "ни одном тарифе"}</div>
-          {x.blocker && <div className="small optc__warn"><Icon name="alert" />{x.blocker}</div>}</div>
+          {x.blocker && <div className="small optc__warn"><Icon name="alert" />{x.blocker}</div>}<PriceProposals t={t} /></div>
           <div className="tlink__optp"><b>{t.versions ? kzt(cur(t)?.amountMinor) : "—"}</b><span className="small muted">/мес{x.maxQuantity > 1 ? ` · до ${x.maxQuantity} шт.` : ""}{x.trialDays ? ` · ${x.trialDays} дн. бесплатно` : ""}</span>
             {t.versions && <button hidden={!can("catalog")} className="btn sm" onClick={() => onPrice(t)}><Icon name="edit" />Цена</button>}
             <button hidden={!can("catalog")} className="btn sm" onClick={() => onModal(<OptionTariffsModal option={x} onClose={close} />)}><Icon name="layers" />Тарифы</button>
@@ -1427,12 +1574,28 @@ function Tariffs({ tick }: { tick: number }) {
         <button hidden={!can("account")} className="btn pri" onClick={() => setModal(<ConnectModal onClose={close} />)}><Icon name="plus" />Подключить тариф</button>
       </Top>
       <div className="page">
+        <div className="hint card tlink__note"><Icon name="info" /><span>Линейка с 09.12.2026: <b>Dalacom 100 / 300 / 500</b> — 5 799 / 7 999 / 9 999 ₸ с НДС. Срок договора (без договора, 1, 2 или 3 года) абонент выбирает при заказе: он фиксирует цену и не меняет скорость. <b>SIM</b> (0–9 на лицевой счёт) и <b>ТВ+</b> (первые 30 дней бесплатно) — отдельные опции, каждая своя подписка; пакетной скидки нет, итог = сумма. Цена действующего договора фиксирована на его срок. С 09.12.2026 — <b>акция PROMO-001</b>: новым подключениям −50 % на интернет первые 3 месяца (TMF671).</span></div>
         <div className="grid g4">
-          {(tariffs ?? []).filter((t) => t.id === "NET-1").map((t: any) => <TariffCard key={t.id} t={t} all={tariffs ?? []} onPrice={(x) => setModal(<PriceModal tariff={x} onClose={close} />)} />)}
           {planCodes(tariffs ?? []).map((pl) => <PlanCard key={pl} plan={pl} all={tariffs ?? []} onPrice={(x) => setModal(<PriceModal tariff={x} onClose={close} />)} />)}
+          {(tariffs ?? []).filter((t) => t.id === "PO-PILOT-TEST").map((t: any) => <TariffCard key={t.id} t={t} all={tariffs ?? []} onPrice={(x) => setModal(<PriceModal tariff={x} onClose={close} />)} />)}
         </div>
         <Promotions tick={tick} onModal={setModal} />
         <OptionsCard tick={tick} tariffs={tariffs ?? []} onModal={setModal} onPrice={(o) => setModal(<PriceModal tariff={o} onClose={close} />)} />
+        <details className="card tlink__arch">
+          <summary><b>Пакеты, архив и прочие предложения каталога</b> <span className="small muted">({(tariffs ?? []).filter((t) => !mainTariffs(tariffs ?? []).includes(t.id) && t.category !== "Опции").length}) — пакеты считаются от тарифов выше, архивные остаются для старых подписок</span></summary>
+          <div className="grid g3">
+            {(tariffs ?? []).filter((t) => !mainTariffs(tariffs ?? []).includes(t.id) && t.category !== "Опции").map((t) => (
+              <div key={t.id} className={`card tariff ${t.isSellable ? "" : "off"}`}>
+                <div className="tariff__h"><div><b>{t.name}</b><div className="small muted">{t.description} · {t.category}</div></div>{t.isSellable ? <Pill tone="ok">в продаже</Pill> : <Pill>{t.lifecycleStatus}</Pill>}</div>
+                <div className="tariff__p">{kzt(cur(t)?.amountMinor)}<span>/мес с НДС 16 %{t.noContract ? ` · без договора ${kzt(t.noContract.amountMinor)}` : ""}{t.bundle?.length ? ` · = ${t.bundle.map((x: any) => x.name?.replace(/^Dala\s+/, "")).join(" + ")}` : ""}</span></div>
+                <ul className="versions">{t.versions.map((v: any) => <li key={v.popId} className={v.current ? "cur" : ""}><span className="mono">v{v.version}</span> {kzt(v.amountMinor)} <span className="muted">с {d(v.from)}{v.to ? ` по ${d(v.to)}` : ""}</span>{v.current && <Pill tone="info">действует</Pill>}</li>)}</ul>
+                {onRoute(t) && <ApprovalPanel t={t} />}
+                <PriceProposals t={t} />
+                <div className="row">{!t.bundle?.length && t.isSellable && <button hidden={!can("catalog")} className="btn sm" onClick={() => setModal(<PriceModal tariff={t} onClose={close} />)}><Icon name="edit" />Новая цена с даты</button>}<span className="small muted mono">{t.id}</span></div>
+              </div>
+            ))}
+          </div>
+        </details>
         <div className="card">
           <h3><Icon name="route" />Подписки<span className="grow" /></h3>
           <div className="filters"><div className="search"><Icon name="search" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Подписка, тариф, лицевой счёт, клиент" aria-label="Поиск подписок" /></div></div>

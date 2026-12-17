@@ -21,6 +21,7 @@
     "specs:fetch": "tsx scripts/specs-verify.ts --fetch",
     "conformance": "tsx scripts/conformance.ts",
     "ctk": "tsx scripts/ctk.ts",
+    "check:tmf-fields": "tsx scripts/tmf-fields.ts",
     "check:ui": "tsx scripts/ui-check.ts",
     "mcp": "tsx src/mcp/server.ts",
     "check:integration": "tsx scripts/integration-check.ts",

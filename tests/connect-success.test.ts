@@ -24,7 +24,7 @@ async function qr(name: string, phone: string, serial: string, paymentType: "pos
   const contactMedium = [{ mediumType: "mobile", characteristic: { phoneNumber: phone } }];
   const cust = ok(await s.post(`${T.customer}/customer`, { name, engagedParty: { id: ok(await s.post(`${T.party}/individual`, { givenName, familyName: rest.join(" "), contactMedium }), 201).id, name, "@referredType": "Individual" }, contactMedium }), 201);
   return ok(await s.post(`${T.order}/productOrder`, { notificationContact: phone, relatedParty: [{ id: cust.id, name, role: "Customer", "@referredType": "Customer" }],
-    productOrderItem: [{ id: "1", action: "add", productOffering: { id: "PO-DAL100-NONE" }, product: { place: [{ id: "ADDR-MNS-146", role: "installationAddress", "@referredType": "GeographicAddress" }],
+    productOrderItem: [{ id: "1", action: "add", productOffering: { id: "PO-DAL100" }, product: { place: [{ id: "ADDR-MNS-146", role: "installationAddress", "@referredType": "GeographicAddress" }],
       productCharacteristic: [{ name: "paymentType", value: paymentType }, { name: "installationType", value: "selfInstall" }, { name: "ontSerial", value: serial }] } }] }), 201);
 }
 
@@ -176,7 +176,7 @@ test("отключение (§6, 10.x): ONT застройщика остаёт�
   assert.equal(l1.lanes.find((l: any) => l.key === "wfm").steps[0].key, "x-none", "квартира — без выезда");
   assert.equal(l1.lanes.find((l: any) => l.key === "pay").steps[0].note, "автоматических штрафов нет");
   // выезд инсталлятора: ONT DALACOM
-  const r = await s.appOrder("Отключение Дом", "+7 700 811 40 15", "PO-DAL100-NONE", "ADDR-MNS-046", 1);
+  const r = await s.appOrder("Отключение Дом", "+7 700 811 40 15", "PO-DAL100", "ADDR-MNS-046", 1);
   const a2 = r.billingAccount.id;
   ok(await s.topup(a2, 20000), 201);
   const w = ((await s.get("/tmf-api/workOrderManagement/v4/workOrder")).body as any[]).find((x) => x.order?.[0]?.id === r.id);

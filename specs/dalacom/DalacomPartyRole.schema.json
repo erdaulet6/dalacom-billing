@@ -1,0 +1,21 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "DalacomPartyRole.schema.json",
+  "title": "DalacomPartyRole",
+  "description": "Dalacom extension of TMF669 v4.0.0 PartyRole (TMF630 sub-classing: @type DalacomPartyRole, @baseType PartyRole). Adds roleType, which CTK-TMF669-PartyRole 4.0.0 requires and the published swagger file lacks.",
+  "allOf": [
+    { "$ref": "https://raw.githubusercontent.com/tmforum-apis/TMF669_PartyRole/c55514aa2c28b5f63e328395b747457148800f99/TMF669-PartyRole-v4.0.0.swagger.json#/definitions/PartyRole" },
+    {
+      "type": "object",
+      "properties": {
+        "roleType": {
+          "type": "object",
+          "description": "Kind of the role: Employee, Installer and so on.",
+          "properties": { "name": { "type": "string" } }
+        },
+        "@type": { "type": "string", "const": "DalacomPartyRole" },
+        "@baseType": { "type": "string", "const": "PartyRole" }
+      }
+    }
+  ]
+}

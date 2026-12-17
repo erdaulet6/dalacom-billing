@@ -135,7 +135,7 @@ test("регистрация без подключения (TMF632 Individual + 
   const slots = (await s.post("/tmf-api/appointment/v4/searchTimeSlot", { relatedPlace: place }, bearer(again.token))).body;
   const apt = (await s.post("/tmf-api/appointment/v4/appointment", { validFor: slots.availableTimeSlot[0].validFor, relatedPlace: place, relatedParty: [{ id: cust.body.id, role: "Customer", "@referredType": "Customer" }] }, bearer(again.token))).body;
   const order = await s.post("/tmf-api/productOrderingManagement/v4/productOrder", { notificationContact: phone, relatedParty: [{ id: cust.body.id, role: "Customer", "@referredType": "Customer" }],
-    productOrderItem: [{ id: "1", action: "add", productOffering: { id: "PO-DAL100-NONE" }, appointment: { id: apt.id }, product: { place: [place], productCharacteristic: [{ name: "paymentType", value: "prepaid" }] } }] }, bearer(again.token));
+    productOrderItem: [{ id: "1", action: "add", productOffering: { id: "PO-DAL100" }, appointment: { id: apt.id }, product: { place: [place], productCharacteristic: [{ name: "paymentType", value: "prepaid" }] } }] }, bearer(again.token));
   assert.equal(order.status, 201, JSON.stringify(order.body));
   const after = (await s.get(`${D}/app/me`, bearer(again.token))).body;
   assert.equal(after.customer.status, "Approved");
@@ -184,7 +184,7 @@ test("кабинет по TM Forum: обращение TMF621 от своего 
   assert.equal(aptR.status, 201, JSON.stringify(aptR.body) + JSON.stringify(slots).slice(0, 300));
   const apt = aptR.body;
   const order = await s.post("/tmf-api/productOrderingManagement/v4/productOrder", { notificationContact: phone, relatedParty: [{ id: cust.id, role: "Customer", "@referredType": "Customer" }],
-    productOrderItem: [{ id: "1", action: "add", productOffering: { id: "PO-DAL200-24M" }, appointment: { id: apt.id }, product: { place: [place], productCharacteristic: [{ name: "paymentType", value: "prepaid" }] } }] }, t);
+    productOrderItem: [{ id: "1", action: "add", productOffering: { id: "PO-DAL300" }, appointment: { id: apt.id }, product: { place: [place], productCharacteristic: [{ name: "paymentType", value: "prepaid" }, { name: "contractTermMonths", value: 24 }] } }] }, t);
   assert.equal(order.status, 201, JSON.stringify(order.body));
   const me2 = (await s.get(`${D}/app/me`, t)).body;
   assert.equal(me2.orders.length, 1);
