@@ -2,6 +2,23 @@ import { useEffect, useRef, useState } from 'react';
 
 export type Snap = any;
 
+/* 14.12: «Все / Рабочие / Демонстрационные» — одним нажатием скрыть сохранённые демо-сценарии и показать только заявки, созданные на демонстрации */
+export type DemoFilter = 'all' | 'work' | 'demo';
+const DF_KEY = 'dalacom-demo-filter';
+export const getDemoFilter = (): DemoFilter => { try { const v = localStorage.getItem(DF_KEY); return v === 'work' || v === 'demo' ? v : 'all'; } catch { return 'all'; } };
+export const setDemoFilter = (v: DemoFilter) => { try { localStorage.setItem(DF_KEY, v); } catch { /* приватный режим */ } window.dispatchEvent(new Event('dalacom-demo-filter')); };
+export function useDemoFilter(): DemoFilter {
+  const [v, setV] = useState<DemoFilter>(getDemoFilter);
+  useEffect(() => { const on = () => setV(getDemoFilter()); window.addEventListener('dalacom-demo-filter', on); window.addEventListener('storage', on);
+    return () => { window.removeEventListener('dalacom-demo-filter', on); window.removeEventListener('storage', on); }; }, []);
+  return v;
+}
+const applyDemo = (s: Snap | null, f: DemoFilter): Snap | null => {
+  if (!s || f === 'all') return s;
+  const keep = (x: any) => (f === 'demo' ? !!x.demo : !x.demo);
+  return { ...s, orders: (s.orders ?? []).filter(keep), work_orders: (s.work_orders ?? []).filter(keep) };
+};
+
 /** Снимок состояния + живые обновления по SSE. Изменения из процесса MCP приходят без перезагрузки страницы. */
 export function useLiveSnapshot(enabled = true) {
   const [snap, setSnap] = useState<Snap | null>(null);
@@ -44,11 +61,12 @@ export function useLiveSnapshot(enabled = true) {
     return () => { closed = true; es?.close(); if (poll) clearInterval(poll); };
   }, [enabled]);
 
-  return { snap, live };
+  const demo = useDemoFilter();
+  return { snap: applyDemo(snap, demo), live };
 }
 
 export type Page = 'main' | 'network' | 'map' | 'equipment' | 'orders' | 'log' | 'integration' | 'login' | 'profile' | 'work'
-  | 'myday' | 'materials' | 'board' | 'faults' | 'limits' | 'uploads' | 'overview';
+  | 'myday' | 'materials' | 'board' | 'faults' | 'limits' | 'uploads' | 'overview' | 'atlas' | 'netedit';
 export const PAGES: Page[] = ['main', 'network', 'equipment', 'orders', 'log', 'integration'];
 /** Маршрут = раздел + (необязательно) выбранный объект. Старые URL сохранены. */
 export type Route = { page: Page; id?: string };
@@ -62,13 +80,15 @@ export function parseHash(h: string): Route {
     case 'myday': return { page: 'myday' };
     case 'materials': return { page: 'materials' };
     case 'board': return { page: 'board' };
-    case 'faults': return { page: 'faults' };
+    case 'faults': return id ? { page: 'faults', id } : { page: 'faults' };   // из консоли портала: #/faults/<id> (номер или kpi:…)
     case 'problem': return { page: 'faults', id };
     case 'limits': return { page: 'limits' };
     case 'uploads': return { page: 'uploads', id };
     case 'overview': return { page: 'overview' };
-    case 'scheme': return { page: 'map' };
-    case 'network': return { page: 'network' };
+    case 'atlas': return id ? { page: 'atlas', id } : { page: 'atlas' };
+    case 'netedit': return id ? { page: 'netedit', id } : { page: 'netedit' };   // 15.12 «Конструктор сети»   // #/atlas/box:<ОРК> | building:<дом> | t:<территория>
+    case 'scheme': return id ? { page: 'map', id } : { page: 'map' };   // #/scheme/box:<ОРК> или t:<территория> — карта с фокусом
+    case 'network': return id ? { page: 'network', id } : { page: 'network' };
     case 'port': return { page: 'network', id };
     case 'equipment': return { page: 'equipment' };
     case 'ont': return { page: 'equipment', id };
@@ -77,7 +97,7 @@ export function parseHash(h: string): Route {
     case 'log': return { page: 'log' };
     case 'integration': return { page: 'integration', id };
     case 'login': return { page: 'login' };
-    case 'map': return { page: 'map' };
+    case 'map': return id ? { page: 'map', id } : { page: 'map' };
     case 'profile': return { page: 'profile', id };
     default: return { page: 'main' };
   }
@@ -93,13 +113,15 @@ export function toHash(r: Route): string {
     case 'limits': return '#/limits';
     case 'uploads': return r.id ? `#/uploads/${e(r.id)}` : '#/uploads';
     case 'overview': return '#/overview';
+    case 'atlas': return r.id ? `#/atlas/${e(r.id)}` : '#/atlas';
+    case 'netedit': return r.id ? `#/netedit/${e(r.id)}` : '#/netedit';
     case 'network': return r.id ? `#/port/${e(r.id)}` : '#/network';
     case 'equipment': return r.id ? `#/ont/${e(r.id)}` : '#/equipment';
     case 'orders': return r.id ? `#/order/${e(r.id)}` : '#/orders';
     case 'log': return '#/log';
     case 'integration': return r.id ? `#/integration/${e(r.id)}` : '#/integration';
     case 'login': return '#/login';
-    case 'map': return '#/scheme';
+    case 'map': return r.id ? `#/scheme/${e(r.id)}` : '#/scheme';
     case 'profile': return r.id ? `#/profile/${e(r.id)}` : '#/profile';
     default: return '#/';
   }

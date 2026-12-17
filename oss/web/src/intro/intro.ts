@@ -50,11 +50,11 @@ export async function runIntro(): Promise<void> {
   for (const t of [village, villageClean]) { t.anisotropy = 4; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; }
 
   const scene = new THREE.Scene();
-  // Тёплый фон: кремовый в центре, мягкий персиковый к краям (это же видит стекло при преломлении)
+  // Светлый фон: белый в центре, лавандовый к краям (это же видит стекло при преломлении)
   const bg = document.createElement('canvas'); bg.width = 512; bg.height = 512;
   const g2 = bg.getContext('2d')!;
   const grd = g2.createRadialGradient(256, 230, 20, 256, 256, 400);
-  grd.addColorStop(0, '#FFFBF4'); grd.addColorStop(0.45, '#FCF2E3'); grd.addColorStop(1, '#F8DDBB');
+  grd.addColorStop(0, '#FFFFFF'); grd.addColorStop(0.45, '#F5F2FF'); grd.addColorStop(1, '#DDD0FF');
   g2.fillStyle = grd; g2.fillRect(0, 0, 512, 512);
   const bgTex = new THREE.CanvasTexture(bg); bgTex.colorSpace = THREE.SRGBColorSpace;
   scene.background = bgTex;
@@ -90,6 +90,11 @@ export async function runIntro(): Promise<void> {
         uv.x += sway * 0.0018 * uWind * green * upper;
         uv.y += cos(uTime * 2.8 + uv.x * 23.0) * 0.0007 * uWind * green * upper;
         vec4 a = texture2D(map, uv), b = texture2D(mapClean, uv);
+        // нарисованная лента на картинке была зелёной: где картинка отличается от «чистой» — перекрашиваем в фирменный градиент
+        float rib = smoothstep(0.10, 0.28, length(a.rgb * a.a - b.rgb * b.a)) * smoothstep(-0.02, 0.05, a.g - max(a.r, a.b) * 0.9);
+        float lum = dot(a.rgb, vec3(0.299, 0.587, 0.114));
+        vec3 tint = mix(vec3(0.588, 0.443, 0.965), vec3(0.082, 0.475, 0.902), smoothstep(0.15, 0.85, uv.x));
+        a.rgb = mix(a.rgb, tint * (0.35 + lum * 0.95) + vec3(pow(lum, 4.0)) * 0.6, rib);
         vec4 c = mix(a, b, uSwap);
         float band = exp(-pow((uv.x - uv.y * 0.35 - uSun) * 3.0, 2.0));
         c.rgb += vec3(1.0, 0.86, 0.62) * band * 0.16;
@@ -117,7 +122,7 @@ export async function runIntro(): Promise<void> {
     fragmentShader: `uniform float uP; varying vec2 vUv;
       void main(){ float r = length(vUv * vec2(1.0, 1.35)); float R = 0.08 + uP * 0.9; float w = 0.035 + uP * 0.05;
         float ring = exp(-pow((r - R) / w, 2.0)); float a = ring * (1.0 - smoothstep(0.55, 1.0, uP)) * smoothstep(0.0, 0.08, uP) * 0.55;
-        vec3 col = mix(vec3(0.251, 0.784, 0.294), vec3(0.0, 0.294, 0.349), uP);
+        vec3 col = mix(vec3(0.588, 0.443, 0.965), vec3(0.082, 0.475, 0.902), uP);
         gl_FragColor = vec4(col, a);
 #include <colorspace_fragment>
 }`,
@@ -125,7 +130,7 @@ export async function runIntro(): Promise<void> {
   const waves = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 4.2), waveMat()); m.position.copy(tower); villageGroup.add(m); return m; });
   const glowMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uA: { value: 0 } },
     vertexShader: 'varying vec2 vUv; void main(){ vUv = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-    fragmentShader: `uniform float uA; varying vec2 vUv; void main(){ float r = length(vUv); float a = exp(-r * r * 7.0) * uA; gl_FragColor = vec4(vec3(0.55, 0.95, 0.6), a);
+    fragmentShader: `uniform float uA; varying vec2 vUv; void main(){ float r = length(vUv); float a = exp(-r * r * 7.0) * uA; gl_FragColor = vec4(vec3(0.74, 0.65, 1.0), a);
 #include <colorspace_fragment>
 }` });
   const glow = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.7), glowMat); glow.position.copy(tower); villageGroup.add(glow);
@@ -144,9 +149,9 @@ export async function runIntro(): Promise<void> {
   ribbonGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   ribbonGeo.setIndex(idx);
   const glass = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color('#C8F7CC'), metalness: 0, roughness: 0.05, transmission: 1, thickness: 0.35, ior: 1.5,
-    attenuationColor: new THREE.Color('#2FB457'), attenuationDistance: 1.1, clearcoat: 1, clearcoatRoughness: 0.03,
-    specularIntensity: 1, specularColor: new THREE.Color('#ffffff'), envMapIntensity: 2.2, emissive: new THREE.Color('#40C84B'), emissiveIntensity: 0.16,
+    color: new THREE.Color('#DDD0FF'), metalness: 0, roughness: 0.05, transmission: 1, thickness: 0.35, ior: 1.5,
+    attenuationColor: new THREE.Color('#6C44D9'), attenuationDistance: 1.1, clearcoat: 1, clearcoatRoughness: 0.03,
+    specularIntensity: 1, specularColor: new THREE.Color('#ffffff'), envMapIntensity: 2.2, emissive: new THREE.Color('#9671F6'), emissiveIntensity: 0.16,
     iridescence: 0.25, iridescenceIOR: 1.3, side: THREE.DoubleSide, transparent: true, opacity: 0,
   });
   const ribbon = new THREE.Mesh(ribbonGeo, glass);
@@ -220,7 +225,7 @@ export async function runIntro(): Promise<void> {
   // куда встаёт эмблема внутри слова: по высоте буквы D в слове, центр к центру
   const slot = WORDMARK.d, sk = lockW / WORDMARK.w;
   const slotH = (slot.y1 - slot.y0) * sk, slotCx = ((slot.x0 + slot.x1) / 2) * sk - lockW / 2, slotCy = ((slot.y0 + slot.y1) / 2) * sk - lockH / 2;
-  const visScale = slotH / (dHpx * (440 / EMBLEM.h));    // видимая высота D в эмблеме ≈ 440 из 457 px
+  const visScale = slotH / (dHpx * (EMBLEM.vis / EMBLEM.h)); // видимая высота знака в эмблеме
 
   /* ── таймлайн ── */
   let raf = 0, last = performance.now(); const t0 = last; let stopped = false; let lockupStarted = false, flyStarted = false;

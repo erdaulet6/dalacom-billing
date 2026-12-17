@@ -333,7 +333,7 @@
    "parent": "LOC-S-MNS-ATAMEKEN",
    "number": "8а",
    "title": null,
-   "kind": "прочее",
+   "kind": "жилой",
    "lat": 50.74132,
    "lon": 70.847304
   },
@@ -1506,6 +1506,16 @@
    "kind": "ФАП",
    "lat": 50.742359,
    "lon": 70.84538
+  },
+  {
+   "id": "LOC-B-MNS-146",
+   "code": "MNS146",
+   "parent": "LOC-S-MNS-CELINNAYA",
+   "number": "2",
+   "title": null,
+   "kind": "жилой",
+   "lat": 50.74185,
+   "lon": 70.84333
   }
  ],
  "addresses": [
@@ -1786,8 +1796,8 @@
    "house": "8а",
    "lat": 50.74132,
    "lon": 70.847304,
-   "serving_box_id": "ORKSPN-MNS-1-3",
-   "note": "По исполнительной схеме: шкаф 50/001(1)/3, ввод 26.7 м до опоры 50/012. Порт и линия не подтверждены обследованием."
+   "serving_box_id": "ORKSPN-MNS-ZHK28",
+   "note": "ЖК (решение заказчика 11.12.2026): 6 квартир, ONT в каждой квартире. Обслуживается ОРКСПн ЖК28 в здании, отдельный PON-4 OLT50 (шкаф 50/001(1)/3 заполнен)."
   },
   {
    "id": "ADDR-MNS-029",
@@ -2987,7 +2997,16 @@
    "category": "closure",
    "name": "Муфта оптическая со сплиттером (ОМСп)",
    "attrs": {
-    "splitter": "1×8, 1-й каскад",
+    "splitter": "1-й каскад (коэффициент деления на схеме не указан)",
+    "mount": "колодец ККС"
+   }
+  },
+  {
+   "id": "OPSP",
+   "category": "closure",
+   "name": "Муфта оптическая со сплиттером (ОПСп)",
+   "attrs": {
+    "splitter": "1-й каскад (коэффициент деления на схеме не указан)",
     "mount": "колодец ККС"
    }
   },
@@ -3051,7 +3070,7 @@
  ],
  "olt": {
   "id": "OLT-MNS",
-  "name": "OLT АТС50",
+  "name": "OLT50",
   "site": "АТС50, с. Маншук (здание акимата)",
   "pon_capacity": 16
  },
@@ -3069,6 +3088,20 @@
    "name": "PON дерева (2)",
    "slot": 1,
    "number": 2
+  },
+  {
+   "id": "OLT-MNS/PON-3",
+   "olt_id": "OLT-MNS",
+   "name": "PON ЖК ул. Целинная, 2",
+   "slot": 1,
+   "number": 3
+  },
+  {
+   "id": "OLT-MNS/PON-4",
+   "olt_id": "OLT-MNS",
+   "name": "PON ЖК ул. Атамекен, 8а",
+   "slot": 1,
+   "number": 4
   }
  ],
  "switch": {
@@ -3082,7 +3115,7 @@
   "locks": 0,
   "ports": {
    "1": "Аплинк: СЛ2/1/002 ОК8 → АТС Жалгызкудук (17 651 м)",
-   "2": "OLT АТС50"
+   "2": "OLT50"
   }
  },
  "site": {
@@ -3094,11 +3127,11 @@
   {
    "id": "SPL-MNS-1",
    "name": "Сплиттер 1-го каскада №1",
-   "ratio": "1x8",
-   "outputs": 8,
+   "ratio": null,
+   "outputs": null,
    "olt_port_id": "OLT-MNS/PON-1",
    "odf_id": null,
-   "spec": "SPL-1x8",
+   "spec": null,
    "parent": null,
    "parent_output": null,
    "location": "ОМСп №1 в ККС у акимата (колодец 301)",
@@ -3211,11 +3244,11 @@
   {
    "id": "SPL-MNS-2",
    "name": "Сплиттер 1-го каскада №2",
-   "ratio": "1x8",
-   "outputs": 8,
+   "ratio": null,
+   "outputs": null,
    "olt_port_id": "OLT-MNS/PON-2",
    "odf_id": null,
-   "spec": "SPL-1x8",
+   "spec": null,
    "parent": null,
    "parent_output": null,
    "location": "ОПСп №2 в ККС у ФАП (колодец 307)",
@@ -3297,6 +3330,71 @@
    "parent": "SPL-MNS-2",
    "parent_output": 6,
    "location": "шкаф 50/001(2)/6",
+   "closure": null
+  },
+  {
+   "id": "SPL-MNS-ZHK2",
+   "name": "Сплиттер 1-го каскада ЖК ул. Целинная, 2",
+   "ratio": "1x4",
+   "outputs": 4,
+   "olt_port_id": "OLT-MNS/PON-3",
+   "odf_id": null,
+   "spec": "SPL-1x4",
+   "parent": null,
+   "parent_output": null,
+   "location": "вводной щит ЖК ул. Целинная, 2; выходы 1–3 — подъезды 1–3, выход 4 — резерв",
+   "closure": null
+  },
+  {
+   "id": "SPL-MNS-ZHK2-1",
+   "name": "Сплиттер 2-го каскада в ОРКСПн ЖК2-1",
+   "ratio": "1x8",
+   "outputs": 8,
+   "olt_port_id": "OLT-MNS/PON-3",
+   "odf_id": null,
+   "spec": "SPL-1x8",
+   "parent": "SPL-MNS-ZHK2",
+   "parent_output": 1,
+   "location": "ЖК ул. Целинная, 2, подъезд 1",
+   "closure": null
+  },
+  {
+   "id": "SPL-MNS-ZHK2-2",
+   "name": "Сплиттер 2-го каскада в ОРКСПн ЖК2-2",
+   "ratio": "1x8",
+   "outputs": 8,
+   "olt_port_id": "OLT-MNS/PON-3",
+   "odf_id": null,
+   "spec": "SPL-1x8",
+   "parent": "SPL-MNS-ZHK2",
+   "parent_output": 2,
+   "location": "ЖК ул. Целинная, 2, подъезд 2",
+   "closure": null
+  },
+  {
+   "id": "SPL-MNS-ZHK2-3",
+   "name": "Сплиттер 2-го каскада в ОРКСПн ЖК2-3",
+   "ratio": "1x8",
+   "outputs": 8,
+   "olt_port_id": "OLT-MNS/PON-3",
+   "odf_id": null,
+   "spec": "SPL-1x8",
+   "parent": "SPL-MNS-ZHK2",
+   "parent_output": 3,
+   "location": "ЖК ул. Целинная, 2, подъезд 3",
+   "closure": null
+  },
+  {
+   "id": "SPL-MNS-ZHK28",
+   "name": "Сплиттер в ОРКСПн ЖК28",
+   "ratio": "1x8",
+   "outputs": 8,
+   "olt_port_id": "OLT-MNS/PON-4",
+   "odf_id": null,
+   "spec": "SPL-1x8",
+   "parent": null,
+   "parent_output": null,
+   "location": "ЖК ул. Атамекен, 8а, в здании",
    "closure": null
   }
  ],
@@ -3660,6 +3758,94 @@
    "pole": null,
    "lat": 50.743301,
    "lon": 70.846015
+  },
+  {
+   "id": "ORKSPN-MNS-ZHK2-1",
+   "name": "ОРКСПн ЖК2-1",
+   "capacity": 8,
+   "splitter_id": "SPL-MNS-ZHK2-1",
+   "spec": "ORKSPN-1x8",
+   "location": "ЖК ул. Целинная, 2, подъезд 1: порты 1–6 — кв. 1–6, порты 7–8 — резерв",
+   "location_id": "LOC-E-MNS146-1",
+   "lit_ports": {
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5,
+    "6": 6,
+    "7": 7,
+    "8": 8
+   },
+   "pole": null,
+   "lat": 50.74185,
+   "lon": 70.84333
+  },
+  {
+   "id": "ORKSPN-MNS-ZHK2-2",
+   "name": "ОРКСПн ЖК2-2",
+   "capacity": 8,
+   "splitter_id": "SPL-MNS-ZHK2-2",
+   "spec": "ORKSPN-1x8",
+   "location": "ЖК ул. Целинная, 2, подъезд 2: порты 1–6 — кв. 7–12, порты 7–8 — резерв",
+   "location_id": "LOC-E-MNS146-2",
+   "lit_ports": {
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5,
+    "6": 6,
+    "7": 7,
+    "8": 8
+   },
+   "pole": null,
+   "lat": 50.74185,
+   "lon": 70.84333
+  },
+  {
+   "id": "ORKSPN-MNS-ZHK2-3",
+   "name": "ОРКСПн ЖК2-3",
+   "capacity": 8,
+   "splitter_id": "SPL-MNS-ZHK2-3",
+   "spec": "ORKSPN-1x8",
+   "location": "ЖК ул. Целинная, 2, подъезд 3: порты 1–6 — кв. 13–18, порты 7–8 — резерв",
+   "location_id": "LOC-E-MNS146-3",
+   "lit_ports": {
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5,
+    "6": 6,
+    "7": 7,
+    "8": 8
+   },
+   "pole": null,
+   "lat": 50.74185,
+   "lon": 70.84333
+  },
+  {
+   "id": "ORKSPN-MNS-ZHK28",
+   "name": "ОРКСПн ЖК28",
+   "capacity": 8,
+   "splitter_id": "SPL-MNS-ZHK28",
+   "spec": "ORKSPN-1x8",
+   "location": "ЖК ул. Атамекен, 8а, в здании: порты 1–6 — кв. 1–6, порты 7–8 — резерв",
+   "location_id": "LOC-E-MNS028-1",
+   "lit_ports": {
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5,
+    "6": 6,
+    "7": 7,
+    "8": 8
+   },
+   "pole": null,
+   "lat": 50.74132,
+   "lon": 70.847304
   }
  ],
  "structures": [
@@ -4242,7 +4428,8 @@
   {
    "id": "MNS-OMSP-50-001",
    "kind": "closure",
-   "name": "ОМСп 50/001",
+   "name": "ОМСп №1",
+   "spec": "OMSP",
    "lat": 50.74315,
    "lon": 70.845441,
    "note": "в колодце 301 (ККС у акимата)",
@@ -4251,7 +4438,8 @@
   {
    "id": "MNS-OMSP-50-001-1",
    "kind": "closure",
-   "name": "ОМСп 50/001/1",
+   "name": "ОПСп №2",
+   "spec": "OPSP",
    "lat": 50.742552,
    "lon": 70.845087,
    "note": "в колодце 307 (ККС у ФАП)",
@@ -4281,7 +4469,7 @@
    "fibers": 8,
    "from_id": "MNS-EXT-ZHALGYZKUDUK",
    "to_id": "MNS-MH-301",
-   "length_m": 17651.0,
+   "length_m": 17651,
    "geometry": [
     [
      70.84584,
@@ -4300,7 +4488,7 @@
    "fibers": 24,
    "from_id": "MNS-MH-301",
    "to_id": "MNS-MH-302",
-   "length_m": 28.0,
+   "length_m": 28,
    "geometry": [
     [
      70.845441,
@@ -4319,7 +4507,7 @@
    "fibers": 24,
    "from_id": "MNS-MH-302",
    "to_id": "MNS-MH-303",
-   "length_m": 30.0,
+   "length_m": 30,
    "geometry": [
     [
      70.845385,
@@ -4338,7 +4526,7 @@
    "fibers": 24,
    "from_id": "MNS-MH-303",
    "to_id": "MNS-MH-304",
-   "length_m": 34.0,
+   "length_m": 34,
    "geometry": [
     [
      70.844945,
@@ -4357,7 +4545,7 @@
    "fibers": 24,
    "from_id": "MNS-MH-304",
    "to_id": "MNS-MH-305",
-   "length_m": 17.0,
+   "length_m": 17,
    "geometry": [
     [
      70.845069,
@@ -4376,7 +4564,7 @@
    "fibers": 24,
    "from_id": "MNS-MH-305",
    "to_id": "MNS-MH-306",
-   "length_m": 32.0,
+   "length_m": 32,
    "geometry": [
     [
      70.845342,
@@ -4395,7 +4583,7 @@
    "fibers": 24,
    "from_id": "MNS-MH-306",
    "to_id": "MNS-MH-307",
-   "length_m": 34.0,
+   "length_m": 34,
    "geometry": [
     [
      70.845387,
@@ -4414,7 +4602,7 @@
    "fibers": 12,
    "from_id": "MNS-MH-307",
    "to_id": "MNS-MH-308",
-   "length_m": 36.0,
+   "length_m": 36,
    "geometry": [
     [
      70.845087,
@@ -4433,7 +4621,7 @@
    "fibers": 2,
    "from_id": "MNS-MH-307",
    "to_id": "MNS-MH-308",
-   "length_m": 36.0,
+   "length_m": 36,
    "geometry": [
     [
      70.845087,
@@ -4452,7 +4640,7 @@
    "fibers": 2,
    "from_id": "MNS-MH-307",
    "to_id": "MNS-MH-308",
-   "length_m": 36.0,
+   "length_m": 36,
    "geometry": [
     [
      70.845087,
@@ -4699,7 +4887,7 @@
    "fibers": 12,
    "from_id": "MNS-POLE-50-041",
    "to_id": "MNS-POLE-50-042",
-   "length_m": 21.0,
+   "length_m": 21,
    "geometry": [
     [
      70.846043,
@@ -4745,7 +4933,7 @@
    "fibers": 2,
    "from_id": "MNS-MH-308",
    "to_id": "ORK-MNS-0-02",
-   "length_m": 10.0,
+   "length_m": 10,
    "geometry": [
     [
      70.845147,
@@ -5087,7 +5275,7 @@
    "fibers": 2,
    "from_id": "MNS-POLE-50-013",
    "to_id": "MNS-POLE-50-014",
-   "length_m": 53.0,
+   "length_m": 53,
    "geometry": [
     [
      70.847595,
@@ -5125,7 +5313,7 @@
    "fibers": 8,
    "from_id": "MNS-POLE-50-012",
    "to_id": "MNS-POLE-50-016",
-   "length_m": 12.0,
+   "length_m": 12,
    "geometry": [
     [
      70.847427,
@@ -5277,7 +5465,7 @@
    "fibers": 8,
    "from_id": "MNS-POLE-50-023",
    "to_id": "MNS-POLE-50-024",
-   "length_m": 50.0,
+   "length_m": 50,
    "geometry": [
     [
      70.850096,
@@ -5372,7 +5560,7 @@
    "fibers": 2,
    "from_id": "MNS-POLE-50-024",
    "to_id": "MNS-POLE-50-029",
-   "length_m": 27.0,
+   "length_m": 27,
    "geometry": [
     [
      70.850749,
@@ -5695,7 +5883,7 @@
    "fibers": 2,
    "from_id": "MNS-POLE-50-055",
    "to_id": "MNS-POLE-50-056",
-   "length_m": 19.0,
+   "length_m": 19,
    "geometry": [
     [
      70.846507,
@@ -5878,6 +6066,112 @@
     ]
    ],
    "note": null
+  },
+  {
+   "id": "MNS-CBL-ZHK2",
+   "cable_name": "ОК8 АТС50 → ЖК Целинная, 2",
+   "fibers": 8,
+   "from_id": "MNS-SITE-ATS50",
+   "to_id": "ORKSPN-MNS-ZHK2-1",
+   "length_m": 230,
+   "geometry": [
+    [
+     70.845183,
+     50.743146
+    ],
+    [
+     70.843928,
+     50.741219
+    ],
+    [
+     70.84333,
+     50.74185
+    ]
+   ],
+   "note": "Решение заказчика 11.12.2026: OLT50 PON-3 → ЖК ул. Целинная, 2, около 230 м по ул. Независимости / Целинная через опору 50/047. Линия на карте — АТС50 → 50/047 → дом (≈ 314 м по прямым)."
+  },
+  {
+   "id": "MNS-CBL-ZHK28",
+   "cable_name": "ОК4 АТС50 → ЖК Атамекен, 8а",
+   "fibers": 4,
+   "from_id": "MNS-SITE-ATS50",
+   "to_id": "ORKSPN-MNS-ZHK28",
+   "length_m": 260,
+   "geometry": [
+    [
+     70.845183,
+     50.743146
+    ],
+    [
+     70.847304,
+     50.74132
+    ]
+   ],
+   "note": "Решение заказчика 11.12.2026: OLT50 PON-4 → ЖК ул. Атамекен, 8а, около 260 м. Промежуточные опоры не указаны: на карте — прямая АТС50 → дом (≈ 252 м)."
+  }
+ ],
+ "mdu": [
+  {
+   "_comment": "ЖК с. Маншук, ул. Целинная, д. 2 (решение заказчика 11.12.2026): 18 квартир, 3 подъезда × 3 этажа × 2 квартиры; подъезд N — кв. 6N-5…6N. Застройщик ТОО «Ен-дала». ONT в каждой квартире, серийный номер DLCM02 + номер квартиры. Сеть: OLT50 PON-3 → кабель ОК8 → сплиттер 1×4 во вводном щите → ОРКСПн 1×8 в каждом подъезде (порты 1–6 — квартиры, 7–8 — резерв), 1:32. Модель ONT не указана.",
+   "building": {
+    "id": "LOC-B-MNS-146",
+    "code": "MNS146",
+    "title": "18-квартирный дом",
+    "developer": "ТОО «Ен-дала»"
+   },
+   "entrances": [
+    {
+     "n": 1,
+     "from": 1,
+     "to": 6,
+     "floors": 3,
+     "per_floor": 2,
+     "address_id": "ADDR-MNS-146-1",
+     "box_id": "ORKSPN-MNS-ZHK2-1"
+    },
+    {
+     "n": 2,
+     "from": 7,
+     "to": 12,
+     "floors": 3,
+     "per_floor": 2,
+     "address_id": "ADDR-MNS-146-2",
+     "box_id": "ORKSPN-MNS-ZHK2-2"
+    },
+    {
+     "n": 3,
+     "from": 13,
+     "to": 18,
+     "floors": 3,
+     "per_floor": 2,
+     "address_id": "ADDR-MNS-146-3",
+     "box_id": "ORKSPN-MNS-ZHK2-3"
+    }
+   ],
+   "ont_serial_prefix": "DLCM02",
+   "ont_model": "ONT (модель не указана)"
+  },
+  {
+   "_comment": "ЖК с. Маншук, ул. Атамекен, д. 8а (решение заказчика 11.12.2026): здание по схеме (LOC-B-MNS-028), 6 квартир, 1 подъезд × 2 этажа × 3 квартиры. ONT в каждой квартире, серийный номер DLCM28 + номер квартиры. Сеть: OLT50 PON-4 → кабель ОК4 → ОРКСПн 1×8 в здании (порты 1–6 — квартиры, 7–8 — резерв), 1:8 (шкаф 50/001(1)/3 заполнен). Застройщик и модель ONT не указаны.",
+   "building": {
+    "id": "LOC-B-MNS-028",
+    "code": "MNS028",
+    "title": "6-квартирный дом",
+    "developer": null
+   },
+   "entrances": [
+    {
+     "n": 1,
+     "from": 1,
+     "to": 6,
+     "floors": 2,
+     "per_floor": 3,
+     "address_id": "ADDR-MNS-028",
+     "box_id": "ORKSPN-MNS-ZHK28"
+    }
+   ],
+   "ont_serial_prefix": "DLCM28",
+   "ont_model": "ONT (модель не указана)"
   }
  ],
  "todo": [

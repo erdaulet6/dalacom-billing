@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS meta (
 -- ───────────── Location: эталонный адресный справочник ─────────────
 -- Внутренний id неизменяем. rka_id — внешний идентификатор государственного адресного регистра (может отсутствовать: подъезд, свой объект).
 CREATE TABLE IF NOT EXISTS locations (
-  id               TEXT PRIMARY KEY,                 -- LOC-B-ALTYN, LOC-U-ALTYN-034
+  id               TEXT PRIMARY KEY,                 -- LOC-B-MNS-FLAT16, LOC-U-MNS-FLAT16-012
   parent_id        TEXT REFERENCES locations(id),
   level            TEXT NOT NULL CHECK (level IN ('region','locality','street','building','entrance','unit')),
   name             TEXT NOT NULL,                    -- «ул. Абая», «25», «Подъезд 2», «кв. 34»
@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS locations (
   geo_measured_at  TEXT,
   geo_status       TEXT CHECK (geo_status IN ('confirmed','unconfirmed')),
   developer        TEXT,                             -- застройщик (для дома)
-  build_model      TEXT CHECK (build_model IN ('classic','preinstalled')), -- classic: ONT по заявке; preinstalled: ONT в каждой квартире при сдаче дома
+  build_model      TEXT CHECK (build_model IN ('classic','preinstalled')), -- classic: ONT ставит инсталлятор при подключении; preinstalled: ONT уже в каждой квартире
   updated_at       TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_locations_parent ON locations(parent_id);
@@ -110,12 +110,12 @@ CREATE TABLE IF NOT EXISTS switch_ports (
   switch_id     TEXT NOT NULL REFERENCES switches(id),
   number        INTEGER NOT NULL,
   state         TEXT NOT NULL DEFAULT 'free' CHECK (state IN ('free','occupied','faulty')),
-  connected_to  TEXT,                              -- что подключено: OLT-01 uplink, ядро сети …
+  connected_to  TEXT,                              -- что подключено: OLT, аплинк …
   PRIMARY KEY (switch_id, number)
 );
 
 CREATE TABLE IF NOT EXISTS olt_ports (
-  id      TEXT PRIMARY KEY,                          -- OLT-01/PON-01
+  id      TEXT PRIMARY KEY,                          -- OLT-MNS/PON-1
   olt_id  TEXT NOT NULL REFERENCES olts(id),
   name    TEXT NOT NULL,                             -- PON-01
   slot    INTEGER NOT NULL DEFAULT 1,                -- для line-id: frame/slot/port
@@ -186,7 +186,7 @@ CREATE TABLE IF NOT EXISTS boxes (                   -- ОРК — оптиче�
 );
 
 CREATE TABLE IF NOT EXISTS box_ports (
-  id               TEXT PRIMARY KEY,                 -- ORK-01-P03
+  id               TEXT PRIMARY KEY,                 -- ORKSPN-MNS-1-3-P03
   box_id           TEXT NOT NULL REFERENCES boxes(id),
   number           INTEGER NOT NULL,
   splitter_output  INTEGER,                          -- NULL → порт не заведён в линию
@@ -205,7 +205,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_box_ports_unit  ON box_ports(unit_id) WHERE
 
 -- Точка обслуживания (подъезд/дом), к которой оформляются заказы. Ссылается на эталонный справочник.
 CREATE TABLE IF NOT EXISTS addresses (
-  id                TEXT PRIMARY KEY,                -- ADDR-01
+  id                TEXT PRIMARY KEY,                -- ADDR-MNS-027
   location_id       TEXT REFERENCES locations(id),
   name              TEXT NOT NULL,
   house             TEXT,
@@ -252,7 +252,7 @@ CREATE TABLE IF NOT EXISTS terminals (
   kind          TEXT NOT NULL CHECK (kind IN ('ONT','WIFI_ROUTER','MESH')),
   model         TEXT NOT NULL,
   spec_id       TEXT REFERENCES resource_specs(id),
-  status        TEXT NOT NULL CHECK (status IN ('in_stock','issued','installed','return_pending','removed','faulty')),
+  status        TEXT NOT NULL CHECK (status IN ('in_stock','issued','installed','return_pending','removed','faulty','awaiting_dismantle','awaiting_diagnosis','ready_for_reuse','in_repair','written_off','in_transit')),   -- после faulty — расширения DALACOM жизненного цикла (13.12–14.12)
   warehouse_id  TEXT REFERENCES warehouses(id),
   installer_id  TEXT REFERENCES installers(id),
   order_id      TEXT REFERENCES orders(id),
@@ -261,10 +261,21 @@ CREATE TABLE IF NOT EXISTS terminals (
   unit_id       TEXT REFERENCES locations(id),
   qr_payload    TEXT UNIQUE,                         -- содержимое QR-наклейки на ONT
   ownership     TEXT NOT NULL DEFAULT 'operator' CHECK (ownership IN ('operator','installment','subscriber')), -- рассрочка 12 мес. → выкуплен
-  updated_at    TEXT NOT NULL
+  updated_at    TEXT NOT NULL,
+  vendor        TEXT,                                -- 14.12: производитель (из накладной)
+  mac           TEXT,                                -- MAC-адрес
+  inventory_no  TEXT,                                -- инвентарный номер DALACOM
+  batch_id      TEXT,                                -- партия поступления (uto_batches)
+  received_on   TEXT,                                -- дата поступления
+  pending_to    TEXT,                                -- передан, ждёт подтверждения приёма: инсталлятор / склад (in_transit)
+  reserved_wo   TEXT,                                -- целевая выдача: зарезервирован под наряд
+  condition     TEXT,                                -- 14.12: состояние при поступлении: new | used | refurbished (миграция 2026-12-14-11)
+  responsible   TEXT,                                -- материально ответственный при поступлении (ФИО / логин)
+  invoice_no    TEXT                                 -- номер накладной поставщика
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_terminals_active_order
   ON terminals(order_id) WHERE order_id IS NOT NULL AND kind = 'ONT' AND status IN ('issued','installed');
+-- индексы по mac и inventory_no создаёт миграция 2026-12-14-09 (schema.sql выполняется раньше миграций и на старой таблице колонок ещё нет)
 
 CREATE TABLE IF NOT EXISTS terminal_history (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -287,7 +298,7 @@ CREATE INDEX IF NOT EXISTS ix_terminal_history_serial ON terminal_history(serial
 
 -- ───────────── Service Inventory ─────────────
 CREATE TABLE IF NOT EXISTS services (
-  id                  TEXT PRIMARY KEY,              -- SVC-ORD-1001, SVC-LINE-B-07
+  id                  TEXT PRIMARY KEY,              -- SVC-ORD-1001, SVC-LINE-MNS-FLAT16-007
   order_id            TEXT UNIQUE REFERENCES orders(id),  -- NULL: линия застройщика без абонента (Free 1 Мбит)
   unit_id             TEXT REFERENCES locations(id),
   port_id             TEXT REFERENCES box_ports(id),
@@ -320,10 +331,10 @@ CREATE TABLE IF NOT EXISTS activation_events (
   fingerprint  TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS service_events (          -- события биллинга: блокировка, разблокировка, смена профиля скорости, отключение
+CREATE TABLE IF NOT EXISTS service_events (          -- события биллинга: блокировка, разблокировка, смена профиля скорости, отключение, Wi-Fi абонента
   event_id     TEXT PRIMARY KEY,
   order_id     TEXT NOT NULL,
-  type         TEXT NOT NULL CHECK (type IN ('commercial_block','commercial_unblock','profile_change','service_terminate')),
+  type         TEXT NOT NULL CHECK (type IN ('commercial_block','commercial_unblock','profile_change','service_terminate','wifi_config')),
   profile_id   TEXT,
   source       TEXT NOT NULL,
   occurred_at  TEXT NOT NULL,
@@ -442,7 +453,7 @@ CREATE TABLE IF NOT EXISTS service_orders (
 -- Подписки на уведомления (hub): TMF641 и TMF638. Не стираются при сбросе демо — это настройка интеграции.
 CREATE TABLE IF NOT EXISTS tmf_hubs (
   id          TEXT PRIMARY KEY,
-  api         TEXT NOT NULL CHECK (api IN ('serviceOrdering','serviceInventory')),
+  api         TEXT NOT NULL CHECK (api IN ('serviceOrdering','serviceInventory','serviceProblemManagement')),   -- TMF641, TMF638, TMF656 (миграция 2026-12-13-01)
   callback    TEXT NOT NULL,
   query       TEXT,
   created_at  TEXT NOT NULL
@@ -493,8 +504,8 @@ CREATE TABLE IF NOT EXISTS wfm_shifts (
   installer_id  TEXT NOT NULL REFERENCES installers(id),
   start_at      TEXT NOT NULL,
   end_at        TEXT NOT NULL,
-  type          TEXT NOT NULL CHECK (type IN ('shift','duty','vacation','sick','training','no_show','off_line')),
-  source        TEXT,                        -- кто внёс: руководитель, инсталлятор («Не выйду», «Не могу продолжить»), система
+  type          TEXT NOT NULL CHECK (type IN ('shift','duty','vacation','sick','training','no_show','off_line','business_trip','day_off')),
+  source        TEXT,                        -- кто внёс: руководитель, инсталлятор («Не выйду», «Не могу продолжить»), система, биллинг (статус TMF669)
   reason        TEXT
 );
 -- Профиль инсталлятора (PartyRole.characteristic): точка выезда в начале смены — для расчёта близости
@@ -524,7 +535,9 @@ CREATE TABLE IF NOT EXISTS wfm_absence_requests (
   state         TEXT NOT NULL CHECK (state IN ('pending','confirmed','rejected')),
   created_at    TEXT NOT NULL,
   decided_by    TEXT,
-  decided_at    TEXT
+  decided_at    TEXT,
+  type          TEXT,                        -- тип отсутствия, выбранный инсталлятором: sick | vacation | training (сохраняется при подтверждении)
+  date_to       TEXT                         -- последний день периода (YYYY-MM-DD); первый — day; NULL = один день
 );
 -- Переназначения из-за отсутствия: кто выбыл, причина, что с каждой работой
 CREATE TABLE IF NOT EXISTS wfm_reassignments (
@@ -587,7 +600,9 @@ CREATE TABLE IF NOT EXISTS wfm_assignments (
   method         TEXT NOT NULL CHECK (method IN ('auto','manual')),   -- характеристика: способ назначения
   reason         TEXT,                                      -- причина переназначения
   score          TEXT,                                      -- баллы выбора (JSON)
-  created_at     TEXT NOT NULL
+  created_at     TEXT NOT NULL,
+  firm           INTEGER NOT NULL DEFAULT 0,   -- распределитель: 0 — предварительно (можно передать при оптимизации), 1 — закреплено в начале смены
+  firmed_at      TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_wfm_asg_work ON wfm_assignments(work_id);
 -- Визит — Appointment (TMF646 v4.0.0)
@@ -637,6 +652,30 @@ CREATE TABLE IF NOT EXISTS wfm_geo_marks (
   work_id       TEXT,
   distance_m    REAL,                               -- до адреса работ
   in_zone       INTEGER                             -- 1 — в пределах 200 м
+);
+-- Заявка на пополнение материалов на руках (правило 40: остаток меньше чем на 3 подключения → заявка на склад, TMF639)
+CREATE TABLE IF NOT EXISTS wfm_replenishments (
+  id            TEXT PRIMARY KEY,                   -- RPL-0001
+  installer_id  TEXT NOT NULL REFERENCES installers(id),
+  material_id   TEXT NOT NULL REFERENCES wfm_materials(id),
+  on_hand       REAL NOT NULL,                      -- остаток по учёту в момент заявки
+  minimum       REAL NOT NULL,                      -- минимум = норма вида «Подключение с монтажом ONT» × число подключений из настроек
+  state         TEXT NOT NULL CHECK (state IN ('open','fulfilled')),
+  created_at    TEXT NOT NULL,
+  fulfilled_at  TEXT
+);
+-- Исключения руководителя полевой службы, которые хранятся записью: расхождение при сдаче на склад (правило 41)
+CREATE TABLE IF NOT EXISTS wfm_exceptions (
+  id            TEXT PRIMARY KEY,                   -- EXC-0001
+  kind          TEXT NOT NULL,                      -- reconcile
+  at            TEXT NOT NULL,
+  installer_id  TEXT REFERENCES installers(id),
+  work_order_id TEXT,
+  text          TEXT NOT NULL,
+  data          TEXT NOT NULL DEFAULT '{}',
+  state         TEXT NOT NULL CHECK (state IN ('open','resolved')),
+  resolved_by   TEXT,
+  resolved_at   TEXT
 );
 
 -- ═══════════════════ Аварии: ServiceProblem (TMF656 v5.0.0) и Alarm (TMF642 v5) ═══════════════════
@@ -743,3 +782,134 @@ CREATE TABLE IF NOT EXISTS service_tests (
   completed_at  TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_service_tests_order ON service_tests(order_id);
+
+-- ═══════════════════ OSS: запрос визита после автотеста без выезда и спрос без покрытия (бриф OSS, разд. 2 и 10) ═══════════════════
+-- «Нужен визит»: событие в CRM → CRM согласует визит (TMF646) и уведомляет абонента (TMF681) → OSS создаёт наряд (TMF697).
+CREATE TABLE IF NOT EXISTS oss_visit_requests (
+  id              TEXT PRIMARY KEY,            -- VR-ORD-1105
+  order_id        TEXT NOT NULL,
+  test_id         TEXT,                        -- ServiceTest (TMF653) с диагностикой
+  diagnosis       TEXT NOT NULL,               -- JSON {metric, value, norm, cause, check, network}
+  state           TEXT NOT NULL CHECK (state IN ('requested','scheduled','completed','cancelled')),
+  requested_at    TEXT NOT NULL,
+  appointment_id  TEXT,                        -- визит CRM (TMF646 Appointment.id)
+  start_at        TEXT,
+  end_at          TEXT,
+  work_order_id   TEXT,                        -- наряд «Устранение неисправности при подключении»
+  scheduled_at    TEXT,
+  closed_at       TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_oss_visit_order ON oss_visit_requests(order_id);
+-- «Спрос без покрытия»: адреса, по которым проверка техвозможности (TMF645) дала unqualified (eTOM 1.5.4.1.1).
+CREATE TABLE IF NOT EXISTS oss_demand (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  place_id     TEXT NOT NULL UNIQUE,           -- квартира (LOC-U-…) или точка обслуживания (ADDR-…)
+  address_id   TEXT,
+  location_id  TEXT,
+  rka_id       TEXT,
+  name         TEXT NOT NULL,
+  reason_code  TEXT NOT NULL,                  -- surveyRequired | noCapacity
+  reason       TEXT NOT NULL,
+  requests     INTEGER NOT NULL DEFAULT 1,
+  first_at     TEXT NOT NULL,
+  last_at      TEXT NOT NULL,
+  order_id     TEXT,
+  channel      TEXT
+);
+
+-- Техучёт OSS (каталог TMF634, связи и состояния TMF639, TMF652, TMF655, тикеты TMF621, plannedOutageIndicator): таблицы ops_* создаёт src/core/techacc.ts (OPS_SCHEMA)
+
+-- 14.12: УТО — партии поступления, предпросмотр импорта, документы перемещений, заявки на пополнение ONT у инсталлятора (расширения DALACOM)
+CREATE TABLE IF NOT EXISTS uto_batches (
+  id            TEXT PRIMARY KEY,                    -- ПРТ-0001: партия поступления
+  file_name     TEXT NOT NULL,
+  file_hash     TEXT NOT NULL,                       -- sha256 файла: защита от повторного оприходования
+  invoice_no    TEXT,                                -- номер накладной поставщика
+  supplier      TEXT,
+  warehouse_id  TEXT REFERENCES warehouses(id),
+  rows_total    INTEGER NOT NULL,
+  rows_posted   INTEGER NOT NULL DEFAULT 0,
+  state         TEXT NOT NULL CHECK (state IN ('posting','posted')),
+  created_at    TEXT NOT NULL,
+  posted_at     TEXT,
+  actor         TEXT
+);
+CREATE TABLE IF NOT EXISTS uto_import_previews (
+  id            TEXT PRIMARY KEY,                    -- PRV-…: проверенный файл до подтверждения
+  file_name     TEXT NOT NULL,
+  file_hash     TEXT NOT NULL,
+  rows_json     TEXT NOT NULL,                       -- строки, прошедшие проверку
+  errors        INTEGER NOT NULL,
+  created_at    TEXT NOT NULL,
+  batch_id      TEXT,
+  actor         TEXT
+);
+CREATE TABLE IF NOT EXISTS uto_moves (
+  id            TEXT PRIMARY KEY,                    -- ДП-0001: документ передачи
+  kind          TEXT NOT NULL,                       -- warehouse_installer | installer_warehouse | installer_installer | warehouse_warehouse | installer_subscriber | subscriber_installer | installer_diagnosis | diagnosis_reissue
+  from_kind     TEXT NOT NULL, from_id TEXT,
+  to_kind       TEXT NOT NULL, to_id TEXT,
+  basis         TEXT NOT NULL,                       -- основание: свободная выдача, наряд WO-…, возврат, …
+  work_order_id TEXT,                                -- целевая выдача под наряд
+  state         TEXT NOT NULL CHECK (state IN ('pending','accepted','rejected','done')),
+  items         INTEGER NOT NULL,
+  created_at    TEXT NOT NULL,
+  accepted_at   TEXT,
+  actor         TEXT,
+  accepted_by   TEXT,
+  reason        TEXT,                                -- 14.12: причина отказа / расхождения при приёме
+  exception_id  TEXT,                                -- запись сверки (wfm_exceptions, kind = reconcile)
+  partial       INTEGER NOT NULL DEFAULT 0           -- принят частично (часть серийных номеров / недостача расходников)
+);
+CREATE TABLE IF NOT EXISTS uto_move_items (
+  move_id  TEXT NOT NULL REFERENCES uto_moves(id),
+  serial   TEXT NOT NULL REFERENCES terminals(serial),
+  result      TEXT,                                -- 14.12: accepted | rejected (по каждому серийному номеру)
+  reason      TEXT,
+  from_status TEXT,                                -- статус до передачи (возврат инсталлятор → склад: снятый идёт на диагностику)
+  PRIMARY KEY (move_id, serial)
+);
+-- 14.12 (миграция 2026-12-14-11): расходники в документе выдачи, остаток расходников на складе и журнал его движения (расширения DALACOM; в TMF639 v4 количества нет)
+CREATE TABLE IF NOT EXISTS uto_move_lines (
+  move_id       TEXT NOT NULL REFERENCES uto_moves(id),
+  material_id   TEXT NOT NULL REFERENCES wfm_materials(id),
+  qty_sent      REAL NOT NULL,
+  qty_accepted  REAL,                                -- принято инсталлятором; меньше отправленного — недостача → сверка
+  PRIMARY KEY (move_id, material_id)
+);
+CREATE TABLE IF NOT EXISTS uto_material_stock (
+  warehouse_id  TEXT NOT NULL REFERENCES warehouses(id),
+  material_id   TEXT NOT NULL REFERENCES wfm_materials(id),
+  quantity      REAL NOT NULL,
+  PRIMARY KEY (warehouse_id, material_id)
+);
+CREATE TABLE IF NOT EXISTS uto_material_moves (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  at            TEXT NOT NULL,
+  warehouse_id  TEXT NOT NULL,
+  material_id   TEXT NOT NULL,
+  delta         REAL NOT NULL,                       -- + поступление / возврат от инсталлятора, − выдача инсталлятору
+  document      TEXT,                                -- ПРМ-… поступление, ДП-… выдача
+  actor         TEXT,
+  note          TEXT
+);
+-- 14.12: справочник характеристик оборудования (TMF634 resourceSpecCharacteristic); значения моделей — в resource_specs.attrs
+CREATE TABLE IF NOT EXISTS resource_spec_char_defs (
+  name        TEXT PRIMARY KEY,                      -- wifi, lan_ports, max_speed_mbps, qr_label, vendor
+  label       TEXT NOT NULL,
+  label_kk    TEXT NOT NULL,
+  value_type  TEXT NOT NULL CHECK (value_type IN ('string','integer','boolean')),
+  unit        TEXT,
+  source      TEXT NOT NULL,                         -- catalog (resource_specs.attrs) | receipt (terminals.vendor)
+  sort        INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS uto_replenishments (
+  id            TEXT PRIMARY KEY,                    -- ЗПН-0001: заявка на пополнение ONT у инсталлятора
+  installer_id  TEXT NOT NULL REFERENCES installers(id),
+  kind          TEXT NOT NULL,                       -- ONT
+  on_hand       INTEGER NOT NULL,
+  minimum       INTEGER NOT NULL,
+  state         TEXT NOT NULL CHECK (state IN ('open','fulfilled')),
+  created_at    TEXT NOT NULL,
+  fulfilled_at  TEXT
+);

@@ -34,7 +34,7 @@ async function step(title: string) {
 }
 
 const mcp = await (async () => {
-  if (!args.includes('--no-reset')) { const db = openDb(); resetDemo(db); db.close(); }
+  if (!args.includes('--no-reset')) { const db = openDb(); resetDemo(db, { prune: true }); db.close(); }
   return connectMcp({ name: 'dalacom-demo-agent' });
 })();
 
@@ -56,19 +56,19 @@ const tools = await mcp.client.listTools();
 console.log(c.dim(`MCP-сервер dalacom-tech-accounting (stdio) · инструментов: ${tools.tools.length} · источник активации: Симулятор · дашборд: http://localhost:4000`));
 
 async function mainScenario() {
-  await step('Проверяем адрес ADDR-01');
-  const a = await call('check_address', { address_id: 'ADDR-01' });
+  await step('Проверяем адрес ADDR-MNS-029 (с. Маншук, ул. Атамекен, 12)');
+  const a = await call('check_address', { address_id: 'ADDR-MNS-029' });
   ok(`${a.label}: ${a.address.name}`);
   info(`Трасса: ${a.path}`);
   info(`Физически ${c.b(a.counts.physical)} портов · в линии ${c.b(a.counts.lit)} · доступно ${c.green(c.b(a.available_ports))} (порты ${a.available_port_numbers.join(', ')}) · занято ${a.counts.occupied} · не заведено ${a.counts.not_lit}`);
-  const a2 = await call('check_address', { address_id: 'ADDR-02' });
-  ok(`ADDR-02 → ${c.amber(a2.label)}: ${a2.reason}`);
+  const a2 = await call('check_address', { address_id: 'ADDR-MNS-001' });
+  ok(`ADDR-MNS-001 → ${c.amber(a2.label)}: ${a2.reason}`);
 
-  await step('Резервируем порт ОРК под ORD-1001');
-  const r = await call('reserve_port', { order_id: 'ORD-1001', address_id: 'ADDR-01' });
-  ok(`${r.box_name}, порт ${c.b(r.port_number)} (${r.port_id}) — «${r.port_state_label}». Доступно портов: 2 → ${c.b(r.available_ports)}`);
+  await step('Резервируем порт шкафа под ORD-1001');
+  const r = await call('reserve_port', { order_id: 'ORD-1001', address_id: 'ADDR-MNS-029' });
+  ok(`${r.box_name}, порт ${c.b(r.port_number)} (${r.port_id}) — «${r.port_state_label}». Доступно портов: ${r.available_ports + 1} → ${c.b(r.available_ports)}`);
   info(`Резерв действует до ${new Date(r.reserved_until).toLocaleString('ru-RU')} (72 ч) — потом порт освободится сам, если ONT не выдан`);
-  const rr = await call('reserve_port', { order_id: 'ORD-1001', address_id: 'ADDR-01' });
+  const rr = await call('reserve_port', { order_id: 'ORD-1001', address_id: 'ADDR-MNS-029' });
   ok(`Повтор запроса: idempotent=${rr.idempotent}, тот же порт ${rr.port_number} — второй резерв не создан`);
 
   await step('Выдаём ONT DAL-ONT-003 инсталлятору под ORD-1001');
@@ -98,11 +98,11 @@ async function mainScenario() {
 }
 
 async function failureScenario() {
-  await step('Модуль заказов передаёт заказ ORD-1002 на ADDR-01');
-  const reg = await call('register_order', { order_id: 'ORD-1002', address_id: 'ADDR-01', customer: 'Абонент Г. (тест)', tariff: 'GPON 100' });
+  await step('Модуль заказов передаёт заказ ORD-1002 на ADDR-MNS-112 (ул. Атамекен, 20)');
+  const reg = await call('register_order', { order_id: 'ORD-1002', address_id: 'ADDR-MNS-112', customer: 'Абонент Г. (тест)', tariff: 'GPON 100' });
   ok(reg.message);
   await step('Резерв, выдача ONT и монтаж по ORD-1002');
-  const r = await call('reserve_port', { order_id: 'ORD-1002', address_id: 'ADDR-01' });
+  const r = await call('reserve_port', { order_id: 'ORD-1002', address_id: 'ADDR-MNS-112' });
   ok(`Порт ${r.port_number} зарезервирован. Доступно: ${r.available_ports}`);
   await call('issue_terminal', { ont_serial: 'DAL-ONT-004', order_id: 'ORD-1002', installer_id: 'INST-02' });
   ok('DAL-ONT-004 выдан инсталлятору INST-02');
@@ -118,12 +118,12 @@ async function failureScenario() {
 }
 
 async function yearScenario() {
-  await step('Simulate a year · авария на PON-01 (имитация)');
-  const inc = await call('simulate_network_incident', { element_id: 'OLT-01/PON-01', action: 'start', note: 'Обрыв магистрали (симуляция)' });
+  await step('Simulate a year · авария на PON дерева (1) (имитация)');
+  const inc = await call('simulate_network_incident', { element_id: 'OLT-MNS/PON-1', action: 'start', note: 'Обрыв магистрали (симуляция)' });
   ok(inc.message);
   for (const a of inc.affected) info(`${a.order_id}: ${a.box}, порт ${a.port_number} — «${a.port_state_label}», ONT ${a.ont_serial}`);
   await step('Авария устранена');
-  const cl = await call('simulate_network_incident', { element_id: 'OLT-01/PON-01', action: 'clear' });
+  const cl = await call('simulate_network_incident', { element_id: 'OLT-MNS/PON-1', action: 'clear' });
   ok(`Авария ${cl.incident_id} закрыта, подключений восстановлено: ${cl.affected.length}`);
   await step('Биллинг: временная коммерческая блокировка ORD-1001 (правила долга — в модуле биллинга)');
   const b = await call('submit_service_event', { event_id: 'BILL-ORD-1001-BLOCK-01', order_id: 'ORD-1001', type: 'commercial_block', source: 'billing-simulator' });
@@ -141,15 +141,15 @@ async function yearScenario() {
 }
 
 async function developerScenario() {
-  await step('ЖК «Береке»: дом сдан застройщиком, ONT стоит в каждой квартире');
-  const a = await call('check_address', { address_id: 'ADDR-05' });
+  await step('ЖК ул. Целинная, 2 (18 квартир): ONT стоит в каждой квартире');
+  const a = await call('check_address', { address_id: 'ADDR-MNS-146-2' });
   ok(`${a.label}: ${a.reason}`);
   if (a.coverage) info(`Квартир в подъезде ${a.coverage.apartments}, линий в ОРК ${a.coverage.lit_ports}`);
 
   await step('Житель кв. 12 сканирует QR на роутере');
-  const qr = await call('resolve_qr', { qr: 'DALACOM:ONT:DAL-ONT-B012' });
+  const qr = await call('resolve_qr', { qr: 'DALACOM:ONT:DLCM0212' });
   ok(`${qr.ont_serial} · ${qr.spec?.name} · ${qr.unit.full_name}`);
-  info(`Код РКА: ${c.b(qr.unit.rka_id)} · ${qr.line.box_name}, порт ${qr.line.port_number} · line-id для BNG: ${c.teal(qr.line.line_id)}`);
+  info(`${qr.line.box_name}, порт ${qr.line.port_number} · line-id для BNG: ${c.teal(qr.line.line_id ?? 'не указан (выход сплиттера не известен)')}`);
   info(`Сейчас: ${c.amber(qr.line.profile.name)} — интернет работает до оплаты`);
 
   await step('Модуль заказов оформляет договор на квартиру — без выезда инсталлятора');

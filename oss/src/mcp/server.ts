@@ -17,7 +17,7 @@ import { ROLES, isRole, canUse, ownersOf, type RoleId } from '../core/roles.ts';
 const ROLE: RoleId = (() => { const r = process.env.DALACOM_MCP_ROLE ?? 'admin'; return isRole(r) ? r : 'admin'; })();
 
 const db = openDb();
-if (isEmpty(db)) resetDemo(db);
+if (isEmpty(db)) resetDemo(db, { prune: true });
 const svc = createService(db);
 // Фоновые задачи: истечение резервов (TTL) и публикация outbox в шину. Безопасно при нескольких процессах (BEGIN IMMEDIATE).
 const bg = setInterval(() => { try { svc.expireDue(); svc.publishOutbox(); } catch { /* повторим на следующем тике */ } }, 2000);
@@ -33,7 +33,7 @@ const server = new McpServer(
       'Все операции идемпотентны: повтор не создаёт дублей; несовпадающие данные по тому же заказу возвращают конфликт с кодом и объяснением.',
       'Модель застройщика (ONT в каждой квартире): resolve_qr → register_order(unit_id) — линия закрепляется без выезда, Free 1 Мбит/с до оплаты; скорость меняет биллинг через submit_service_event(type=profile_change); отключение — submit_service_event(type=service_terminate): линия возвращается в Welcome 1 Мбит/с для следующего жильца.',
       'Адреса: find_location ищет по тексту, ID справочника или коду РКА; check_address принимает ADDR-…, LOC-… или РКА.',
-      'Резерв порта действует ttl_minutes (по умолчанию 72 ч) и освобождается автоматически, если ONT не выдан.',
+      'Бронь порта (TMF716) действует ttl_minutes (по умолчанию 7 дней — настройка DALACOM_RESERVATION_DAYS) и снимается автоматически, если ONT не выдан.',
       'Каждое изменение публикуется событием TMF в шину (transactional outbox): get_event_feed читает топики по offset, как Kafka consumer.',
       'Демо-режим: активация выполняется симулятором, команды на оборудование не отправляются.',
     ].join('\n'),
@@ -61,7 +61,7 @@ function run(tool: string, fn: (ctx: Ctx) => Json) {
 }
 
 const orderId = z.string().min(1).describe('ID заказа из модуля заказов, например ORD-1001');
-const addressId = z.string().min(1).describe('ID точки обслуживания (ADDR-01), ID из адресного справочника (LOC-…) или код РКА');
+const addressId = z.string().min(1).describe('ID точки обслуживания (ADDR-MNS-027), ID из адресного справочника (LOC-…) или код РКА');
 const ontSerial = z.string().min(1).describe('Серийный номер ONT, например DAL-ONT-003');
 const installerId = z.string().min(1).describe('ID инсталлятора, например INST-01');
 
@@ -85,9 +85,9 @@ server.registerTool('reserve_port', {
   description: 'Атомарно закрепляет за заказом один свободный порт обслуживающей ОРК — с наименьшим номером. Возвращает port_id и номер. '
     + 'Повтор по тому же заказу возвращает тот же порт (idempotent=true). При гонке за последний порт резерв получает только один заказ. '
     + 'Резерв со сроком (reserved_until); выдача ONT снимает срок. '
-    + 'Отказы: ORDER_NOT_FOUND, ADDRESS_NOT_FOUND, ORDER_ADDRESS_MISMATCH, ORDER_CANCELLED, REQUIRES_CHECK, NO_FREE_PORTS, LINE_ALREADY_INSTALLED.',
-  inputSchema: { order_id: orderId, address_id: z.string().min(1).describe('ID точки обслуживания, например ADDR-01'),
-    ttl_minutes: z.number().int().min(1).max(43200).optional().describe('Срок резерва в минутах, по умолчанию 4320 (72 ч). По истечении порт освобождается, если ONT не выдан.') },
+    + 'Отказы: ORDER_NOT_FOUND, ADDRESS_NOT_FOUND, ORDER_ADDRESS_MISMATCH, ORDER_CANCELLED, REQUIRES_CHECK, NO_FREE_PORTS, RESOURCE_NOT_AVAILABLE (оборудование заблокировано, выводится или отключено — TMF639), LINE_ALREADY_INSTALLED.',
+  inputSchema: { order_id: orderId, address_id: z.string().min(1).describe('ID точки обслуживания, например ADDR-MNS-029'),
+    ttl_minutes: z.number().int().min(1).max(43200).optional().describe('Срок брони в минутах, по умолчанию 10080 (7 дней, TMF716 reservationPeriod). По истечении порт освобождается, если ONT не выдан.') },
   annotations: RW,
 }, ({ order_id, address_id, ttl_minutes }) => run('reserve_port', (ctx) => svc.reservePort(ctx, order_id, address_id, ttl_minutes)));
 
@@ -104,7 +104,7 @@ server.registerTool('issue_terminal', {
   description: 'Выдаёт ONT со склада инсталлятору под заказ (статус «Выдан инсталлятору»). ONT должен быть в реестре и на складе; '
     + 'один ONT — только один действующий заказ. Повтор с теми же данными не создаёт вторую выдачу. '
     + 'Отказы: TERMINAL_NOT_FOUND, ORDER_NOT_FOUND, INSTALLER_NOT_FOUND, TERMINAL_UNAVAILABLE, ORDER_HAS_OTHER_TERMINAL, ORDER_CANCELLED, INSTALLATION_CONFIRMED, TERMINAL_KIND_NOT_SUPPORTED.',
-  inputSchema: { ont_serial: ontSerial, order_id: orderId, installer_id: installerId, document_ref: z.string().optional().describe('Основание: номер наряда/накладной') },
+  inputSchema: { ont_serial: ontSerial, order_id: orderId, installer_id: installerId, document_ref: z.string().optional().describe('Не нужно: основание — наряд WFM (TMF697) по заказу, подставляется само') },
   annotations: RW,
 }, ({ ont_serial, order_id, installer_id, document_ref }) => run('issue_terminal', (ctx) => svc.issueTerminal(ctx, ont_serial, order_id, installer_id, document_ref)));
 
@@ -112,10 +112,10 @@ server.registerTool('confirm_installation', {
   title: 'Подтвердить монтаж',
   description: 'Подтверждает монтаж одной транзакцией: порт → «Занят», ONT → «Установлен», запись в историю, услуга → «Ожидает активации». '
     + 'Проверяет: порт зарезервирован за этим заказом, ONT выдан под этот же заказ, серийный номер есть в реестре. '
-    + 'port_id: ORK-01-P03 (также принимается «ОРК-01:3»). Повтор не создаёт вторую запись монтажа. '
+    + 'port_id: ORKSPN-MNS-1-3-P03 (также принимается «ORKSPN-MNS-1-3:3»). Повтор не создаёт вторую запись монтажа. '
     + 'Отказы: PORT_NOT_FOUND, PORT_NOT_RESERVED_FOR_ORDER, TERMINAL_NOT_FOUND, TERMINAL_ORDER_MISMATCH, INSTALLATION_CONFLICT, ORDER_CANCELLED.',
-  inputSchema: { order_id: orderId, port_id: z.string().min(1).describe('ID порта ОРК, например ORK-01-P03'), ont_serial: ontSerial,
-    document_ref: z.string().optional().describe('Основание: номер акта монтажа') },
+  inputSchema: { order_id: orderId, port_id: z.string().min(1).describe('ID порта шкафа, например ORKSPN-MNS-1-3-P03'), ont_serial: ontSerial,
+    document_ref: z.string().optional().describe('Не нужно: основание — наряд WFM (TMF697) по заказу, подставляется само') },
   annotations: RW,
 }, ({ order_id, port_id, ont_serial, document_ref }) => run('confirm_installation', (ctx) => svc.confirmInstallation(ctx, order_id, port_id, ont_serial, document_ref)));
 
@@ -127,6 +127,15 @@ server.registerTool('release_reservation', {
   inputSchema: { order_id: orderId, reason: z.string().optional().describe('Причина отмены (необязательно)') },
   annotations: { ...RW, destructiveHint: true },
 }, ({ order_id, reason }) => run('release_reservation', (ctx) => svc.releaseReservation(ctx, order_id, reason)));
+
+server.registerTool('cancel_order', {
+  title: 'Отменить заказ (каскад по модели оборудования)',
+  description: 'Отмена заказа клиентом из CRM одним каскадом. До монтажа: бронь порта снимается, выданный инсталлятору ONT — «Ожидает возврата на склад», '
+    + 'наряд и визит WFM отменяются. Линия уже закреплена (ONT застройщика в квартире или монтаж подтверждён): ONT остаётся по адресу, линия — в WELCOME-1M. '
+    + 'Повтор по отменённому заказу идемпотентен. Отказ: ORDER_NOT_FOUND.',
+  inputSchema: { order_id: orderId, reason: z.string().optional().describe('Причина отмены (необязательно)') },
+  annotations: { ...RW, destructiveHint: true },
+}, ({ order_id, reason }) => run('cancel_order', (ctx) => svc.cancelOrder(ctx, order_id, reason)));
 
 server.registerTool('confirm_terminal_return', {
   title: 'Подтвердить возврат ONT на склад',
@@ -173,11 +182,11 @@ server.registerTool('simulate_activation', {
 
 server.registerTool('register_order', {
   title: 'Принять заказ из модуля заказов',
-  description: 'Адаптер интеграции: регистрирует в техучёте заказ модуля заказов. Адрес: address_id (+ apartment) или квартира из справочника unit_id / rka_id. '
-    + 'Если в квартире уже стоит ONT застройщика, заказ сразу закрепляется за готовой линией (status=installed, no_truck_roll=true, профиль Free 1 Мбит/с до оплаты). '
+  description: 'Адаптер интеграции: регистрирует в техучёте заказ модуля заказов. Адрес: address_id (+ apartment) или помещение из справочника unit_id / rka_id; частный дом — одно помещение. '
+    + 'Если в помещении уже стоит ONT, заказ сразу закрепляется за готовой линией (status=installed, no_truck_roll=true, профиль Free 1 Мбит/с до оплаты). '
     + 'Идемпотентно; тот же order_id на другой адрес → ORDER_ALREADY_EXISTS; линия уже за другим заказом → UNIT_OCCUPIED.',
-  inputSchema: { order_id: orderId, address_id: z.string().optional().describe('ID точки обслуживания, например ADDR-01'),
-    unit_id: z.string().optional().describe('ID квартиры из справочника, например LOC-U-BEREKE-012'), rka_id: z.string().optional().describe('Код РКА квартиры'),
+  inputSchema: { order_id: orderId, address_id: z.string().optional().describe('ID точки обслуживания, например ADDR-MNS-029'),
+    unit_id: z.string().optional().describe('ID помещения из справочника: квартира LOC-U-MNS146-012 или частный дом LOC-B-MNS-…'), rka_id: z.string().optional().describe('Код РКА квартиры'),
     apartment: z.string().optional().describe('Номер квартиры'), customer: z.string().optional(), tariff: z.string().optional() },
   annotations: RW,
 }, (a) => run('register_order', (ctx) => svc.registerOrder(ctx, a)));
@@ -204,7 +213,7 @@ server.registerTool('replace_terminal', {
 
 server.registerTool('simulate_network_incident', {
   title: 'Имитация сетевой аварии',
-  description: 'P1 / Simulate a year. Начинает (start) или устраняет (clear) имитацию аварии на элементе: OLT-01, OLT-01/PON-01, SPL-01, ORSH-01, ORK-01. '
+  description: 'P1 / Simulate a year. Начинает (start) или устраняет (clear) имитацию аварии на элементе: OLT-MNS, OLT-MNS/PON-1 (или PON-1), SPL-MNS-1-3, ORKSPN-MNS-1-3. '
     + 'Возвращает затронутые подключения. Физическая привязка портов и ONT НЕ меняется.',
   inputSchema: { element_id: z.string().min(1), action: z.enum(['start', 'clear']), note: z.string().optional() },
   annotations: RW,
@@ -218,8 +227,12 @@ server.registerTool('submit_service_event', {
     + 'service_terminate + reason (CUSTOMER_REQUEST | NON_PAYMENT | TENANT_CHANGE | HOLD_EXPIRED | RELOCATION) — отключение без выезда: услуга абонента terminated, '
     + 'линия возвращается в Welcome 1 Мбит/с для следующего жильца (порт не освобождается, ONT остаётся в помещении), Wi-Fi сбрасывается на наклейку через ACS; '
     + 'ONT не на связи → сброс при следующем Inform, до этого новый онбординг на нём отклоняется (WIFI_RESET_PENDING). '
+    + 'wifi_config + ssid + password — имя и пароль Wi-Fi абонента на ONT через ACS (TR-069 SetParameterValues): пароль не хранится (только отпечаток для идемпотентности); '
+    + 'ONT не на связи или авария на ветке → ONT_OFFLINE, ничего не применено. '
     + 'Правила задолженности принадлежат биллингу; техучёт применяет профиль и показывает наложение. Идемпотентно по event_id.',
-  inputSchema: { event_id: z.string().min(1), order_id: orderId, type: z.enum(['commercial_block', 'commercial_unblock', 'profile_change', 'service_terminate']),
+  inputSchema: { event_id: z.string().min(1), order_id: orderId, type: z.enum(['commercial_block', 'commercial_unblock', 'profile_change', 'service_terminate', 'wifi_config']),
+    ssid: z.string().max(32).optional().describe('Для wifi_config: имя сети, 1–32 символа'),
+    password: z.string().max(63).optional().describe('Для wifi_config: пароль 8–63 символа; не сохраняется'),
     profile_id: z.string().optional().describe('Для profile_change: ID профиля из каталога'),
     reason: z.enum(['CUSTOMER_REQUEST', 'NON_PAYMENT', 'TENANT_CHANGE', 'HOLD_EXPIRED', 'RELOCATION']).optional().describe('Для service_terminate: причина отключения (по умолчанию CUSTOMER_REQUEST)'),
     source: z.string().nullish(), occurred_at: z.string().nullish() },
@@ -275,12 +288,13 @@ server.registerTool('set_geo_location', {
 
 server.registerTool('confirm_survey', {
   title: 'Подтвердить обследование адреса',
-  description: 'Для адреса со статусом «Требуется проверка»: техник был на месте и подтверждает координаты (lat/lon, accuracy_m — с GPS), число квартир (apartments), '
-    + 'этажность (floors), тип сплиттера (splitter_ratio 1x4 | 1x8 | 1x16) и сколько портов ОРК заводится в линию (lit_ports). '
-    + 'Система создаёт цепочку учёта: свободный PON-порт OLT → сплиттер → ОРК дома → 18 портов; подъезд и квартиры в адресном справочнике (источник: обследование); '
+  description: 'Для адреса со статусом «Требуется проверка»: техник был на месте и подтверждает подключение. Если шкаф адреса известен по исполнительной схеме, '
+    + 'обследование подтверждает его (новая сеть не создаётся; можно передать координаты lat/lon, accuracy_m с GPS). '
+    + 'Если шкафа нет и на схеме — указываются число квартир (apartments), этажность (floors), сплиттер ОРК (splitter_ratio — только 1x8: ОРК 1×8) и сколько портов ОРК заводится в линию (lit_ports, до 8); '
+    + 'система создаёт цепочку учёта: свободный PON-порт OLT → сплиттер → ОРК 1×8 дома → 8 портов; подъезд и квартиры в адресном справочнике (источник: обследование); '
     + 'привязывает заказы адреса к квартирам. После этого check_address возвращает «Техническая возможность есть», и заказ подключается обычным путём (reserve_port …). '
     + 'Повтор для уже обследованного адреса ничего не создаёт (idempotent). Отказы: ADDRESS_NOT_FOUND, VALIDATION_ERROR.',
-  inputSchema: { address_id: z.string().min(1).describe('Точка обслуживания, например ADDR-02'), apartments: z.number().int().min(1).max(200).optional(),
+  inputSchema: { address_id: z.string().min(1).describe('Точка обслуживания, например ADDR-MNS-001'), apartments: z.number().int().min(1).max(200).optional(),
     floors: z.number().int().min(1).max(40).optional(), splitter_ratio: z.enum(['1x4', '1x8', '1x16']).optional(), lit_ports: z.number().int().min(1).max(18).optional(),
     lat: z.number().optional(), lon: z.number().optional(), accuracy_m: z.number().nonnegative().optional(), rka_id: z.string().optional(), note: z.string().optional() },
   annotations: RW,

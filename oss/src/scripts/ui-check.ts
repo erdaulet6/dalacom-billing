@@ -36,9 +36,15 @@ try { browser = await chromium.launch({ channel: channel ?? 'msedge' }); }
 catch { browser = await chromium.launch({ channel: channel ?? 'chrome' }); }
 
 const results: Array<{ name: string; ok: boolean }> = [];
+// UI_ONLY=<подстрока>[|<подстрока>…] — запустить только проверки, в названии которых есть одна из подстрок (для отладки)
+const ONLY = process.env.UI_ONLY?.split('|').filter(Boolean);
 async function test(name: string, fn: () => Promise<string | void>) {
+  if (ONLY?.length && !ONLY.some((s) => name.includes(s))) return;
   try { const n = await fn(); results.push({ name, ok: true }); console.log(`  \x1b[32m✔\x1b[0m ${name}${n ? `  \x1b[2m${n}\x1b[0m` : ''}`); }
-  catch (e) { results.push({ name, ok: false }); console.log(`  \x1b[31m✖ ${name}\x1b[0m\n    ${(e as Error).message.split('\n')[0]}`); }
+  catch (e) {
+    results.push({ name, ok: false }); console.log(`  \x1b[31m✖ ${name}\x1b[0m\n    ${(e as Error).message.split('\n')[0]}`);
+    if (ONLY?.length) console.log(`    ${(e as Error).stack?.split('\n').find((l) => l.includes('ui-check.ts'))?.trim() ?? ''}`);   // при отладке — строка проверки
+  }
 }
 function expect(c: unknown, m: string): asserts c { if (!c) throw new Error(m); }
 
@@ -191,12 +197,15 @@ await test('Сценарий 1: Диспетчерская → «Требуют 
 await test('Сценарий 2: Атлас → занятый порт 01 → заказ → ONT → история устройства', async () => {
   const p = await newPage({ noIntro: true, lang: 'ru', viewport: { width: 1366, height: 768 } });
   await p.goto(URL + '#/network'); await p.waitForSelector('[data-testid=ports]');
+  // Атлас открывается на ЖК ул. Целинная, 2; частный дом ORD-0901 (ул. Независимости, 15) выбирается в списке домов с. Маншук
+  await p.locator('[data-testid=house-select-manshuk]').selectOption('LOC-B-MNS-027');
+  await p.waitForFunction(() => (document.querySelector('[data-testid=house-select-manshuk]') as HTMLSelectElement | null)?.value === 'LOC-B-MNS-027' && !document.querySelector('[data-testid=house]'));
   await p.locator('[data-port="1"]').click();
   await p.waitForSelector('[data-testid=port-card]');
-  expect(p.url().endsWith('#/port/ORK-01-P01'), p.url());
+  expect(p.url().endsWith('#/port/ORKSPN-MNS-1-3-P01'), p.url());
   const card = await p.locator('[data-testid=port-card]').innerText();
   expect(card.includes('Занят') && card.includes('ORD-0901') && card.includes('DAL-ONT-001'), card);
-  const last = await p.locator('[data-port="18"]').boundingBox(); const pc = await p.locator('[data-testid=port-card]').boundingBox();
+  const last = await p.locator('[data-testid=ports] [data-port]').last().boundingBox(); const pc = await p.locator('[data-testid=port-card]').boundingBox();
   expect(last && pc && last.y + last.height <= 768 && pc.y < 768, 'панель ОРК/карточка не видны без прокрутки на 1366×768');
   await p.screenshot({ path: resolve(SHOTS, '02-atlas-1366.png') });
   await p.locator('[data-testid=port-card] a', { hasText: 'ORD-0901' }).click();
@@ -204,25 +213,26 @@ await test('Сценарий 2: Атлас → занятый порт 01 → з
   await p.locator('[data-row=ont] a', { hasText: 'DAL-ONT-001' }).click();
   await p.waitForSelector('[data-testid=terminal-card][data-serial="DAL-ONT-001"]');
   const hist = await p.locator('[data-testid=history] li').allInnerTexts();
-  expect(hist.length === 3 && hist[0].includes('Оприходован') && hist[2].includes('ОРК-01 · порт 01'), hist.join(' | '));
+  expect(hist.length === 3 && hist[0].includes('Оприходован') && hist[2].includes('ОРКСПн 50/001(1)/3 · порт 01'), hist.join(' | '));
   await p.context().close();
   return hist.map((h) => h.split('\n')[1]).join(' → ');
 });
-await test('Поиск заказа по квартире: «5» → ORD-1004 (кв. 5), Enter открывает заказ', async () => {
+await test('Поиск заказа по квартире: «8» → ORD-2102 (кв. 8), Enter открывает заказ', async () => {
   const p = await newPage({ noIntro: true, lang: 'ru' });
   await p.goto(URL + '#/order/ORD-0802'); await p.waitForSelector('[data-testid=order-finder]');
   await p.locator('[data-testid=order-site] .a-pick__btn').click();
   await p.locator('[data-testid=order-site-menu] [data-site=all]').click();
-  await p.locator('[data-testid=order-search]').fill('5');
+  // кв. 8 (ЖК ул. Целинная, 2) — точное совпадение квартиры выше заказов, у которых «8» только в номере (ORD-08xx)
+  await p.locator('[data-testid=order-search]').fill('8');
   await p.waitForSelector('#order-results li[role=option]');
   const first = await p.locator('#order-results li[role=option]').first().innerText();
-  expect(first.includes('ORD-1004'), first);
+  expect(first.includes('ORD-2102'), first);
   await p.keyboard.press('Enter');
-  await p.waitForSelector('[data-testid=order-card][data-order="ORD-1004"]');
+  await p.waitForSelector('[data-testid=order-card][data-order="ORD-2102"]');
   await p.goto(URL); await p.waitForSelector('[data-testid=orders-table]');
-  await p.locator('[data-testid=dispatch-search]').fill('7');
+  await p.locator('[data-testid=dispatch-search]').fill('17');
   const rows = await p.locator('tr[data-order]').evaluateAll((rs) => rs.map((r) => r.getAttribute('data-order')));
-  expect(rows.includes('ORD-0802'), `диспетчерская: ${rows}`);
+  expect(rows.includes('ORD-2103'), `диспетчерская: ${rows}`);
   await p.context().close();
   return `первый результат: ${first.split(/\s+/).slice(0, 3).join(' ')}`;
 });
@@ -241,51 +251,51 @@ await test('Экспорт CSV совпадает с выборкой на эк�
 });
 
 /* ── Линия без договора (модель застройщика) тоже попадает в «Требуют внимания» ── */
-await test('Диспетчерская: красная квартира без договора (ЖК «Береке», кв. 20) — в «Требуют внимания», клик ведёт в атлас к причине', async () => {
+await test('Диспетчерская: красная квартира без договора (ЖК ул. Целинная, 2, кв. 10) — в «Требуют внимания», клик ведёт в атлас к причине', async () => {
   const p = await newPage({ noIntro: true, lang: 'ru' });
   await p.goto(URL); await p.waitForSelector('[data-testid=orders-table]');
-  const row = p.locator('tr[data-line="DAL-ONT-B020"]');
-  expect(await row.count() === 1, 'строки линии DAL-ONT-B020 нет в таблице');
+  const row = p.locator('tr[data-line="DLCM0210"]');
+  expect(await row.count() === 1, 'строки линии DLCM0210 нет в таблице');
   expect(await row.getAttribute('data-queue') === 'attention', 'линия не в «Требуют внимания»');
   const txt = await row.innerText();
-  expect(txt.includes('Без договора') && txt.includes('кв. 20') && txt.includes('Сетевой блок'), txt);
-  expect(await p.locator('[data-testid=attention-list] [data-line="DAL-ONT-B020"]').count() === 1, 'нет в списке «Что требует внимания»');
+  expect(txt.includes('Без договора') && txt.includes('кв. 10') && txt.includes('Сетевой блок'), txt);
+  expect(await p.locator('[data-testid=attention-list] [data-line="DLCM0210"]').count() === 1, 'нет в списке «Что требует внимания»');
   // Счётчик «Требуют внимания» включает линию
   const att = Number(await p.locator('[data-q=attention] b').innerText());
   const attRows = await p.locator('tr[data-queue=attention]').count();
   expect(att === attRows, `счётчик ${att} ≠ строк ${attRows}`);
-  // Фильтр по дому: при выборе ЖК «Береке» строка остаётся, при «Алтын Дала» — пропадает
+  // Фильтр по дому: при выборе ЖК ул. Целинная, 2 строка остаётся, при ЖК ул. Атамекен, 8а — пропадает
   await p.locator('[data-testid=site-picker] button').first().click();
-  await p.locator('[role=option]', { hasText: 'Береке' }).first().click();
-  expect(await row.count() === 1, 'при фильтре «Береке» строка линии пропала');
-  expect(txt.includes('ЖК «Береке», под. 2'), `адрес линии: ${txt}`);
+  await p.locator('[role=option]', { hasText: 'Целинная, 2' }).first().click();
+  expect(await row.count() === 1, 'при фильтре «Целинная, 2» строка линии пропала');
+  expect(txt.includes('Целинная, 2, под. 2'), `адрес линии: ${txt}`);
   await p.locator('[data-testid=site-picker] button').first().click();
-  await p.locator('[role=option]', { hasText: 'Алтын Дала' }).first().click();
-  expect(await row.count() === 0, 'при фильтре «Алтын Дала» видна линия «Береке»');
+  await p.locator('[role=option]', { hasText: 'Атамекен, 8а' }).first().click();
+  expect(await row.count() === 0, 'при фильтре «Атамекен, 8а» видна линия «Целинная, 2»');
   await p.locator('[data-testid=site-picker] button').first().click();
-  await p.locator('[role=option]', { hasText: 'Береке' }).first().click();
+  await p.locator('[role=option]', { hasText: 'Целинная, 2' }).first().click();
   await row.click();
-  await p.waitForFunction(() => location.hash === '#/port/ORK-05-P04', null, { timeout: 5000 });
+  await p.waitForFunction(() => location.hash === '#/port/ORKSPN-MNS-ZHK2-2-P04', null, { timeout: 5000 });
   await p.waitForSelector('[data-testid=why-red]');
   await p.context().close();
-  return `счётчик «Требуют внимания» = ${att}, клик → #/port/ORK-05-P04 «Почему красное»`;
+  return `счётчик «Требуют внимания» = ${att}, клик → #/port/ORKSPN-MNS-ZHK2-2-P04 «Почему красное»`;
 });
 
 /* ── Живое обновление после MCP ── */
 await test('Живое обновление: действия MCP видны в атласе и в заказе без перезагрузки', async () => {
   const p = await newPage({ noIntro: true, lang: 'ru' });
-  await p.goto(URL + '#/port/ORK-01-P03'); await p.waitForSelector('[data-testid=port-card]');
+  await p.goto(URL + '#/port/ORKSPN-MNS-1-3-P03'); await p.waitForSelector('[data-testid=port-card]');
   const navs: string[] = [];
   p.on('framenavigated', (f) => { if (f === p.mainFrame() && !f.url().includes('#')) navs.push(f.url()); });
   const freeBefore = await p.locator('.w-jack.st-free').count();
   const m = await connectMcp({ dbFile: DB, name: 'ui-check-agent' });
   try {
-    await m.call('reserve_port', { order_id: 'ORD-1001', address_id: 'ADDR-01' });
+    await m.call('reserve_port', { order_id: 'ORD-1001', address_id: 'ADDR-MNS-029' });
     await p.waitForSelector('[data-port="3"][data-state="reserved"]', { timeout: 3000 });
     expect(await p.locator('.w-jack.st-free').count() === freeBefore - 1, 'счётчик свободных не изменился');
     await p.waitForSelector('.toast', { timeout: 2000 });
     await m.call('issue_terminal', { ont_serial: 'DAL-ONT-003', order_id: 'ORD-1001', installer_id: 'INST-01' });
-    await m.call('confirm_installation', { order_id: 'ORD-1001', port_id: 'ORK-01-P03', ont_serial: 'DAL-ONT-003' });
+    await m.call('confirm_installation', { order_id: 'ORD-1001', port_id: 'ORKSPN-MNS-1-3-P03', ont_serial: 'DAL-ONT-003' });
     await p.waitForSelector('[data-port="3"][data-state="occupied"]', { timeout: 3000 });
     await p.goto(URL + '#/order/ORD-1001'); await p.waitForSelector('[data-row=service]');
     await m.call('simulate_activation', { order_id: 'ORD-1001', outcome: 'success' });
@@ -297,21 +307,26 @@ await test('Живое обновление: действия MCP видны в 
   await p.context().close();
   return 'резерв → монтаж → «Услуга активна» (Симулятор), без перезагрузки';
 });
-await test('Ошибка активации: монтаж состоялся, причина видна, вопрос передаётся сетевому блоку', async () => {
+await test('Ошибка активации: монтаж состоялся, автотест 3 раза, причина видна, вопрос передаётся инсталлятору (выезд)', async () => {
   const m = await connectMcp({ dbFile: DB, name: 'ui-check-agent-2' });
   try {
-    await m.call('register_order', { order_id: 'ORD-1002', address_id: 'ADDR-01', apartment: '41' });
-    await m.call('reserve_port', { order_id: 'ORD-1002', address_id: 'ADDR-01' });
+    // Частный дом на том же шкафу ОРКСПн 50/001(1)/3 (с. Маншук, д. 9): адрес обследуется, затем обычное подключение — свободный порт 04
+    await m.call('confirm_survey', { address_id: 'ADDR-MNS-010' });
+    await m.call('register_order', { order_id: 'ORD-1002', address_id: 'ADDR-MNS-010' });
+    await m.call('reserve_port', { order_id: 'ORD-1002', address_id: 'ADDR-MNS-010' });
     await m.call('issue_terminal', { ont_serial: 'DAL-ONT-004', order_id: 'ORD-1002', installer_id: 'INST-02' });
-    await m.call('confirm_installation', { order_id: 'ORD-1002', port_id: 'ORK-01-P04', ont_serial: 'DAL-ONT-004' });
+    await m.call('confirm_installation', { order_id: 'ORD-1002', port_id: 'ORKSPN-MNS-1-3-P04', ont_serial: 'DAL-ONT-004' });
     const p = await newPage({ noIntro: true, lang: 'ru' });
     await p.goto(URL + '#/order/ORD-1002'); await p.waitForSelector('[data-row="service"]');
     await m.call('simulate_activation', { order_id: 'ORD-1002', outcome: 'failure' });
-    await p.waitForSelector('[data-row="service"] .w-tag:has-text("Ошибка активации")', { timeout: 3000 });
+    // Правило handoff2 (src/scripts/check.ts: test_failed_visit): OSS повторяет активацию и тест 3 раза (демо-пауза 2 с) и только потом
+    // ставит «Ошибка активации»; ONT не зарегистрирован на OLT — причина на месте установки, нужен визит инсталлятора
+    await p.waitForSelector('[data-row="service"] .w-tag:has-text("Ошибка активации")', { timeout: 15000 });
     expect(await p.locator('[data-row="port"] .w-tag').textContent() === 'Занят', 'порт не «Занят»');
     expect(await p.locator('[data-row="ont"] .w-tag').textContent() === 'Установлен', 'ONT не «Установлен»');
-    expect(await p.locator('[data-testid=order-owner]').textContent() === 'Сетевой блок', 'не передано сетевому блоку');
-    expect((await p.locator('[data-testid=order-reason]').textContent())!.includes('ONT не зарегистрировался'), 'нет причины');
+    expect(await p.locator('[data-testid=order-owner]').textContent() === 'Инсталлятор', 'не передано инсталлятору');
+    expect((await p.locator('[data-testid=order-reason]').textContent())!.includes('Автотест не пройден 3 раза'), 'нет причины');
+    expect((await p.locator('main').innerText()).includes('ONT не зарегистрирован'), 'не видно, что ONT не зарегистрирован на OLT');
     await p.screenshot({ path: resolve(SHOTS, '04-order-failed.png') });
     await p.context().close();
   } finally { await m.close(); }
@@ -346,7 +361,7 @@ await test('Выбор участка: каждый пункт (дом цели�
   const open = async (id: string) => { await p.locator(`[data-testid=${id}] .a-pick__btn`).click(); await p.waitForSelector(`[data-testid=${id}-menu]`); };
   // Сначала выбираем дом с коротким списком — так меню выходит за пределы карточки (тот самый баг с обрезкой).
   await open('site-picker');
-  await p.locator('[data-testid=site-picker-menu] [data-site^="H:ЖК «Береке»"]').click();
+  await p.locator('[data-testid=site-picker-menu] [data-site^="H:с. Маншук, ул. Целинная, 2"]').click();
   const sites = await (async () => { await open('site-picker'); const v = await p.locator('[data-testid=site-picker-menu] [data-site]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.site!)); await p.keyboard.press('Escape'); return v; })();
   expect(sites.length >= 9, `пунктов в меню: ${sites.length}`);
   let checked = 0;
@@ -368,22 +383,23 @@ await test('Выбор участка: каждый пункт (дом цели�
   // Заказы: выбор дома открывает первый заказ этого дома, листалка ограничена домом.
   await p.goto(URL + '#/orders'); await p.waitForSelector('[data-testid=order-finder]');
   await open('order-site');
-  await p.locator('[data-testid=order-site-menu] [data-site^="H:ЖК «Береке»"]').click();
+  await p.locator('[data-testid=order-site-menu] [data-site^="H:с. Маншук, ул. Целинная, 2"]').click();
   await p.waitForFunction(() => /ORD-21/.test(location.hash));
   const pager = await p.locator('.a-pager__n').innerText();
   expect(/\/\s*3$/.test(pager.trim()), `листалка: ${pager}`);
   await open('order-site');
-  await p.locator('[data-testid=order-site-menu] [data-site=ADDR-02]').click();
+  await p.locator('[data-testid=order-site-menu] [data-site=ADDR-MNS-001]').click();
   await p.waitForFunction(() => location.hash.includes('ORD-1004'));
   await p.context().close();
   return `${checked} пунктов: каждый нажат, число строк совпало со счётчиком; в Заказах дом и адрес выбираются`;
 });
 
 await test('Вход в систему: без входа — только экран входа и закрытый API; неверный пароль; admin/admin → дашборд; профиль; выход; телефон', async () => {
-  // API без сессии закрыт, интеграционные и TMF-входы открыты
+  // API без сессии закрыт; TMF REST — только с токеном системы (аудит 13.12, приёмочный тест 19: анонимного доступа нет)
   const snap = await fetch(`${URL}api/snapshot`);
-  const tmf = await fetch(`${URL}tmf-api/resourceCatalog/v5/resourceSpecification`);
-  expect(snap.status === 401 && tmf.status === 200, `snapshot ${snap.status}, tmf ${tmf.status}`);
+  const tmfAnon = await fetch(`${URL}tmf-api/resourceCatalog/v5/resourceSpecification`);
+  const tmf = await fetch(`${URL}tmf-api/resourceCatalog/v5/resourceSpecification`, { headers: { Authorization: 'Bearer demo-billing-token' } });
+  expect(snap.status === 401 && tmfAnon.status === 401 && tmf.status === 200, `snapshot ${snap.status}, tmf без токена ${tmfAnon.status}, tmf с токеном ${tmf.status}`);
   const p = await newPage({ lang: 'ru', anon: true, viewport: { width: 1366, height: 768 } });
   await p.goto(URL + '#/order/ORD-1001');
   await p.waitForSelector('[data-testid=login-screen]');
@@ -417,12 +433,12 @@ await test('Вход в систему: без входа — только эк�
   await p.waitForSelector('[data-testid=hs-live]'); await p.waitForSelector('[data-testid=hs-terms]');
   const liveTxt = await p.locator('[data-testid=hs-live]').innerText();
   const termTxt = await p.locator('[data-testid=hs-terms]').innerText();
-  expect(liveTxt.includes('ОРК-01') && liveTxt.includes('подъезд 2') && /Свободно \d+ из \d+/.test(liveTxt), liveTxt.slice(0, 200));
+  expect(liveTxt.includes('ОРК 50/0/01') && liveTxt.includes('Акимат / полиция АТС50') && /Свободно \d+ из \d+/.test(liveTxt), liveTxt.slice(0, 200));
   expect(termTxt.includes('оптическая распределительная коробка'), termTxt.slice(0, 200));
   await p.locator('[data-testid=hs-terms] .h-hit').first().click(); await p.waitForTimeout(800);
   expect(await p.locator('.h-flash').count() > 0, 'термин не подсвечен');
-  await p.fill('[data-testid=handbook-search-input]', 'ork-04');
-  await p.waitForFunction(() => document.querySelector('[data-testid=hs-live]')?.textContent?.includes('ОРК-04'), null, { timeout: 3000 });
+  await p.fill('[data-testid=handbook-search-input]', 'ork-mns-0-04');
+  await p.waitForFunction(() => document.querySelector('[data-testid=hs-live]')?.textContent?.includes('ОРК 50/0/04'), null, { timeout: 3000 });
   await p.fill('[data-testid=handbook-search-input]', 'DAL-ONT-003');
   await p.waitForFunction(() => document.querySelector('[data-testid=hs-live]')?.textContent?.includes('DAL-ONT-003'), null, { timeout: 3000 });
   await p.screenshot({ path: resolve(SHOTS, '12-handbook-search.png') });
@@ -447,7 +463,7 @@ await test('Вход в систему: без входа — только эк�
   await m.waitForSelector('[data-testid=orders-table]');
   expect(await m.evaluate(() => document.documentElement.scrollWidth - window.innerWidth) <= 0, 'горизонтальная прокрутка');
   await m.context().close();
-  return 'API закрыт без входа (401), TMF открыт; неверный пароль → ошибка; admin/admin → открытая страница; профиль; выход; телефон';
+  return 'API закрыт без входа (401), TMF — только с токеном системы; неверный пароль → ошибка; admin/admin → открытая страница; профиль; выход; телефон';
 });
 
 await test('Пульт демо: без входа его нет; admin проходит сценарии кнопкой через MCP, экран обновляется, сброс возвращает данные', async () => {
@@ -459,26 +475,28 @@ await test('Пульт демо: без входа его нет; admin прох
   // Диспетчерская: «Что требует внимания» — дом, квартира, проблема, кто решает
   await p.goto(URL + '#/'); await p.waitForSelector('[data-testid=attention-list]');
   const att = await p.locator('[data-testid=attention-list]').innerText();
-  expect(att.includes('ЖК «Алтын Дала»') && att.includes('ул. Новая') && att.includes('кв. 7') && att.includes('Сетевой блок'), att.slice(0, 300));
+  expect(att.includes('ул. Атамекен') && att.includes('с. Маншук, д. 2') && att.includes('кв. 10') && att.includes('Сетевой блок'), att.slice(0, 300));
   const order = await p.locator('.a-flow > button').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.q));
   expect(order.join(',') === 'all,in_progress,done,attention', `порядок карточек: ${order}`);
   await p.goto(URL + '#/order/ORD-1001'); await p.waitForSelector('[data-testid=order-card]');
   await p.locator('[data-testid=pult-toggle]').click(); await p.waitForSelector('[data-testid=pult-next]');
   const place = await p.locator('[data-testid=pult-place]').innerText();
-  expect(place.includes('ЖК «Алтын Дала»') && place.includes('кв. 34'), place);
+  // Частный дом ORD-1001 (с. Маншук, ул. Атамекен, д. 12) — без квартир, ONT ставится в доме
+  expect(place.includes('ул. Атамекен, д. 12') && place.includes('ORD-1001'), place);
   // Прошлые проверки уже меняли ORD-1001 — пульт обязан предупредить; сброс убирает предупреждение
   await p.waitForSelector('[data-testid=pult-stale]');
   await p.locator('[data-testid=pult-reset]').click(); await p.locator('[data-testid=pult-reset-confirm]').click();
   await p.waitForFunction(() => !document.querySelector('[data-testid=pult-stale]'), null, { timeout: 15000 });
   // Обычное подключение: 6 шагов; после каждого пульт открывает нужный экран
-  const views = ['#/port/ORK-01-P01', '#/port/ORK-01-P03', '#/ont/DAL-ONT-003', '#/port/ORK-01-P03', '#/order/ORD-1001', '#/ont/DAL-ONT-003'];
+  // Сброс пульта = resetDemo({ prune: true }) (решение 14.12): дубль ORD-0902 удалён, порт 02 свободен, DAL-ONT-002 — первый на складе
+  const views = ['#/port/ORKSPN-MNS-1-3-P01', '#/port/ORKSPN-MNS-1-3-P02', '#/ont/DAL-ONT-002', '#/port/ORKSPN-MNS-1-3-P02', '#/order/ORD-1001', '#/ont/DAL-ONT-002'];
   // Каждый шаг выполняет своя роль со своими правами
   const who = ['Модуль заказов', 'Модуль заказов', 'Склад УТО', 'Инсталлятор', 'Сетевой блок', 'Модуль заказов'];
   const chips = await p.locator('[data-testid=pult-who]').allInnerTexts();
   expect(chips.length === 6 && chips.every((c, i) => c.includes(who[i])), `роли шагов: ${chips.join(' | ')}`);
   await p.locator('[data-testid=pult-roles-btn]').click();
   const rows = await p.locator('[data-testid=pult-roles] tr').count();
-  expect(rows === 10, `в таблице прав ${rows} ролей, ожидалось 10 (с руководителем полевой службы)`);
+  expect(rows === 11, `в таблице прав ${rows} ролей, ожидалось 11 (с руководителем полевой службы и менеджером CRM)`);
   await p.screenshot({ path: 'docs/screenshots/pult-roles.png' });
   await p.locator('[data-testid=pult-roles-btn]').click();
   for (let i = 1; i <= 6; i++) {
@@ -493,37 +511,40 @@ await test('Пульт демо: без входа его нет; admin прох
   expect(res.includes('склад') || res.includes('История роутера'), res);
   await p.goto(URL + '#/order/ORD-1001');
   await p.waitForFunction(() => document.querySelector('main')?.textContent?.includes('Услуга активна'), null, { timeout: 8000 });
-  // Своя квартира: «Подключить другую квартиру» → кв. 21 → новый заказ ORD-3021, следующий роутер со склада
-  await p.locator('[data-testid=pult-another]').click(); await p.waitForSelector('[data-testid=pult-units]');
-  expect(await p.locator('[data-testid=pult-units] [data-unit="LOC-U-ALTYN-034"]').isDisabled(), 'кв. 34 уже подключена, но выбирается');
-  await p.locator('[data-testid=pult-units] [data-unit="LOC-U-ALTYN-021"]').click();
-  await p.waitForFunction(() => document.querySelector('[data-testid=pult-place]')?.textContent?.includes('кв. 21'), null, { timeout: 8000 });
-  expect((await p.locator('[data-testid=pult-place]').innerText()).includes('ORD-3021'), 'нет номера заказа ORD-3021');
-  const views21 = ['#/port/ORK-01-P01', '#/port/ORK-01-P04', '#/ont/DAL-ONT-004', '#/port/ORK-01-P04', '#/order/ORD-3021', '#/ont/DAL-ONT-004'];
-  for (let i = 1; i <= 6; i++) {
-    await p.locator('[data-testid=pult-next]').click();
-    await p.waitForFunction((n) => document.querySelector('[data-scenario=classic] small')?.textContent === `${n}/6`, i, { timeout: 30000 });
-    await p.waitForFunction((h) => location.hash === h, views21[i - 1], { timeout: 5000 });
-    const r = await p.locator('[data-testid=pult-result]').innerText();
-    expect(!/Не получилось/.test(r), `кв. 21, шаг ${i}: ${r}`);
-  }
-  // Из атласа: свободная квартира подъезда 3 → «Подключить через пульт» → пульт открыт на ней
+  // Из атласа: квартира ЖК ул. Целинная, 2 с роутером без договора → «Подключить жильца через пульт» → пульт открыт на ней
   await p.locator('[data-testid=pult-toggle]').click();
-  await p.goto(URL + '#/port/ORK-03-P01'); await p.waitForSelector('[data-testid=house]');
-  await p.locator('[data-testid=house] [data-apt="50"]').click(); await p.waitForSelector('[data-testid=apt-pult]');
-  await p.locator('[data-testid=apt-pult]').click();
-  await p.waitForFunction(() => document.querySelector('[data-testid=pult-place]')?.textContent?.includes('кв. 50'), null, { timeout: 8000 });
-  // Застройщик: 5 шагов
+  await p.goto(URL + '#/port/ORKSPN-MNS-ZHK2-1-P01'); await p.waitForSelector('[data-testid=house]');
+  await p.locator('[data-testid=house] [data-apt="5"]').click(); await p.waitForSelector('[data-testid=port-pult]');
+  await p.locator('[data-testid=port-pult]').click();
+  await p.waitForFunction(() => document.querySelector('[data-testid=pult-place]')?.textContent?.includes('кв. 5'), null, { timeout: 8000 });
+  // Застройщик: 5 шагов; после каждого пульт открывает нужный экран
   await p.locator('[data-scenario=developer]').click();
-  expect((await p.locator('[data-testid=pult-place]').innerText()).includes('ЖК «Береке»'), 'нет адреса Береке');
+  const place5 = await p.locator('[data-testid=pult-place]').innerText();
+  expect(place5.includes('ул. Целинная, 2') && place5.includes('ORD-4005'), `нет адреса ЖК ул. Целинная, 2 / заказа ORD-4005: ${place5}`);
+  const views5 = ['#/port/ORKSPN-MNS-ZHK2-1-P05', '#/port/ORKSPN-MNS-ZHK2-1-P05', '#/order/ORD-4005', '#/order/ORD-4005', '#/integration'];
   for (let i = 1; i <= 5; i++) {
     await p.locator('[data-testid=pult-next]').click();
     await p.waitForFunction((n) => document.querySelector('[data-scenario=developer] small')?.textContent === `${n}/5`, i, { timeout: 30000 });
+    await p.waitForFunction((h) => location.hash === h, views5[i - 1], { timeout: 5000 });
     const r = await p.locator('[data-testid=pult-result]').innerText();
     expect(!/Не получилось/.test(r), `застройщик, шаг ${i}: ${r}`);
   }
   const dev = await p.locator('[data-testid=pult-result]').innerText();
   expect(/забрало [1-9]/.test(dev), dev);
+  // Своя квартира: «Подключить другую квартиру» → кв. 6 → новый заказ ORD-4006 на линии этой квартиры
+  await p.locator('[data-testid=pult-another]').click(); await p.waitForSelector('[data-testid=pult-units]');
+  expect(await p.locator('[data-testid=pult-units] [data-unit="LOC-U-MNS146-008"]').isDisabled(), 'кв. 8 уже с договором (ORD-2102), но выбирается');
+  await p.locator('[data-testid=pult-units] [data-unit="LOC-U-MNS146-006"]').click();
+  await p.waitForFunction(() => document.querySelector('[data-testid=pult-place]')?.textContent?.includes('кв. 6'), null, { timeout: 8000 });
+  expect((await p.locator('[data-testid=pult-place]').innerText()).includes('ORD-4006'), 'нет номера заказа ORD-4006');
+  const views6 = ['#/port/ORKSPN-MNS-ZHK2-1-P06', '#/port/ORKSPN-MNS-ZHK2-1-P06', '#/order/ORD-4006', '#/order/ORD-4006', '#/integration'];
+  for (let i = 1; i <= 5; i++) {
+    await p.locator('[data-testid=pult-next]').click();
+    await p.waitForFunction((n) => document.querySelector('[data-scenario=developer] small')?.textContent === `${n}/5`, i, { timeout: 30000 });
+    await p.waitForFunction((h) => location.hash === h, views6[i - 1], { timeout: 5000 });
+    const r = await p.locator('[data-testid=pult-result]').innerText();
+    expect(!/Не получилось/.test(r), `кв. 6, шаг ${i}: ${r}`);
+  }
   // Год: 6 шагов без ошибок
   await p.locator('[data-scenario=year]').click();
   for (let i = 1; i <= 6; i++) {
@@ -532,16 +553,17 @@ await test('Пульт демо: без входа его нет; admin прох
     const r = await p.locator('[data-testid=pult-result]').innerText();
     expect(!/Не получилось/.test(r), `год, шаг ${i}: ${r}`);
   }
-  // Новый адрес: из атласа «Провести обследование через пульт» → 6 шагов → ORD-1004 подключён
+  // Непроверенный адрес: из атласа «Провести обследование через пульт» → 5 шагов → ORD-1004 подключён
   await p.locator('[data-testid=pult-toggle]').click();
-  await p.goto(URL + '#/network'); await p.waitForSelector('[data-testid=house], [data-testid=scheme-unavailable]');
-  await p.locator('.w-seg button', { hasText: 'Новая' }).click(); await p.waitForSelector('[data-testid=survey-pult]');
+  // Атлас помнит последний дом (после «Года» — частный дом ORD-0901, без сетки квартир) — ждём список домов с. Маншук
+  await p.goto(URL + '#/network'); await p.waitForSelector('[data-testid=house-select-manshuk]');
+  await p.locator('[data-testid=house-select-manshuk]').selectOption('LOC-B-MNS-001'); await p.waitForSelector('[data-testid=survey-pult]');
   await p.locator('[data-testid=survey-pult]').click();
   await p.waitForFunction(() => document.querySelector('[data-scenario=survey]')?.getAttribute('aria-selected') === 'true', null, { timeout: 8000 });
-  expect((await p.locator('[data-testid=pult-place]').innerText()).includes('ул. Новая'), 'пульт не на новом адресе');
-  for (let i = 1; i <= 6; i++) {
+  expect((await p.locator('[data-testid=pult-place]').innerText()).includes('с. Маншук, д. 2'), 'пульт не на непроверенном адресе');
+  for (let i = 1; i <= 5; i++) {
     await p.locator('[data-testid=pult-next]').click();
-    await p.waitForFunction((n) => document.querySelector('[data-scenario=survey] small')?.textContent === `${n}/6`, i, { timeout: 30000 });
+    await p.waitForFunction((n) => document.querySelector('[data-scenario=survey] small')?.textContent === `${n}/5`, i, { timeout: 30000 });
     const r = await p.locator('[data-testid=pult-result]').innerText();
     expect(!/Не получилось/.test(r), `новый адрес, шаг ${i}: ${r}`);
   }
@@ -556,20 +578,20 @@ await test('Пульт демо: без входа его нет; admin прох
   await p.context().close();
   // Старые данные: заказ изменён в обход пульта → пульт просит сбросить
   const m = await connectMcp({ dbFile: DB, name: 'ui-check-stale' });
-  await m.call('reserve_port', { order_id: 'ORD-1001', address_id: 'ADDR-01' }); await m.close();
+  await m.call('reserve_port', { order_id: 'ORD-1001', address_id: 'ADDR-MNS-029' }); await m.close();
   const q = await newPage({ noIntro: true, lang: 'ru' });
   await q.goto(URL + '#/'); await q.waitForSelector('[data-testid=orders-table]');
   await q.locator('[data-testid=pult-toggle]').click(); await q.waitForSelector('[data-testid=pult-stale]');
   await q.locator('[data-testid=pult-reset]').click(); await q.locator('[data-testid=pult-reset-confirm]').click();
   await q.waitForFunction(() => !document.querySelector('[data-testid=pult-stale]'), null, { timeout: 15000 });
   await q.context().close();
-  return '«Что требует внимания»; кв. 34 (ТЗ) и своя кв. 21 по шагам; кнопка из атласа; застройщик; год; старые данные; сброс';
+  return '«Что требует внимания»; частный дом ORD-1001 по шагам; кнопка из атласа → застройщик кв. 5 и своя кв. 6; год; обследование; старые данные; сброс';
 });
 
-await test('TR-069: паспорт показывает связь с ACS, пинг кнопкой; кв. 20 «Береке» — пульт «Нет интернета»: не на связи → пинг не доставлен → Inform → 4/4 → снова в сети', async () => {
+await test('TR-069: паспорт показывает связь с ACS, пинг кнопкой; кв. 10 ЖК ул. Целинная, 2 — пульт «Нет интернета»: не на связи → пинг не доставлен → Inform → 4/4 → снова в сети', async () => {
   const p = await newPage({ noIntro: true, lang: 'ru' });
   // Роутер на связи: прошивка, сигнал, пинг кнопкой
-  await p.goto(URL + '#/ont/DAL-ONT-B001'); await p.waitForSelector('[data-testid=device-mgmt]');
+  await p.goto(URL + '#/ont/DLCM0201'); await p.waitForSelector('[data-testid=device-mgmt]');
   expect(await p.locator('[data-testid=device-mgmt]').getAttribute('data-state') === 'online', 'B001 не на связи');
   await p.locator('[data-testid=device-ping]').click();
   await p.waitForSelector('[data-testid=device-result]');
@@ -578,17 +600,17 @@ await test('TR-069: паспорт показывает связь с ACS, пи�
   await p.waitForFunction(() => document.querySelector('.a-dev__log li')?.textContent?.includes('Пинг 1.1.1.1'), null, { timeout: 8000 });
   await p.locator('[data-testid=device-mgmt]').screenshot({ path: resolve(SHOTS, '14-tr069-online.png') });
   // Пропавший роутер: «Не на связи», 5 дн, перезагрузка недоступна
-  await p.goto(URL + '#/ont/DAL-ONT-B020'); await p.waitForSelector('[data-testid=device-mgmt]');
+  await p.goto(URL + '#/ont/DLCM0210'); await p.waitForSelector('[data-testid=device-mgmt]');
   const dm = await p.locator('[data-testid=device-mgmt]').innerText();
   expect(dm.includes('Не на связи') && /Последний Inform: 5 дн назад/.test(dm), dm.slice(0, 200));
   expect(await p.locator('[data-testid=device-reboot]').isDisabled(), 'перезагрузка доступна для офлайн-роутера');
   // «Почему красное» в атласе показывает, что видит ACS
-  await p.goto(URL + '#/port/ORK-05-P04'); await p.waitForSelector('[data-testid=why-tr069]');
+  await p.goto(URL + '#/port/ORKSPN-MNS-ZHK2-2-P04'); await p.waitForSelector('[data-testid=why-tr069]');
   expect(/последний Inform 5 дн назад/.test(await p.locator('[data-testid=why-tr069]').innerText()), 'нет строки TR-069 в «Почему красное»');
   // Пульт: 5 шагов
   await p.locator('[data-testid=pult-toggle]').click(); await p.waitForSelector('[data-scenario=tr069]');
   await p.locator('[data-scenario=tr069]').click();
-  const views = ['#/ont/DAL-ONT-B020', '#/ont/DAL-ONT-B020', '#/ont/DAL-ONT-B020', '#/ont/DAL-ONT-B020', '#/port/ORK-05-P04'];
+  const views = ['#/ont/DLCM0210', '#/ont/DLCM0210', '#/ont/DLCM0210', '#/ont/DLCM0210', '#/port/ORKSPN-MNS-ZHK2-2-P04'];
   const who = ['Сетевой блок', 'Сетевой блок', 'Сетевой блок', 'Сетевой блок', 'Сетевой блок'];
   const texts: string[] = [];
   for (let i = 1; i <= 5; i++) {
@@ -602,11 +624,11 @@ await test('TR-069: паспорт показывает связь с ACS, пи�
   expect(/не на связи/.test(texts[0]) && /не достучался/.test(texts[1]) && /снова на связи/.test(texts[2]) && /получено 4/.test(texts[3]), texts.join(' | '));
   await p.screenshot({ path: resolve(SHOTS, '15-tr069-pult.png') });
   // Итог: роутер на связи, квартира ушла из «Требуют внимания»
-  await p.goto(URL + '#/ont/DAL-ONT-B020'); await p.waitForSelector('[data-testid=device-mgmt][data-state=online]', { timeout: 8000 });
+  await p.goto(URL + '#/ont/DLCM0210'); await p.waitForSelector('[data-testid=device-mgmt][data-state=online]', { timeout: 8000 });
   await p.goto(URL + '#/'); await p.waitForSelector('[data-testid=orders-table]');
   // Живое обновление: строка уходит без перезагрузки страницы
-  await p.waitForFunction(() => !document.querySelector('tr[data-line="DAL-ONT-B020"]'), null, { timeout: 10000 })
-    .catch(() => { throw new Error('кв. 20 осталась в Диспетчерской'); });
+  await p.waitForFunction(() => !document.querySelector('tr[data-line="DLCM0210"]'), null, { timeout: 10000 })
+    .catch(() => { throw new Error('кв. 10 осталась в Диспетчерской'); });
   // Сброс, чтобы следующие проверки шли на исходных данных
   await p.locator('[data-testid=pult-reset]').click(); await p.locator('[data-testid=pult-reset-confirm]').click();
   await p.waitForFunction(() => document.querySelector('[data-scenario=tr069] small')?.textContent === '0/5', null, { timeout: 15000 });
@@ -614,27 +636,26 @@ await test('TR-069: паспорт показывает связь с ACS, пи�
   return 'B001 пинг 4/4; B020 «5 дн назад» → пульт 5 шагов от имени сетевого блока → снова в сети, ушла из Диспетчерской';
 });
 
-await test('Карта: метки домов, ОРК, OLT и коммутатора; точка для дома без координат кликом по карте; без интернета — честное предупреждение', async () => {
+await test('Карта: метки домов, ОРК, OLT и коммутатора; точка дома уточняется кликом по карте; без интернета — честное предупреждение', async () => {
   const p = await newPage({ noIntro: true, lang: 'ru', viewport: { width: 1600, height: 950 } });
   await p.goto(URL + '#/map'); await p.getByRole('button', { name: 'Живая схема' }).click(); await p.waitForSelector('[data-testid=map]');  // по умолчанию — 3D-макет
   await p.waitForFunction(() => document.querySelectorAll('.mk[data-obj]').length >= 9, null, { timeout: 8000 });
   const objs = await p.locator('.mk[data-obj]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.obj));
-  for (const k of ['building:LOC-B-ALTYN', 'building:LOC-B-BEREKE', 'box:ORK-01', 'olt:OLT-01', 'switch:SW-01']) expect(objs.includes(k), `нет метки ${k}`);
+  for (const k of ['building:LOC-B-MNS-027', 'building:LOC-B-MNS-146', 'box:ORKSPN-MNS-1-3', 'olt:OLT-MNS', 'switch:SW-MNS']) expect(objs.includes(k), `нет метки ${k}`);
   // Коммутатор: модель, порты, шкаф, замки
-  await p.locator('[data-pick="switch:SW-01"]').click(); await p.waitForSelector('[data-testid=map-card][data-obj="switch:SW-01"]');
+  await p.locator('[data-pick="switch:SW-MNS"]').click(); await p.waitForSelector('[data-testid=map-card][data-obj="switch:SW-MNS"]');
   const sw = await p.locator('[data-testid=map-card]').innerText();
-  expect(/Портов/.test(sw) && /Шкаф/.test(sw) && /Замков/.test(sw) && sw.includes('OLT-01'), sw.slice(0, 300));
+  expect(/Портов/.test(sw) && /Шкаф/.test(sw) && /Замков/.test(sw) && sw.includes("OLT50"), sw.slice(0, 300));
   await p.locator('.mp-back').click();
-  // Дом без координат → «Указать на карте» → клик → сохранить → появилась метка и запись в истории
-  await p.locator('[data-pick="building:LOC-B-NOVAYA7"]').click(); await p.waitForSelector('[data-testid=map-card]');
-  expect((await p.locator('[data-testid=map-card]').innerText()).includes('Не указаны'), 'нет пометки «Не указаны»');
+  // ЖК ул. Целинная, 2 → «Указать на карте» → клик → сохранить → точка уточнена, запись в истории
+  await p.locator('[data-pick="building:LOC-B-MNS-146"]').click(); await p.waitForSelector('[data-testid=map-card]');
   await p.locator('[data-testid=map-pick]').click();
   const box = (await p.locator('[data-testid=map]').boundingBox())!;
   await p.mouse.click(box.x + 120, box.y + box.height - 160);
   await p.waitForSelector('[data-testid=map-pending]');
   await p.locator('[data-testid=map-save]').click();
   await p.waitForFunction(() => document.querySelector('[data-testid=map-msg]')?.textContent?.includes('Точка сохранена'), null, { timeout: 10000 });
-  await p.waitForFunction(() => document.querySelector('.mk[data-obj="building:LOC-B-NOVAYA7"]'), null, { timeout: 8000 });
+  await p.waitForFunction(() => document.querySelector('.mk[data-obj="building:LOC-B-MNS-146"]'), null, { timeout: 8000 });
   const coords = await p.locator('[data-testid=map-coords]').innerText();
   expect(/^5\d\.\d{6}, \d{2}\.\d{6}$/.test(coords.trim()), coords);
   await p.screenshot({ path: resolve(SHOTS, '13-map.png') });
@@ -650,12 +671,14 @@ await test('Карта: метки домов, ОРК, OLT и коммутато
 
 await test('Атлас: каждое звено цепочки объясняет «что это и зачем»; счётчики подсвечивают квартиры; красная квартира объясняет причину и перепроверяется', async () => {
   const p = await newPage({ noIntro: true, lang: 'ru', viewport: { width: 1600, height: 1000 } });
-  await p.goto(URL + '#/port/ORK-05-P04'); await p.waitForSelector('[data-testid=port-card]');
-  // Красная кв. 20 (ЖК «Береке»): причина, что сделать, кто отвечает
+  await p.goto(URL + '#/port/ORKSPN-MNS-ZHK2-2-P04'); await p.waitForSelector('[data-testid=port-card]');
+  // Красная кв. 10 (ЖК ул. Целинная, 2, подъезд 2): причина, что сделать, кто отвечает
   const why = await p.locator('[data-testid=why-red]').innerText();
   expect(why.includes('электропитание') && why.includes('Сетевой блок'), why);
-  // Звенья цепочки
-  for (const k of ['olt', 'odf', 'splitter', 'box', 'ont']) {
+  // Звенья цепочки: в сети Маншука нет ODF-шкафа (OLT → сплиттер → ОРКСПн → ONT), звено ODF не показывается
+  const links = await p.locator('[data-testid=scheme] [data-chain]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.chain));
+  expect(links.join(',') === 'olt,splitter,box,ont', `звенья: ${links}`);
+  for (const k of ['olt', 'splitter', 'box', 'ont']) {
     await p.locator(`[data-chain=${k}]`).first().click();
     await p.waitForSelector(`[data-testid=chain-info][data-chain=${k}]`);
     const txt = await p.locator('[data-testid=chain-info]').innerText();
@@ -671,21 +694,23 @@ await test('Атлас: каждое звено цепочки объясняе�
     expect(await p.locator('[data-testid=chain-why-text]').count() === 0, `${k}: не свернулось`);
   }
   const ont = await p.locator('[data-testid=chain-info]').innerText();
-  expect(ont.includes('DAL-ONT-B020'), 'звено ONT не показало роутер выбранного порта');
+  expect(ont.includes('DLCM0210'), 'звено ONT не показало роутер выбранного порта');
   await p.locator('[data-testid=chain-info] .mp-back').click();
   // Подсветка «Free 1 Мбит»: остальные квартиры приглушены
   await p.locator('[data-hl=free1]').click();
+  // Приглушены ровно квартиры не в «Free 1 Мбит»: кв. 8, 17 (договоры ORD-2102/2103), красная кв. 10 и кв. 3, если дубль ORD-2101 не удалён сбросом пульта
   const dim = await p.locator('.a-apt.is-dim').count();
-  expect(dim === 4, `приглушено ${dim} (ожидалось 4: кв. 3, 8, 21, 20)`);
+  const notFree = await p.locator('.a-apt:not([data-state="free1"])').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.apt));
+  expect(dim === notFree.length && ['8', '17', '10'].every((n) => notFree.includes(n)), `приглушено ${dim}, не Free 1 Мбит: кв. ${notFree}`);
   // Смена дома сбрасывает подсветку
-  await p.locator('.w-seg button', { hasText: 'Алтын Дала' }).click(); await p.waitForTimeout(400);
+  await p.locator('.w-seg button', { hasText: 'Атамекен' }).click(); await p.waitForTimeout(400);
   expect(await p.locator('.a-apt.is-dim').count() === 0, 'подсветка не сбросилась при смене дома');
   // Перепроверка красной квартиры через MCP → квартира перестаёт быть красной
-  await p.goto(URL + '#/port/ORK-05-P04'); await p.waitForSelector('[data-testid=why-recheck]');
+  await p.goto(URL + '#/port/ORKSPN-MNS-ZHK2-2-P04'); await p.waitForSelector('[data-testid=why-recheck]');
   await p.locator('[data-testid=why-recheck]').click();
-  await p.waitForFunction(() => document.querySelector('[data-apt="20"]')?.getAttribute('data-state') === 'free1', null, { timeout: 10000 });
+  await p.waitForFunction(() => document.querySelector('[data-apt="10"]')?.getAttribute('data-state') === 'free1', null, { timeout: 10000 });
   await p.context().close();
-  return '5 звеньев с объяснением; подсветка квартир; «почему красное» для кв. 20 и перепроверка через MCP';
+  return '4 звена (в Маншуке без ODF) с объяснением; подсветка квартир; «почему красное» для кв. 10 и перепроверка через MCP';
 });
 
 await browser.close();
