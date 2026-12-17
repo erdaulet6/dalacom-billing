@@ -18,7 +18,8 @@ export const SCREEN_ROLES: Record<Page, R[]> = {
   orders: ['noc', 'viewer', 'crm_manager'],                             // 2 Заказы → карточка заказа (менеджер CRM — только чтение, бриф 03 «Кто работает»)
   network: ['noc', 'engineer', 'viewer'],                               // 3 Атлас сети
   map: ['noc', 'engineer', 'installer', 'field_lead', 'viewer'],        // 3а Схема села
-  equipment: ['noc', 'storekeeper'],                                    // 4 УТО → паспорт ONT
+  equipment: ['noc', 'storekeeper'],
+  issue: ['noc', 'storekeeper'],                                        // 17.12 «Выдать инсталлятору» — отдельная страница склада (выдаёт кладовщик; сервер проверяет право issue_terminal)                                    // 4 УТО → паспорт ONT
   limits: ['noc', 'viewer'],                                            // 5 Ограничения и белый список
   uploads: ['noc', 'engineer'],                                         // 6 Загрузки и расхождения учёта
   faults: ['noc', 'viewer', 'engineer', 'crm_manager'],                 // 7 Аварии → карточка проблемы (15.12: инженер — диагностика и проверка, контакт-центр — просмотр)
@@ -44,6 +45,7 @@ const I = {
   scheme: { p: 'map', label: ['Схема села', 'Ауыл сызбасы'], icon: 'home' },
   faults: { p: 'faults', label: ['Аварии', 'Апаттар'], icon: 'alert' },
   uto: { p: 'equipment', label: ['УТО', 'ТЖЕ'], icon: 'ont' },
+  issue: { p: 'issue', label: ['Выдать инсталлятору', 'Инсталляторға беру'], icon: 'user' },
   limits: { p: 'limits', label: ['Ограничения', 'Шектеулер'], icon: 'lock' },
   uploads: { p: 'uploads', label: ['Загрузки', 'Жүктеулер'], icon: 'download' },
   myday: { p: 'myday', label: ['Мой день', 'Менің күнім'], icon: 'user' },
@@ -58,12 +60,12 @@ const I = {
 export const NAV: Record<string, { tabs: Item[]; more: Item[] }> = {
   noc: { tabs: [I.disp, I.orders, I.net, I.atlas, I.faults], more: [I.overview, I.uto, I.limits, I.uploads] },
   engineer: { tabs: [I.overview, I.atlas, I.netedit, I.uploads, I.net, I.faults], more: [] },
-  storekeeper: { tabs: [I.uto], more: [] },
+  storekeeper: { tabs: [I.uto, I.issue], more: [] },
   installer: { tabs: [I.myday, I.mat], more: [] },
   field_lead: { tabs: [I.board], more: [] },
   viewer: { tabs: [I.overview, I.orders, I.faults], more: [I.atlas, I.limits] },
   crm_manager: { tabs: [I.orders], more: [] },
-  admin: { tabs: [I.disp, I.orders, I.net, I.faults, I.uto, I.limits, I.uploads], more: [I.board, I.overview, I.atlas, I.netedit, I.scheme, I.log, I.integ] },   // 15.12: «Мой день» инсталлятора — в его приложении, не в меню администратора
+  admin: { tabs: [I.disp, I.orders, I.net, I.faults, I.uto, I.issue, I.limits, I.uploads], more: [I.board, I.overview, I.atlas, I.netedit, I.scheme, I.log, I.integ] },   // 15.12: «Мой день» инсталлятора — в его приложении, не в меню администратора
 };
 export const navOf = (role?: string) => NAV[role ?? ''] ?? NAV.viewer;
 /** Первая вкладка роли — стартовый экран. */

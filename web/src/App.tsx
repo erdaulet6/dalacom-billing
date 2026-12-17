@@ -11,7 +11,7 @@ import { MapView } from './mapview.tsx';
 import { NetOverviewPage } from './netoverview.tsx';
 import { AtlasPage } from './atlasmap.tsx';
 import { NetEditPage } from './netedit.tsx';
-import { PassportActions, ActorChip, UtoPanel } from './uto.tsx';
+import { PassportActions, ActorChip, UtoPanel, IssuePage } from './uto.tsx';
 import { WorkPage } from './wfm.tsx';
 import { FaultsPage, LimitsPage, UploadsPage, OverviewPage, NoAccess, SchemePage } from './oss.tsx';
 import { canSee, homeOf, navOf, navLabel, MORE_LABEL, NO_ACCESS } from './screens.ts';
@@ -406,6 +406,7 @@ export function App() {
               {route.page === 'equipment' && (route.id
                 ? <Passport t={t} lang={lang} snap={snap} serial={route.id} go={go} />
                 : <Registry t={t} lang={lang} snap={snap} go={go} />)}
+              {route.page === 'issue' && <IssuePage lang={lang} snap={snap} header={hdr} />}
               {route.page === 'orders' && <Orders t={t} lang={lang} snap={snap} orderId={route.id} go={go} />}
               {route.page === 'log' && <Journal t={t} lang={lang} snap={snap} go={go} />}
               {route.page === 'map' && <SchemePage lang={lang} header={hdr} focus={route.id} live={<MapView snap={snap} focus={route.id} />} />}
