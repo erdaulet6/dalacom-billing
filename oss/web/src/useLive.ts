@@ -66,7 +66,7 @@ export function useLiveSnapshot(enabled = true) {
 }
 
 export type Page = 'main' | 'network' | 'map' | 'equipment' | 'orders' | 'log' | 'integration' | 'login' | 'profile' | 'work'
-  | 'myday' | 'materials' | 'board' | 'faults' | 'limits' | 'uploads' | 'overview' | 'atlas' | 'netedit';
+  | 'myday' | 'materials' | 'board' | 'faults' | 'limits' | 'uploads' | 'overview' | 'atlas' | 'netedit' | 'issue';
 export const PAGES: Page[] = ['main', 'network', 'equipment', 'orders', 'log', 'integration'];
 /** Маршрут = раздел + (необязательно) выбранный объект. Старые URL сохранены. */
 export type Route = { page: Page; id?: string };
@@ -86,7 +86,8 @@ export function parseHash(h: string): Route {
     case 'uploads': return { page: 'uploads', id };
     case 'overview': return { page: 'overview' };
     case 'atlas': return id ? { page: 'atlas', id } : { page: 'atlas' };
-    case 'netedit': return id ? { page: 'netedit', id } : { page: 'netedit' };   // 15.12 «Конструктор сети»   // #/atlas/box:<ОРК> | building:<дом> | t:<территория>
+    case 'netedit': return id ? { page: 'netedit', id } : { page: 'netedit' };   // 15.12 «Конструктор сети»
+    case 'issue': return { page: 'issue' };   // 17.12 «Склад → Выдать инсталлятору»   // #/atlas/box:<ОРК> | building:<дом> | t:<территория>
     case 'scheme': return id ? { page: 'map', id } : { page: 'map' };   // #/scheme/box:<ОРК> или t:<территория> — карта с фокусом
     case 'network': return id ? { page: 'network', id } : { page: 'network' };
     case 'port': return { page: 'network', id };
@@ -115,6 +116,7 @@ export function toHash(r: Route): string {
     case 'overview': return '#/overview';
     case 'atlas': return r.id ? `#/atlas/${e(r.id)}` : '#/atlas';
     case 'netedit': return r.id ? `#/netedit/${e(r.id)}` : '#/netedit';
+    case 'issue': return '#/issue';
     case 'network': return r.id ? `#/port/${e(r.id)}` : '#/network';
     case 'equipment': return r.id ? `#/ont/${e(r.id)}` : '#/equipment';
     case 'orders': return r.id ? `#/order/${e(r.id)}` : '#/orders';

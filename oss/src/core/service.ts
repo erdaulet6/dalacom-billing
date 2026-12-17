@@ -2916,7 +2916,8 @@ export function createService(db: Db) {
     if (!serial) fail('VALIDATION_ERROR', 'Пустой серийный номер.');
     const valid = SERIAL_RE.test(serial);
     const t = q.terminal(serial);
-    return { serial, valid, exists: !!t, status: t?.status ?? null, status_label: t ? LABEL_RU.terminal[t.status] : null,
+    return { serial, valid, exists: !!t, status: t?.status ?? null, status_label: t ? LABEL_RU.terminal[t.status] : null, kind: t?.kind ?? null, model: t?.model ?? null,
+      warehouse_id: t?.warehouse_id ?? null, installer_id: t?.installer_id ?? null, pending: !!t?.pending_to, reserved_wo: t?.reserved_wo ?? null,
       holder: t ? (t.installer_id ? whoName('installer', t.installer_id) : t.pending_to ? `→ ${whoName(t.pending_to.startsWith('WH-') ? 'warehouse' : 'installer', t.pending_to)}` : t.warehouse_id ? whoName('warehouse', t.warehouse_id) : null) : null,
       message: !valid ? `«${serial}» — латинские буквы, цифры и дефис, 4–40 знаков.` : t ? `${serial} уже есть в учёте: «${LABEL_RU.terminal[t.status]}». Повторное оприходование запрещено.` : `${serial} — новый, можно оприходовать.` };
   }
@@ -3361,7 +3362,7 @@ export function createService(db: Db) {
     }
   }
   /** Массовая выдача со склада инсталлятору: свободно в личный запас или под наряд; одним документом, приём подтверждает инсталлятор. */
-  function issueBulk(ctx: Ctx, input: { installer_id: string; warehouse_id: string; spec_id?: string | null; count?: number; serials?: string[]; work_order_id?: string | null; basis?: string | null; materials?: unknown }) {
+  function issueBulk(ctx: Ctx, input: { installer_id: string; warehouse_id: string; spec_id?: string | null; count?: number; kind?: string; serials?: string[]; work_order_id?: string | null; basis?: string | null; materials?: unknown }) {
     return tx(db, () => {
       const inst = q.installer(input.installer_id) ?? fail('INSTALLER_NOT_FOUND', `Инсталлятор ${input.installer_id} не найден.`, { installer_id: input.installer_id });
       const wh = q.warehouse(input.warehouse_id) ?? fail('VALIDATION_ERROR', `Склад ${input.warehouse_id} не найден.`, { warehouse_id: input.warehouse_id });
@@ -3370,6 +3371,10 @@ export function createService(db: Db) {
       let rows: TerminalRow[] = [];
       const avail = (st: string) => st === 'in_stock' || st === 'ready_for_reuse';
       const n = Math.floor(Number(input.count ?? 0));
+      // 17.12: «выбрать N» — ONT, Wi-Fi роутеры или Mesh (вид оборудования УТО); по серийным номерам выдаётся любое оборудование склада
+      const KIND_N_RU: Record<string, string> = { ONT: 'ONT', WIFI_ROUTER: 'Wi-Fi роутеров', MESH: 'Mesh-модулей' };
+      const kindN = String(input.kind ?? 'ONT').toUpperCase();
+      if (!KIND_N_RU[kindN]) fail('VALIDATION_ERROR', 'Вид оборудования: ONT, WIFI_ROUTER или MESH.', { kind: input.kind });
       if (input.serials?.length) {
         const list = [...new Set(input.serials.map((x) => up(serialFromQr(String(x)))))];
         rows = list.map((x) => q.terminal(x) ?? fail('TERMINAL_NOT_FOUND', `${x} нет в реестре УТО.`, { serial: x }));
@@ -3379,8 +3384,8 @@ export function createService(db: Db) {
         // «выбрать N доступных»: серийные номера подбирает система (по дате поступления) и записывает в документ; без модели — любые ONT склада
         rows = (input.spec_id
           ? db.prepare(`SELECT * FROM terminals WHERE warehouse_id = ? AND spec_id = ? AND status IN ('in_stock','ready_for_reuse') ORDER BY received_on, serial LIMIT ?`).all(wh.id, input.spec_id, n)
-          : db.prepare(`SELECT * FROM terminals WHERE warehouse_id = ? AND kind = 'ONT' AND status IN ('in_stock','ready_for_reuse') ORDER BY received_on, serial LIMIT ?`).all(wh.id, n)) as unknown as TerminalRow[];
-        if (rows.length < n) fail('NOT_ENOUGH_STOCK', `На ${wh.name} ${input.spec_id ? `модели ${input.spec_id}` : 'ONT'} доступно ${rows.length} шт., запрошено ${n}.`, { available: rows.length, requested: n });
+          : db.prepare(`SELECT * FROM terminals WHERE warehouse_id = ? AND kind = ? AND status IN ('in_stock','ready_for_reuse') ORDER BY received_on, serial LIMIT ?`).all(wh.id, kindN, n)) as unknown as TerminalRow[];
+        if (rows.length < n) fail('NOT_ENOUGH_STOCK', `На ${wh.name} ${input.spec_id ? `модели ${input.spec_id}` : KIND_N_RU[kindN]} доступно ${rows.length} шт., запрошено ${n}.`, { available: rows.length, requested: n });
       } else if (!lines.length) fail('VALIDATION_ERROR', 'Укажите серийные номера ONT (или количество — система подберёт номера) и/или расходники.');
       // расходники: только из реального остатка склада; выдача списывает остаток сразу (в пути до подтверждения приёма), отказ/недостача — возврат на склад
       const short = lines.filter((l) => whStock(wh.id, l.material_id) < l.qty);
@@ -3397,7 +3402,7 @@ export function createService(db: Db) {
         note: `${basis}: передан ${inst.name} — ждёт подтверждения приёма` });
       const mt = lines.map((l) => `${l.name} ${l.qty} ${l.unit}`).join(', ');
       return { document: doc, state: 'pending', count: rows.length, installer_id: inst.id, warehouse_id: wh.id, work_order_id: wo?.id ?? null, serials: rows.map((t) => t.serial), materials: lines,
-        message: `${doc}: ${rows.length ? `ONT ${rows.length} шт.` : ''}${rows.length && mt ? ' + ' : ''}${mt} переданы ${inst.name.replace(/^Инсталлятор\s+/, '')} — ждут подтверждения приёма.` };
+        message: `${doc}: ${rows.length ? `${[...new Set(rows.map((t) => t.kind))].map((k) => ({ ONT: 'ONT', WIFI_ROUTER: 'Wi-Fi роутер', MESH: 'Mesh' } as Record<string, string>)[k] ?? k).join(', ')} ${rows.length} шт.` : ''}${rows.length && mt ? ' + ' : ''}${mt} переданы ${inst.name.replace(/^Инсталлятор\s+/, '')} — ждут подтверждения приёма.` };
     });
   }
   /** Получатель подтверждает приём документа: ответственность переходит к нему. Отказ — устройства возвращаются отправителю. */

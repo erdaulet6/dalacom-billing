@@ -426,7 +426,7 @@ export function UtoPanel({ lang, snap }: { lang: Lang; snap: Snap }) {
         <div className="uto-pg__acts">
           {canDo('receive_terminals') && <button type="button" className="a-btn uto-pg__outline" onClick={() => setDlg('receive')} data-uto="receive-new"><Icon name="box" />{T('Поступление', 'Кіріс')}</button>}
           {canDo('receive_terminals') && <DemoStockButton lang={lang} wh={wh} onDone={reload} />}
-          {canDo('issue_terminal') && <button type="button" className="a-btn a-btn--primary" onClick={() => setDlg('issue')} data-uto="issue-new"><Icon name="user" />{T('Выдать инсталлятору', 'Инсталляторға беру')}</button>}
+          {canDo('issue_terminal') && <button type="button" className="a-btn a-btn--primary" onClick={openIssuePage} data-uto="issue-new"><Icon name="user" />{T('Выдать инсталлятору', 'Инсталляторға беру')}</button>}
           {more.length > 0 && <div className="uto-pg__more" ref={menuRef}>
             <button type="button" className="uto-pg__dots" aria-haspopup="menu" aria-expanded={menu} aria-label={T('Другие действия', 'Басқа әрекеттер')} onClick={() => setMenu(!menu)} data-uto="more">
               <span aria-hidden="true">…</span>{dash.pending_returns ? <i className="uto-pg__dot" /> : null}</button>
@@ -712,47 +712,114 @@ function ReceiptsTab({ lang, v, onNew }: { lang: Lang; v: unknown; onNew: () => 
   </>;
 }
 
+/** 17.12: выдача — отдельная страница «Склад → Выдать инсталлятору»; внутри консоли портала — страница консоли (меню подсвечивает пункт) */
+function openIssuePage() {
+  try { if (window.top && window.top !== window && window.top.location.origin === location.origin && /^#\/(uto|oss-)/.test(window.top.location.hash)) { window.top.location.hash = '#/oss-issue'; return; } } catch { /* другой источник */ }
+  location.hash = '#/issue';
+}
+/** 17.12: страница «Выдать инсталлятору»: выдача (оборудование + расходники) и документы выдачи — ждут подтверждения и последние */
+export function IssuePage({ lang, snap, header }: { lang: Lang; snap: Snap; header: (title: string, sub: ReactNode, right?: ReactNode) => ReactNode }) {
+  const kk = lang === 'kk';
+  const T = (ru: string, kz: string) => (kk ? kz : ru);
+  const [n, setN] = useState(0);
+  const v = `${snap.version}:${n}`;
+  return <>
+    {header(T('Выдать инсталлятору', 'Инсталляторға беру'), T('ONT, Wi-Fi роутеры, Mesh и расходники — документом ДП; инсталлятор подтверждает приём в приложении. Где и у кого что находится — «Склад → Оборудование».', 'ONT, Wi-Fi роутерлер, Mesh және шығын материалдары — ДП құжатымен; инсталлятор қосымшада растайды.'))}
+    {canDo('issue_terminal') ? <div className="uto-issuepage"><IssueBox lang={lang} snap={snap} v={v} onDone={() => setN((x) => x + 1)} /></div>
+      : <p className="a-note">{T('Выдачу оформляет кладовщик (право «Выдача инсталлятору»).', 'Беруді қоймашы рәсімдейді.')}</p>}
+    <MoveList lang={lang} v={v} fixed={{ direction: 'to_installer', state: 'pending' }} title={T('Выдачи: ждут подтверждения инсталлятором', 'Беру: инсталлятордың растауын күтуде')} />
+    <MoveList lang={lang} v={v} fixed={{ direction: 'to_installer' }} title={T('Последние выдачи', 'Соңғы берулер')} />
+  </>;
+}
+
 /* ── выдача инсталлятору: ONT (серийные номера или «выбрать N») + расходники → «Отправить на подтверждение» ── */
 function IssueBox({ lang, snap, v, onDone }: { lang: Lang; snap: Snap; v: unknown; onDone: () => void }) {
   const kk = lang === 'kk';
   const T = (ru: string, kz: string) => (kk ? kz : ru);
   const warehouses: any[] = snap.stock?.warehouses ?? [];
-  const [inst, setInst] = useState(''), [wh, setWh] = useState(warehouses.find((w) => w.id === 'WH-CENTRAL')?.id ?? warehouses[0]?.id ?? ''), [spec, setSpec] = useState(''), [count, setCount] = useState('');
+  const [inst, setInst] = useState(''), [wh, setWh] = useState(warehouses.find((w) => w.id === 'WH-CENTRAL')?.id ?? warehouses[0]?.id ?? ''), [spec, setSpec] = useState(''), [count, setCount] = useState(''), [kind, setKind] = useState('ONT');
   const [scan, setScan] = useState(''), [one, setOne] = useState('');
+  // 17.12: каждый отсканированный номер проверяется сразу — есть ли в учёте, ONT ли это, лежит ли на выбранном складе и свободен ли
+  const [checks, setChecks] = useState<Record<string, { ok: boolean; text: string; kind?: string } | 'wait'>>({});
+  const [paste, setPaste] = useState(false), [pasteText, setPasteText] = useState('');
+  const scanRef = useRef<HTMLInputElement>(null);
   const [qty, setQty] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null), [busy, setBusy] = useState(false);
   const [m] = useApi<any>(`/api/uto/materials?warehouse_id=${encodeURIComponent(wh)}`, v);
-  const [avail] = useApi<any>(wh ? `/api/uto/list?bucket=warehouses&kind=ONT&warehouse_id=${encodeURIComponent(wh)}&limit=1` : null, v);
-  const specs: any[] = (snap.catalog?.resource_specifications ?? []).filter((s: any) => s.category === 'ont');
+  const [avail] = useApi<any>(wh ? `/api/uto/list?bucket=warehouses&kind=${kind}&warehouse_id=${encodeURIComponent(wh)}&limit=1` : null, v);
+  const KINDS: Array<[string, string, string]> = [['ONT', 'ONT', 'ONT'], ['WIFI_ROUTER', 'Wi-Fi роутер', 'Wi-Fi роутер'], ['MESH', 'Mesh-модуль', 'Mesh-модуль']];
+  const kindRu = (k: string) => KINDS.find((x) => x[0] === k)?.[kk ? 2 : 1] ?? k;
+  const specs: any[] = (snap.catalog?.resource_specifications ?? []).filter((s: any) => (kind === 'ONT' ? s.category === 'ont' : s.category === 'cpe' && (kind === 'MESH' ? /mesh/i.test(`${s.id} ${s.name}`) : !/mesh/i.test(`${s.id} ${s.name}`))));
   const serials = splitList(scan).map(snOf);
+  const verdict = (j: any): { ok: boolean; text: string; kind?: string } => {
+    if (!j.valid) return { ok: false, text: T('неверный формат номера', 'нөмір пішімі қате') };
+    if (!j.exists) return { ok: false, text: T('нет в учёте — сначала оприходовать', 'есепте жоқ — алдымен кіріске алу') };
+    if (!['ONT', 'WIFI_ROUTER', 'MESH'].includes(j.kind)) return { ok: false, text: T(`не выдаётся инсталлятору (${j.kind})`, `инсталляторға берілмейді (${j.kind})`) };
+    if (j.pending) return { ok: false, text: T('уже передан, ждёт подтверждения', 'берілген, растауды күтуде') };
+    if (j.reserved_wo) return { ok: false, text: T(`зарезервирован под наряд ${j.reserved_wo}`, `${j.reserved_wo} нарядына брондалған`) };
+    if (!['in_stock', 'ready_for_reuse'].includes(j.status)) return { ok: false, text: `${j.status_label}${j.holder ? ` · ${j.holder}` : ''}` };
+    if (j.warehouse_id !== wh) return { ok: false, text: T(`на другом складе: ${j.holder ?? j.warehouse_id}`, `басқа қоймада: ${j.holder ?? j.warehouse_id}`) };
+    return { ok: true, text: `${kindRu(j.kind)} · ${j.model ?? ''} · ${T('на этом складе', 'осы қоймада')}`, kind: j.kind };
+  };
+  const checkOne = (sn: string) => {
+    setChecks((c) => ({ ...c, [sn]: 'wait' }));
+    fetch(`/api/uto/check-serial?serial=${encodeURIComponent(sn)}`).then((r) => r.json()).then((j) => setChecks((c) => ({ ...c, [sn]: j.ok === false ? { ok: false, text: j.error?.message ?? 'Ошибка' } : verdict(j) })))
+      .catch(() => setChecks((c) => ({ ...c, [sn]: { ok: false, text: T('нет связи с сервером', 'сервермен байланыс жоқ') } })));
+  };
+  useEffect(() => { for (const sn of serials) checkOne(sn); }, [wh]);   // склад сменили — перепроверить весь список
+  const addSerials = (raw: string) => {
+    const add = splitList(raw).map(snOf).filter((x) => x && !serials.includes(x));
+    const uniq = [...new Set(add)];
+    if (!uniq.length) return;
+    setScan((p) => [p, ...uniq].filter(Boolean).join('\n'));
+    for (const sn of uniq) checkOne(sn);
+  };
+  const removeSerial = (sn: string) => setScan(serials.filter((x) => x !== sn).join('\n'));
+  const bad = serials.filter((sn) => { const c = checks[sn]; return c && c !== 'wait' && !c.ok; });
+  const waiting = serials.some((sn) => checks[sn] === 'wait');
   const mats = Object.entries(qty).filter(([, q]) => Number(q) > 0).map(([material_id, q]) => ({ material_id, qty: Number(q) }));
   const onHand = (id: string) => m?.warehouses?.[0]?.items?.find((i: any) => i.id === id)?.qty ?? 0;
   const go = async () => {
     setBusy(true); setMsg(null);
     try {
-      const j = await api('/api/uto/issue_bulk', { installer_id: inst, warehouse_id: wh, spec_id: spec || null, ...(serials.length ? { serials } : count ? { count: Number(count) } : {}), materials: mats });
-      setMsg({ ok: true, text: j.message }); setScan(''); setCount(''); setQty({}); onDone();
+      const j = await api('/api/uto/issue_bulk', { installer_id: inst, warehouse_id: wh, spec_id: spec || null, ...(serials.length ? { serials } : count ? { count: Number(count), kind } : {}), materials: mats });
+      setMsg({ ok: true, text: j.message }); setScan(''); setChecks({}); setCount(''); setQty({}); onDone();
     } catch (e: any) { setMsg({ ok: false, text: e.message }); }
     setBusy(false);
   };
   return (
     <div className="a-card uto-iss" data-testid="uto-issue">
-      <h3 className="a-h3">{T('Выдача инсталлятору', 'Инсталляторға беру')}</h3>
       <div className="uto-iss__g">
         <Field label={T('Инсталлятор', 'Инсталлятор')}><select value={inst} onChange={(e) => setInst(e.target.value)}><option value="">—</option>{(snap.installers as any[]).map((i) => <option key={i.id} value={i.id}>{i.name.replace(/^Инсталлятор\s+/, '')}</option>)}</select></Field>
-        <Field label={T('Склад', 'Қойма')} hint={avail ? `${T('ONT доступно', 'ONT қолжетімді')}: ${nf(avail.total)}` : undefined}><select value={wh} onChange={(e) => setWh(e.target.value)}>{warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></Field>
-        <Field label={T('Модель ONT (для «выбрать N»)', 'ONT моделі («N таңдау» үшін)')}><select value={spec} onChange={(e) => setSpec(e.target.value)}><option value="">{T('любая', 'кез келген')}</option>{specs.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
+        <Field label={T('Склад', 'Қойма')} hint={avail ? `${kindRu(kind)} ${T('доступно', 'қолжетімді')}: ${nf(avail.total)}` : undefined}><select value={wh} onChange={(e) => setWh(e.target.value)}>{warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></Field>
+        <Field label={T('Оборудование (для «выбрать N»)', 'Жабдық («N таңдау» үшін)')}><select value={kind} onChange={(e) => { setKind(e.target.value); setSpec(''); }} data-uto="issue-kind">{KINDS.map(([k, ru, kz]) => <option key={k} value={k}>{kk ? kz : ru}</option>)}</select></Field>
+        <Field label={T('Модель (для «выбрать N»)', 'Моделі («N таңдау» үшін)')}><select value={spec} onChange={(e) => setSpec(e.target.value)}><option value="">{T('любая', 'кез келген')}</option>{specs.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
         <Field label={T('или выбрать N доступных', 'немесе N қолжетімдіні таңдау')} hint={T('серийные номера подберёт система и запишет в документ', 'сериялық нөмірлерді жүйе таңдап, құжатқа жазады')}><input type="number" min={1} value={count} onChange={(e) => setCount(e.target.value)} disabled={serials.length > 0} /></Field>
       </div>
-      <Field label={T('ONT: серийные номера (скан по одному, Enter)', 'ONT: сериялық нөмірлер (бір-бірден сканерлеу, Enter)')} hint={serials.length ? `${T('в списке', 'тізімде')}: ${serials.length}` : undefined}>
-        <input value={one} onChange={(e) => setOne(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); const s0 = snOf(one); if (s0 && !serials.includes(s0)) setScan((p) => `${p}${p ? '\n' : ''}${s0}`); setOne(''); } }} spellCheck={false} autoComplete="off" placeholder="DALACOM:ONT:… / HWTC…" /></Field>
-      <textarea rows={3} value={scan} onChange={(e) => setScan(e.target.value)} spellCheck={false} aria-label={T('Список серийных номеров', 'Сериялық нөмірлер тізімі')} />
+      <Field label={T('Оборудование по серийному номеру (ONT, Wi-Fi роутер, Mesh)', 'Жабдық сериялық нөмір бойынша (ONT, Wi-Fi роутер, Mesh)')}
+        hint={T('Поставьте курсор в поле и отсканируйте наклейку устройства (QR или штрихкод) — сканер сам введёт номер и нажмёт Enter. Без сканера: наберите номер и нажмите Enter или «Добавить». Каждый номер сразу проверяется и появляется в списке ниже.',
+          'Курсорды өріске қойып, ONT жапсырмасын сканерлеңіз — сканер нөмірді өзі енгізіп, Enter басады. Сканерсіз: нөмірді теріп, Enter немесе «Қосу» басыңыз. Әр нөмір бірден тексеріледі.')}>
+        <span className="uto-scan">
+          <input ref={scanRef} value={one} onChange={(e) => setOne(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addSerials(one); setOne(''); } }} spellCheck={false} autoComplete="off" placeholder={T('Отсканируйте или введите серийный номер', 'Сканерлеңіз немесе сериялық нөмірді енгізіңіз')} data-uto="issue-scan" aria-label={T('Серийный номер ONT', 'ONT сериялық нөмірі')} />
+          <button type="button" className="a-btn a-btn--ghost" disabled={!one.trim()} onClick={() => { addSerials(one); setOne(''); scanRef.current?.focus(); }}>{T('Добавить', 'Қосу')}</button>
+        </span></Field>
+      {serials.length > 0 ? <ul className="uto-scanlist" data-testid="uto-scan-list" aria-live="polite">
+        {serials.map((sn, i) => { const c = checks[sn]; return <li key={sn} className={c === 'wait' || !c ? '' : c.ok ? 'is-ok' : 'is-bad'}>
+          <span className="uto-scanlist__n">{i + 1}</span><b className="w-mono">{sn}</b>
+          <span className="uto-scanlist__s">{c === 'wait' || !c ? T('проверяем…', 'тексерілуде…') : c.text}</span>
+          <button type="button" className="uto-scanlist__x" aria-label={`${T('Убрать', 'Алып тастау')} ${sn}`} onClick={() => removeSerial(sn)}><Icon name="close" /></button></li>; })}
+      </ul> : <p className="uto-scanempty">{T('Список пуст. Отсканируйте устройство — номер появится здесь. Либо укажите количество в поле «выбрать N доступных» — номера подберёт система.', 'Тізім бос. Құрылғыны сканерлеңіз — нөмір осында шығады. Немесе «N қолжетімдіні таңдау» өрісінде санын көрсетіңіз.')}</p>}
+      {serials.length > 0 && <p className={bad.length ? 'u-err' : 'w-muted'}>{T('В списке', 'Тізімде')}: {serials.length}{(() => { const by: Record<string, number> = {}; for (const sn of serials) { const c = checks[sn]; if (c && c !== 'wait' && c.ok && (c as any).kind) by[(c as any).kind] = (by[(c as any).kind] ?? 0) + 1; } const t = Object.entries(by).map(([k, n]) => `${kindRu(k)} ${n}`).join(', '); return t ? ` (${t})` : ''; })()}{bad.length ? ` · ${T('с ошибкой', 'қатемен')} ${bad.length} — ${T('уберите их, иначе выдача не пройдёт', 'оларды алып тастаңыз')}` : ''}</p>}
+      {serials.length > 1 && <button type="button" className="uto-pastebtn" onClick={() => { if (confirm(T(`Очистить список (${serials.length})?`, `Тізімді тазалау (${serials.length})?`))) { setScan(''); setChecks({}); } }}>{T('Очистить список', 'Тізімді тазалау')}</button>}
+      <button type="button" className="uto-pastebtn" aria-expanded={paste} onClick={() => setPaste(!paste)}>{paste ? T('Скрыть вставку списком', 'Тізіммен қоюды жасыру') : T('Вставить несколько номеров списком', 'Бірнеше нөмірді тізіммен қою')}</button>
+      {paste && <div className="uto-paste"><textarea rows={3} value={pasteText} onChange={(e) => setPasteText(e.target.value)} spellCheck={false} placeholder={T('Номера через пробел, запятую или с новой строки', 'Нөмірлер бос орын, үтір немесе жаңа жол арқылы')} aria-label={T('Список серийных номеров', 'Сериялық нөмірлер тізімі')} />
+        <button type="button" className="a-btn a-btn--ghost a-btn--sm" disabled={!pasteText.trim()} onClick={() => { addSerials(pasteText); setPasteText(''); setPaste(false); }}>{T('Добавить в список', 'Тізімге қосу')}</button></div>}
       <h4 className="uto-h4">{T('Расходные материалы', 'Шығын материалдары')}</h4>
       <div className="uto-iss__g">
         {(m?.catalog ?? []).map((c: any) => <Field key={c.id} label={`${c.name}, ${c.unit}`} hint={`${T('на складе', 'қоймада')}: ${nf(onHand(c.id))} ${c.unit}`}><input type="number" min={0} inputMode="decimal" value={qty[c.id] ?? ''} onChange={(e) => setQty({ ...qty, [c.id]: e.target.value })} /></Field>)}
       </div>
-      <div className="uto-p__bar"><button type="button" className="a-btn a-btn--primary" disabled={busy || !inst || !wh || (!serials.length && !(Number(count) >= 1) && !mats.length)} onClick={go} data-uto="issue-send">
-        {T('Отправить на подтверждение', 'Растауға жіберу')}{serials.length ? ` · ONT ${serials.length}` : count ? ` · ONT ${count}` : ''}{mats.length ? ` · ${T('расходники', 'шығын')} ${mats.length}` : ''}</button></div>
+      <div className="uto-p__bar"><button type="button" className="a-btn a-btn--primary" disabled={busy || !inst || !wh || bad.length > 0 || waiting || (!serials.length && !(Number(count) >= 1) && !mats.length)} onClick={go} data-uto="issue-send">
+        {T('Отправить на подтверждение', 'Растауға жіберу')}{serials.length ? ` · ${T('устройств', 'құрылғы')} ${serials.length}` : count ? ` · ${kindRu(kind)} ${count}` : ''}{mats.length ? ` · ${T('расходники', 'шығын')} ${mats.length}` : ''}</button></div>
       <p className="w-muted">{T('Документ ДП-… уйдёт инсталлятору в приложение («Материалы»). До подтверждения устройства — «Ожидает получения» и не входят в доступный остаток. Выдача не привязана к адресу, заказу или наряду.', 'ДП-… құжаты инсталляторға қосымшаға жіберіледі. Растағанша құрылғылар «Алуды күтуде» және қолжетімді қалдыққа кірмейді. Беру мекенжайға, тапсырысқа не нарядқа байланбайды.')}</p>
       {msg && <p className={msg.ok ? 'a-ok' : 'u-err'} role="status">{msg.text}</p>}
     </div>

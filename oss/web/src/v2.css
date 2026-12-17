@@ -1225,3 +1225,21 @@ a.os-row > .ico:last-child { width: 16px; height: 16px; color: var(--a-muted-2);
   .uto-pg__bar .uto-pg__search + select { margin-left: 0; }
 }
 .uto-pg__at { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--text, #22252E); }
+
+/* 17.12: выдача инсталлятору — скан ONT по одному: поле + «Добавить», список с проверкой каждого номера */
+.uto-scan { display: flex; gap: 8px; align-items: stretch; }
+.uto-scan input { flex: 1; min-width: 0; }
+.uto-scanlist { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; max-height: 240px; overflow: auto; }
+.uto-scanlist li { display: grid; grid-template-columns: 26px minmax(120px, auto) minmax(0, 1fr) 30px; gap: 10px; align-items: center; padding: 7px 10px; border-radius: 10px; background: #F6F7FA; font-size: 13.5px; }
+.uto-scanlist li.is-ok { background: #EEF8F2; } .uto-scanlist li.is-bad { background: #FDECEC; }
+.uto-scanlist__n { color: #8A8DA0; font-size: 12px; text-align: right; }
+.uto-scanlist__s { color: #4B4E63; min-width: 0; overflow-wrap: anywhere; } .is-ok .uto-scanlist__s { color: #18864B; } .is-bad .uto-scanlist__s { color: #B42318; font-weight: 600; }
+.uto-scanlist__x { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: #686B80; cursor: pointer; }
+.uto-scanlist__x:hover { background: rgba(0, 0, 0, .06); } .uto-scanlist__x svg { width: 14px; height: 14px; }
+.uto-scanempty { margin: 6px 0 0; padding: 12px 14px; border-radius: 10px; border: 1.5px dashed #D9DBE3; color: #686B80; font-size: 13.5px; }
+.uto-pastebtn { margin: 8px 0 0; padding: 0; border: 0; background: none; color: #5B3BD0; font: 600 13.5px var(--font, inherit); cursor: pointer; }
+.uto-paste { display: grid; gap: 8px; margin-top: 8px; } .uto-paste .a-btn { justify-self: start; }
+.uto-iss .uto-scan { display: flex !important; flex-direction: row; gap: 8px; align-items: stretch; width: 100%; }
+.uto-iss .uto-scan > input { flex: 1 1 auto; width: auto; min-width: 0; }
+.uto-iss .uto-scan > .a-btn { flex: none; width: auto; min-width: 120px; }
+.uto-iss .uto-pastebtn { display: block; text-align: left; }

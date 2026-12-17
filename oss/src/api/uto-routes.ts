@@ -137,7 +137,7 @@ export function registerUto(app: Express, svc: Svc, whoOf: (req: Request) => acc
     'import/preview': { fn: 'receive_terminals', run: (ctx, b) => svc.importPreview(ctx, { file_name: str(b.file_name, 'Файл'), content_base64: b.content_base64 ? String(b.content_base64) : undefined, content: b.content ? String(b.content) : undefined }) },
     'import/confirm': { fn: 'receive_terminals', run: (ctx, b) => svc.importConfirm(ctx, { preview_id: str(b.preview_id, 'Предпросмотр'), offset: Number(b.offset ?? 0), limit: b.limit != null ? Number(b.limit) : undefined, only_valid: !!b.only_valid }) },
     issue_bulk: { fn: 'issue_terminal', run: (ctx, b) => svc.issueBulk(ctx, { installer_id: str(b.installer_id, 'Инсталлятор'), warehouse_id: str(b.warehouse_id, 'Склад'), spec_id: b.spec_id ? String(b.spec_id) : null,
-      count: b.count != null && b.count !== '' ? Number(b.count) : undefined, serials: list(b.serials), work_order_id: b.work_order_id ? String(b.work_order_id) : null, basis: b.basis ? String(b.basis) : null,
+      count: b.count != null && b.count !== '' ? Number(b.count) : undefined, kind: b.kind ? String(b.kind) : undefined, serials: list(b.serials), work_order_id: b.work_order_id ? String(b.work_order_id) : null, basis: b.basis ? String(b.basis) : null,
       materials: Array.isArray(b.materials) ? b.materials : undefined }) },
     'materials/receive': { fn: 'receive_terminals', run: (ctx, b) => svc.receiveStockMaterials(ctx, { warehouse_id: str(b.warehouse_id, 'Склад'), items: b.items, invoice_no: b.invoice_no ? String(b.invoice_no) : null, supplier: b.supplier ? String(b.supplier) : null }) },
     // возврат, сданный инсталлятором из приложения: склад принимает (снятое → диагностика) или отклоняет
