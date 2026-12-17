@@ -1867,7 +1867,7 @@ function RoleSwitch() {
 
 /** the console page -> page of the tech-accounting module (dalacom-tech-accounting, hash routes) */
 const TECH_PAGE: Record<string, string> = Object.fromEntries(
-  ["main", "overview", "myday", "board", "orders", "uploads", "network", "faults", "limits", "scheme", "log", "integration", "equipment", "materials", "atlas", "netedit"].map((h) => [h === "equipment" ? "uto" : h === "atlas" ? "atlas" : `oss-${h}`, h === "main" ? "" : h]));
+  ["main", "overview", "myday", "board", "orders", "uploads", "network", "faults", "limits", "scheme", "log", "integration", "equipment", "materials", "atlas", "netedit", "issue"].map((h) => [h === "equipment" ? "uto" : h === "atlas" ? "atlas" : `oss-${h}`, h === "main" ? "" : h]));
 // 15.12: «Атлас сети» — страница техучёта (карта, карточки, трассировка на данных учёта); прежний атлас консоли (web/atlas.tsx, часть данных из макета) больше не показывается
 
 /** «Схема села»: the network map of Маншук from the ВПТС as-built scheme (web/app/mappage.tsx, the same map as /map/ and the app):
@@ -2541,18 +2541,18 @@ type TechItem = [hash: string, label: string];
 const TECH_MENU: Record<string, { tabs: TechItem[]; more: TechItem[] }> = {
   noc: { tabs: [["main", "Диспетчерская"], ["orders", "Заказы"], ["network", "Сеть"], ["faults", "Аварии"]], more: [["overview", "Обзор"], ["equipment", "УТО"], ["limits", "Ограничения"], ["uploads", "Загрузки"]] },   // 15.12: «Сеть → Обзор» — диспетчер и инженер
   engineer: { tabs: [["overview", "Обзор"], ["uploads", "Загрузки"], ["network", "Сеть"], ["faults", "Аварии"], ["netedit", "Конструктор сети"]], more: [] },
-  storekeeper: { tabs: [["equipment", "УТО"]], more: [] },
+  storekeeper: { tabs: [["equipment", "УТО"], ["issue", "Выдать инсталлятору"]], more: [] },
   // 15.12 (пользователь): «Мой день» и «Материалы» инсталлятора — только в приложении инсталлятора, не в консоли
   installer: { tabs: [], more: [] },
   field_lead: { tabs: [["board", "Наряды"]], more: [] },
   viewer: { tabs: [["overview", "Обзор"], ["orders", "Заказы"], ["faults", "Аварии"]], more: [["limits", "Ограничения"]] },   // «Атлас сети» — the console page (atlas.tsx)
   admin: {
     tabs: [["main", "Диспетчерская"], ["overview", "Обзор"], ["orders", "Заказы"], ["network", "Сеть"], ["faults", "Аварии"], ["board", "Наряды"]],
-    more: [["equipment", "УТО"], ["limits", "Ограничения"], ["uploads", "Загрузки"], ["log", "Журнал"], ["integration", "Интеграция"], ["scheme", "Схема села"], ["netedit", "Конструктор сети"]],
+    more: [["equipment", "УТО"], ["issue", "Выдать инсталлятору"], ["limits", "Ограничения"], ["uploads", "Загрузки"], ["log", "Журнал"], ["integration", "Интеграция"], ["scheme", "Схема села"], ["netedit", "Конструктор сети"]],
   },
 };
-const TECH_AREA: Record<string, string> = { netedit: "techNetwork", main: "techWork", overview: "techWork", orders: "techWork", limits: "techWork", myday: "techWork", board: "techWork", network: "techNetwork", faults: "techNetwork", uploads: "techNetwork", scheme: "techNetwork", equipment: "techEquipment", materials: "techEquipment", log: "techLog", integration: "techLog" };
-const TECH_ICON: Record<string, string> = { netedit: "network", main: "bolt", overview: "gauge", orders: "bill", network: "network", faults: "warn", limits: "lock", uploads: "upload", myday: "clock", materials: "box", board: "clipcheck", equipment: "router", log: "log", integration: "link", scheme: "mappin" };
+const TECH_AREA: Record<string, string> = { issue: "techEquipment", netedit: "techNetwork", main: "techWork", overview: "techWork", orders: "techWork", limits: "techWork", myday: "techWork", board: "techWork", network: "techNetwork", faults: "techNetwork", uploads: "techNetwork", scheme: "techNetwork", equipment: "techEquipment", materials: "techEquipment", log: "techLog", integration: "techLog" };
+const TECH_ICON: Record<string, string> = { issue: "user", netedit: "network", main: "bolt", overview: "gauge", orders: "bill", network: "network", faults: "warn", limits: "lock", uploads: "upload", myday: "clock", materials: "box", board: "clipcheck", equipment: "router", log: "log", integration: "link", scheme: "mappin" };
 const techId = (hash: string) => (hash === "equipment" ? "uto" : `oss-${hash}`);
 function techNav(): typeof NAV {
   const m = TECH_MENU[techRole()];
@@ -2596,7 +2596,7 @@ const PLACE: Record<string, [string, string]> = {
   tariffs: ["billing", "Тарифы и подписки"], bills: ["billing", "Счета и начисления"], payments: ["billing", "Платежи"], prepaid: ["billing", "Предоплатный баланс"],
   "oss-overview": ["network", "Обзор"], atlas: ["network", "Атлас сети"], "oss-network": ["network", "Технический учёт"], "oss-faults": ["network", "Аварии"], "oss-netedit": ["network", "Конструктор сети"], "oss-scheme": ["network", "Схема села"],
   "oss-main": ["field", "Диспетчерская"], "oss-board": ["field", "Наряды"],
-  uto: ["stock", "Оборудование"],
+  uto: ["stock", "Оборудование"], "oss-issue": ["stock", "Выдать инсталлятору"],   // 17.12: учёт и выдача — отдельные пункты склада
   staff: ["settings", "Пользователи и роли"], "oss-limits": ["settings", "Ограничения"], "oss-uploads": ["settings", "Загрузки"], "oss-integration": ["settings", "Интеграции"],
   oss: ["settings", "Команды OSS"], tmf: ["settings", "TMF API"], "oss-log": ["settings", "Журнал событий"],
 };
