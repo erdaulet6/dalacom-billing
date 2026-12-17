@@ -1,5 +1,5 @@
 /**
- * One command for the whole DALACOM: the OSS tech module (oss/, port 4000) and the BSS portal (port 8787).
+ * One command for the whole DALACOM: the OSS tech module (oss/, port 4000), the BSS portal (port 8787) and the demo stand (8790).
  *   npm run start:all
  * The OSS starts only if port 4000 is free (another copy may already run there — it is never stopped from here).
  * The portal proxies /oss/* and /api/* to it; without it billing uses its own OSS simulator.
@@ -34,6 +34,8 @@ if (!existsSync(join(OSS, "node_modules"))) {
   run("oss", OSS, ["--import", "tsx", "src/api/server.ts"], { PORT: "4000" });
 }
 run("bss", ROOT, ["--import", "tsx", "src/server.ts"], { PORT: process.env.PORT ?? "8787" });
-console.log("Портал: http://localhost:8787 (консоль admin/admin, приложение /app/) · техучёт: http://localhost:4000");
+if (await busy(8790)) console.log("[stand] порт 8790 уже занят — демо-стенд уже запущен.");
+else run("stand", ROOT, ["--import", "tsx", "scripts/stand.ts"], { PORT: process.env.PORT ?? "8787" });
+console.log("Портал: http://localhost:8787 (консоль admin/admin, приложение /app/) · демо-стенд, три экрана: http://localhost:8790 · техучёт: http://localhost:4000");
 const stop = () => { for (const k of kids) k.kill(); process.exit(0); };
 process.on("SIGINT", stop); process.on("SIGTERM", stop);

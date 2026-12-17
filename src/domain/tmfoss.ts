@@ -16,6 +16,7 @@
  * (or relatedEntity = the billing product): billing links the service and starts charging.
  */
 import { logServiceProblem } from "./lifecycle.ts";
+import { notify } from "./notify.ts";
 import { OSS, PUBLIC_URL } from "../config.ts";
 import { clock, localDate } from "../clock.ts";
 import { getSetting, one, setSetting, tx } from "../db.ts";
@@ -25,7 +26,7 @@ import { charOf } from "./accounts.ts";
 
 export const tmfState = {
   callback: `${PUBLIC_URL}/tmf-api/ossListener/v4`,
-  hubs: { serviceOrdering: "" as string, serviceInventory: "" as string },
+  hubs: { serviceOrdering: "" as string, serviceInventory: "" as string, serviceProblem: "" as string },
   lastError: null as string | null, received: 0, lastEvent: "",
 };
 
@@ -165,7 +166,43 @@ export async function handleTmfEvent(eventType: string, body: any, confirm: (id:
   if (/service(Operating|State|Attribute)/i.test(eventType) && ev.service) await onServiceStatus(ev.service, confirm, body?.eventTime);
   // TMF656 ServiceProblem (outage with the affected services): logged only — the compensation threshold is OPEN (№38, question №19)
   if (/serviceProblem/i.test(eventType)) await tx(() => { logServiceProblem(body); });
+  if (/serviceProblem/i.test(eventType) && ev.serviceProblem) await notifyOutage(ev.serviceProblem);
   wake();
+}
+
+/** the subscribers whose lines are on the failed branch — and only them (the network knows who is behind the element; neighbours on
+ *  another branch keep working and are not disturbed). OSS names the affected services (TMF638 ids); CRM finds whose they are:
+ *  the service's order (our TMF641 order to OSS) → the account. One message per problem and kind (dedup), high priority. */
+/** 15.12 (задание пользователя): тексты без технических обозначений (OLT, PON, ONT, порты, коды); время восстановления — только подтверждённое OSS */
+export const OUTAGE_TEXT = {
+  outage: "По вашему адресу возникли перебои с интернетом. Специалисты уже работают над восстановлением связи.",
+  outage_over: "Интернет восстановлен. Спасибо за ожидание. Если интернет не работает — сообщите нам в приложении.",
+};
+const etaText = (iso?: string | null) => { if (!iso) return ""; const d = new Date(iso); if (!Number.isFinite(d.getTime())) return "";
+  const t = new Intl.DateTimeFormat("ru-RU", { timeZone: "Asia/Almaty", hour: "2-digit", minute: "2-digit", day: "numeric", month: "long" }).format(d); return ` Ориентировочное время восстановления — ${t}.`; };
+export async function notifyOutage(sp: any) {
+  const kind = (sp.characteristic ?? []).find((c: any) => c.name === "customerNotification")?.value;
+  if (kind !== "outage" && kind !== "restored") return;
+  const accounts = new Set<string>();
+  for (const ref of sp.affectedService ?? []) {
+    const sid = String(ref?.id ?? ""); if (!sid) continue;
+    let order = "";
+    try {
+      const r = await fetch(`${base()}/serviceInventory/v5/service/${encodeURIComponent(sid)}`, { headers: auth(), signal: AbortSignal.timeout(4000) });
+      if (r.ok) { const s: any = await r.json(); order = String(charValue(s, "orderId") ?? "").toUpperCase(); }
+    } catch { /* OSS not answering: the product link below may still find the account */ }
+    const byOrder = order ? one<any>("SELECT account_id FROM oss_event WHERE upper(tech_order_id)=? AND account_id IS NOT NULL ORDER BY created DESC LIMIT 1", order) : null;
+    const byProduct = byOrder ? null : repo.list(C.product[0], C.product[1], (p: any) => (p.realizingService ?? []).some((x: any) => x.id === sid))[0];
+    const acc = byOrder?.account_id ?? byProduct?.billingAccount?.id;
+    if (acc) accounts.add(acc);
+  }
+  const k = kind === "outage" ? "outage" : "outage_over";
+  const eta = k === "outage" ? (sp.characteristic ?? []).find((c: any) => c.name === "estimatedRestoration")?.value ?? null : null;
+  await tx(() => {
+    // the dedup key carries the ETA: a confirmed restoration time is a new message, a repeat of the same one is not
+    for (const acc of accounts) notify(acc, k, `outage:${sp.id}:${k}:${eta ?? ""}:${acc}`, OUTAGE_TEXT[k] + etaText(eta), { priority: k === "outage" ? "high" : "normal" });
+    if (accounts.size) journal(null, "SERVICE_PROBLEM", `TMF656 ${sp.id}: ${k === "outage" ? "абонентам сообщено об аварии" : "абонентам сообщено о восстановлении связи"} — лицевых счетов ${accounts.size}`, { refType: "ServiceProblem", refId: sp.id });
+  });
 }
 
 /** subscribe billing's listener to both OSS hubs (retried until OSS answers) */
@@ -173,6 +210,8 @@ export async function subscribeHubs() {
   const hubs: [keyof typeof tmfState.hubs, string, string][] = [
     ["serviceOrdering", "serviceOrdering/v4/hub", "eventType=ServiceOrderStateChangeEvent"],
     ["serviceInventory", "serviceInventory/v5/hub", "eventType=ServiceOperatingStatusChangeEvent"],
+    // TMF656: OSS asks CRM to tell the subscribers of a mass outage (and later that the line is back)
+    ["serviceProblem", "serviceProblemManagement/v5/hub", "eventType=ServiceProblemAttributeValueChangeEvent"],
   ];
   for (const [k, path, query] of hubs) {
     if (tmfState.hubs[k]) continue;

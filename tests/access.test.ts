@@ -127,7 +127,7 @@ test("системы по токену: приложение, OSS; чужой т
   assert.equal((await s.post("/tmf-api/ossListener/v4/listener/serviceOrderStateChangeEvent", ev, bearer("demo-oss-token"))).status, 201);
   assert.equal((await s.post("/tmf-api/ossListener/v4/listener/serviceOrderStateChangeEvent", ev, app)).status, 403);
   assert.equal((await s.post(`${D}/billing-runs`, {}, bearer("wrong"))).status, 401);
-  const sq = await s.post("/tmf-api/serviceQualificationManagement/v4/checkServiceQualification", { instantSyncQualification: true, serviceQualificationItem: [{ id: "1", service: { serviceSpecification: { id: "GPON" }, place: [{ id: "MNS-h48", "@referredType": "GeographicAddress" }] } }] });
+  const sq = await s.post("/tmf-api/serviceQualificationManagement/v4/checkServiceQualification", { instantSyncQualification: true, serviceQualificationItem: [{ id: "1", service: { serviceSpecification: { id: "GPON" }, place: [{ id: "ADDR-MNS-077", "@referredType": "GeographicAddress" }] } }] });
   assert.notEqual(sq.status, 401, "проверка адреса на карте — без входа");
 });
 

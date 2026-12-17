@@ -20,13 +20,13 @@ import { all, one, run, seqId } from "../db.ts";
 import { repo, TmfError } from "../engine/repo.ts";
 import { divRound, fmt, includedTax, money } from "../money.ts";
 import { availableBalance, dateOf, getAccount, mustAccount, neverPaid, productsOf, promoAlteration, syncAccount, charOf, setChars } from "./accounts.ts";
-import { contractOf, mustOffering, OFFERING_PROFILE, priceOn, productDiscounts, productPriceOn, profileOf } from "./catalog.ts";
+import { contractOf, mustOffering, OFFERING_PROFILE, priceOn, productDiscounts, promoOffMinor, productPriceOn, profileOf } from "./catalog.ts";
 import { C, journal, ref } from "./common.ts";
 import { notify } from "./notify.ts";
 import { tryAutopay } from "./paymethods.ts";
 import { syncBucket, walletDebitDoc } from "./prepaid.ts";
 import { insertLines, syncChargeDocs } from "./billing.ts";
-import { activeModeOrder, fullPending, minPending, modeOf, requestActivation, requestMode } from "./access.ts";
+import { activeModeOrder, fullPending, minPending, modeOf, requestActivation, requestMode, tryPrepayActivation } from "./access.ts";
 import { resolveAttention } from "./attention.ts";
 
 const daysIn = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
@@ -48,7 +48,7 @@ export function promoOff(p: any, grossMinor: number) {
   // paid months only: the free 1 Mbit/s (0 ₸) does not use up the promotion — it runs for the first 3 PAID debits
   const done = one<{ n: number }>("SELECT COUNT(*) AS n FROM charge WHERE product_id=? AND kind='recurring' AND amount_minor>0", p.id)?.n ?? 0;
   const d = productDiscounts(p, p.productOffering?.id).find((x) => done < x.months);
-  return d ? { ...d, month: done + 1, offMinor: Math.round(grossMinor * d.percentage / 100) } : null;
+  return d ? { ...d, month: done + 1, offMinor: promoOffMinor(grossMinor, d.percentage) } : null;
 }
 /** the promotion still running on a product, for the cabinet: prepaid — by paid debits (promoOff); postpaid — by date,
  *  N full months from the tariff's start (billing.planLines) */
@@ -57,10 +57,10 @@ export function promoState(p: any, grossMinor: number, postpaid: boolean) {
   const act = dateOf(p.startDate), today = clock.today();
   const d = productDiscounts(p, p.productOffering?.id).find((x) => x.promotionId);
   if (!d) return null;
-  if (!act) return { name: d.name, percentage: d.percentage, months: d.months, month: 1, priceMinor: grossMinor - Math.round(grossMinor * d.percentage / 100) };
+  if (!act) return { name: d.name, percentage: d.percentage, months: d.months, month: 1, priceMinor: grossMinor - promoOffMinor(grossMinor, d.percentage) };
   let at = act, month = 1;
   while (month <= d.months) { const next = nextAnchored(at, Number(act.slice(8, 10))); if (today < next) break; at = next; month++; }
-  return month <= d.months ? { name: d.name, percentage: d.percentage, months: d.months, month, priceMinor: grossMinor - Math.round(grossMinor * d.percentage / 100) } : null;
+  return month <= d.months ? { name: d.name, percentage: d.percentage, months: d.months, month, priceMinor: grossMinor - promoOffMinor(grossMinor, d.percentage) } : null;
 }
 /** what the next debit takes: TARIFF_GROSS (net + VAT, half-up) minus a running promotion */
 export const monthlyOf = (p: any, date: string) => { const g = productPriceOn(p, offeringFor(p), date)?.amountMinor ?? 0; return g - (promoOff(p, g)?.offMinor ?? 0); };
@@ -90,6 +90,9 @@ function applyPendingTariff(p: any): any {
   repo.upsert(C.product[0], C.product[1], next);
   run("UPDATE prepaid_cycle SET pending_offering=NULL WHERE product_id=?", p.id);
   journal(p.billingAccount.id, "TARIFF_CHANGE", `Смена тарифа применена при списании: «${p.name}» → «${o.name}» (D-04)`, { refType: "Product", refId: p.id });
+  // the network gets the new speed the same day (TMF622 modify → OSS profile_change). On minimal access the line stays at 1 Mbit/s:
+  // the return to full access then carries the tariff profile, which is already the new one.
+  if (profileOf(o) !== charOf(p, "bandwidthProfile") && modeOf(getAccount(p.billingAccount.id)!) === "FULL") requestActivation(next, "profile_change", clock.today());
   return next;
 }
 
@@ -216,6 +219,7 @@ export function prepaidNeededMode(accountId: string): "FULL" | "MIN" {
 export function afterTopup(accountId: string, topupId: string) {
   const acc = getAccount(accountId);
   if (!acc || acc.payment_type !== "prepaid" || acc.status === "CLOSED") return;
+  tryPrepayActivation(accountId);   // a technically ready new line waiting for its first month (13.12)
   const today = clock.today();
   const prods = liveProducts(accountId);
   // §6.2: the 00:00 debit failed today — the payment debits at once, anchor_day unchanged
@@ -284,8 +288,7 @@ export function upgradeFromFree(productId: string, offeringId: string) {
     repo.upsert(C.product[0], C.product[1], { ...p, productPrice: [...(p.productPrice ?? []).filter((x: any) => x.priceType !== "recurring"), rc] });
   }
   journal(accountId, "TARIFF_CHANGE", `Переход с бесплатного «${p.name}» на «${o.name}» (${fmt(price.amountMinor)}/мес) — сразу, расчётный день ${Number(today.slice(8, 10))}-е`, { refType: "Product", refId: productId });
-  const out = charge(accountId, repo.get(C.product[0], C.product[1], productId), " (переход с Welcome на платный тариф)");
-  requestActivation(repo.get(C.product[0], C.product[1], productId), "profile_change", today);
+  const out = charge(accountId, repo.get(C.product[0], C.product[1], productId), " (переход с Welcome на платный тариф)");   // OSS gets the profile there
   after(accountId);
   return { productId, offeringId, effective: "сразу", debit: out };
 }

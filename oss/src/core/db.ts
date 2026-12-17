@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { migrateUp } from './migrations.ts';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -23,6 +24,7 @@ export function openDb(path = dbPath()): Db {
   upgrade(db);
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec(readFileSync(resolve(ROOT, 'db/schema.sql'), 'utf8'));
+  migrateUp(db);   // миграции с откатом (src/core/migrations.ts, npm run migrate)
   db.prepare(`INSERT INTO meta(key, value) VALUES('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(SCHEMA_VERSION);
   return db;
 }
@@ -52,8 +54,13 @@ export function isEmpty(db: Db): boolean {
  * поэтому две параллельные операции (даже из разных процессов MCP) выполняются строго по очереди:
  * второй резерв последнего порта увидит, что порт уже занят.
  */
+const txDepth = new WeakMap<object, number>();
+/** Транзакция. Вложенный вызов (операция OSS внутри другой, например бронь порта при выдаче ONT) идёт в транзакции внешнего. */
 export function tx<T>(db: Db, fn: () => T): T {
+  const depth = txDepth.get(db) ?? 0;
+  if (depth > 0) return fn();
   db.exec('BEGIN IMMEDIATE');
+  txDepth.set(db, 1);
   try {
     const result = fn();
     bumpVersion(db);
@@ -62,7 +69,7 @@ export function tx<T>(db: Db, fn: () => T): T {
   } catch (e) {
     try { db.exec('ROLLBACK'); } catch { /* already rolled back */ }
     throw e;
-  }
+  } finally { txDepth.set(db, 0); }
 }
 
 function bumpVersion(db: Db) {

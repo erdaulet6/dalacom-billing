@@ -12,7 +12,7 @@ before(async () => { await s.start(); await s.reset(); await s.setDate("2027-01-
 after(() => s.dispose());
 
 const APT = "/tmf-api/appointment/v4";
-const place = { id: "MNS-h0", role: "installationAddress", "@referredType": "GeographicAddress" };
+const place = { id: "ADDR-MNS-019", role: "installationAddress", "@referredType": "GeographicAddress" };
 
 test("все инсталляторы заняты в это время → окно закрыто в searchTimeSlot и запись на него отклоняется", async () => {
   const roles = (await s.get("/tmf-api/partyRoleManagement/v4/partyRole")).body as any[];

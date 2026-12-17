@@ -2,16 +2,17 @@
  * Fictional demo data. All customers, ИИН and phone numbers are invented. The seed replays three months of
  * operations through the real business logic (the business clock is moved day by day), and ends on DEMO_TODAY.
  */
+import { migrateIdentities } from "./identity.ts";
 import { runDailyJobs } from "./jobs.ts";
 import { clock } from "../clock.ts";
-import { tx, wipe } from "../db.ts";
+import { getSetting, tx, wipe } from "../db.ts";
 import { hrefOf, repo } from "../engine/repo.ts";
 import { store } from "../engine/store.ts";
 import { changeTariff } from "./accounts.ts";
 import { channelState, drainOss, syncToTech, tick } from "./access.ts";
 import { linkServices } from "./tmfoss.ts";
 import { billingRun } from "./billing.ts";
-import { popDoc } from "./catalog.ts";
+import { popDoc, promoOffMinor } from "./catalog.ts";
 import { C, ref } from "./common.ts";
 import { money, withVat } from "../money.ts";
 import { BILLING } from "../config.ts";
@@ -20,7 +21,7 @@ import { one } from "../db.ts";
 import { localDateTime } from "../clock.ts";
 import { runAs } from "../actor.ts";
 import { principalByLogin, seedStaff } from "./staff.ts";
-import { getAccount } from "./accounts.ts";
+import { balances, getAccount } from "./accounts.ts";
 import { settleActivations } from "./access.ts";
 import { createInstaller, createParty, customerRef } from "./parties.ts";
 import { addressRef, seedAddresses, SERVICE_SPEC } from "./places.ts";
@@ -28,7 +29,9 @@ import { createInstallationWO, WO, workOrderOfProduct } from "./workorders.ts";
 import { CREW, ensureCrew, reportRequest, RS, seedRevenueSharing } from "./revshare.ts";
 import { TECH_ORDER_INSTALLER } from "./orders.ts";
 
-export const DEMO_TODAY = process.env.DEMO_TODAY ?? "2026-12-09";
+/** the demo history starts with the Dalacom line (09.12.2026) and runs ~2 months, so the postpaid cycle, the overdue minimal access
+ *  and the prepaid shortfall have happened by the business date of the demo */
+export const DEMO_TODAY = process.env.DEMO_TODAY ?? "2027-02-16";
 
 type Tariff = { id: string; name: string; category: string; desc: string; prices: [number, string, string?][]; status?: string; oneTime?: [string, number][]; discount?: [string, number, number];
   /** TMF620 bundle: the base internet offering + options it is made of */ bundle?: string[];
@@ -60,9 +63,16 @@ const SEGMENT = [{ id: "RESIDENTIAL", name: "Физические лица", "@r
 /** TMF671 promotions — «Dalacom_Тарифы_TMForum с учетам акции.xlsx», лист «АКЦИИ» (реестр) and «TMF_ProductOfferingPrice» (POP-PROMO-…).
  *  id, name, segment, service, plans (all), minimal contract term, discount %, months, start, end (none), combinable, channels.
  *  The yellow cells of the sheet are the customer's file assumptions: new connections only, every plan and term, combinable with
- *  Speed Boost and the free ТВ+ month, prices with tiyn (2 899,50 ₸). */
+ *  Speed Boost and the free ТВ+ month. Price versions of the discount: PROMO_PRICE_VERSIONS (v2 from 13.12.2026 — whole tenge). */
 export const SB_PROMOS: { id: string; name: string; segment: string; minTerm: number; pct: number; months: number; from: string; to?: string; combinable: boolean; channels: string }[] = [
   { id: "PROMO-001", name: "Скидка 50% на Интернет первые 3 месяца", segment: "newConnection", minTerm: 0, pct: 50, months: 3, from: SB_LAUNCH, combinable: true, channels: "Приложение, сайт, офисы продаж" },
+];
+/** versions of the promotional discount price (business decision 13.12.2026): v1 from the launch with tiyn (−2 899,50 ₸),
+ *  v2 from 13.12.2026 — the promo price rounded DOWN to a whole tenge in the subscriber's favour: discount 2 900 / 4 000 / 5 000 ₸,
+ *  price 2 899 / 3 999 / 4 999 ₸. `to` is exclusive (the first day of the next version). */
+export const PROMO_PRICE_VERSIONS: { version: string; from: string; to?: string; floorToTenge: boolean; note: string }[] = [
+  { version: "1", from: SB_LAUNCH, to: "2026-12-13", floorToTenge: false, note: "Версия 1 (лист «АКЦИИ», 10.12.2026): скидка с тиынами; закрыта 12.12.2026, история сохранена." },
+  { version: "2", from: "2026-12-13", floorToTenge: true, note: "Версия 2 (решение 13.12.2026): акционная цена округляется вниз до целого тенге в пользу абонента; скидка только на интернет." },
 ];
 /** TMF620 ProductSpecification of the Speed Boost line with its characteristics */
 const SB_SPECS: [string, string, string, [string, string, string][]][] = [
@@ -72,7 +82,7 @@ const SB_SPECS: [string, string, string, [string, string, string][]][] = [
   ["PS-TV-PLUS", "ТВ+", "Интерактивное ТВ: CFS-IPTV; ресурс — ТВ-приставка (по желанию)", [["channelCount", "integer", "До 150 каналов"], ["trialPeriod", "integer", "Бесплатный период, дней: 30"]]],
   ["PS-BNDL-CONV", "Конвергентный пакет", "Интернет + SIM + ТВ+ одним договором (isBundle)", []],
 ];
-const PILOT_GRID = "2026-12-01";                          // сетка «2026 BSS v1» (лист «Тарифы DALACOM») вводится с 01.12.2026
+const PILOT_GRID = "2026-12-01";                          // сетка «2026 BSS v1» (лист «Тарифы DALACOM») вводилась с 01.12.2026; Retired с запуском линейки Dalacom (R1)
 const TARIFFS: Tariff[] = [
   // сетка «2026 BSS v1» → лист «Тарифы DALACOM», блок 1: интернет (solo). Цены с НДС 16 %; в каталоге хранятся без НДС
   { id: "NET-1", name: "Welcome", category: "Интернет", desc: "1 Мбит/с, 0 ₸, без срока — пока ONT установлен дома: приложение Dalacom, оплата, мессенджеры, госуслуги", prices: [[0, PILOT_GRID]], retireOn: SB_LAUNCH, terms: ["permanent"],
@@ -139,7 +149,7 @@ const TARIFFS: Tariff[] = [
     options: [...SB_PLANS.map(([code]): [string, number, number, number] => [planOffering(code), 0, 1, 0]), ["PO-MOB-SIM", 0, 9, 2], ["PO-TV-PLUS", 0, 1, 0]] },
 ];
 /** internet offerings of the pilot grid (revenue sharing pays the installer for connecting them) */
-export const GRID_CATEGORIES = ["Интернет", "Интернет + ТВ", "Всё в одном"];
+export const GRID_CATEGORIES = ["Интернет"];
 
 /** TMF620 productOfferingTerm of the grid («Акции и контракты» of 2026 BSS v1); the test drive is a proposal — billing spec 1.2.1 charges RECURRING only, so it is not a discount POP */
 function termsOf(t: Tariff) {
@@ -160,7 +170,7 @@ export function retireOfferings(day: string) {
   }
 }
 
-const SPECS: Record<string, string> = { "Интернет": "PS-GPON", "Интернет + ТВ": "PS-GPON-TV", "Всё в одном": "PS-GPON-ALL", "Опции": "PS-OPTION", "Интернет GPON": "PS-GPON", "Домашний интернет": "PS-FTTH", "Пакеты": "PS-FTTH-TV", "Мобильная связь": "PS-MOBILE", "Для бизнеса": "PS-BUSINESS" };
+const SPECS: Record<string, string> = { "Интернет": "PS-GPON", "Интернет + ТВ": "PS-GPON-TV", "Всё в одном": "PS-GPON-ALL", "Опции": "PS-OPTION", "Интернет GPON": "PS-GPON", "Домашний интернет": "PS-FTTH", "Пакеты": "PS-FTTH-TV", "Мобильная связь": "PS-MOBILE", "Для бизнеса": "PS-BUSINESS" };   // старые сетки остаются в каталоге Retired (R1) — со своими спецификациями
 
 /** characteristics of TMF637 products, declared in the TMF620 ProductSpecification (TM Forum: characteristic values follow the spec) */
 const SPEC_CHARS: [string, string, string][] = [
@@ -171,7 +181,7 @@ const SPEC_CHARS: [string, string, string][] = [
   ["activationState", "string", "awaitingActivation | active — по факту подтверждения OSS"],
   ["activationDate", "date", "Дата активации, подтверждённая OSS (с неё начисление, TMFS005)"],
   ["techOrderId", "string", "Номер заказа в модуле техучёта DALACOM (ORD-…)"],
-  ["accessProfile", "string", "Применённый OSS профиль: профиль тарифа (BB-100/300/500) | WELCOME-1M"],
+  ["accessProfile", "string", "Применённый OSS профиль: профиль тарифа (BB-100/300/500) | limited — ограничение за неуплату (1 Мбит/с + белый список) | WELCOME-1M — Hold"],
   ["installationType", "string", "selfInstall — «Быстрое подключение»: ONT уже установлен в доме, абонент подключает по QR-коду | без значения — визит инсталлятора"],
   ["geoLocation", "string", "Геопозиция телефона абонента при оформлении заказа: «широта,долгота» (WGS 84) — инсталлятор открывает её в навигаторе"],
   ["geoAccuracyM", "number", "Точность геопозиции, м"],
@@ -189,7 +199,7 @@ function seedCatalog() {
   repo.upsert("TMF651", "/agreementSpecification", {
     id: "AS-OFFER", name: "Договор-оферта DALACOM", version: "1", lifecycleStatus: "Active", isBundle: false,
     description: "Публичная оферта на услуги связи DALACOM: интернет GPON, мобильная связь, ТВ+. Принимается SMS-кодом в приложении при оформлении подключения",
-    attachment: [{ name: "Договор-оферта DALACOM", url: "/docs/oferta.html", mimeType: "text/html", "@referredType": "Attachment" }],
+    attachment: [{ name: "Договор-оферта DALACOM", url: "/docs/public-offer-dalacom.pdf", mimeType: "application/pdf", "@referredType": "Attachment" }],
     validFor: { startDateTime: localDateTime(SB_LAUNCH) }, lastUpdate: clock.nowUtc(), "@type": "AgreementSpecification",
   }, { silent: true });
   for (const [cat, id] of Object.entries(SPECS)) {
@@ -271,9 +281,9 @@ function seedCatalog() {
       ...(t.catId ? { channel: CHANNELS, marketSegment: SEGMENT } : {}),
       ...(t.termList ? { productOfferingTerm: t.termList.map((m) => ({ name: m ? `Договор ${m} мес` : "Без договора", duration: { amount: m, units: "month" },
         description: m ? "Абонплата фиксирована в тенге на весь срок договора; досрочное расторжение — без неустойки" : "Помесячно, без срочного договора", "@type": "ProductOfferingTerm" })) } : {}),
-      ...(t.bundle ? { bundledProductOffering: t.bundle.map((b) => ({ id: b, href: hrefOf("TMF620", "/productOffering", b), name: TARIFFS.find((x) => x.id === b)?.name, "@referredType": "ProductOffering" })) } : {}),
+      ...(t.bundle ? { bundledProductOffering: t.bundle.map((b) => ({ id: b, href: hrefOf("TMF620", "/productOffering", b), name: TARIFFS.find((x) => x.id === b)?.name })) } : {}),
       ...(t.options ? { bundledProductOffering: t.options.map(([b, lo, hi, def]) => ({ id: b, href: hrefOf("TMF620", "/productOffering", b), name: TARIFFS.find((x) => x.id === b)?.name,
-        bundledProductOfferingOption: { numberRelOfferLowerLimit: lo, numberRelOfferUpperLimit: hi, numberRelOfferDefault: def }, "@referredType": "ProductOffering" })) } : {}),
+        bundledProductOfferingOption: { numberRelOfferLowerLimit: lo, numberRelOfferUpperLimit: hi, numberRelOfferDefault: def } })) } : {}),
       ...(t.terms?.length ? { productOfferingTerm: termsOf(t) } : {}),
       ...(uses.length ? { prodSpecCharValueUse: uses } : {}),
       productSpecification: t.spec ? { id: t.spec, href: hrefOf("TMF620", "/productSpecification", t.spec), name: SB_SPECS.find((x) => x[0] === t.spec)?.[1], version: "1", "@referredType": "ProductSpecification" }
@@ -300,25 +310,31 @@ export function seedPromotions() {
     const actions: any[] = [];
     const offerIds: string[] = [];
     for (const [code, price] of SB_PLANS) {
-      const popId = `POP-${pr.id}-DAL${code}`;
-      const gross = Math.round(price * 100 * pr.pct / 100);                     // 50 % of 5 799 ₸ = 2 899,50 ₸ (with VAT, tiyn kept)
-      repo.upsert(C.pop[0], C.pop[1], {
-        id: popId, name: `Акция: ${pr.name} (Dalacom ${code})`, isBundle: false, lifecycleStatus: "Launched", version: "1",
-        description: `Скидка (PriceAlteration) ${pr.pct}% на абонплату интернета POP-DAL${code}-RC первые ${pr.months} мес.; promotion ${pr.id} (TMF671)`,
-        priceType: "discount", percentage: pr.pct, recurringChargePeriodType: "month", recurringChargePeriodLength: pr.months,
-        price: money(-vat(gross)), popRelationship: [{ id: `POP-DAL${code}-RC`, href: hrefOf("TMF620", "/productOfferingPrice", `POP-DAL${code}-RC`), name: `Dalacom ${code} — абонплата`, relationshipType: "appliesTo" }],
-        validFor: { startDateTime: localDateTime(pr.from), ...(pr.to ? { endDateTime: localDateTime(pr.to) } : {}) }, lastUpdate: clock.nowUtc(), "@type": "ProductOfferingPrice",
-      }, { silent: true });
-      actions.push({ id: `${pr.id}-A-DAL${code}`, actionType: "discount", actionValue: String(pr.pct), actionEntityRef: { id: popId, href: hrefOf("TMF620", "/productOfferingPrice", popId), name: `Dalacom ${code}`, "@referredType": "ProductOfferingPrice" }, "@type": "PromotionAction" });
-      {   // one offering per plan (D1): the promotion applies to every contract term of it
-        const id = planOffering(code);
-        offerIds.push(id);
-        const o = repo.get(C.offering[0], C.offering[1], id);
-        if (o && !(o.productOfferingPrice ?? []).some((r: any) => r.id === popId))
-          repo.upsert(C.offering[0], C.offering[1], { ...o, productOfferingPrice: [...(o.productOfferingPrice ?? []), ref(C.pop, popId, `Акция: ${pr.name}`)], lastUpdate: clock.nowUtc() }, { silent: true });
+      // versions of the discount price (TMF620 POP version + validFor; endDateTime exclusive). The earlier version is closed,
+      // never deleted: products connected under it keep their reference, issued charges keep their frozen amounts
+      for (const v of PROMO_PRICE_VERSIONS) {
+        const popId = v.version === "1" ? `POP-${pr.id}-DAL${code}` : `POP-${pr.id}-DAL${code}-V${v.version}`;
+        const gross = v.floorToTenge ? promoOffMinor(price * 100, pr.pct) : Math.round(price * 100 * pr.pct / 100);
+        repo.upsert(C.pop[0], C.pop[1], {
+          id: popId, name: `Акция: ${pr.name} (Dalacom ${code})${v.version === "1" ? "" : ` v${v.version}`}`, isBundle: false, lifecycleStatus: v.to ? "Retired" : "Launched", version: v.version,
+          description: `Скидка (PriceAlteration) ${pr.pct}% на абонплату интернета POP-DAL${code}-RC первые ${pr.months} мес.; promotion ${pr.id} (TMF671). ${v.note}`,
+          priceType: "discount", percentage: pr.pct, recurringChargePeriodType: "month", recurringChargePeriodLength: pr.months,
+          price: money(-vat(gross)), popRelationship: [{ id: `POP-DAL${code}-RC`, href: hrefOf("TMF620", "/productOfferingPrice", `POP-DAL${code}-RC`), name: `Dalacom ${code} — абонплата`, relationshipType: "appliesTo" }],
+          validFor: { startDateTime: localDateTime(v.from), ...(v.to ? { endDateTime: localDateTime(v.to) } : pr.to ? { endDateTime: localDateTime(pr.to) } : {}) }, lastUpdate: clock.nowUtc(), "@type": "ProductOfferingPrice",
+        }, { silent: true });
+        actions.push({ id: `${pr.id}-A-DAL${code}${v.version === "1" ? "" : `-V${v.version}`}`, actionType: "discount", actionValue: String(pr.pct), actionEntityRef: { id: popId, href: hrefOf("TMF620", "/productOfferingPrice", popId), name: `Dalacom ${code} v${v.version}`, "@referredType": "ProductOfferingPrice" }, "@type": "PromotionAction" });
+        {   // one offering per plan (D1): the promotion applies to every contract term of it
+          const id = planOffering(code);
+          if (!offerIds.includes(id)) offerIds.push(id);
+          const o = repo.get(C.offering[0], C.offering[1], id);
+          if (o && !(o.productOfferingPrice ?? []).some((r: any) => r.id === popId))
+            repo.upsert(C.offering[0], C.offering[1], { ...o, productOfferingPrice: [...(o.productOfferingPrice ?? []), ref(C.pop, popId, `Акция: ${pr.name}${v.version === "1" ? "" : ` v${v.version}`}`)], lastUpdate: clock.nowUtc() }, { silent: true });
+        }
       }
     }
     const crit = (id: string, parameter: string, operator: string, value: string) => ({ id, criteriaParameter: parameter, criteriaOperator: operator, criteriaValue: value, "@type": "PromotionCriteria" });
+    // 15.12: акцию изменили в консоли (тарифы, срок, окончание) — стартовая загрузка её не перезаписывает; цены скидки выше идемпотентны
+    if (getSetting(`promo-edited:${pr.id}`) === "1" && repo.get(C.promotion[0], C.promotion[1], pr.id)) continue;
     repo.upsert(C.promotion[0], C.promotion[1], {
       id: pr.id, name: pr.name, promotionType: "Discount", lifecycleStatus: "Active",
       description: `${pr.name}: −${pr.pct}% к абонплате интернета ${pr.months} мес. с подключения. Цель: новые подключения. Совмещается со Speed Boost и бесплатным месяцем ТВ+: ${pr.combinable ? "да" : "нет"}. Каналы: ${pr.channels}.`,
@@ -360,6 +376,11 @@ async function appOrder(name: string, phone: string, offeringId: string, date: s
 }
 
 /** the installer reports the job done (TMF697 PATCH state=completed) → OSS activates the line */
+/** pays the whole outstanding debt of an account (a demo payment of the bill amount) */
+async function payBill(accountId: string, description: string) {
+  const due = balances(accountId).outstanding;
+  if (due > 0) await pay(accountId, due / 100, { description });
+}
 async function installerDone(productId: string) {
   const w = workOrderOfProduct(productId);
   if (w) await repo.patch(WO[0], WO[1], w.id, { state: "completed" }, { external: true });
@@ -391,7 +412,11 @@ async function at(date: string, fn: () => any) {
  */
 export async function seedDemo() {
   channelState.forceSimulator = true;
-  try { return await seedHistory(); } finally { channelState.forceSimulator = false; }
+  try {
+    const out = await seedHistory();
+    await tx(() => migrateIdentities());     // TMF720: the demo subscribers get their cabinets (one confirmed number — one cabinet)
+    return out;
+  } finally { channelState.forceSimulator = false; }
 }
 
 /** an empty billing (no demo accounts): staff, catalog and the operator — for the acceptance tests of spec 1.2.1 */
@@ -403,6 +428,25 @@ export async function seedEmpty(date = "2026-12-01") {
   return { today: clock.today() };
 }
 
+/** the demo stand from a clean sheet: the real date (no simulation), catalog, operator, addresses, the whole crew of installers,
+ *  revenue sharing — and no demo subscribers: the visit calendar of WFM and the billing date are the same «today» */
+export async function seedStand() {
+  channelState.forceSimulator = true;
+  try {
+    await tx(() => { wipe(); store.resetSeq(); clock.reset(); seedStaff(); });
+    await tx(() => {
+      seedCatalog();
+      const op = createParty({ kind: "organization", name: "DALACOM" }, { silent: true, id: "ORG-DALACOM" });
+      for (const c of CREW.filter((x) => ["INST-01", "INST-02", "INST-P01"].includes(x.id))) createInstaller(c, { silent: true });
+      seedAddresses();
+      seedRevenueSharing({ id: op.id, name: "DALACOM" }, TARIFFS.filter((t) => GRID_CATEGORIES.includes(t.category)).filter((t) => !t.status && t.id !== "NET-1").map((t) => ({ id: t.id, name: t.name })));
+    });
+    ensureCrew();
+    await runDailyJobs();
+    return { today: clock.today() };
+  } finally { channelState.forceSimulator = false; }
+}
+
 async function seedHistory() {
   await tx(() => { wipe(); store.resetSeq(); clock.reset(); seedStaff(); });
   clock.setDate("2026-10-01");
@@ -412,60 +456,61 @@ async function seedHistory() {
     const op = createParty({ kind: "organization", name: "DALACOM" }, { silent: true, id: "ORG-DALACOM" });
     for (const c of CREW.filter((x) => ["INST-01", "INST-02", "INST-P01"].includes(x.id))) createInstaller(c, { silent: true });   // остальная бригада нанята 01.12
     seedAddresses();
-    seedRevenueSharing({ id: op.id, name: "DALACOM" }, TARIFFS.filter((t) => t.id.startsWith("PO-GPON") || GRID_CATEGORIES.includes(t.category) || t.category === "Домашний интернет" || t.category === "Пакеты" || t.category === "Для бизнеса").filter((t) => !t.status && t.id !== "NET-1").map((t) => ({ id: t.id, name: t.name })));
+    seedRevenueSharing({ id: op.id, name: "DALACOM" }, TARIFFS.filter((t) => GRID_CATEGORIES.includes(t.category)).filter((t) => !t.status && t.id !== "NET-1").map((t) => ({ id: t.id, name: t.name })));
   });
   const ids: Record<string, string> = {};
   const acc = async (customer: any, paymentType: string, offeringId: string, startDate: string, techOrderId?: string) =>
     (await createAccount({ customer, paymentType, offeringId, startDate, techOrderId })).account.id as string;
-  await at("2026-10-01", async () => {
-    ids.a1 = await acc({ name: "Айгерим Сейткали", iin: "900101400123", phone: "+7 701 000 11 01", email: "aigerim@example.kz" }, "postpaid", "PO-HOME-100", "2026-10-01", "ORD-0901");
+  // 09.12.2026 — запуск линейки Dalacom: первые подключения (новые подключения получают акцию PROMO-001, как в сетке)
+  await at("2026-12-09", async () => {
+    ids.a1 = await acc({ name: "Айгерим Сейткали", iin: "900101400123", phone: "+7 701 000 11 01", email: "aigerim@example.kz" }, "postpaid", "PO-DAL100", "2026-12-09", "ORD-0901");
     await installedBy(ids.a1, "ORD-0901");
-    ids.a2 = await acc({ kind: "organization", name: "ТОО «Арна Логистик»", iin: "180240000017", phone: "+7 727 000 22 02", email: "office@arna.example.kz" }, "postpaid", "PO-BIZ-1000", "2026-10-01", "ORD-2103");
-    ids.a4 = await acc({ name: "Ерлан Касымов", iin: "850315300456", phone: "+7 705 000 44 04" }, "prepaid", "PO-MOBILE-20", "2026-10-01");
+    ids.a2 = await acc({ kind: "organization", name: "ТОО «Арна Логистик»", iin: "180240000017", phone: "+7 727 000 22 02", email: "office@arna.example.kz" }, "postpaid", "PO-DAL500", "2026-12-09", "ORD-2103");
+    ids.a4 = await acc({ name: "Ерлан Касымов", iin: "850315300456", phone: "+7 705 000 44 04" }, "prepaid", "PO-DAL100", "2026-12-09");
     await topup(ids.a4, 15000, "Пополнение через терминал (тест)");
   });
-  await at("2026-10-01", () => billingRun({}));
-  await at("2026-11-01", async () => {
-    ids.a5 = await acc({ name: "Гульнара Нурланова", iin: "920707450789", phone: "+7 777 000 55 05" }, "prepaid", "PO-HOME-100", "2026-11-01", "ORD-2102");
-    await topup(ids.a5, 6000, "Пополнение картой (тест)");
-    ids.a6 = await acc({ name: "Мадина Ержанова", iin: "950512450321", phone: "+7 702 000 66 06", email: "madina@example.kz" }, "postpaid", "PO-HOME-500TV", "2026-11-01", "ORD-0803");
+  await at("2026-12-09", () => billingRun({}));
+  await at("2027-01-09", async () => {
+    ids.a5 = await acc({ name: "Гульнара Нурланова", iin: "920707450789", phone: "+7 777 000 55 05" }, "prepaid", "PO-DAL100", "2027-01-09", "ORD-2102");
+    await topup(ids.a5, 3000, "Пополнение картой (тест)");          // хватит на один месяц по акции — следующий месяц не оплачен
+    ids.a6 = await acc({ name: "Мадина Ержанова", iin: "950512450321", phone: "+7 702 000 66 06", email: "madina@example.kz" }, "postpaid", "PO-DAL500", "2027-01-09", "ORD-0803");
     await installedBy(ids.a6, "ORD-0803");
   });
-  await at("2026-11-01", () => billingRun({}));
-  await at("2026-11-05", async () => {
-    await pay(ids.a1, 6000, { description: "Оплата через Kaspi (тест)" });
+  await at("2027-01-09", () => billingRun({}));
+  await at("2027-01-13", async () => {
+    await payBill(ids.a1, "Оплата через Kaspi (тест)");               // первый счёт оплачен полностью
     await repo.create(C.paymentMethod[0], C.paymentMethod[1], { name: "Visa Halyk", "@type": "bankCard", cardNumber: "4400 4301 2345 7788", cvv: "123", expirationDate: "2028-09-30T00:00:00Z", brand: "Visa", account: [{ id: ids.a1 }] }, { external: true });
-    // BP-13: отчёт TMF737 (реестр выплат инсталляторам) за октябрь формирует оператор
-    await runAs(principalByLogin("buh")!, () => repo.create(RS.report[0], RS.report[1], reportRequest("2026-10"), { external: true }));
+    // BP-13: отчёт TMF737 (реестр выплат инсталляторам) за декабрь формирует оператор
+    await runAs(principalByLogin("buh")!, () => repo.create(RS.report[0], RS.report[1], reportRequest("2026-12"), { external: true }));
   });
-  await at("2026-11-06", async () => {
+  await at("2027-01-14", async () => {
     const r = repo.list(RS.report[0], RS.report[1])[0];
     const set = (status: string) => ({ partyRevSharingReportItem: r.partyRevSharingReportItem.map((i: any) => ({ id: i.id, status })) });
     await runAs(principalByLogin("boss-bill")!, () => repo.patch(RS.report[0], RS.report[1], r.id, set("approved"), { external: true }));     // согласует руководитель
     await runAs(principalByLogin("buh")!, () => repo.patch(RS.report[0], RS.report[1], r.id, set("paid"), { external: true }));          // выплачено
   });
-  await at("2026-11-10", async () => {
-    await pay(ids.a2, 10000, { description: "Частичная оплата по счёту (тест)" });
-    ids.a7 = await acc({ name: "Тимур Абенов", iin: "910405300777", phone: "+7 701 000 77 07", email: "timur@example.kz" }, "postpaid", "PO-GPON-500", "2026-11-10", "ORD-0703");
+  await at("2027-01-18", async () => {
+    await pay(ids.a2, 2000, { description: "Частичная оплата по счёту (тест)" });
+    ids.a7 = await acc({ name: "Тимур Абенов", iin: "910405300777", phone: "+7 701 000 77 07", email: "timur@example.kz" }, "postpaid", "PO-DAL500", "2027-01-18", "ORD-0703");
     await installedBy(ids.a7, "ORD-0703");
   });
-  await at("2026-11-16", async () => {
-    ids.a3 = await acc({ name: "Данияр Ахметов", iin: "880220300654", phone: "+7 708 000 33 03" }, "postpaid", "PO-HOME-300", "2026-11-16", "ORD-0902");
+  await at("2027-01-24", async () => {
+    ids.a3 = await acc({ name: "Данияр Ахметов", iin: "880220300654", phone: "+7 708 000 33 03" }, "postpaid", "PO-DAL300", "2027-01-24", "ORD-0902");
     await installedBy(ids.a3, "ORD-0902");
-    ids.a8 = await acc({ name: "Асель Сарсенова", iin: "960818450222", phone: "+7 747 000 88 08" }, "prepaid", "PO-HOME-300", "2026-11-16", "ORD-2101");
+    ids.a8 = await acc({ name: "Асель Сарсенова", iin: "960818450222", phone: "+7 747 000 88 08" }, "prepaid", "PO-DAL300", "2027-01-24", "ORD-2101");
     await topup(ids.a8, 20000, "Пополнение через Kaspi (тест)");
     // TMF670: Kaspi с автоплатежом — при нехватке денег на абонплату доплатит ровно недостающее
     await repo.create(C.paymentMethod[0], C.paymentMethod[1], { name: "Kaspi Gold", "@type": "digitalWallet", isPreferred: true, account: [{ id: ids.a8 }],
       description: "Kaspi Pay, токен эквайера (тест)", authorizationCode: "KASPI-TOKEN-DEMO-2101" }, { external: true });
   });
-  await at("2026-11-16", () => billingRun({ accountId: ids.a8 }));
-  await at("2026-11-17", () => undefined);
-  await at("2026-11-25", () => undefined);              // срок 10.11 + 15 дней: LS-100002 → минимальный доступ (TMF622 modify)
-  await at("2026-12-01", () => { ensureCrew(); retireOfferings("2026-12-01"); return billingRun({}); });   // декабрь: в бригаду вышли ещё 4 инсталлятора (INST-03..06); введена сетка «2026 BSS v1», линейка GPON снята с продажи
-  await at("2026-12-02", async () => {
-    await pay(ids.a6, 5000, { description: "Частичная оплата (тест)" });
+  await at("2027-01-24", () => billingRun({ accountId: ids.a8 }));
+  await at("2027-01-25", () => undefined);
+  await at("2027-02-02", () => undefined);              // ТОО: счёт 09.01, срок 18.01 + 15 дней → минимальный доступ (TMF622 modify)
+  await at("2027-02-08", () => { ensureCrew(); return billingRun({}); });   // в бригаду вышли ещё 4 инсталлятора (INST-03..06)
+  await at("2027-02-09", async () => {
+    await pay(ids.a6, 2000, { description: "Частичная оплата (тест)" });
     const p3 = repo.list(C.product[0], C.product[1], (p) => p.billingAccount?.id === ids.a3 && !!p.startDate)[0];
-    if (p3) changeTariff(p3.id, "PO-HOME-500TV", "2026-12-16");
+    if (p3) changeTariff(p3.id, "PO-DAL500", "2027-02-23");
   });
   clock.setDate(DEMO_TODAY);
   // R1, R2 (PO 15.12.2026): with the Dalacom grid the older offerings and NET-1 are Retired — status brought to the end-of-sale date;

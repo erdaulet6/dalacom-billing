@@ -25,12 +25,109 @@ const fail = (name: string, marker: string) => { console.error(`✖ ${name}: в 
 // a roof turns green only for a real DALACOM subscription from the billing (ManshukMap.setStatus)
 { const m = "st=bd>70?'none':r<.55?'on':'can';"; if (!s.includes(m)) fail("статусы домов", m); s = s.replace(m, "st=bd>70?'none':'can';"); }
 
+// --- the village of the ВПТС scheme (the user's decision, 11.12): the map draws the real houses of public/map/manshuk-vpts.json
+// (+ the ЖК of manshuk-mdu.json) at their scheme points, not the author's demo houses generated along drawn streets.
+// 1 map unit = 1 m; the village centre (ВПТС origin) sits at the map's 3D centre (605, 462). House id = the address id
+// ADDR-MNS-NNN, so the app, the billing and the tech module speak of the same house. Streets: the scheme has no street lines —
+// each street is the axis between its two rows of houses (one row: 20 m from it, toward the village centre). Places of the
+// author's file (school, shops, farm…) stood at invented points and are not drawn; the school, акимат and ФАП of the scheme
+// are houses with the «социальный объект» roof. No demo outage.
+const UNIT_M = process.env.MANSHUK_MAP_DEMO ? 2.1 : 1;
+if (!process.env.MANSHUK_MAP_DEMO) {
+  const V = JSON.parse(readFileSync(join(ROOT, "public", "map", "manshuk-vpts.json"), "utf8"));
+  const MDU = JSON.parse(readFileSync(join(ROOT, "public", "map", "manshuk-mdu.json"), "utf8"));
+  const CX = 605, CY = 462, r1 = (v: number) => Math.round(v * 10) / 10;
+  const MY = 111320, MX = MY * Math.cos((V.origin.lat * Math.PI) / 180);
+  const xy = (p: number[]) => [r1(CX + p[0]), r1(CY + p[1])];
+  const ll = (lat: number, lon: number) => xy([(lon - V.origin.lon) * MX, (V.origin.lat - lat) * MY]);
+  const houses: any[] = V.houses.map((h: any) => ({ ...h, q: xy(h.p) }));
+  for (const b of MDU.blocks ?? []) {
+    const h = houses.find((x) => x.id === b.id);
+    const big = { flats: b.flats, s: b.storeys ?? b.floors ?? 2 };
+    if (h) Object.assign(h, { big, street: b.street ?? h.street, number: b.number ?? h.number, feasibility: "confirmed" });
+    else if (b.lat != null) houses.push({ id: b.id, street: b.street, number: b.number, kind: "жилой", feasibility: "confirmed", box: b.box, q: ll(b.lat, b.lon), big });
+  }
+  // streets: the axis between the two rows of houses (PCA), 25 m past the last house at each end
+  const streets: any[] = [];
+  const angle: Record<string, number> = {};
+  for (const st of V.streets) {
+    const ps = houses.filter((h) => h.street === st.short).map((h) => h.q);
+    if (ps.length < 2) continue;
+    const n = ps.length, cx = ps.reduce((a: number, p: number[]) => a + p[0], 0) / n, cy = ps.reduce((a: number, p: number[]) => a + p[1], 0) / n;
+    let sxx = 0, syy = 0, sxy = 0; for (const [x, y] of ps) { sxx += (x - cx) ** 2; syy += (y - cy) ** 2; sxy += (x - cx) * (y - cy); }
+    const th = 0.5 * Math.atan2(2 * sxy, sxx - syy), ux = Math.cos(th), uy = Math.sin(th);
+    const t = ps.map(([x, y]: number[]) => (x - cx) * ux + (y - cy) * uy), o = ps.map(([x, y]: number[]) => -(x - cx) * uy + (y - cy) * ux);
+    const neg = o.filter((v: number) => v < -6), pos = o.filter((v: number) => v > 6);
+    let off: number;
+    if (neg.length && pos.length) off = (Math.max(...neg) + Math.min(...pos)) / 2;
+    else { const toCentre = -(CX - cx) * uy + (CY - cy) * ux; off = (o.reduce((a: number, v: number) => a + v, 0) / n) + (toCentre > 0 ? 20 : -20); }
+    const ax = cx - uy * off, ay = cy + ux * off, t0 = Math.min(...t) - 25, t1 = Math.max(...t) + 25;
+    streets.push({ n: st.short, main: ["Независимости", "Тауке Хана"].includes(st.short) ? 1 : undefined, p: [[r1(ax + ux * t0), r1(ay + uy * t0)], [r1(ax + ux * t1), r1(ay + uy * t1)]] });
+    angle[st.short] = (th * 180) / Math.PI;
+  }
+  const near = (q: number[]) => streets.reduce((b, st) => { const d = distSeg(q, st.p[0], st.p[1]); return !b || d < b.d ? { st, d } : b; }, null as any)?.st;
+  function distSeg(p: number[], a: number[], b: number[]) { const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy || 1; let t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L; t = Math.max(0, Math.min(1, t)); return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy); }
+  const boxes = new Map<string, any>(V.boxes.filter((b: any) => b.p).map((b: any) => [b.id, b]));
+  for (const b of MDU.blocks ?? []) for (const x of b.network?.boxes ?? []) if (!boxes.has(x.id) && x.lat != null) boxes.set(x.id, { id: x.id, short: x.short ?? x.name ?? x.id, p: null, q: ll(x.lat, x.lon) });
+  const cabs = [...boxes.values()].map((b) => { const [x, y] = b.q ?? xy(b.p); return { id: b.short ?? b.id, x, y, ork: 1 }; });
+  const cabOf = (id: string | null) => (id && boxes.has(id) ? (boxes.get(id).short ?? id) : null);
+  const H = houses.map((h) => {
+    const st = h.street ?? near(h.q)?.n;
+    const cab = cabOf(h.box);
+    return { id: h.id, x: h.q[0], y: h.q[1], a: Math.round(angle[st] ?? 0), st: h.feasibility === "confirmed" ? "can" : h.feasibility === "social" ? "soc" : "none",
+      cab: cab ?? (cabs.reduce((b, c) => (!b || Math.hypot(c.x - h.q[0], c.y - h.q[1]) < Math.hypot(b.x - h.q[0], b.y - h.q[1]) ? c : b), null as any)?.id ?? ""),
+      addr: h.title ?? (h.street ? `${h.street}, ${h.number}` : `д. ${h.number ?? "б/н"}`), street: h.street ?? "", ...(h.big ? { big: h.big } : {}) };
+  });
+  // poles and manholes on the cable routes; a cable vertex within 3 m of one snaps onto it (the aerial sag hangs from the poles)
+  const nodes = V.structures.filter((x: any) => ["pole", "manhole"].includes(x.kind) && x.p).map((x: any) => { const [px, py] = xy(x.p); return { x: px, y: py, well: x.kind === "manhole", id: x.name.replace(/^Опора\s*|^Колодец\s*/i, "") }; });
+  const snap = ([x, y]: number[]) => { const n = nodes.find((k: any) => Math.hypot(k.x - x, k.y - y) < 3); return n ? [n.x, n.y] : [x, y]; };
+  const inside = ([x, y]: number[]) => Math.abs(x - CX) < 460 && Math.abs(y - CY) < 460;
+  const capOf = (f: number) => (f >= 24 ? "OK24" : f >= 12 ? "OK12" : f >= 8 ? "OK8" : f >= 4 ? "OK4" : "OK2");
+  const cables = V.cables.map((c: any) => ({ id: c.id, from: c.name, to: c.id, cap: capOf(c.fibers), pts: c.g.map(xy).filter(inside).map(snap) })).filter((c: any) => c.pts.length > 1);
+  const OLT = V.site ? xy(V.site.p) : [CX, CY];
+  const J = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
+  const i0 = s.indexOf("const OLT="), i1 = s.indexOf("/* ---------- активная авария");
+  if (i0 < 0 || i1 < i0) fail("данные сети (ВПТС)", i0 < 0 ? "const OLT=" : "активная авария");
+  const stLine = /const ST=\{.*?\};\nconst stOf=[^\n]*\n/s.exec(s.slice(i0, i1))?.[0];
+  if (!stLine) fail("статусы (ВПТС)", "const ST=");
+  s = s.slice(0, i0) + `/* DALACOM: сеть и дома по исполнительной схеме ВПТС (scripts/import-map.ts), 1 ед. = 1 м */
+const OLT=${J(OLT)};
+const C=${J(cables)};const CABS=${J(cabs)};
+const PARENT={};C.forEach(c=>PARENT[c.to]=c);
+const nodes=new Map();${J(nodes)}.forEach(n=>nodes.set(n.x+','+n.y,n));
+C.forEach(c=>c.pts.forEach(p=>{const n=nodes.get(p.join(','));if(n&&!n.cable)n.cable=c}));
+nodes.forEach((n,k)=>{if(!n.cable)nodes.delete(k)});
+const NODES=[...nodes.values()];
+const STREETS=${J(streets)};
+${stLine}ST.soc={c:'#8FB0DA',ru:'Социальный объект'};
+const HOUSES=${J(H)};const HUE=['#2563EB','#0E7490','#16A34A','#C2410C','#9333EA','#B45309','#0F766E','#DB2777'];
+const POI=[];
+function distSeg(p,a,b){const dx=b[0]-a[0],dy=b[1]-a[1],L=dx*dx+dy*dy||1;let t=((p[0]-a[0])*dx+(p[1]-a[1])*dy)/L;t=Math.max(0,Math.min(1,t));return Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy)}
+const cabHue=id=>HUE[Math.max(0,CABS.findIndex(c=>c.id===id))%HUE.length];
+HOUSES.forEach(h=>{if(h.st!=='on')return;let best=null,bd=1e9;[...NODES,...CABS].forEach(n=>{const d=Math.hypot(n.x-h.x,n.y-h.y);if(d<bd){bd=d;best=n}});h.drop=best});
+const routeM=C.reduce((s,c)=>s+c.pts.reduce((a,p,i)=>i?a+Math.hypot(p[0]-c.pts[i-1][0],p[1]-c.pts[i-1][1]):0,0),0);
+` + s.slice(i1);
+  // no demo outage on the real network: an empty ALARM, no red chip
+  const al = /const ALARM=\{[^\n]*\};/.exec(s)?.[0]; if (!al) fail("авария", "const ALARM=");
+  s = s.replace(al!, "const ALARM={id:'',cable:'—',x:-99999,y:-99999,cause:'',started:'',eta:'',crew:''};");
+  swap0("document.getElementById('stats').innerHTML=`<button", "document.getElementById('stats').innerHTML=(ALARM.id?`<button", "чип аварии");
+  swap0("без связи</button>`+[", "без связи</button>`:'<i id=\"alarmChip\" hidden></i>')+[", "чип аварии");
+  // metres: 1 unit = 1 m (the author's 2.1 m per unit)
+  swap0("const mPerPx=2.1/k;", "const mPerPx=1/k;", "масштаб");
+  swap0(":0,0)*2.1;", ":0,0);", "длина кабеля");
+  swap0("Math.round(bd*2.1)", "Math.round(bd)", "расстояние до шкафа");
+  // a block of flats (ЖК) is a long building of its storeys, not a cottage
+  swap0("g.userData.base=1;scene.add(g);houseObj.set(h,", "if(h.big)g.scale.set(2.4,Math.max(1,h.big.s*.7),1.6);g.userData.base=1;scene.add(g);houseObj.set(h,", "ЖК");
+  // the trees and fields of the author's village: the same, around the real one
+}
+function swap0(from: string, to: string, name: string) { if (!s.includes(from)) fail(name, from); s = s.split(from).join(to); }
+
 // --- the network data: run the map's own data block (streets → houses, cabinets, cables) ---
 const a = s.indexOf("const CAP="), b = s.indexOf("const nOn=");
 if (a < 0 || b < a) fail("данные сети", a < 0 ? "const CAP=" : "const nOn=");
 const net = new Function(s.slice(a, b) + "\nreturn { CABS, C, HOUSES, PARENT, STREETS };")() as any;
 const len = (pts: number[][]) => pts.reduce((m, p, i) => (i ? m + Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) : 0), 0);
-const M = 2.1;   // 1 map unit ≈ 2.1 m (the map's scale bar)
+const M = UNIT_M;   // metres per map unit: 1 for the ВПТС village, 2.1 in the author's demo
 const chainM = (cab: string) => { let m = 0, c = net.PARENT[cab]; while (c) { m += len(c.pts); c = net.PARENT[c.from]; } return m * M; };
 const cabs = new Map<string, any>(net.CABS.map((c: any) => [c.id, c]));
 const buildings = net.HOUSES.map((h: any) => {
@@ -154,6 +251,12 @@ replaceAfter("setMode(mode3d);", "applyLayers();playIntro();",
   const still=matchMedia('(prefers-reduced-motion: reduce)').matches,t0=performance.now(),base=14;
   const ease=(t)=>1-Math.pow(1-t,3);const step=(now)=>{const t=Math.min(1,(now-t0)/420);pin.position.y=base+9*(1-ease(t));if(t<1&&o.g.userData.mk===mk)requestAnimationFrame(step)};
   if(still)pin.position.y=base;else requestAnimationFrame(step)},
+ /* the gate the subscriber marked for the installer (map units): a red pin on the ground; null — none */
+ pin:(x,y)=>{if(!r3)return;const T=THREE;if(window.__dcPin){r3.scene.remove(window.__dcPin);window.__dcPin=null}if(x==null)return;
+  const g=new T.Group(),m=new T.MeshLambertMaterial({color:0xD92D33,emissive:0x8A1418,emissiveIntensity:.3});
+  const head=new T.Mesh(new T.SphereGeometry(3,20,14),m);head.position.y=10;const tip=new T.Mesh(new T.ConeGeometry(2.6,7,20),m);tip.rotation.x=Math.PI;tip.position.y=4.5;
+  const dot=new T.Mesh(new T.SphereGeometry(1.2,12,10),new T.MeshBasicMaterial({color:0xffffff}));dot.position.y=10.2;dot.scale.set(1,1,.4);
+  g.add(head,tip,dot);g.position.set(x-605,0,y-462);r3.scene.add(g);window.__dcPin=g},
  close:()=>{closePanel();window.ManshukMap.mark(null)},alarm:()=>({id:ALARM.id,cause:ALARM.cause,eta:ALARM.eta,crew:ALARM.crew,cabs:ALARM.cabs}),
  /* status from the billing: "on" — a DALACOM subscriber lives here; undefined — back to the map's own status. A connected house behind the cut cable turns red. */
  setStatus:(id,st)=>{const h=HOUSES.find((x)=>x.id===id);if(!h)return;if(h.st0===undefined)h.st0=h.st;h.st=st||h.st0;h.alarm=h.st==='on'&&ALARM.cabs.includes(h.cab);

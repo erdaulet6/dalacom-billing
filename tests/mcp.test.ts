@@ -41,12 +41,12 @@ test("агент: «почему у Арны не работает интерн�
   const why = await call("why_no_access", { account_id: acc });
   assert.equal(why.data.steps[1].state, "fail");
   assert.match(why.data.verdict, /Минимальный доступ .*просроченн/);
-  const bill = await call("explain_bill", { bill_id: "INV-202610-000002" });
-  assert.match(bill.data.summary, /29 900,00 ₸/);
-  const p1 = await call("register_test_payment", { account_id: acc, amount_kzt: 19900, external_ref: "KASPI-MCP-0001", bill_id: "INV-202610-000002" });
+  const bill = await call("explain_bill", { bill_id: "INV-202701-000002" });
+  assert.match(bill.data.summary, /4 999,00 ₸/);
+  const p1 = await call("register_test_payment", { account_id: acc, amount_kzt: 2999, external_ref: "KASPI-MCP-0001", bill_id: "INV-202701-000002" });
   assert.equal(p1.data.ok, true, JSON.stringify(p1.data));
-  assert.equal(p1.data.allocated[0].amount_kzt, 19900);
-  const p2 = await call("register_test_payment", { account_id: acc, amount_kzt: 19900, external_ref: "KASPI-MCP-0001", bill_id: "INV-202610-000002" });
+  assert.equal(p1.data.allocated[0].amount_kzt, 2999);
+  const p2 = await call("register_test_payment", { account_id: acc, amount_kzt: 2999, external_ref: "KASPI-MCP-0001", bill_id: "INV-202701-000002" });
   assert.equal(p2.data.payment_id, p1.data.payment_id, "повтор с тем же external_ref — тот же платёж");
   await s.settle(400);
   const after = await call("why_no_access", { account_id: acc });
@@ -58,7 +58,7 @@ test("агент: «почему у Арны не работает интерн�
 test("агент: пополнение предоплаты возвращает тариф; ошибки — понятным кодом", async () => {
   const t = await call("topup_balance", { account_id: "LS-100004", amount_kzt: 7500, external_ref: "KASPI-MCP-0002" });
   assert.equal(t.data.ok, true, JSON.stringify(t.data));
-  assert.equal(t.data.balance_kzt, 1500);
+  assert.equal(t.data.balance_kzt, 4702);
   const again = await call("topup_balance", { account_id: "LS-100004", amount_kzt: 7500, external_ref: "KASPI-MCP-0002" });
   assert.equal(again.data.idempotent_replay, true);
   const bad = await call("get_account", { account_id: "LS-999999" });
@@ -70,11 +70,11 @@ test("агент: пополнение предоплаты возвращает
 });
 
 test("агент: заказ из приложения, вознаграждение инсталлятору и уведомления абоненту", async () => {
-  const placed = await s.appOrder("Агент Тест", "+7 700 900 10 10", "PO-DAL300", "MNS-h110");
+  const placed = await s.appOrder("Агент Тест", "+7 700 900 10 10", "PO-DAL300", "ADDR-MNS-055");
   const o = await call("order_status", { order_or_account: placed.billingAccount.id });
   assert.equal(o.data.ok, true, JSON.stringify(o.data));
   assert.equal(o.data.orders[0].state, "inProgress");
-  const r = await call("installer_rewards", { period: "2026-11" });
+  const r = await call("installer_rewards", { period: "2027-01" });
   assert.equal(r.data.ok, true);
   assert.ok(r.data.rewards.length >= 3);
   const m = await call("customer_notifications", { account_id: "LS-100002" });

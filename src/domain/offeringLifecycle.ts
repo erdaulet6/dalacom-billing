@@ -248,7 +248,7 @@ function afterPatch(doc: any, prev: any) {
   }
   const bundle = repo.get(C.offering[0], C.offering[1], "PO-BNDL-CONV");
   if (bundle && /^PO-DAL[A-Z0-9]+$/.test(doc.id) && !(bundle.bundledProductOffering ?? []).some((x: any) => x.id === doc.id))
-    repo.upsert(C.offering[0], C.offering[1], { ...bundle, bundledProductOffering: [...(bundle.bundledProductOffering ?? []), { ...offRef,
+    repo.upsert(C.offering[0], C.offering[1], { ...bundle, bundledProductOffering: [...(bundle.bundledProductOffering ?? []), { id: offRef.id, href: offRef.href, name: offRef.name,   // TMF620 BundledProductOffering has no @referredType
       bundledProductOfferingOption: { numberRelOfferLowerLimit: 0, numberRelOfferUpperLimit: 1, numberRelOfferDefault: 0 } }], lastUpdate: clock.nowUtc() });
   journal(null, "CATALOG", `Тариф «${doc.name}» v${doc.version ?? "1"} утверждён и опубликован (Launched) — ${actor().name}`, { refType: "ProductOffering", refId: doc.id });
 }

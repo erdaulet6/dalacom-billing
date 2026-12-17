@@ -165,9 +165,9 @@ export function endHold(accountId: string, by: "subscriber" | "auto" = "subscrib
   const stayMin = modeOf(acc) !== "FULL" || minPending(accountId);
   const reason = by === "auto" ? `Hold закончился ${dm(today)} — интернет возвращается` : `Абонент вернул интернет: ${dm(today)}${today < h.end_date ? ` вместо ${dm(h.end_date)}` : ""}`;
   const order = statusOrder(accountId, "active", reason);
-  const ev = enqueue(acc, "unhold", { command: "profile_change", profile: stayMin ? OSS.welcomeProfile : tariffProfile(accountId), code: "hold_end", reason, products: live(accountId), orderId: order });
+  const ev = enqueue(acc, "unhold", { command: "profile_change", profile: tariffProfile(accountId), code: "hold_end", reason, products: live(accountId), orderId: order });
   run("UPDATE service_hold SET unblock_event=?, ended_by=? WHERE id=?", ev, by, h.id);
-  journal(accountId, "ORDER", `${reason}. Заказ ${order} (TMF622 modify, status=active) → OSS ${ev}: профиль ${stayMin ? `${OSS.welcomeProfile} (минимальный доступ — есть долг)` : "тарифа"}`, { refType: "ProductOrder", refId: order });
+  journal(accountId, "ORDER", `${reason}. Заказ ${order} (TMF622 modify, status=active) → OSS ${ev}: профиль тарифа${stayMin ? " (ограничение за долг — 1 Мбит/с + белый список — остаётся в OSS)" : ""}`, { refType: "ProductOrder", refId: order });
   return holdView(accountId);
 }
 
@@ -201,8 +201,15 @@ export function extendHold(accountId: string, days: unknown) {
 function onConfirmed(e: any) {
   const today = clock.today();
   if (e.action === "release") {
+    // the row passed in was read before the confirmation: the OSS answer is read again (it says whether the ONT stays or is dismantled)
+    const resp = one<any>("SELECT oss_response FROM oss_event WHERE id=?", e.id)?.oss_response ?? e.oss_response;
+    e = { ...e, oss_response: resp };
     journal(e.account_id, "TERMINATION", `OSS ${e.id}: ${e.oss_response ?? "ONT переведён в Welcome 1 Мбит/с"}`, { refType: "OssEvent", refId: e.id });
-    notify(e.account_id, "disconnected", `rel:${e.id}`, "Интернет по договору отключён. ONT остаётся в квартире и работает на бесплатной скорости 1 Мбит/с, Wi-Fi сброшен на пароль с наклейки. Счета и оплата — в приложении DALACOM.");
+    // 13.12: an ONT of DALACOM put in by an installer goes back (dismantle work order); a developer's / subscriber's ONT stays on Welcome
+    const dismantle = /демонтаж/i.test(String(e.oss_response ?? ""));
+    notify(e.account_id, "disconnected", `rel:${e.id}`, dismantle
+      ? "Интернет по договору отключён. Роутер (ONT) — собственность DALACOM: инсталлятор свяжется с вами и заберёт его. Счета и оплата — в приложении DALACOM."
+      : "Интернет по договору отключён. ONT остаётся в квартире и работает на бесплатной скорости 1 Мбит/с, Wi-Fi сброшен на пароль с наклейки. Счета и оплата — в приложении DALACOM.");
     return;
   }
   const h = one<HoldRow>("SELECT * FROM service_hold WHERE block_event=? OR unblock_event=?", e.id, e.id);

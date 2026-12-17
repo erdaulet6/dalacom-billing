@@ -1,0 +1,87 @@
+/* ═══ Skeleton Loading (skeleton.tsx) — one look for every screen of the subscriber's and the installer's app ═══
+   Tokens: light grey with a lavender tone, one shimmer of 2 s left → right, the content fades in for 380 ms.
+   The shimmer is a transform on ::after (compositor only — no repaint per frame); every skeleton takes its phase from one
+   clock (--skel-d, skeleton.tsx), so blocks mounted at different moments shine as one wave. */
+:root {
+  --skel-base: #E7E4F2;
+  --skel-base-2: #DEDAEC;         /* houses and roads of the map, a shade deeper */
+  --skel-hi: rgba(255, 255, 255, .78);
+  --skel-dur: 2s;
+  --skel-ease: cubic-bezier(.45, .05, .55, .95);
+  --skel-in: 380ms;
+  --skel-r: 8px;
+}
+
+.skel { position: relative; display: block; overflow: hidden; flex: none; width: 100%; height: 14px; border-radius: var(--skel-r);
+  background: var(--skel-base); isolation: isolate; }
+.skel::after, .skel-map::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent 0%, var(--skel-hi) 50%, transparent 100%);
+  animation: skelShine var(--skel-dur) var(--skel-ease) infinite; animation-delay: var(--skel-d, 0ms); }
+.skel--round { border-radius: 50%; }
+@keyframes skelShine { 0% { transform: translateX(-100%); } 70%, 100% { transform: translateX(100%); } }
+
+.skel-text { display: flex; flex-direction: column; width: 100%; }
+.skel-card { display: grid; gap: 14px; padding: 16px; border-radius: 20px; background: #fff; border: 1px solid #EEEDF5; }
+.skel-card__row { display: flex; gap: 12px; align-items: center; }
+.skel-card__txt { display: grid; gap: 10px; flex: 1; min-width: 0; }
+.skel-list { display: grid; gap: 12px; }
+.skel-list--slots { gap: 10px; margin-top: 4px; }
+.skel-block { display: block; }
+
+/* the map (dmap.tsx): the top view in the map's light palette — ground, white roads, light buildings — and a very soft
+   shimmer of 2.5 s (slower and paler than the other skeletons) */
+.skel-map { position: relative; overflow: hidden; width: 100%; height: 100%; min-height: inherit; background: #F3F2EE; }
+.skel-map svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.skel-map__roads line { stroke: #FFFFFF; stroke-linecap: round; }
+.skel-map__blds rect { fill: #E5E5E9; }
+.skel-map::after { background: linear-gradient(100deg, transparent 0%, rgba(255, 255, 255, .45) 50%, transparent 100%); animation-duration: 2.5s; }
+/* the calendar: the month bar and a 7-column grid of dates */
+.skel-cal { display: grid; gap: 12px; }
+.skel-cal__m { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.skel-cal__g { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+
+/* the loaded content comes in softly, once */
+.skel-in { animation: skelIn var(--skel-in) ease-out both; }
+@keyframes skelIn { from { opacity: 0; } to { opacity: 1; } }
+
+/* a failed load */
+.skel-err { display: grid; gap: 12px; justify-items: start; padding: 16px; border-radius: 18px; background: #FFF6F5; border: 1px solid #F6D9D6; color: #7A2A23; }
+.skel-err p { margin: 0; font-size: 15px; line-height: 1.45; }
+.skel-err__b { display: inline-flex; align-items: center; gap: 8px; width: auto; }
+.skel-err__spin { width: 16px; height: 16px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .skel::after, .skel-map::after { animation: none; opacity: 0; }
+  .skel-in { animation: none; }
+}
+
+/* the tariff builder on «Главная» */
+.skel-bld { display: grid; gap: 14px; margin: 8px 0 18px; }
+.skel-bld__tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.bld-skel .skel-err { margin-bottom: 12px; }
+.ah__sk { align-self: center; }
+
+.hsheet__skel { margin: 4px 0 12px; }
+.hsheet__sk2 { margin-top: 6px; }
+
+/* the cabinet */
+.skel-cab { display: grid; gap: 14px; }
+.skel-cab .skel-card { gap: 10px; }
+.skel-cab__t { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 8px; }
+.skel-cab__t > div { display: grid; gap: 8px; padding: 12px; border-radius: 16px; background: #F8F7FC; }
+.skel-cab__q { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.skel-cab__q > div { display: grid; justify-items: center; gap: 8px; }
+
+/* the connection flow: flats, the calendar */
+.flats-skel { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
+.flats-skel__e { display: grid; gap: 8px; }
+.cal--skel { padding: 16px; }
+.cal__g--skel { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+.cxs__sk { display: flex; align-items: center; height: 18px; }
+
+/* the installer's first screen */
+.ins-skel { display: grid; gap: 10px; }
+.ins-skel__l { margin-top: 14px; }
+.mp__sk { display: inline-block; vertical-align: middle; }
+.pt__skel { display: grid; gap: 12px; padding: 16px; }
+.act__skel { width: 100%; max-width: 320px; margin: 8px auto 18px; } .act__skel .skel { --skel-base: rgba(255,255,255,.22); --skel-hi: rgba(255,255,255,.35); }

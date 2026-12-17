@@ -1,0 +1,37 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "DalacomProductOfferingPrice.schema.json",
+  "title": "DalacomProductOfferingPrice",
+  "description": "Dalacom extension of TMF620 v4.1.0 ProductOfferingPrice (TMF630 sub-classing: @type DalacomProductOfferingPrice, @baseType ProductOfferingPrice). Adds the approval route of a new price of a tariff on sale, decision E3. docs/PRODUCT_CATALOG.md 15.",
+  "allOf": [
+    { "$ref": "https://raw.githubusercontent.com/tmforum-apis/TMF620_ProductCatalog/24e69f3026f2b514baa27d7206540fc7b55bcb45/TMF620-ProductCatalog-v4.1.0.swagger.json#/definitions/ProductOfferingPrice" },
+    {
+      "type": "object",
+      "properties": {
+        "approvalStatus": {
+          "type": "string",
+          "enum": ["pendingReview", "pendingFinal", "approved", "rejected"],
+          "description": "Approval stage of the new price: finance, then the head of the commercial unit."
+        },
+        "approval": {
+          "type": "array",
+          "description": "Visa journal of the price, append-only.",
+          "items": {
+            "type": "object",
+            "required": ["role", "decision", "party", "date", "version"],
+            "properties": {
+              "role": { "type": "string", "enum": ["author", "finance", "head"] },
+              "decision": { "type": "string", "enum": ["submitted", "approved", "rejected"] },
+              "party": { "$ref": "DalacomProductOffering.schema.json#/definitions/ApprovalParty" },
+              "date": { "type": "string", "format": "date-time" },
+              "version": { "type": "string" },
+              "comment": { "type": "string", "description": "Required for a rejection." }
+            }
+          }
+        },
+        "@type": { "type": "string", "const": "DalacomProductOfferingPrice" },
+        "@baseType": { "type": "string", "const": "ProductOfferingPrice" }
+      }
+    }
+  ]
+}

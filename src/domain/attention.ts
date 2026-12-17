@@ -6,12 +6,15 @@
  *  DUPLICATE_PAYMENT     a channel sent the same channel + correlatorId again (D-07)
  *  TENANT_DISPUTE        QR tenant change: the previous tenant says «я здесь живу» — decided by the documents (doc S5)
  *  RELOCATION            the previous tenant moves the contract to a new address (doc T10)
+ *  NONPAYMENT_REVIEW     Financial Hold: postpaid debt unpaid after N days on minimal access while automatic termination is off
+ *                        (decision 13.12.2026) — a responsible employee confirms the disconnection or keeps the contract;
+ *                        closed automatically when the debt is paid
  */
 import { clock } from "../clock.ts";
 import { all, one, run, seqId } from "../db.ts";
 import { journal } from "./common.ts";
 
-export type AttentionType = "MODE_ORDER_FAILED" | "UNIDENTIFIED_PAYMENT" | "DUPLICATE_PAYMENT" | "TENANT_DISPUTE" | "RELOCATION" | "INSTALL_CANNOT_FIX";
+export type AttentionType = "MODE_ORDER_FAILED" | "UNIDENTIFIED_PAYMENT" | "DUPLICATE_PAYMENT" | "TENANT_DISPUTE" | "RELOCATION" | "INSTALL_CANNOT_FIX" | "NONPAYMENT_REVIEW";
 
 export const ATTENTION_RU: Record<AttentionType, string> = {
   MODE_ORDER_FAILED: "Сеть не выполнила заказ на смену режима",
@@ -20,11 +23,12 @@ export const ATTENTION_RU: Record<AttentionType, string> = {
   TENANT_DISPUTE: "Спор при смене жильца: прежний жилец отклонил запрос",
   RELOCATION: "Перенос договора на новый адрес",
   INSTALL_CANNOT_FIX: "Инсталлятор: «Не могу исправить» — разобрать причину на сети (оператор центра управления)",
+  NONPAYMENT_REVIEW: "Долг не оплачен после срока ограниченного доступа: подтвердить отключение или оставить договор",
 };
 
-/** open an item; MODE_ORDER_FAILED keeps one open item per account */
+/** open an item; MODE_ORDER_FAILED and NONPAYMENT_REVIEW keep one open item per account */
 export function openAttention(accountId: string | null, type: AttentionType, ref: string | null, note: string): string {
-  if (type === "MODE_ORDER_FAILED" && accountId) {
+  if ((type === "MODE_ORDER_FAILED" || type === "NONPAYMENT_REVIEW") && accountId) {
     const open = one<any>("SELECT id FROM attention_item WHERE account_id=? AND type=? AND resolved_at IS NULL", accountId, type);
     if (open) return open.id;
   }

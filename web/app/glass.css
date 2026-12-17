@@ -1,0 +1,419 @@
+/* ═══════════ DALACOM Liquid Glass (12.12.2026) — one material system for the subscriber and the installer app ═══════════
+   Loaded last (styles.css). One light, one set of glass levels, one spring; components use the tokens, never their own values.
+     Ultra thin  — small controls: chips, inputs, secondary buttons, floating map buttons    (8–15 % white, blur 16–24)
+     Regular     — the navigation, headers, cards                                           (25–40 % white, blur 25–40)
+     Thick       — modals and bottom sheets                                                 (55–75 % white, blur 40–60)
+     Optical     — the moving lens (glass.ts): refraction, chromatic rim, specular light, surface tension
+   Brand: lavender #9671F6, royal purple #6C44D9, deep purple #4B2E83, glacier blue #1579E6, sky #5BAFF9, navy #0A1F44,
+   tints #F5F2FF / #EAF6FF; white ground, ink #111318. The gradient only on active things, the emblem and the key buttons. */
+:root {
+  --grad: linear-gradient(135deg, #9671F6 0%, #6C44D9 30%, #1579E6 72%, #5BAFF9 100%);
+  --grad-v: linear-gradient(180deg, #8B63F2 0%, #6C44D9 38%, #3F5FE0 74%, #1579E6 100%);
+  /* the light: from above, a little from the left */
+  --g-edge: inset 0 1px 0 rgba(255, 255, 255, .9), inset 0 -1px 0 rgba(255, 255, 255, .28), inset 0 0 0 .5px rgba(255, 255, 255, .55);
+  --g-hair: 0 0 0 .5px rgba(17, 19, 24, .07);
+  --g-drop: 0 1px 2px rgba(10, 31, 68, .06), 0 12px 32px -14px rgba(10, 31, 68, .26);
+  --g-drop-lg: 0 2px 6px rgba(10, 31, 68, .06), 0 24px 60px -24px rgba(10, 31, 68, .38);
+  --g-ultra: rgba(255, 255, 255, .13); --g-ultra-blur: blur(20px) saturate(1.8);
+  --g-reg: rgba(255, 255, 255, .34); --g-reg-blur: blur(32px) saturate(1.9);
+  --g-thick: rgba(255, 255, 255, .7); --g-thick-blur: blur(50px) saturate(1.8);
+  /* on white the thinnest glass would vanish: a whisper of lavender gives it a body */
+  --g-ultra-on-white: linear-gradient(180deg, rgba(255, 255, 255, .78), rgba(245, 242, 255, .62));
+  --g-reg-on-white: linear-gradient(180deg, rgba(255, 255, 255, .8) 0%, rgba(255, 255, 255, .62) 100%);
+  --spring: cubic-bezier(.34, 1.36, .64, 1);          /* a soft overshoot, ≈ the lens spring */
+  --spring-out: cubic-bezier(.22, 1, .36, 1);
+  --ink: #111318;
+}
+
+/* ── the ground: white space with a faint brand light under the glass (so the glass has something to bend) ── */
+.phone { background: #FFFFFF; isolation: isolate; }
+.phone::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(60% 34% at 0% 0%, rgba(150, 113, 246, .16), transparent 70%),
+    radial-gradient(52% 30% at 100% 38%, rgba(91, 175, 249, .14), transparent 70%),
+    radial-gradient(70% 34% at 20% 100%, rgba(221, 208, 255, .38), transparent 70%); }
+body { background: #FFFFFF; }
+@media (min-width: 520px) { body { background: radial-gradient(120% 80% at 50% 0%, #F5F2FF 0%, #EAF6FF 55%, #DCE6F7 100%); } }
+
+/* ═══ GlassNavigation — the floating tab bar (subscriber and installer) ═══ */
+.tabbar, .ins__tabs {
+  left: 50%; bottom: calc(12px + env(safe-area-inset-bottom)); width: calc(100% - 32px); max-width: 398px; padding: 5px; border: 0; border-radius: 999px;
+  background: var(--g-reg); -webkit-backdrop-filter: var(--g-reg-blur); backdrop-filter: var(--g-reg-blur);
+  box-shadow: var(--g-edge), var(--g-hair), var(--g-drop); overflow: visible; }
+.tabbar::after, .ins__tabs::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 0;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .5) 0%, rgba(255, 255, 255, .08) 48%, rgba(255, 255, 255, .22) 100%); }
+.tabbar__ind { display: none; }
+.tabbar button, .ins__tabs > button, .ins__tabs > a { z-index: 2; min-height: 52px; padding: 7px 0 6px; gap: 3px; color: #3B3E4A; font: 500 11.5px/1.1 var(--font); border-radius: 999px; }
+.tabbar button.on, .ins__tabs > .on { color: #6C44D9; font-weight: 650; }
+.tabbar button.on > span, .ins__tabs > .on > span { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.tabbar button .ti, .ins__tabs .ico { transition: transform .38s var(--spring); }
+.tabbar button:active .ti { transform: scale(.88); }
+@media (min-width: 520px) {
+  .phone:not(.pt__phone) > .tabbar, .phone > .ins > .ins__tabs { left: 16px; right: 16px; bottom: 14px; width: auto; max-width: none; transform: none; }
+  /* the installer app: its tab bar lives inside the screen (sticky), not in the phone frame — same 16 px on both sides */
+  .ins > .tabbar { left: auto; right: auto; width: auto; max-width: none; margin: auto 16px 0; transform: none; }
+}
+/* no SVG backdrop or no backdrop at all: a solid enough panel so the labels stay readable */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .tabbar, .ins__tabs { background: rgba(255, 255, 255, .94); }
+}
+
+/* ═══ GlassLens — the moving optical lens (positioned and sprung by glass.ts) ═══ */
+.g-host > :not(.glens) { position: relative; z-index: 2; }
+.glens { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; border-radius: 999px; will-change: transform; transition: opacity .2s ease; }
+.glens__b { position: absolute; inset: 0; border-radius: inherit; transform-origin: 50% 50%; will-change: transform; }
+.glens__glass, .glens__hl, .glens__rim { position: absolute; inset: 0; border-radius: inherit; }
+/* the body of the lens: real refraction where the browser bends the backdrop through the SVG map, else a clear CSS lens */
+.glens__glass {
+  background: radial-gradient(120% 90% at 50% 120%, rgba(255, 255, 255, .34), rgba(255, 255, 255, .06) 60%), rgba(255, 255, 255, .1);
+  -webkit-backdrop-filter: blur(.6px) saturate(1.7) brightness(1.06); backdrop-filter: blur(.6px) saturate(1.7) brightness(1.06);
+  box-shadow:
+    inset 0 1.5px 1px rgba(255, 255, 255, .95),            /* the bright top light */
+    inset 0 -2px 3px -1px rgba(255, 255, 255, .7),          /* the soft lower reflection */
+    inset 2px 0 3px -2px rgba(91, 175, 249, .55),           /* chromatic edge: blue on the left curve */
+    inset -2px 0 3px -2px rgba(150, 113, 246, .55),         /* … violet on the right curve */
+    inset 0 0 0 .5px rgba(255, 255, 255, .7),
+    0 0 0 .5px rgba(17, 19, 24, .08),
+    0 6px 14px -6px rgba(10, 31, 68, .3), 0 1px 3px rgba(10, 31, 68, .1); }
+html.g-svg .glens:not(.glens--css) .glens__glass { -webkit-backdrop-filter: var(--glens-f) saturate(1.6) brightness(1.05); backdrop-filter: var(--glens-f) saturate(1.6) brightness(1.05); }
+/* the specular highlight leans to the finger (--gx while held) */
+.glens__hl { background: radial-gradient(70% 55% at var(--gx, 34%) 4%, rgba(255, 255, 255, .85), rgba(255, 255, 255, 0) 62%); mix-blend-mode: screen; opacity: .75; }
+/* thin iridescence only on the curves (both ends of the capsule) */
+.glens__rim { padding: 1px; background: linear-gradient(90deg, rgba(91, 175, 249, .75) 0%, rgba(150, 113, 246, .55) 7%, transparent 16%, transparent 84%, rgba(150, 113, 246, .55) 93%, rgba(91, 175, 249, .75) 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); opacity: .7; }
+.glens--held .glens__glass { box-shadow: inset 0 1.5px 1px #fff, inset 0 -2px 3px -1px rgba(255, 255, 255, .8), inset 2px 0 3px -2px rgba(91, 175, 249, .7), inset -2px 0 3px -2px rgba(150, 113, 246, .7), 0 0 0 .5px rgba(17, 19, 24, .1), 0 10px 22px -8px rgba(10, 31, 68, .38); }
+/* the lens of the language switch and small segments: thinner light */
+.lsw .glens__glass, .wst__seg .glens__glass, .pm__seg .glens__glass, .tabs2 .glens__glass, .ins__flt .glens__glass { box-shadow: inset 0 1px 1px rgba(255, 255, 255, .95), inset 0 -1px 2px -1px rgba(255, 255, 255, .7), inset 1.5px 0 2px -1.5px rgba(91, 175, 249, .55), inset -1.5px 0 2px -1.5px rgba(150, 113, 246, .55), 0 0 0 .5px rgba(17, 19, 24, .08), 0 3px 8px -3px rgba(10, 31, 68, .26); }
+/* the frame lens: no body, a brand ring with a soft halo that glides between option cards */
+.glens--frame { border-radius: 14px; }
+.glens--frame .glens__glass { background: none; -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+  box-shadow: 0 0 0 4px rgba(150, 113, 246, .16), 0 12px 26px -14px rgba(75, 46, 131, .55); }
+.glens--frame .glens__hl { display: none; }
+.glens--frame .glens__rim { padding: 1.75px; background: var(--grad); opacity: 1; }
+.seg3, .seg4 { gap: 8px; }
+.seg3 > button, .seg4 > button { background: var(--g-ultra-on-white) !important; border-color: transparent !important; color: var(--ink) !important;
+  box-shadow: var(--g-edge), 0 0 0 .5px rgba(17, 19, 24, .08), 0 6px 16px -14px rgba(10, 31, 68, .35) !important; }
+.seg3 > button.on small, .seg4 > button.on small { color: #6C44D9 !important; }
+.seg3 > button.on b, .seg4 > button.on b { color: #4B2E83; }
+.seg4--cards button.on .boost, .boost { background: rgba(108, 68, 217, .1); color: #6C44D9; }
+.seg4--cards button.on .boost { background: var(--grad); color: #fff; }
+/* the chosen speed: the key element in the brand light */
+.spd__c.on, .nxt { background: linear-gradient(180deg, rgba(255, 255, 255, .22) 0%, rgba(255, 255, 255, 0) 46%), var(--grad) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), inset 0 -1px 0 rgba(10, 31, 68, .18), 0 14px 30px -14px rgba(108, 68, 217, .65) !important; }
+.spd__c.on .spd__m i.lit { background: #fff !important; }
+.spd__c.on::after { background-color: #fff !important; box-shadow: 0 2px 6px -2px rgba(10, 31, 68, .4); }
+@media (prefers-reduced-motion: reduce) { .glens, .glens__b { transition: none; } }
+
+/* ═══ GlassTabs / segmented controls: a recessed glass track, the lens is the selection ═══ */
+.lsw, .wst__seg, .pm__seg, .tabs2, .ins__flt {
+  background: rgba(118, 118, 128, .1); -webkit-backdrop-filter: var(--g-ultra-blur); backdrop-filter: var(--g-ultra-blur);
+  box-shadow: inset 0 1px 2px rgba(10, 31, 68, .08), inset 0 0 0 .5px rgba(17, 19, 24, .05); }
+.lsw.has-glens > button, .wst__seg.has-glens > button, .pm__seg.has-glens > button, .tabs2.has-glens > button, .ins__flt.has-glens > button {
+  background: transparent !important; box-shadow: none !important; border-color: transparent !important; transition: color .25s ease, transform .3s var(--spring); }
+.lsw.has-glens > button:active, .wst__seg.has-glens > button:active { transform: scale(.96); }
+/* ҚАЗ / РУС: a small glass capsule */
+.lsw { display: inline-flex; gap: 0; padding: 3px; border-radius: 999px; border: 0; }
+.lsw > button { min-width: 48px; min-height: 34px; height: 34px; padding: 0 10px; border: 0; border-radius: 999px; font: 650 12.5px var(--font); letter-spacing: .02em; color: #5D6273; background: transparent; }
+.lsw > button.on { color: #4B2E83; }
+.bar--home .lsw { padding: 3px; background: rgba(118, 118, 128, .1); }
+.bar--home .lsw button { border-bottom: 0; height: 34px; color: #5D6273; }
+.bar--home .lsw button.on { color: #4B2E83; border-bottom: 0; }
+/* on the dark installer header */
+.lsw--light { background: rgba(255, 255, 255, .14); box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .22); }
+.lsw--light > button { color: rgba(255, 255, 255, .78); }
+.lsw--light > button.on { color: #fff; }
+.lsw--light .glens__glass { background: rgba(255, 255, 255, .2); }
+.wst__seg { border-radius: 16px; padding: 4px; }
+.wst__seg .glens { border-radius: 12px; }
+.wst__seg button.on { color: var(--ink); }
+
+/* ═══ GlassHeader — clear at the top, glass as soon as the page slides under it ═══ */
+.bar { transition: background-color .3s ease, box-shadow .3s ease, -webkit-backdrop-filter .3s ease, backdrop-filter .3s ease; }
+.bar:not(.bar--home) { background: rgba(255, 255, 255, .72); -webkit-backdrop-filter: var(--g-reg-blur); backdrop-filter: var(--g-reg-blur); border-bottom: 0; box-shadow: 0 .5px 0 rgba(17, 19, 24, .08); }
+html.g-scrolled .bar--home { position: sticky; top: 0; z-index: 4; background: rgba(255, 255, 255, .6); -webkit-backdrop-filter: var(--g-reg-blur); backdrop-filter: var(--g-reg-blur); box-shadow: 0 .5px 0 rgba(17, 19, 24, .08); }
+.ins__bar { background: linear-gradient(180deg, rgba(10, 31, 68, .92), rgba(13, 30, 78, .86)); -webkit-backdrop-filter: var(--g-reg-blur); backdrop-filter: var(--g-reg-blur);
+  box-shadow: inset 0 -.5px 0 rgba(255, 255, 255, .14), 0 10px 30px -20px rgba(10, 31, 68, .6); }
+
+/* ═══ GlassButton — key buttons carry the brand gradient under a glass skin; the rest are clear glass ═══ */
+:root {
+  --pg-main: linear-gradient(180deg, rgba(255, 255, 255, .26) 0%, rgba(255, 255, 255, .04) 48%, rgba(255, 255, 255, 0) 52%), var(--grad);
+  --pg-main-hi: linear-gradient(180deg, rgba(255, 255, 255, .32) 0%, rgba(255, 255, 255, .06) 48%, rgba(255, 255, 255, 0) 52%), var(--grad);
+  --pg-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), inset 0 -1px 0 rgba(10, 31, 68, .18), 0 0 0 .5px rgba(75, 46, 131, .3), 0 10px 22px -10px rgba(108, 68, 217, .55);
+  --pg-soft: var(--g-ultra-on-white);
+}
+.b { position: relative; isolation: isolate; overflow: hidden; border-radius: 16px; transition: transform .45s var(--spring), box-shadow .25s ease, background-color .2s ease, filter .2s ease; }
+.b:active:not(:disabled) { transform: scale(.965); transition-duration: .12s; }
+/* the light follows the touch point (glass.ts sets --px/--py on press) */
+.b::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; border-radius: inherit; opacity: 0; transition: opacity .35s ease;
+  background: radial-gradient(90px 60px at var(--px, 50%) var(--py, 0%), rgba(255, 255, 255, .42), transparent 70%); }
+.b:active:not(:disabled)::after { opacity: 1; transition-duration: .08s; }
+.b--soft:not(:disabled), .b--ghost2:not(:disabled), .b--white:not(:disabled), .b--line:not(:disabled), .b-out {
+  background: var(--g-ultra-on-white); color: #4B2E83; border: 0;
+  -webkit-backdrop-filter: var(--g-ultra-blur); backdrop-filter: var(--g-ultra-blur);
+  box-shadow: var(--g-edge), 0 0 0 .5px rgba(108, 68, 217, .2), 0 6px 16px -12px rgba(10, 31, 68, .3); text-shadow: none; }
+.b--ghost2:not(:disabled) { color: var(--ink); }
+.b:disabled { background: #ECEDF3 !important; color: #9A9FB0 !important; box-shadow: inset 0 0 0 .5px rgba(17, 19, 24, .06) !important; text-shadow: none; }
+.b--warn, .b--off, .b--bad { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 8px 18px -10px rgba(184, 64, 43, .55); }
+.b--apple { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), 0 10px 22px -12px rgba(0, 0, 0, .6); }
+.lnk, .lnk2 { color: #6C44D9; }
+
+/* ═══ GlassCard — information cards: regular glass on the white ground ═══ */
+.card, .plan, .pcard:not(.on), .acard, .jx, .wst, .cc, .mapc, .pm-list li, .pf__rows, .ap__card, .cst--wifi, .tko__o:not(.on), .tvopt:not(.on), .spd__c:not(.on):not(.spd__c--free), .qa > * > span {
+  background: var(--g-reg-on-white); -webkit-backdrop-filter: var(--g-reg-blur); backdrop-filter: var(--g-reg-blur);
+  border-color: transparent; box-shadow: var(--g-edge), var(--g-hair), var(--g-drop); }
+.jrow { transition: transform .45s var(--spring), background-color .2s ease; border-radius: 14px; }
+.jrow:active { transform: scale(.985); background: rgba(108, 68, 217, .06); transition-duration: .1s; }
+.gs__card { background: rgba(255, 255, 255, .8); -webkit-backdrop-filter: var(--g-thick-blur); backdrop-filter: var(--g-thick-blur); box-shadow: var(--g-edge), 0 -14px 40px -24px rgba(10, 31, 68, .45); }
+.pk { -webkit-backdrop-filter: var(--g-reg-blur); backdrop-filter: var(--g-reg-blur); box-shadow: var(--g-edge), 0 8px 22px -16px rgba(120, 80, 10, .4); }
+
+/* ═══ GlassInput ═══ */
+.in, .msearch__f, .lg__phone, .lg__code, .otp__code, .ps__amt input {
+  background: var(--g-ultra-on-white); border: 0;
+  -webkit-backdrop-filter: var(--g-ultra-blur); backdrop-filter: var(--g-ultra-blur);
+  box-shadow: inset 0 1px 2px rgba(10, 31, 68, .07), inset 0 0 0 1px rgba(17, 19, 24, .09); transition: box-shadow .2s ease; }
+.in:focus, .in:focus-within, .msearch__f:focus-within, .lg__phone:focus-visible, .lg__code:focus-visible, .otp__code:focus {
+  outline: 0; box-shadow: inset 0 1px 2px rgba(10, 31, 68, .07), inset 0 0 0 1.5px #9671F6, 0 0 0 4px rgba(108, 68, 217, .14); }
+.mtop .msearch__f { background: rgba(255, 255, 255, .7); -webkit-backdrop-filter: var(--g-reg-blur); backdrop-filter: var(--g-reg-blur); box-shadow: var(--g-edge), var(--g-hair), var(--g-drop); border-color: transparent; }
+.msearch__l { background: rgba(255, 255, 255, .82); -webkit-backdrop-filter: var(--g-thick-blur); backdrop-filter: var(--g-thick-blur); box-shadow: var(--g-edge), var(--g-hair), var(--g-drop-lg); }
+
+/* ═══ GlassBadge ═══ */
+.chip, .chip2, .chip3, .pm-chip, .jd__chip, .ap__chip, .prm__tag, .pm__tag, .bld__tag {
+  -webkit-backdrop-filter: var(--g-ultra-blur); backdrop-filter: var(--g-ultra-blur); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .7), inset 0 0 0 .5px rgba(17, 19, 24, .07); }
+
+/* ═══ GlassModal / GlassBottomSheet — the world behind blurs in, the panel is thick glass; a pull down closes it (sheetdrag.ts) ═══ */
+.sheet { background: rgba(10, 16, 40, .22); -webkit-backdrop-filter: blur(10px) saturate(1.2); backdrop-filter: blur(10px) saturate(1.2); animation: gFade .3s ease both; }
+@keyframes gFade { from { background: rgba(10, 16, 40, 0); -webkit-backdrop-filter: blur(0); backdrop-filter: blur(0); } }
+.sheet__p, .ps__p, .pm-sheet, .pf2, .ios__sheet-p, .cxs, .lang__p {
+  background: var(--g-thick); -webkit-backdrop-filter: var(--g-thick-blur); backdrop-filter: var(--g-thick-blur);
+  box-shadow: var(--g-edge), var(--g-hair), 0 -20px 60px -30px rgba(10, 31, 68, .45); animation: gUp .5s var(--spring-out) both; }
+@keyframes gUp { from { transform: translateY(40px); opacity: 0; } }
+.hsheet { background: rgba(255, 255, 255, .76); -webkit-backdrop-filter: var(--g-thick-blur); backdrop-filter: var(--g-thick-blur); box-shadow: var(--g-edge), var(--g-hair), 0 -16px 40px -22px rgba(10, 31, 68, .45); }
+.ps__grab, .hsheet__grip, .pf2__grip, .cxs__grip { background: rgba(60, 60, 67, .3); }
+.lang { background: rgba(10, 16, 40, .25); -webkit-backdrop-filter: blur(16px) saturate(1.3); backdrop-filter: blur(16px) saturate(1.3); }
+
+/* ═══ GlassFloatingButton — map controls and close buttons ═══ */
+.vm__zoom, .mapc__full, .geo, .hsheet__x, .ps__x, .pf2__x, .cxs__x, .scanner__x, .mp__x, .jf__x {
+  background: rgba(255, 255, 255, .62) !important; -webkit-backdrop-filter: var(--g-reg-blur); backdrop-filter: var(--g-reg-blur);
+  box-shadow: var(--g-edge), var(--g-hair), 0 8px 20px -12px rgba(10, 31, 68, .4); }
+.vm__zoom button { background: transparent !important; }
+
+/* ═══ notifications and toasts: thick glass ═══ */
+.smsb, .ia__toast, .hint, .ok-line, .err {
+  -webkit-backdrop-filter: var(--g-thick-blur); backdrop-filter: var(--g-thick-blur); box-shadow: var(--g-edge), var(--g-hair), 0 12px 30px -18px rgba(10, 31, 68, .4); }
+.smsb { background: rgba(255, 255, 255, .74); }
+
+/* ═══ the calendar: the chosen day is a glass drop with the brand light ═══ */
+.cal__d.on, .cal__d[aria-pressed="true"], .dpc__d.on, .time.on, .tpick .on {
+  background: var(--grad) !important; color: #fff !important; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), inset 0 -1px 0 rgba(10, 31, 68, .2), 0 8px 18px -8px rgba(108, 68, 217, .6) !important;
+  transition: transform .4s var(--spring); }
+
+/* ═══ selected tariff / option cards: the glass frame moves to the choice ═══ */
+.spd__c, .tvopt, .opt, .ptype__o, .ptype2__o, .seg4--cards > *, .cwho__l button, .seg > button, .choice {
+  transition: transform .45s var(--spring), box-shadow .3s ease, background-color .3s ease, border-color .3s ease; }
+.spd__c.on, .tvopt.on, .opt.on, .ptype__o.on, .ptype2__o.on, .seg4--cards > .on, .cwho__l button.on, .seg > button.on, .choice.on {
+  border-color: transparent !important;
+  box-shadow: inset 0 0 0 1.5px rgba(108, 68, 217, .9), inset 0 1px 0 rgba(255, 255, 255, .9), 0 0 0 4px rgba(150, 113, 246, .16), 0 12px 26px -14px rgba(75, 46, 131, .55) !important; }
+.spd__c:active, .tvopt:active, .opt:active, .seg > button:active { transform: scale(.975); transition-duration: .1s; }
+
+/* ═══ the switches: an iOS track in the brand ═══ */
+.sw input:checked + i, .pm-sw.on, .pp__sw.on, .sw.on { background: var(--grad) !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  .b, .jrow, .spd__c, .tvopt, .opt, .seg > button, .cal__d { transition: none !important; }
+  .sheet, .sheet__p, .ps__p, .pm-sheet, .pf2, .cxs, .lang__p { animation: none !important; }
+}
+
+/* the installer header: brand, «Монтаж» and ҚАЗ / РУС fit 360–430 */
+.ins__bar { gap: 10px; padding: 0 14px; flex: none; min-height: 62px; }   /* never squeezed by a long screen (Материалы) */
+.ins__bar .lsw > button { min-width: 42px; padding: 0 8px; height: 32px; min-height: 32px; }
+
+/* the splash (15.12): no glass capsules — the logo and the slogan stand right on the sky; styles in redesign.css (.sp__logo) */
+
+/* time of the visit: a glass list, the chosen row gets a lavender light and the brand radio */
+.cx .slots { background: var(--g-reg-on-white); -webkit-backdrop-filter: var(--g-reg-blur); backdrop-filter: var(--g-reg-blur); box-shadow: var(--g-edge), var(--g-hair), var(--g-drop); }
+.cx .slot.on, .cx .slot.on:hover { background: linear-gradient(90deg, rgba(150, 113, 246, .14), rgba(91, 175, 249, .08)); }
+.cx .slot.on b { color: #4B2E83; }
+
+/* ═══ Over the live 3D map (the «Карта» tab) ═══
+   Every frame of the map re-runs the backdrop filters above it: there the glass stays light — the lens is the CSS lens
+   (no SVG refraction), the panels blur less and are a little more opaque. Same look, a fraction of the cost per frame. */
+html.g-svg .phone:has(.mapscr) .tabbar .glens:not(.glens--css) .glens__glass { -webkit-backdrop-filter: blur(.6px) saturate(1.7) brightness(1.06); backdrop-filter: blur(.6px) saturate(1.7) brightness(1.06); }
+.phone:has(.mapscr) > .tabbar { background: rgba(255, 255, 255, .8); -webkit-backdrop-filter: blur(12px) saturate(1.5); backdrop-filter: blur(12px) saturate(1.5); }
+.mapscr .mtop .msearch__f, .mapscr .vm__zoom, .mapscr > .hsheet { -webkit-backdrop-filter: blur(10px) saturate(1.4); backdrop-filter: blur(10px) saturate(1.4); }
+.mapscr .mtop .msearch__f { background: rgba(255, 255, 255, .86); }
+.mapscr > .hsheet { background: rgba(255, 255, 255, .88); }
+.ins__date .nowrap { white-space: nowrap; }
+
+/* the installer's «Материалы»: the ONT on hands is a list like the materials, the receive form in two rows (the select gets the full width) */
+.mt__h { margin: 18px 0 4px; font: 700 15px/1.3 var(--display); color: var(--ink); }
+.mt__card { padding: 14px; margin-top: 14px; display: grid; gap: 10px; }
+.mt__card > b { font: 700 15px/1.3 var(--display); }
+.mt__card select.in { width: 100%; min-width: 0; text-overflow: ellipsis; }
+.mt__row { display: grid; grid-template-columns: 96px 1fr; gap: 8px; }
+.mt__row .b { min-height: 48px; }
+/* a phone has no scroll bars: the app inside the demo stand / a desktop frame shows none either */
+html, .view, .ins__body, .screen { scrollbar-width: none; }
+html::-webkit-scrollbar, .view::-webkit-scrollbar, .ins__body::-webkit-scrollbar, .screen::-webkit-scrollbar { display: none; }
+
+/* ═══ The DALACOM QR mark (home: «Модем DALACOM уже дома?») — a tap sweeps the sky scan line down, up and back to the middle ═══ */
+.qrin__ic { width: 48px; height: 48px; background: none; border-radius: 0; }
+.qrs { width: 44px; height: 44px; overflow: visible; display: block; }
+.qrs__line { transform-box: view-box; transform-origin: 50% 50%; filter: drop-shadow(0 0 3px rgba(56, 189, 248, .75)); }
+.qrs--go .qrs__line { animation: qrsSweep .46s cubic-bezier(.45, 0, .2, 1); }
+@keyframes qrsSweep { 0% { transform: translateY(0); } 30% { transform: translateY(-19px); } 75% { transform: translateY(19px); } 100% { transform: translateY(0); } }
+
+/* ═══ The camera: the DALACOM frame — four corner brackets; while the camera starts the D stands in the middle, then a sky
+   line scans the frame ═══ */
+.scanner__frame { position: absolute; inset: 17%; border: 0; border-radius: 16px; box-shadow: 0 0 0 999px rgba(10, 12, 24, .42); }
+.scanner__frame > i { position: absolute; width: 22%; height: 22%; border: 4px solid #fff; filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .35)); }
+.scanner__frame > i:nth-child(1) { left: 0; top: 0; border-right: 0; border-bottom: 0; border-radius: 16px 0 0 0; }
+.scanner__frame > i:nth-child(2) { right: 0; top: 0; border-left: 0; border-bottom: 0; border-radius: 0 16px 0 0; }
+.scanner__frame > i:nth-child(3) { left: 0; bottom: 0; border-right: 0; border-top: 0; border-radius: 0 0 0 16px; }
+.scanner__frame > i:nth-child(4) { right: 0; bottom: 0; border-left: 0; border-top: 0; border-radius: 0 0 16px 0; }
+.scanner__d { position: absolute; left: 50%; top: 50%; width: 46%; height: 46%; transform: translate(-50%, -50%); transition: opacity .35s ease, transform .35s ease; }
+.scanner--live .scanner__d { opacity: 0; transform: translate(-50%, -50%) scale(.8); }
+.scanner__line { position: absolute; left: 6%; right: 6%; top: 50%; height: 2px; border-radius: 2px; background: #38BDF8; box-shadow: 0 0 10px 1px rgba(56, 189, 248, .8); opacity: 0; }
+.scanner__line::before, .scanner__line::after { content: ""; position: absolute; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: #38BDF8; }
+.scanner__line::before { left: -4px; } .scanner__line::after { right: -4px; }
+.scanner--live .scanner__line { opacity: 1; animation: scanRun 2.2s cubic-bezier(.45, 0, .55, 1) infinite alternate; }
+@keyframes scanRun { from { top: 10%; } to { top: 90%; } }
+.scanner__hint { position: absolute; left: 0; right: 0; bottom: 5%; margin: 0; padding: 0 16px; text-align: center; color: #fff; font: 600 13.5px/1.35 var(--font); text-shadow: 0 1px 4px rgba(0, 0, 0, .5); }
+@media (prefers-reduced-motion: reduce) { .qrs--go .qrs__line, .scanner--live .scanner__line { animation: none; } }
+
+/* «Сообщить об отсутствии»: the period — two dates side by side */
+.abs__per { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 4px 0 10px; }
+.abs__per label { display: grid; gap: 4px; min-width: 0; }
+.abs__per span { font: 600 13px var(--font); color: var(--muted); }
+.abs__per .in { width: 100%; min-width: 0; }
+
+/* ═══ The installer: the DALACOM bar (DALACOM over «Монтаж») and «Мой день» — a night-violet hero with flowing light lines,
+   then a white sheet «Наряды на сегодня» (app/dayhero.tsx) ═══ */
+.ins { --night: #1A1446; }
+.ins__bar { background: var(--night); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; height: 64px; min-height: 64px; }
+.ins__brand { gap: 10px; align-items: center; }
+.ins__brand > span { display: grid; line-height: 1.05; }
+.ins__brand b { font: 800 19px/1 var(--display); letter-spacing: .01em; color: #fff; }
+.ins__brand .ins__app { font: 500 13.5px/1.2 var(--font); color: rgba(255, 255, 255, .78); margin-top: 3px; }
+.ins__brand .dm.brand__g { width: 34px; height: 34px; }
+.ins__div { display: none; }
+
+.dh { position: relative; overflow: hidden; color: #fff; padding: 6px 20px 54px;
+  background: radial-gradient(110% 80% at 88% 75%, rgba(108, 68, 217, .5) 0%, rgba(108, 68, 217, 0) 62%), linear-gradient(180deg, var(--night) 0%, #22195C 55%, #2C1F72 100%); }
+/* the day screen is one piece: the bar and the hero share the night colour, the sheet runs to the bottom */
+.ins:has(> .ins__body--sheet) { background: #fff; display: flex; flex-direction: column; }
+.jl:not(:empty) + .dh__rows { border-top: 0; }
+.dh__lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.dh__in { position: relative; z-index: 1; }
+.dh__t { margin: 6px 0 10px; font: 800 40px/1.02 var(--display); letter-spacing: -.02em; color: #fff; }
+.dh__who { margin: 0 0 4px; font: 700 19px/1.25 var(--display); color: #fff; }
+.dh__d { margin: 0; font: 400 17px/1.4 var(--font); color: rgba(255, 255, 255, .88); }
+.dh__st { display: inline-flex; align-items: center; gap: 8px; margin: 10px 0 0; font: 600 15px/1.2 var(--font); color: #fff; }
+.dh__st i { width: 9px; height: 9px; border-radius: 50%; background: #9AA0B4; }
+.dh__st--on i { background: #34C759; box-shadow: 0 0 0 3px rgba(52, 199, 89, .25), 0 0 10px rgba(52, 199, 89, .7); }
+.dh__st--trip i { background: #5BAFF9; } .dh__st--off i { background: #FF6B5E; }
+
+.ins__body--sheet { position: relative; z-index: 2; margin-top: -30px; background: #fff; border-radius: 28px 28px 0 0; padding-top: 24px; flex: 1;
+  box-shadow: 0 -10px 30px -18px rgba(10, 12, 40, .5); }
+.dh__h { margin: 0 0 6px; font: 800 22px/1.2 var(--display); color: var(--ink2, #111318); letter-spacing: -.01em; }
+.dh__empty { display: grid; justify-items: center; gap: 12px; padding: 8px 0 18px; text-align: center; }
+.dh__art { width: 220px; max-width: 70%; height: auto; }
+.dh__empty b { font: 800 20px/1.25 var(--display); color: var(--ink2, #111318); }
+.dh__ref { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 22px; border: 0; border-radius: 14px; background: #EEEAFB; color: #4B2E83; font: 600 15.5px var(--font); cursor: pointer; transition: transform .12s ease, background .15s; }
+.dh__ref:hover { background: #E4DDFA; } .dh__ref:active { transform: scale(.97); }
+.dh__ref:disabled { opacity: .6; } .dh__ref:disabled .ico { animation: dhSpin .8s linear infinite; }
+@keyframes dhSpin { to { transform: rotate(360deg); } }
+/* «Сообщить об отсутствии» — a plain list row between two hairlines, not a card */
+.ins__body--sheet .jx.dh__rows { background: none; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; border-radius: 0; padding: 0; margin: 10px 0 0;
+  border-top: 1px solid #E6E7EE; border-bottom: 1px solid #E6E7EE; }
+.dh__rows .jx__r { border-radius: 0; grid-template-columns: 26px 1fr 18px; min-height: 58px; padding: 8px 2px; }
+.dh__rows .jx__r > .ico:first-child { width: 24px; height: 24px; padding: 0; background: none; color: #111318; }
+.dh__rows .jx__r small { display: none; }
+.dh__rows .jx__r b { font-weight: 500; font-size: 16px; }
+.dh__rows .jx__r > .ico:last-child { color: #111318; }
+@media (prefers-reduced-motion: reduce) { .dh__ref:disabled .ico { animation: none; } }
+
+/* «Мой день», alive: the hero never shrinks (a short window hid the status under the sheet), the status is a glass pill,
+   the sheet rises in with a soft spring, has a grabber and the count of today's jobs; the empty toolbox floats, its check pops */
+.dh { flex: none; padding-bottom: 58px; }
+.dh__st { padding: 6px 12px 6px 10px; border-radius: 999px; background: rgba(255, 255, 255, .12); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+.ins__body--sheet { animation: dhSheet .6s cubic-bezier(.2, .9, .25, 1.08) both; }
+@keyframes dhSheet { from { transform: translateY(46px); opacity: .0; } to { transform: none; opacity: 1; } }
+.dh__grab { display: block; width: 40px; height: 5px; margin: -12px auto 12px; border-radius: 3px; background: #DCDDE6; }
+.dh__hrow { display: flex; align-items: center; gap: 10px; margin: 0 0 6px; }
+.dh__hrow .dh__h { margin: 0; }
+.dh__n { display: inline-grid; place-items: center; min-width: 28px; height: 28px; padding: 0 8px; border-radius: 999px; background: #F0EEF8; color: #8C91A3; font: 700 14px var(--display); }
+.dh__n--on { background: var(--grad, linear-gradient(135deg, #9671F6, #6C44D9 30%, #1579E6 72%, #5BAFF9)); color: #fff; box-shadow: 0 4px 12px -4px rgba(108, 68, 217, .6); }
+.dh__h { animation: dhRise .5s .12s cubic-bezier(.2, .9, .25, 1) both; }
+.dh__empty { animation: dhRise .55s .2s cubic-bezier(.2, .9, .25, 1) both; }
+.ins__body--sheet .jl li { animation: dhRise .45s cubic-bezier(.2, .9, .25, 1) both; }
+.ins__body--sheet .jl li:nth-child(2) { animation-delay: .06s; } .ins__body--sheet .jl li:nth-child(3) { animation-delay: .12s; } .ins__body--sheet .jl li:nth-child(n+4) { animation-delay: .18s; }
+@keyframes dhRise { from { transform: translateY(12px); opacity: 0; } to { transform: none; opacity: 1; } }
+.dh__art { animation: dhFloat 4.5s ease-in-out infinite; }
+.dh__art .dh__ok { transform-box: fill-box; transform-origin: center; animation: dhPop .5s .45s cubic-bezier(.3, 1.6, .5, 1) both; }
+@keyframes dhFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+@keyframes dhPop { from { transform: scale(0); } to { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .ins__body--sheet, .dh__h, .dh__empty, .ins__body--sheet .jl li, .dh__art, .dh__art .dh__ok { animation: none !important; } }
+
+/* the note at the top of a sheet («Руководитель полевой службы подтвердит…»): a soft rounded lavender panel, not a square box */
+.sheet__p > .hint { display: block; margin: 2px 0 14px; padding: 12px 16px; border: 0; border-radius: 16px; background: #F5F2FF;
+  box-shadow: inset 0 0 0 1px #E6E0FA; color: #4B4F5E; font-size: 14px; line-height: 1.45; }
+
+/* «Материалы»: each line starts with its 3D picture on a white rounded tile */
+.mt__row3 { grid-template-columns: 52px 1fr auto; align-items: center; gap: 14px; padding: 12px 2px; }
+.mt__pic { width: 52px; height: 52px; border-radius: 15px; background: #fff; box-shadow: inset 0 0 0 1px #ECEDF3, 0 4px 10px -6px rgba(10, 31, 68, .25); display: grid; place-items: center; overflow: hidden; flex: none; }
+.mt__pic img { width: 44px; height: 44px; object-fit: contain; display: block; }
+
+/* the DALACOM logo in a header is a link to the main screen: it looks the same, presses like a button */
+a.brand, a.cxh__home { text-decoration: none !important; color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; border-radius: 10px; transition: transform .15s ease, opacity .15s; }
+a.brand:active, a.cxh__home:active { transform: scale(.96); opacity: .85; }
+a.brand:focus-visible, a.cxh__home:focus-visible { outline: 2px solid #9671F6; outline-offset: 3px; }
+a.cxh__home { display: inline-flex; align-items: center; }
+
+/* a mass outage on the subscriber's line: a calm, clear red-amber card at the top of «Главная» and the cabinet */
+.outage { display: grid; grid-template-columns: 44px 1fr; gap: 12px; align-items: start; margin: 4px 0 16px; padding: 14px 16px; border-radius: 20px;
+  background: linear-gradient(135deg, #FFF3F1 0%, #FFF8F2 100%); box-shadow: inset 0 0 0 1px #F7D2CC, 0 10px 24px -18px rgba(192, 38, 38, .55); animation: outIn .45s cubic-bezier(.2, .9, .25, 1) both; }
+.outage__ic { width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; background: linear-gradient(145deg, #FFD9D6, #FFB4AD); color: #A61B1B; }
+.outage__ic .ico { width: 22px; height: 22px; }
+.outage b { display: block; font: 700 16.5px/1.3 var(--display); color: #8F1D17; }
+.outage__t { font: 500 14px var(--font); color: #B4534B; }
+.outage p { margin: 4px 0 0; font-size: 14.5px; line-height: 1.45; color: #5E3A36; }
+@keyframes outIn { from { transform: translateY(-8px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .outage { animation: none; } }
+
+/* the visit time that fits an installer's route that day (WFM распределитель): «Рекомендуем» */
+.slot:has(.slot__rec) { flex-wrap: wrap; row-gap: 2px; padding-top: 10px; padding-bottom: 12px; }
+.slot__recw { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-left: 38px; }
+.slot__br { flex-basis: 100%; height: 0; }
+.slot__why { font-size: 12.5px; color: var(--muted, #5D6273); }
+.slot__rec { padding: 3px 10px; border-radius: 999px; font: 700 12px/1.3 var(--font); font-style: normal; color: #fff;
+  background: linear-gradient(135deg, #9671F6, #6C44D9 45%, #1579E6); box-shadow: 0 4px 10px -4px rgba(108, 68, 217, .55); white-space: nowrap; }
+.cx .slot > .slot__recw { margin-left: 38px; text-align: left; font-size: inherit; color: inherit; }
+.cx .slot > .slot__br { margin: 0; }
+
+/* ═══ The lens look for standalone glass (the user, 12.12: «качественные стекляшки» like the tab-bar lens) ═══
+   The same optics as .glens: the specular top light, the soft lower reflection, a thin iridescent rim — sky on the left curve,
+   violet on the right — inner light lines and a soft drop. Built with backgrounds (padding-box / border-box), no pseudo-elements,
+   so it fits any element: the status capsule on the night hero, the floating map buttons, the round close buttons. */
+:root {
+  --lens-rim: linear-gradient(90deg, rgba(91, 175, 249, .9) 0%, rgba(150, 113, 246, .7) 9%, rgba(255, 255, 255, .55) 20%, rgba(255, 255, 255, .55) 80%, rgba(150, 113, 246, .7) 91%, rgba(91, 175, 249, .9) 100%) border-box;
+  --lens-light: radial-gradient(70% 60% at 34% 0%, rgba(255, 255, 255, .8), rgba(255, 255, 255, 0) 62%) padding-box, radial-gradient(120% 90% at 50% 125%, rgba(255, 255, 255, .38), rgba(255, 255, 255, .05) 60%) padding-box;
+  --lens-shadow: inset 0 1.5px 1px rgba(255, 255, 255, .95), inset 0 -2px 3px -1px rgba(255, 255, 255, .7), inset 2px 0 3px -2px rgba(91, 175, 249, .55), inset -2px 0 3px -2px rgba(150, 113, 246, .55),
+    0 6px 14px -6px rgba(10, 31, 68, .3), 0 1px 3px rgba(10, 31, 68, .1);
+}
+/* on light screens: clear white glass */
+.vm__zoom, .mapc__full, .geo, .hsheet__x, .ps__x, .pf2__x, .cxs__x, .scanner__x, .mp__x, .jf__x {
+  border: 1px solid transparent !important;
+  background: var(--lens-light), linear-gradient(rgba(255, 255, 255, .6), rgba(255, 255, 255, .6)) padding-box, var(--lens-rim) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(1.7) brightness(1.06); backdrop-filter: blur(14px) saturate(1.7) brightness(1.06);
+  box-shadow: var(--lens-shadow) !important; }
+/* on the night hero of «Мой день»: the same lens, darker body so the white text stays readable */
+.dh__st { border: 1px solid transparent;
+  background: radial-gradient(70% 60% at 34% 0%, rgba(255, 255, 255, .42), rgba(255, 255, 255, 0) 62%) padding-box, radial-gradient(120% 90% at 50% 125%, rgba(255, 255, 255, .22), rgba(255, 255, 255, 0) 60%) padding-box,
+    linear-gradient(rgba(255, 255, 255, .1), rgba(255, 255, 255, .1)) padding-box, var(--lens-rim);
+  -webkit-backdrop-filter: blur(10px) saturate(1.7) brightness(1.08); backdrop-filter: blur(10px) saturate(1.7) brightness(1.08);
+  box-shadow: inset 0 1.5px 1px rgba(255, 255, 255, .7), inset 0 -2px 3px -1px rgba(255, 255, 255, .35), inset 2px 0 3px -2px rgba(91, 175, 249, .7), inset -2px 0 3px -2px rgba(150, 113, 246, .7),
+    0 8px 18px -8px rgba(5, 3, 30, .55); text-shadow: 0 1px 2px rgba(10, 8, 40, .35); }
+
+/* «Главная» with no answer from the server (the skeleton itself is skeleton.css) */
+.offl { display: flex; gap: 12px; align-items: center; margin: 8px 0 18px; padding: 14px 16px; border-radius: 18px; background: #F5F2FF; box-shadow: inset 0 0 0 1px #E6E0FA; }
+.offl b { display: block; font: 700 15px var(--display); color: #2A1F5C; } .offl small { color: #5D6273; font-size: 13.5px; }

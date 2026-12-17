@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { Emblem, Icon } from "../icons.tsx";
 import { api, D, TA, TMF, gridTariffs, priceOf, speedOf, store, TariffPicker, tgm, uid } from "./shared.tsx";
 import { ApplePay, OfferText, PasswordInput, PhoneConfirm } from "./connect.tsx";
+import { LoadError, SkeletonBlock, SkeletonCard, SkeletonList } from "./skeleton.tsx";
 
 type Scene = "settings" | "joining" | "portal" | "signup" | "cabinet" | "wifi" | "speed" | "rejoin";
 const KEY = "dalacom-portal";
@@ -24,14 +25,8 @@ const NARRATION: { scene: Scene[]; title: string; text: string }[] = [
   { scene: ["rejoin"], title: "Новая сеть", text: "ONT перезапустил Wi-Fi с новым паролем. Телефон подключается заново — уже на выбранной скорости." },
 ];
 
-/** a free preinstalled ONT in a Маншук house (DLCM + object number): the first one not connected yet */
-export async function freeOnt() {
-  for (const n of [88, 90, 97, 98, 99, 10, 12, 44]) {
-    const s = `DLCM${String(n).padStart(3, "0")}`;
-    try { const o = await api("GET", `${D}/app/ont/${s}`); if (!o.taken) return o; } catch { /* next */ }
-  }
-  throw new Error("Нет свободного ONT");
-}
+/** a free preinstalled ONT (a flat of a ЖК, src/domain/coverage.ts MDU): the first one not connected yet */
+export const freeOnt = () => api("GET", `${D}/app/ont/free`);
 
 export function WifiPortal() {
   const saved = (() => { try { return JSON.parse(store.get(KEY) ?? "null"); } catch { return null; } })();
@@ -60,11 +55,14 @@ export function WifiPortal() {
         <div className="duo__cap"><b>Телефон жильца</b><span>подключается к Wi-Fi своего ONT</span><button className="lnk" onClick={reset}>заново</button></div>
         <div className="phone pt__phone">
           <div className="os"><span>9:41</span><span className="os__r">{scene === "settings" ? "" : <><Icon name="wifi" />{ssid}</>}<i className="os__bat" /></span></div>
-          {err && <div className="err" style={{ margin: 16 }}>{err}</div>}
+          {err && !ont && <div style={{ margin: 16 }}><LoadError text="Не удалось найти свободный ONT для демонстрации. Попробуйте ещё раз." onRetry={() => { setErr(undefined); freeOnt().then((o) => { setOnt(o); setSsid(`DALACOM-${o.serial.slice(-3)}`); }, (e) => setErr(e.message)); }} /></div>}
+          {err && ont && <div className="err" style={{ margin: 16 }}>{err}</div>}
+          {!ont && !err && <SkeletonBlock label="Загружаем" className="pt__skel"><SkeletonList count={4} lines={1} /></SkeletonBlock>}
           {ont && scene === "settings" && <Settings ssid={ssid} onJoin={join} />}
           {scene === "joining" && <div className="pt__join"><span className="spin" /><b>Подключение к «{ssid}»…</b><span>Wi-Fi ONT {ont?.serial}</span></div>}
           {ont && scene === "portal" && <Captive ssid={ssid}><Portal ont={ont} onSignup={() => setScene("signup")} /></Captive>}
           {ont && scene === "signup" && <Captive ssid={ssid}><Signup onDone={(c) => { setMe(c); setScene("cabinet"); }} onBack={() => setScene("portal")} /></Captive>}
+          {scene === "cabinet" && !a && !me && <SkeletonBlock label="Загружаем кабинет" className="pt__skel"><SkeletonCard lines={3} action /><SkeletonList count={2} lines={1} /></SkeletonBlock>}
           {scene === "cabinet" && (a || (me && !account)) && <Captive ssid={ssid}><Cabinet a={a} me={me} speed={speed} onWifi={() => setScene("wifi")} onSpeed={() => setScene("speed")} /></Captive>}
           {scene === "wifi" && a && <Captive ssid={ssid}><WifiForm a={a} ssid={ssid} onDone={(s) => { setSsid(s); setScene("rejoin"); }} onBack={() => setScene("cabinet")} /></Captive>}
           {scene === "speed" && (a || me) && <Captive ssid={ssid}><Speed a={a} me={me} ont={ont} onOrdered={setAccount} onDone={() => { load(); setScene("cabinet"); }} onBack={() => setScene("cabinet")} /></Captive>}
@@ -156,7 +154,7 @@ function Signup({ onDone, onBack }: { onDone: (c: { id: string; name: string; ph
       <h2 className="pt__h">Регистрация</h2>
       <label className="lbl" htmlFor="p-name">Имя и фамилия</label><input id="p-name" className="in" value={name} onChange={(e) => setName(e.target.value)} placeholder="Как к вам обращаться" />
       <PhoneConfirm phone={phone} onPhone={(v) => { setPhone(v); setOtp(undefined); }} confirmed={otp} onConfirmed={setOtp} />
-      <label className="chk"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /><OfferText /></label>
+      <label className="chk"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /><OfferText onAccept={() => setAgree(true)} /></label>
       {err && <div className="err">{err}</div>}
       <button className="b" disabled={busy || !otp || name.trim().length < 2 || !agree} onClick={go}>{busy ? "Регистрируем…" : "Войти в кабинет"}</button>
     </div>

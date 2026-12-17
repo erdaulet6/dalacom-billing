@@ -119,12 +119,13 @@ const CREATE: Record<string, (api: string) => any> = {
   "TMF622 /productOrder": () => ({ productOrderItem: [{ id: "1", action: "add" }], relatedParty: party }),
   "TMF632 /individual": () => ({ givenName: "Conformance", familyName: "Individual" }),
   "TMF632 /organization": () => ({ tradingName: "Conformance Organization" }),
-  "TMF629 /customer": () => ({ name: "Conformance Customer", engagedParty: { id: "IND-0003", "@referredType": "Individual" } }),
+  // an Individual without the Customer role (the demo subscribers already have it): the staff party of the cashier
+  "TMF629 /customer": () => ({ name: "Conformance Customer", engagedParty: { id: "IND-kassir", "@referredType": "Individual" } }),
   "TMF669 /partyRole": () => ({ name: "Installer", engagedParty: { id: "IND-0001", "@referredType": "Individual" } }),
   "TMF673 /geographicAddressValidation": () => ({ provideAlternative: true, submittedGeographicAddress: { streetName: "Победы", streetNr: "11", city: "Маншук" } }),
-  "TMF645 /checkServiceQualification": () => ({ serviceQualificationItem: [{ id: "1", service: { place: [{ id: "MNS-h48", role: "installationAddress", "@referredType": "GeographicAddress" }] } }] }),
-  "TMF646 /searchTimeSlot": () => ({ relatedPlace: { id: "MNS-h112", role: "installationAddress", "@referredType": "GeographicAddress" } }),
-  "TMF646 /appointment": () => ({ validFor: freeSlot, relatedPlace: { id: "MNS-h112", role: "installationAddress", "@referredType": "GeographicAddress" } }),
+  "TMF645 /checkServiceQualification": () => ({ serviceQualificationItem: [{ id: "1", service: { place: [{ id: "ADDR-MNS-077", role: "installationAddress", "@referredType": "GeographicAddress" }] } }] }),
+  "TMF646 /searchTimeSlot": () => ({ relatedPlace: { id: "ADDR-MNS-056", role: "installationAddress", "@referredType": "GeographicAddress" } }),
+  "TMF646 /appointment": () => ({ validFor: freeSlot, relatedPlace: { id: "ADDR-MNS-056", role: "installationAddress", "@referredType": "GeographicAddress" } }),
   "TMF697 /workOrder": () => ({ category: "installation", workOrderItem: [{ id: "1", action: "add" }] }),
   "TMF697 /cancelWorkOrder": () => ({ workOrder: { id: created["TMF697/workOrder"] }, cancellationReason: "Conformance" }),
   "TMF672 /permissionSpecification": () => ({ "@type": "PermissionSpecification", name: "Conformance", function: "conformance", action: "write" }),
@@ -132,11 +133,11 @@ const CREATE: Record<string, (api: string) => any> = {
   "TMF672 /permissionSet": () => ({ "@type": "PermissionSet", user: { "@type": "RelatedSecurityPrincipal", role: "Conformance", securityPrincipal: { "@type": "ResourceRef", id: "SYS-conformance" } }, permission: [{ "@type": "Permission", permissionSpecification: { "@type": "PermissionSpecificationRef", id: "PSP-payment-write" } }] }),
   "TMF672 /checkPermission": () => ({ "@type": "CheckPermission", user: { "@type": "RelatedSecurityPrincipal", role: "Кассир", securityPrincipal: { "@type": "PartyRoleRef", id: "PR-kassir" } }, permissionSpecification: { "@type": "PermissionSpecificationRef", id: "PSP-payment-write" } }),  "TMF736 /partyRevSharingAlgorithm": () => ({ "@type": "PartyRevSharingAlgorithm", name: "Conformance algorithm", actionVariable: [{ id: "amountKZT", value: "1", "@type": "PartyRevSharingPolicyActionVariable" }] }),
   "TMF738 /partyRevSharingModel": () => ({ "@type": "PartyRevSharingModel", name: "Conformance model", relatedParty: [{ role: "Operator", "@type": "RelatedPartyRefOrPartyRoleRef", partyOrPartyRole: { "@type": "PartyRef", id: "ORG-DALACOM", "@referredType": "Organization" } }], partyRevSharingModelItem: [{ id: "1", "@type": "PartyRevSharingModelItem" }] }),
-  "TMF737 /partyRevSharingReport": () => ({ "@type": "PartyRevSharingReport", money: { unit: "KZT", value: 0 }, partyRevSharingModel: { id: "RSM-GPON-INSTALLERS", "@type": "PartyRevSharingModelRef" }, partyRevSharingReportItem: [{ "@type": "PartyRevSharingReportItem", billPeriod: { startDateTime: "2026-11-01T00:00:00+05:00" } }] }),
+  "TMF737 /partyRevSharingReport": () => ({ "@type": "PartyRevSharingReport", money: { unit: "KZT", value: 0 }, partyRevSharingModel: { id: "RSM-GPON-INSTALLERS", "@type": "PartyRevSharingModelRef" }, partyRevSharingReportItem: [{ "@type": "PartyRevSharingReportItem", billPeriod: { startDateTime: "2027-01-01T00:00:00+05:00" } }] }),   // the demo history (to 16.02.2027) has installs in January outside a report
   "TMF622 /cancelProductOrder": () => ({ productOrder: { id: created["TMF622/productOrder"] }, cancellationReason: "Conformance" }),
   "TMF670 /paymentMethod": () => ({ name: "Conformance card", "@type": "bankCard", account: [{ id: "LS-100001" }] }),
   "TMF621 /troubleTicket": () => ({ description: "Conformance", severity: "minor", ticketType: "Вопрос", relatedParty: [{ id: "CUST-0001", role: "Customer", "@referredType": "Customer" }] }),
-  "TMF651 /agreement": () => ({ name: "Conformance agreement", agreementType: "Договор-оферта", engagedParty: [{ id: "CUST-0001", name: "Conformance Customer", "@referredType": "Customer" }], agreementItem: [{ productOffering: [{ id: "PO-DAL100-NONE", "@referredType": "ProductOffering" }] }] }),
+  "TMF651 /agreement": () => ({ name: "Conformance agreement", agreementType: "Договор-оферта", engagedParty: [{ id: "CUST-0001", name: "Conformance Customer", "@referredType": "Customer" }], agreementItem: [{ productOffering: [{ id: "PO-DAL100", "@referredType": "ProductOffering" }] }] }),
   "TMF651 /agreementSpecification": () => ({ name: "Conformance specification", attachment: [{ name: "Conformance", url: "/docs/oferta.html", mimeType: "text/html" }] }),
   "TMF681 /communicationMessage": () => ({ content: "Conformance", messageType: "SMS", receiver: [{ id: "CUST-0001", phoneNumber: "+7 700 000 00 00" }], sender: { id: "DALACOM" } }),
 };
@@ -161,7 +162,7 @@ const s = new TestServer();
 await s.start();
 await s.reset();
 { const due = (await s.acc360("LS-100001")).balances.outstanding / 100; await s.pay("LS-100001", due + 500); } // overpayment → advance of 500 ₸ for the refund probe
-const freeSlot = (await s.post("/tmf-api/appointment/v4/searchTimeSlot", { relatedPlace: { id: "MNS-h112", role: "installationAddress", "@referredType": "GeographicAddress" } })).body.availableTimeSlot[0].validFor;
+const freeSlot = (await s.post("/tmf-api/appointment/v4/searchTimeSlot", { relatedPlace: { id: "ADDR-MNS-056", role: "installationAddress", "@referredType": "GeographicAddress" } })).body.availableTimeSlot[0].validFor;
 
 interface Row { api: string; method: string; path: string; operationId?: string; kind: string; impl: Impl; note: string; status?: number; expected: string; ok: boolean; schema?: string; detail?: string; tests: string[] }
 const rows: Row[] = [];
@@ -294,7 +295,8 @@ for (const a of sources.apis) {
 }
 md.push(`### Расширения сверх опубликованных файлов`, "", `| API | Метод | Путь | Получено | Схема ответа | Основание |`, `|---|---|---|---|---|---|`,
   ...extRows.map((r) => `| ${r.api} | ${r.method} | \`${r.path}\` | ${r.ok ? "✔" : "✖"} ${r.status} | ${r.schema} | ${r.why} |`), "",
-  "Других операций сверх спецификаций нет; тело ответа расширения валидируется по определению ресурса из оригинального файла.", "");
+  "Других операций сверх спецификаций нет; тело ответа расширения валидируется по определению ресурса из оригинального файла.", "",
+  "**Оформление атрибутов-расширений по TMF630 (подклассы).** Документ, в котором есть атрибуты из таблицы выше, — подкласс: `@type` DalacomProductOffering / DalacomProductOfferingPrice / DalacomPartyRole, `@baseType` — базовый тип (ProductOffering / ProductOfferingPrice / PartyRole), `@schemaLocation` — JSON-схема добавленных атрибутов, которую отдаёт сам сервер: `/schema/dalacom/<тип>.schema.json` (файлы в `specs/dalacom/`, схема — allOf из определения закреплённого официального файла и добавленных атрибутов). Документ без этих атрибутов остаётся базовым типом. Подкласс ставит движок при любой записи (`applySubclass` в `src/engine/repo.ts`, реестр `SUBCLASSES` в `src/engine/specs.ts`); `@type`, заданный клиентом как другой подкласс, не меняется. Проверка: `npm run check:tmf-fields` — каждый такой документ проходит по своей опубликованной схеме.", "");
 md.push(`## 3. Проверка по оригинальным схемам`, "",
   `- Запросы: каждый POST/PATCH проверяется сервером по \`#/definitions/*_Create\` / \`*_Update\` из оригинального файла (Ajv 8, \`oneOf\` не используется в v4); при несоответствии — 400 \`SCHEMA_VALIDATION\` с перечнем полей.`,
   `- Ответы: \`tests/tmf-schema.test.ts\` проверяет все ресурсы 11 коллекций после полного демо-прогона по определениям ресурсов оригинальных файлов, сверяет SHA-256 файлов; проверочный прогон выше дополнительно валидирует ответ каждой операции.`,

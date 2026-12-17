@@ -1,0 +1,11 @@
+/* Экран 6: каталог, заказы на ресурс, плановые работы (web/src/techacc.tsx) */
+.os-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin: 8px 0 12px; }
+.os-form__wide { grid-column: 1 / -1; }
+.os-form textarea, .os-form input, .os-form select { width: 100%; }
+.u-check { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.os-chain { margin: 8px 0 0; padding-left: 22px; display: grid; gap: 6px; }
+.os-chain li { line-height: 1.4; }
+.os-num { width: 120px; padding: 6px 8px; border: 1px solid var(--a-line); border-radius: 8px; font: inherit; }
+.os-reason { flex: 1 1 160px; min-width: 140px; padding: 6px 8px; border: 1px solid var(--a-line); border-radius: 8px; font: inherit; }
+.os-actions .os-reason { max-width: 260px; }
+@media (max-width: 560px) { .os-form { grid-template-columns: 1fr; } .os-num { width: 100%; } }

@@ -93,17 +93,17 @@ test("TMF620: 3 предложения Dalacom 100 / 300 / 500 со срокам
   assert.equal(list.find((x) => x.id === "PO-BIZ-1000").profile, "BB-500");
 });
 
-test("единый расчёт: контроль из «Dalacom_Тарифы_TMForum с учетам акции» (Dalacom 100, 36 мес, 1 SIM, ТВ+, PROMO-001) — 10 189 ₸/мес, 1-й месяц 5 789,50 ₸, 2–3-й 7 289,50 ₸, за срок 356 605,50 ₸", async () => {
+test("единый расчёт: контроль из «Dalacom_Тарифы_TMForum с учетам акции» (Dalacom 100, 36 мес, 1 SIM, ТВ+, PROMO-001) — 10 189 ₸/мес, 1-й месяц 5 789 ₸, 2–3-й 7 289 ₸, за срок 356 605,50 ₸", async () => {
   const q = ok(await quote("PO-DAL100", 1, true, 36), 200);
   assert.equal(q.totalMinor, 1018900, "обычная абонплата: 5 799 + 2 890 + 1 500");
-  assert.equal(q.firstMonthMinor, 578950, "1-й месяц: ТВ+ бесплатно и −50 % на интернет");
-  assert.equal(q.promoMonthMinor, 728950, "2–3-й месяц: −50 % на интернет");
-  assert.equal(q.termTotalMinor, 35660550, "за 36 мес с акцией");
+  assert.equal(q.firstMonthMinor, 578900, "1-й месяц: ТВ+ бесплатно и −50 % на интернет");
+  assert.equal(q.promoMonthMinor, 728900, "2–3-й месяц: −50 % на интернет");
+  assert.equal(q.termTotalMinor, 35660400, "за 36 мес с акцией");
   assert.equal(q.termTotalMinor + q.promotion.savingMinor, 36530400, "без акции было бы 365 304 ₸");
   assert.deepEqual([q.promotion.id, q.promotion.percentage, q.promotion.months, q.promotion.offMinor, q.promotion.internetMinor, q.promotion.savingMinor, q.promotion.popId],
-    ["PROMO-001", 50, 3, 289950, 289950, 869850, "POP-PROMO-001-DAL100"]);
-  // витрина акции: 2 899,50 / 3 999,50 / 4 999,50 ₸ первые 3 мес — на любом сроке договора
-  for (const [off, term, now] of [["PO-DAL100", 0, 289950], ["PO-DAL300", 12, 399950], ["PO-DAL500", 24, 499950], ["PO-DAL500", 36, 499950]] as const)
+    ["PROMO-001", 50, 3, 290000, 289900, 870000, "POP-PROMO-001-DAL100-V2"]);
+  // витрина акции (решение 13.12: вниз до целого тенге в пользу абонента): 2 899 / 3 999 / 4 999 ₸ первые 3 мес — на любом сроке договора
+  for (const [off, term, now] of [["PO-DAL100", 0, 289900], ["PO-DAL300", 12, 399900], ["PO-DAL500", 24, 499900], ["PO-DAL500", 36, 499900]] as const)
     assert.equal(ok(await quote(off, 0, false, term), 200).promotion?.internetMinor, now, `${off} ${term}`);
   assert.equal(q.refPriceMinor, null, "витринных цен нет (D5)");
   assert.deepEqual([q.offering.speed, q.offering.baseSpeed, q.offering.boost, q.offering.termMonths], [100, 100, 0, 36], "срок не меняет скорость (R6)");
@@ -117,7 +117,7 @@ test("единый расчёт: контроль из «Dalacom_Тарифы_TM
   const t0 = ok(await quote("PO-DAL300"), 200), t36 = ok(await quote("PO-DAL300", 0, false, 36), 200);
   assert.equal(t0.totalMinor, t36.totalMinor);
   assert.deepEqual([t0.offering.speed, t36.offering.speed, t0.offering.termMonths, t36.offering.termMonths], [300, 300, 0, 36]);
-  assert.equal(t0.termTotalMinor, 799900 * 12 - 399950 * 3, "без контракта — на горизонт 12 мес, из них 3 по акции");
+  assert.equal(t0.termTotalMinor, 799900 * 12 - 400000 * 3, "без контракта — на горизонт 12 мес, из них 3 по акции");
   // ограничения из каталога
   assert.equal((await quote("PO-DAL100", 10, false, 12)).body.code, "SIM_LIMIT");
   assert.equal((await quote("PO-DAL100", 0, false, 7)).body.code, "CONTRACT_TERM", "срок не из списка предложения");
@@ -126,15 +126,15 @@ test("единый расчёт: контроль из «Dalacom_Тарифы_TM
 });
 
 test("TMF622: интернет + ТВ+ + 2 SIM — отдельные подписки TMF637 (reliesOn); сумма проверяется сервером; срок — выбор абонента из списка предложения", async () => {
-  const bad = await order("Цена Устарела", "+7 700 500 00 01", "PO-DAL100", "MNS-h16", { sims: 2, tv: true, seen: 10189, term: 36 });
+  const bad = await order("Цена Устарела", "+7 700 500 00 01", "PO-DAL100", "ADDR-MNS-016", { sims: 2, tv: true, seen: 10189, term: 36 });
   assert.equal(bad.status, 409);
   assert.equal(bad.body.code, "PRICE_CHANGED");
-  const wrongTerm = await order("Срок Другой", "+7 700 500 00 02", "PO-DAL100", "MNS-h16", { term: 18 });
+  const wrongTerm = await order("Срок Другой", "+7 700 500 00 02", "PO-DAL100", "ADDR-MNS-016", { term: 18 });
   assert.equal(wrongTerm.body.code, "CONTRACT_TERM");
-  const tooMany = await order("Много Сим", "+7 700 500 00 03", "PO-DAL100", "MNS-h16", { sims: 10, term: 36 });
+  const tooMany = await order("Много Сим", "+7 700 500 00 03", "PO-DAL100", "ADDR-MNS-016", { sims: 10, term: 36 });
   assert.equal(tooMany.body.code, "SIM_LIMIT");
 
-  const o = ok(await order("Ерлан Спидбуст", "+7 700 500 00 04", "PO-DAL100", "MNS-h16", { sims: 2, tv: true, seen: 13079, term: 36 }));
+  const o = ok(await order("Ерлан Спидбуст", "+7 700 500 00 04", "PO-DAL100", "ADDR-MNS-016", { sims: 2, tv: true, seen: 13079, term: 36 }));
   assert.equal(o.orderTotalPrice[0].price.taxIncludedAmount.value, 13079, "5 799 + 1 500 + 2 × 2 890");
   const ids = o.productOrderItem.map((i: any) => i.product.id);
   assert.equal(new Set(ids).size, 4, "интернет, ТВ+ и каждая SIM — своя подписка");
@@ -172,7 +172,7 @@ test("TMF622: интернет + ТВ+ + 2 SIM — отдельные подпи
 });
 
 test("новая цена в каталоге: действует для новых расчётов на любом сроке; договор на срок сохраняет свою цену", async () => {
-  const o = ok(await order("Фикс Цена", "+7 700 500 00 05", "PO-DAL300", "MNS-h15", { slot: 3, term: 24 }));
+  const o = ok(await order("Фикс Цена", "+7 700 500 00 05", "PO-DAL300", "ADDR-MNS-022", { slot: 3, term: 24 }));
   const w = ((await s.get(`${T.wo}/workOrder`)).body as any[]).find((x) => x.order?.[0]?.id === o.id);
   ok(await s.topup(o.billingAccount.id, 20000));
   ok(await s.patch(`${T.wo}/workOrder/${w.id}`, { state: "completed" }), 200);
@@ -189,7 +189,7 @@ test("новая цена в каталоге: действует для нов�
 });
 
 test("T04 (F1, E3): новая цена не меняет начисления действующим — абонент без договора остаётся на своей версии, новый подключается по новой", async () => {
-  const o = ok(await order("Без Договора", "+7 700 500 00 06", "PO-DAL500", "MNS-h18", { slot: 5, term: 0 }));
+  const o = ok(await order("Без Договора", "+7 700 500 00 06", "PO-DAL500", "ADDR-MNS-044", { slot: 5, term: 0 }));
   const w = ((await s.get(`${T.wo}/workOrder`)).body as any[]).find((x) => x.order?.[0]?.id === o.id);
   ok(await s.topup(o.billingAccount.id, 30000));
   ok(await s.patch(`${T.wo}/workOrder/${w.id}`, { state: "completed" }), 200);

@@ -57,6 +57,20 @@ export const ATTRIBUTE_EXTENSIONS: Record<string, { coll: string; attribute: str
   TMF669: [{ coll: "/partyRole", attribute: "roleType", why: "CTK-TMF669-PartyRole 4.0.0 требует атрибут roleType (объект) в каждом PartyRole и меняет его через PATCH; в TMF669-PartyRole-v4.0.0.swagger.json атрибута нет" }],
 };
 
+/**
+ * TMF630 sub-classing of the resources that carry the attributes of ATTRIBUTE_EXTENSIONS: a document that has any of them
+ * is a sub-class (@type), names its base type (@baseType) and points to the JSON schema of the added attributes
+ * (@schemaLocation, served from specs/dalacom/ at /schema/dalacom/). A document without them stays the base type.
+ */
+export const SUBCLASSES: Record<string, Record<string, { type: string; baseType: string }>> = {
+  TMF620: {
+    "/productOffering": { type: "DalacomProductOffering", baseType: "ProductOffering" },
+    "/productOfferingPrice": { type: "DalacomProductOfferingPrice", baseType: "ProductOfferingPrice" },
+  },
+  TMF669: { "/partyRole": { type: "DalacomPartyRole", baseType: "PartyRole" } },
+};
+export const SCHEMA_PATH = "/schema/dalacom";
+
 export interface ApiSpec {
   id: string; title: string; version: string; basePath: string; specBasePath: string;
   /** Swagger-2-shaped view used by the engine (for OpenAPI 3 files it is built in memory, the file itself is untouched) */

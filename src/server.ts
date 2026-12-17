@@ -1,28 +1,31 @@
+import { fulfilmentDue, fulfilmentTick } from "./domain/fulfilment.ts";
 import { runDailyJobs } from "./domain/jobs.ts";
 import express from "express";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { extname, join, resolve, sep } from "node:path";
 import { gzipSync } from "node:zlib";
-import { ACCESS, INTERNAL_BASE, PORT, PRODUCTION, PUBLIC_URL, ROOT, TICK_MS, BILLING, OSS } from "./config.ts";
+import { ACCESS, INTERNAL_BASE, PORT, PRODUCTION, PUBLIC_URL, ROOT, SPECS_DIR, TICK_MS, BILLING, OSS, WFM } from "./config.ts";
 import { clock } from "./clock.ts";
 import { tx } from "./db.ts";
 import { tmfErrorHandler, tmfRouter } from "./engine/router.ts";
-import { loadSpecs } from "./engine/specs.ts";
+import { loadSpecs, SCHEMA_PATH } from "./engine/specs.ts";
 import { dalacomRouter } from "./api/dalacom.ts";
 import { consoleRouter } from "./api/console-extra.ts";
 import { registerHooks } from "./domain/hooks.ts";
 import { confirm, processOss, tick } from "./domain/access.ts";
 import { handleTmfEvent, linkServices, onTmfFacts, subscribeHubs, tmfState } from "./domain/tmfoss.ts";
 import { pollTechBus, techHealth } from "./domain/tech.ts";
+import { pollWfm } from "./domain/wfmTech.ts";
+import { expireVisitHolds } from "./domain/appointments.ts";
 import { TmfError } from "./engine/errors.ts";
 import { techAssets, techProxy } from "./techProxy.ts";
 import { gate } from "./gate.ts";
 import { seedStaff } from "./domain/staff.ts";
 import { ensureCrew } from "./domain/revshare.ts";
 import { seedPromotions } from "./domain/seed.ts";
-import { addressDoc } from "./domain/places.ts";
-import { allAddresses } from "./domain/coverage.ts";
+import { migrateAddresses } from "./domain/places.ts";
+import { migrateIdentities } from "./domain/identity.ts";
 import { repo } from "./engine/repo.ts";
 
 /** Text files of the built front end (console, subscriber app, public site) sent gzipped when the browser accepts it;
@@ -66,9 +69,9 @@ app.use((req, res, next) => {
   // CORS: only this host and the allowed sites (CORS_ORIGINS); by default localhost / 127.0.0.1 on any port (the demo portals)
   const origin = req.header("origin");
   if (origin && (ACCESS.corsOrigins.length ? ACCESS.corsOrigins.includes(origin) : /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin))) { res.setHeader("Access-Control-Allow-Origin", origin); res.setHeader("Vary", "Origin"); }
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Idempotency-Key, Accept, X-Operator, Authorization");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Idempotency-Key, Accept, X-Operator, Authorization, X-Visit-Hold, X-Hold-Key");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS");
-  res.setHeader("Access-Control-Expose-Headers", "X-Total-Count, X-Result-Count, Location, Idempotent-Replayed");
+  res.setHeader("Access-Control-Expose-Headers", "X-Total-Count, X-Result-Count, Location, Idempotent-Replayed, X-Hold-Key");
   if (req.method === "OPTIONS") return res.status(204).end();
   next();
 });
@@ -90,6 +93,8 @@ app.use(INTERNAL_BASE, dalacomRouter());
 app.use(INTERNAL_BASE, consoleRouter());   // «Атлас сети», автотест наряда, новый тариф (console-extra.ts)
 const swaggerDir = join(createRequire(import.meta.url).resolve("swagger-ui-dist/package.json"), "..");
 app.use("/swagger-ui", express.static(swaggerDir));
+// TMF630 @schemaLocation of the Dalacom sub-classes (DalacomProductOffering, DalacomProductOfferingPrice, DalacomPartyRole)
+app.use(SCHEMA_PATH, express.static(join(SPECS_DIR, "dalacom"), { extensions: ["json"] }));
 const dist = join(ROOT, "dist");
 if (existsSync(dist)) {
   app.use(gzipStatic(dist));
@@ -105,14 +110,31 @@ app.use(tmfErrorHandler);
 await tx(() => { seedStaff(); ensureCrew(); });     // TMF632/TMF669 staff, TMF672 rights, system users (once)
 // TMF671 promotions + their TMF620 discount prices (idempotent): a running billing gets a new promotion without a demo reset
 await tx(() => { if (repo.get("TMF620", "/productOffering", "PO-DAL100")) seedPromotions(); });
-// TMF673: an address added to the network data after the demo was created (the ЖК «Восточная, 11», 10.12) appears without a reset; a renamed one (the ЖК has 18 flats, 10.12) is updated
-await tx(() => { if (repo.get("TMF673", "/geographicAddress", "MNS-h0")) for (const x of allAddresses()) if (repo.get("TMF673", "/geographicAddress", x.id)?.name !== x.name) repo.upsert("TMF673", "/geographicAddress", addressDoc(x), { silent: true }); });
+// TMF673 follows the ВПТС scheme of Маншук (11.12): new or renamed addresses are upserted without a demo reset, and records made on
+// the old illustrated map (MNS-h…) move to the scheme address with the same street and number; old documents stay readable
+await tx(() => {
+  if (!repo.get("TMF620", "/productOffering", "PO-DAL100")) return;
+  const m = migrateAddresses();
+  if (m.upserted || m.moved || m.unmatched.length) console.log(`Адреса ВПТС: обновлено ${m.upserted}, перенесено записей ${m.moved}${m.unmatched.length ? `, без пары на схеме (остались как были): ${m.unmatched.join(", ")}` : ""}`);
+});
+// TMF720 (решение 13.12.2026): existing subscribers get a cabinet where the link number — customer is unambiguous; disputed ones go
+// to a manual check (/dalacom/v1/identity/reviews). Idempotent; nothing existing is changed or deleted.
+await tx(() => {
+  const m = migrateIdentities();
+  if (m.created || m.reviews) console.log(`Учётные записи (TMF720): создано ${m.created}, на проверку ${m.reviews}`);
+});
 await tx(() => tick());
 await runDailyJobs().catch((e) => console.error("daily jobs:", e));   // spec v1.2.1 §5: catch up missed 00:00 / 23:59 jobs
 void processOss();
 setInterval(() => { void processOss(); }, 1000).unref();
+// 15.12: предоставление и отключение технических опций (демо-симуляция по профилям активации)
+setInterval(() => { try { if (!fulfilmentDue()) return; } catch { return; } void tx(() => fulfilmentTick()).catch((e) => console.error("option fulfilment:", e)); }, 1000).unref();
 if (TICK_MS > 0) setInterval(() => { runDailyJobs().then(() => tx(() => tick())).catch((e) => console.error("tick:", e)); }, TICK_MS).unref();
 if (OSS.mode === "tech") setInterval(() => { void pollTechBus().catch((e) => console.error("tech poll:", e)); }, OSS.pollMs).unref();
+// WFM_MODE=tech: WFM work orders and OSS «нужен визит» from the tech module (consumer group billing-wfm) → billing mirrors, TMF681 to the subscriber
+// 14.12 (решение 3): брони времени визита без заказа отменяются по сроку в любом режиме WFM
+setInterval(() => { void tx(() => expireVisitHolds()).catch((e) => console.error("visit holds:", e)); }, 60_000).unref();
+if (WFM.mode === "tech") setInterval(() => { void pollWfm().catch((e) => console.error("wfm poll:", e)); }, WFM.pollMs).unref();
 else if (OSS.mode === "tmf") {
   await tx(() => linkServices());
   onTmfFacts(() => { void processOss(); });

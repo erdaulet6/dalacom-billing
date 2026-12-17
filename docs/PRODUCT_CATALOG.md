@@ -968,6 +968,8 @@ C6 показывает проблему, но решается она при з
 
 **Расширения TMF620.** `approvalStatus`, `approval[]`, `nameKk`, `descriptionKk` объявлены в движке (`ATTRIBUTE_EXTENSIONS`, разрешены в PATCH) и проверяются в `npm run conformance` (раздел «Расширения»). Этим закрыт открытый пункт D4. Журнал виз: `role`, `decision`, `party` (TMF669 PartyRole: id, name, role, login), `date`, `version`, `comment`, `productOrder`.
 
+**Как расширения видны снаружи [TMF].** По TMF630 тариф с этими атрибутами — подкласс: `@type: "DalacomProductOffering"`, `@baseType: "ProductOffering"`, `@schemaLocation` — ссылка на схему `/schema/dalacom/DalacomProductOffering.schema.json`; цена на согласовании — `DalacomProductOfferingPrice`. Внешняя система по этой ссылке узнаёт, что значат поля согласования и казахские названия. Схемы лежат в `specs/dalacom/`; проверка `npm run check:tmf-fields` (поля вне официальных схем, подклассы, события TMF620). Сверка по TM Forum 17.12.2026: необъявленных полей нет, лишний `@referredType` в `bundledProductOffering` убран (в TMF620 v4.1.0 BundledProductOffering его нет).
+
 **Консоль.** В карточке тарифа — статус согласования, версия, визы с именем и датой, причина отказа и кнопки по правам текущего сотрудника:
 - автору: «Отправить на согласование»;
 - согласующим: «Одобрить» и «Отклонить» с комментарием;

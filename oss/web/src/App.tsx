@@ -1,23 +1,29 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { DeviceMgmt, deviceLine } from './tr069.tsx';
 import { DICT, PORT_STATE, TERMINAL_STATUS, SERVICE_STATUS, FEASIBILITY, SOURCE, HISTORY_ACTION, eventText, fmt, type Lang } from './i18n.ts';
-import { useLiveSnapshot, useRoute, toHash, type Snap, type Route, type Page } from './useLive.ts';
-import { Emblem, Icon, Wordmark } from './icons.tsx';
+import { useLiveSnapshot, useRoute, toHash, useDemoFilter, setDemoFilter, type DemoFilter, type Snap, type Route, type Page } from './useLive.ts';
+import { Emblem, Icon, Pic3d, Wordmark } from './icons.tsx';
 import qrcode from 'qrcode-generator';
 import { createPortal } from 'react-dom';
 import { LoginScreen, Profile, setPerms, canDo, type User } from './handbook.tsx';
 import { DemoPult, openPultFor } from './pult.tsx';
 import { MapView } from './mapview.tsx';
-import { UtoFlow, UtoActions, PassportActions, ActorChip } from './uto.tsx';
+import { NetOverviewPage } from './netoverview.tsx';
+import { AtlasPage } from './atlasmap.tsx';
+import { NetEditPage } from './netedit.tsx';
+import { PassportActions, ActorChip, UtoPanel } from './uto.tsx';
 import { WorkPage } from './wfm.tsx';
 import { FaultsPage, LimitsPage, UploadsPage, OverviewPage, NoAccess, SchemePage } from './oss.tsx';
 import { canSee, homeOf, navOf, navLabel, MORE_LABEL, NO_ACCESS } from './screens.ts';
+import { useDscAlerts } from './techacc.tsx';
 
 /* ═══════════════ Язык ═══════════════ */
 
 const LANG_KEY = 'dalacom-lang';
 function useLang() {
   const [lang, setLangState] = useState<Lang>(() => {
+    const q = /[?&]lang=(ru|kk)/.exec(location.search)?.[1]; // портал задаёт язык своих страниц (?embed=1&lang=ru)
+    if (q === 'ru' || q === 'kk') return q;
     try { const v = localStorage.getItem(LANG_KEY); if (v === 'ru' || v === 'kk') return v; } catch { /* noop */ }
     return 'kk'; // казахский по умолчанию
   });
@@ -40,7 +46,8 @@ const stamp = (iso?: string | null) => (!iso ? '—' : isToday(iso) ? hm(iso) : 
 const full = (iso?: string | null) => (!iso ? '—' : `${dmy(iso)} ${hm(iso)}`);
 const addrShort = (name?: string) => (name ?? '').replace(/^Демо-ауыл,\s*/, '');
 /** Компактный адрес для таблиц: «Тестовая 25, под. 1». */
-const addrTiny = (name?: string) => addrShort(name).replace(/,\s*ул\.[^,]*,\s*\d+/, '').replace(/^ул\.\s*/, '').replace(', дом ', ' ').replace('подъезд', 'под.');
+// 17.12: адреса начинаются с населённого пункта («с. Маншук, ул. Целинная, 2, подъезд 2») — убираем пункт, улица и дом остаются: «Целинная, 2, под. 2»
+const addrTiny = (name?: string) => addrShort(name).replace(/^(с\.|г\.|пос\.)\s*[^,]+,\s*/, '').replace(/^(ЖК[^,]*),\s*ул\.[^,]*,\s*\d+/, '$1').replace(/^ул\.\s*/, '').replace(', дом ', ' ').replace('подъезд', 'под.');
 export const aptLabel = (lang: Lang, apt?: string | null) => (apt ? (lang === 'kk' ? `${apt}-пәтер` : `кв. ${apt}`) : '');
 const pad2 = (n: number | string) => String(n).padStart(2, '0');
 /** 1 порт, 2 порта, 5 портов */
@@ -55,6 +62,7 @@ const svcTone = (s: string | null): Tone => (s === 'active' ? 'ok' : s === 'pend
 function orderStage(lang: Lang, o: any): { label: string; tone: Tone } {
   const kk = lang === 'kk';
   if (o.line) return { label: kk ? 'Роутер желіде жоқ' : 'Роутер не в сети', tone: 'bad' };
+  if (o.dsc) return { label: kk ? 'Сәйкессіздік' : 'Расхождение учёта', tone: 'bad' };
   if (o.order_status === 'cancelled') return { label: kk ? 'Жойылды' : 'Отменён', tone: 'mute' };
   if (o.service.status === 'active') return { label: SERVICE_STATUS[lang].active, tone: 'ok' };
   if (o.service.status === 'activation_failed') return { label: SERVICE_STATUS[lang].activation_failed, tone: 'bad' };
@@ -88,7 +96,7 @@ function siteHouses(lang: Lang, snap: Snap): SiteHouse[] {
   const groups = new Map<string, SiteHouse>();
   for (const a of snap.addresses) {
     const name = String(a.address.name).replace(/,\s*подъезд\s*\d+$/, '').replace(/^Демо-ауыл,\s*/, '');
-    if (!groups.has(name)) groups.set(name, { key: `H:${name}`, name, short: name.split(',')[0], checked: !!a.address.entrance, sites: [] });
+    if (!groups.has(name)) groups.set(name, { key: `H:${name}`, name, short: name.replace(/^(с\.|г\.|пос\.)\s*[^,]+,\s*/, '') || name, checked: !!a.address.entrance, sites: [] });
     groups.get(name)!.sites.push({
       id: a.address.id,
       label: a.address.entrance ? (lang === 'kk' ? `${a.address.entrance}-кіреберіс` : `Подъезд ${a.address.entrance}`) : (lang === 'kk' ? 'Тексеру қажет' : 'Требует проверки'),
@@ -129,7 +137,7 @@ function lineAlerts(snap: Snap): any[] {
   });
 }
 /** Куда ведёт строка: заказ — в карточку заказа, линия без договора — в атлас к порту квартиры. */
-const rowRoute = (o: any): Route => (o.line ? { page: 'network', id: o.network.port_id } : { page: 'orders', id: o.order_id });
+const rowRoute = (o: any): Route => (o.dsc ? { page: 'uploads', id: 'dsc' } : o.line ? { page: 'network', id: o.network.port_id } : { page: 'orders', id: o.order_id });
 
 function SitePicker({ t, lang, snap, value, onChange, testid }: { t: T; lang: Lang; snap: Snap; value: string; onChange: (v: string) => void; testid?: string }) {
   const [open, setOpen] = useState(false);
@@ -291,6 +299,21 @@ const Crumbs = ({ items }: { items: Array<{ label: string; to?: Route }> }) => (
 
 /* ═══════════════ Приложение ═══════════════ */
 
+/** Встроен в портал DALACOM (биллинг :8787 → /oss/?embed=1): без своей шапки и меню — их даёт портал. */
+const EMBED = typeof window !== 'undefined' && (/[?&]embed=1/.test(location.search) || window.top !== window);
+/** embedded in the portal console and the session is gone (the module restarted, the session expired): the console signs in again and
+ *  reloads this frame; no login form here — the employee is already signed in to the portal */
+function EmbedReauth({ kk }: { kk: boolean }) {
+  useEffect(() => {
+    const ask = () => { try { window.parent.postMessage({ type: 'dalacom-tech-reauth' }, location.origin); } catch { /* not in the portal */ } };
+    ask(); const t = setInterval(ask, 4000);
+    return () => clearInterval(t);
+  }, []);
+  return <div className="a-empty" style={{ padding: 48, textAlign: 'center' }}>{kk ? 'Техникалық есепке қайта қосылып жатырмыз…' : 'Подключаемся к техучёту заново…'}</div>;
+}
+// окна (createPortal в body) тоже получают стиль консоли — иначе они вне .is-embed и остаются в старом виде (14.12)
+if (EMBED) document.body.classList.add('is-embed', 'is-embed-body');
+
 export function App() {
   const { lang, setLang, t } = useLang();
   const [user, setUser] = useState<User | null>(null);
@@ -301,7 +324,7 @@ export function App() {
   const [flash, setFlash] = useState<Set<string>>(new Set());
   const lastEventId = useRef<number | null>(null);
   const prevPorts = useRef<Map<string, string>>(new Map());
-  const [site, setSite] = useState<string>('ADDR-01');
+  const [site, setSite] = useState<string>('ADDR-MNS-146-1');   // атлас открывается на ЖК ул. Целинная, 2 (18 квартир)
   // Вход в систему: сессия в HttpOnly-cookie, проверяется сервером (/api/auth/me)
   useEffect(() => {
     fetch('/api/auth/me').then((r) => r.json()).then((j) => { if (j.ok) setUser(j.user); }).catch(() => {}).finally(() => setAuthReady(true));
@@ -335,7 +358,7 @@ export function App() {
   const counts = useMemo(() => {
     if (!snap) return null;
     return {
-      attention: snap.orders.filter((o: any) => o.work.queue === 'attention').length + lineAlerts(snap).length,
+      attention: snap.orders.filter((o: any) => o.work.queue === 'attention').length + lineAlerts(snap).length + (snap.oss_counts?.dsc_open ?? 0),
       free: snap.boxes.reduce((n: number, b: any) => n + b.counts.available, 0),
       terminals: snap.terminals.length,
       orders: snap.orders.length,
@@ -348,17 +371,24 @@ export function App() {
     };
   }, [snap]);
 
+  // Портал показывает раздел в своём меню: сообщаем ему текущую страницу техучёта
+  useEffect(() => {
+    if (EMBED && window.parent !== window) window.parent.postMessage({ type: 'dalacom-oss-route', hash: location.hash, page: route.page, id: route.id ?? null, user: user?.login ?? null }, location.origin);
+  }, [route.page, route.id, user]);
+
   const hdr = (title: string, sub: ReactNode, right?: ReactNode) => <Hero title={title} sub={sub} right={right} compact />;
   if (!authReady) return <div className="lg-boot" aria-busy="true"><Emblem className="lg-boot__globe" /></div>;
   setPerms(user);
+  // 15.12: inside the portal console the module never asks for a password — it asks the console to sign in again (single sign-on)
+  if (!user && EMBED && window.top !== window) return <EmbedReauth kk={lang === 'kk'} />;
   if (!user) return <LoginScreen kk={lang === 'kk'} setLang={setLang} onLogin={(u) => { setUser(u); if (route.page === 'login' || !canSee(u.role_id, route.page)) go({ page: homeOf(u.role_id) }); }} />;
 
   return (
-    <div className="app">
-      <Header t={t} lang={lang} setLang={setLang} live={live} snap={snap}
-        onPick={(r) => { if (r.kind === 'address') { setSite(r.id); go({ page: 'network' }); } else go(r.route!); }} />
+    <div className={`app${EMBED ? ' is-embed' : ''}`}>
+      {!EMBED && <Header t={t} lang={lang} setLang={setLang} live={live} snap={snap}
+        onPick={(r) => { if (r.kind === 'address') { setSite(r.id); go({ page: 'network' }); } else go(r.route!); }} />}
       <div className="w-shell">
-        <SideNav t={t} lang={lang} page={route.page} counts={counts} user={user} />
+        {!EMBED && <SideNav t={t} lang={lang} page={route.page} counts={counts} user={user} />}
         <main className="w-page" aria-busy={!snap} data-page={route.page}>
           {!snap ? <div className="w-loading">{t('loading')}</div> : (
             <>
@@ -368,7 +398,9 @@ export function App() {
               {route.page === 'faults' && <FaultsPage lang={lang} snap={snap} id={route.id} go={go} header={hdr} />}
               {route.page === 'limits' && <LimitsPage lang={lang} snap={snap} go={go} header={hdr} />}
               {route.page === 'uploads' && <UploadsPage lang={lang} snap={snap} user={user} tab={route.id} go={go} header={hdr} />}
-              {route.page === 'overview' && <OverviewPage lang={lang} snap={snap} header={hdr} />}
+              {route.page === 'overview' && <NetOverviewPage lang={lang} snap={snap} header={hdr} go={go} />}
+              {route.page === 'atlas' && <AtlasPage lang={lang} snap={snap} header={hdr} go={go} id={route.id} />}
+              {route.page === 'netedit' && <NetEditPage lang={lang} snap={snap} header={hdr} go={go} id={route.id} />}
               {route.page === 'main' && <Dispatch t={t} lang={lang} snap={snap} go={go} />}
               {route.page === 'network' && <Atlas t={t} lang={lang} snap={snap} portId={route.id} site={site} setSite={setSite} go={go} flash={flash} />}
               {route.page === 'equipment' && (route.id
@@ -376,7 +408,7 @@ export function App() {
                 : <Registry t={t} lang={lang} snap={snap} go={go} />)}
               {route.page === 'orders' && <Orders t={t} lang={lang} snap={snap} orderId={route.id} go={go} />}
               {route.page === 'log' && <Journal t={t} lang={lang} snap={snap} go={go} />}
-              {route.page === 'map' && <SchemePage lang={lang} header={hdr} live={<MapView snap={snap} />} />}
+              {route.page === 'map' && <SchemePage lang={lang} header={hdr} focus={route.id} live={<MapView snap={snap} focus={route.id} />} />}
               {route.page === 'integration' && <Integration t={t} lang={lang} snap={snap} tab={route.id} go={go} />}
               {route.page === 'profile' && user && <Profile snap={snap} user={user} onLogout={logout} section={route.id}
                 header={<Hero title={lang === 'kk' ? 'Профиль және анықтамалық' : 'Профиль и справочник'} sub={<span>GPON · MVP · TM Forum · {lang === 'kk' ? 'жоба терминдері' : 'термины проекта'}</span>} />} />}
@@ -448,6 +480,7 @@ function Header({ t, lang, setLang, live, snap, onPick }: { t: T; lang: Lang; se
         <div className="header__status">
           <span className={`live ${live ? 'is-on' : ''}`} title={live ? 'MCP → SSE /api/stream' : ''}><i />{live ? t('live_on') : t('live_off')}</span>
           <span className="mode" title={t('mode_hint')}>{t('mode_sim')}</span>
+          <DemoSwitch lang={lang} />
         </div>
         <div className="lang-switch" role="group" aria-label={t('lang_label')}>
           <button type="button" className={`lang-btn ${lang === 'kk' ? 'is-active' : ''}`} aria-pressed={lang === 'kk'} onClick={() => setLang('kk')}>ҚАЗ</button>
@@ -557,8 +590,8 @@ function AttentionList({ t, lang, orders, go }: { t: T; lang: Lang; orders: any[
   };
   const detail = (o: any) => {
     switch (o.work.reason) {
-      case 'activation_failed': case 'line_offline': return o.service.reason ?? '';
-      case 'return_pending': return kk ? `${o.terminal.serial} монтажшыда, қоймаға қайтарылмаған` : `Роутер ${o.terminal.serial} у инсталлятора, на склад не вернули`;
+      case 'activation_failed': case 'line_offline': case 'discrepancy': return o.service.reason ?? '';
+      case 'return_pending': return kk ? `${o.terminal.serial} инсталляторда, қоймаға қайтарылмаған` : `Роутер ${o.terminal.serial} у инсталлятора, на склад не вернули`;
       case 'address_unverified': return kk ? 'Мекенжай РКА-да жоқ, зерттелмеген — порт брондауға болмайды' : 'Адреса нет в РКА, не обследован — порт зарезервировать нельзя';
       case 'network_incident': return o.service.overlays?.find((x: any) => x.type === 'network_incident')?.note ?? '';
       case 'no_free_ports': return kk ? 'ОРК-да бос порт жоқ' : 'В ОРК подъезда нет свободных портов';
@@ -570,7 +603,7 @@ function AttentionList({ t, lang, orders, go }: { t: T; lang: Lang; orders: any[
       <h3 className="a-h3"><Icon name="alert" />{t('att_title')}<span className="a-count a-count--bad">{orders.length}</span></h3>
       <ul>
         {orders.map((o) => {
-          const pl = place(o); const sev = ['activation_failed', 'network_incident', 'line_offline'].includes(o.work.reason) ? 'bad' : 'warn';
+          const pl = place(o); const sev = ['activation_failed', 'network_incident', 'line_offline', 'discrepancy'].includes(o.work.reason) ? 'bad' : 'warn';
           return (
             <li key={o.key ?? o.order_id}>
               <a href={toHash(rowRoute(o))} className={`a-att__row is-${sev}`} data-order={o.order_id || undefined} data-line={o.line ? o.terminal.serial : undefined}
@@ -578,7 +611,7 @@ function AttentionList({ t, lang, orders, go }: { t: T; lang: Lang; orders: any[
                 <span className="a-att__where"><b>{pl.house}</b><small>{pl.where}</small></span>
                 <span className="a-att__what"><b>{t(`reason_${o.work.reason}`)}</b>{detail(o) && <small>{detail(o)}</small>}</span>
                 <span className="a-att__who"><small>{t('att_next')}</small><b>{o.work.next_step ? t(`next_${o.work.next_step}`) : '—'}</b><em>{o.work.owner ? t(`owner_${o.work.owner}`) : ''}</em></span>
-                <span className="a-att__go"><span className="w-mono">{o.line ? o.terminal.serial : o.order_id}</span><Icon name="arrow" /></span>
+                <span className="a-att__go"><span className="w-mono">{o.line || o.dsc ? o.terminal.serial : o.order_id}</span><Icon name="arrow" /></span>
               </a>
             </li>
           );
@@ -594,7 +627,8 @@ function Dispatch({ t, lang, snap, go }: { t: T; lang: Lang; snap: Snap; go: (r:
   useEffect(() => { try { sessionStorage.setItem('dl-queue', queue); sessionStorage.setItem('dl-site', site); } catch { /* noop */ } }, [queue, site]);
   const [q, setQ] = useState('');
   const inSite = siteMatch(snap, site);
-  const bySite = [...snap.orders, ...lineAlerts(snap)].filter((o: any) => inSite(o) && matchOrder(o, q) > 0);
+  const dsc = useDscAlerts(snap, true);   // расхождения учёта — без привязки к дому, видны при выборе «все участки»
+  const bySite = [...snap.orders, ...lineAlerts(snap), ...(site ? [] : dsc)].filter((o: any) => inSite(o) && matchOrder(o, q) > 0);
   const n = (q: Queue) => (q === 'all' ? bySite.length : bySite.filter((o: any) => o.work.queue === q).length);
   const rows = bySite.filter((o: any) => queue === 'all' || o.work.queue === queue).sort(sortOrders);
 
@@ -627,11 +661,11 @@ function Dispatch({ t, lang, snap, go }: { t: T; lang: Lang; snap: Snap; go: (r:
           <tbody>
             {rows.map((o: any) => {
               const st = orderStage(lang, o); const w = o.work;
-              const sev = w.queue === 'attention' ? (['activation_failed', 'network_incident', 'line_offline'].includes(w.reason) ? 'bad' : 'warn') : '';
+              const sev = w.queue === 'attention' ? (['activation_failed', 'network_incident', 'line_offline', 'discrepancy'].includes(w.reason) ? 'bad' : 'warn') : '';
               return (
                 <tr key={o.key ?? o.order_id} className={sev ? `is-${sev}` : ''} data-order={o.order_id || undefined} data-line={o.line ? o.terminal.serial : undefined} data-queue={w.queue} onClick={() => go(rowRoute(o))}>
-                  <td>{o.line
-                    ? <a className="a-idlink a-linerow" href={toHash(rowRoute(o))} onClick={(e) => e.stopPropagation()}><small>{t('line_no_contract')}</small><span className="w-mono">{o.terminal.serial}</span></a>
+                  <td>{o.line || o.dsc
+                    ? <a className="a-idlink a-linerow" href={toHash(rowRoute(o))} onClick={(e) => e.stopPropagation()}><small>{o.dsc ? t('reason_discrepancy') : t('line_no_contract')}</small><span className="w-mono">{o.terminal.serial}</span></a>
                     : <a className="w-mono a-idlink" href={toHash({ page: 'orders', id: o.order_id })} onClick={(e) => e.stopPropagation()}>{o.order_id}</a>}</td>
                   <td className="w-addr"><span>{addrTiny(o.address.name)}</span>{o.apartment && <b>{aptLabel(lang, o.apartment)}</b>}</td>
                   <td><Tag tone={st.tone}>{st.label}</Tag></td>
@@ -804,6 +838,31 @@ function WhyRed({ t, order, line, devices }: { t: T; order: any; line: any; devi
   );
 }
 
+/** 15.12: шкаф адреса известен по исполнительной схеме — обследование подтверждается из консоли (MCP confirm_survey), ожидающим заказам бронируется порт */
+function SurveyConfirm({ addressId, kk }: { addressId: string; kk: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [res, setRes] = useState<{ ok: boolean; text: string } | null>(null);
+  const run = async () => {
+    setBusy(true); setRes(null);
+    try {
+      const r = await fetch('/api/survey/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ address_id: addressId }) });
+      const j = await r.json();
+      if (!r.ok) { setRes({ ok: false, text: j?.error?.message ?? (kk ? 'Орындалмады' : 'Не получилось') }); return; }
+      const got = (j.reserved ?? []).filter((x: any) => x.ok), bad = (j.reserved ?? []).filter((x: any) => !x.ok);
+      const parts = [kk ? 'Зерттеу расталды.' : 'Обследование подтверждено.'];
+      if (got.length) parts.push((kk ? 'Порт брондалды: ' : 'Порт забронирован: ') + got.map((x: any) => `${x.order_id}${x.port ? ` — порт ${x.port}` : ''}`).join(', ') + '.');
+      if (bad.length) parts.push((kk ? 'Брондалмады: ' : 'Не забронирован: ') + bad.map((x: any) => `${x.order_id} — ${x.error?.message ?? x.error?.code ?? ''}`).join('; '));
+      setRes({ ok: !bad.length, text: parts.join(' ') });
+    } catch { setRes({ ok: false, text: kk ? 'Сервер жауап бермеді' : 'Сервер не ответил' }); }
+    finally { setBusy(false); }
+  };
+  return (<>
+    <button type="button" className="a-btn a-btn--primary a-btn--sm" disabled={busy} onClick={run} data-testid="survey-confirm">
+      <Icon name="check" />{busy ? (kk ? 'Растап жатырмыз…' : 'Подтверждаем…') : (kk ? 'Зерттеуді растау және порт брондау' : 'Подтвердить обследование и забронировать порт')}</button>
+    {res && <p className={res.ok ? 'a-ok' : 'a-warn'} role="status">{res.text}</p>}
+  </>);
+}
+
 function Atlas({ t, lang, snap, portId, site, setSite, go, flash }: { t: T; lang: Lang; snap: Snap; portId?: string; site: string; setSite: (s: string) => void; go: (r: Route) => void; flash: Set<string> }) {
   const kk = lang === 'kk';
   const houses = useHouses(snap);
@@ -814,7 +873,14 @@ function Atlas({ t, lang, snap, portId, site, setSite, go, flash }: { t: T; lang
   useEffect(() => { setChain(null); }, [portId]);
   useEffect(() => { if (portId) setSelUnit(null); }, [portId]);
   const portBox = portId ? snap.boxes.find((b: any) => b.ports.some((p: any) => p.id === portId)) : null;
-  const addrId = portBox ? (snap.addresses.find((a: any) => a.serving_box_id === portBox.id)?.address.id ?? site) : site;
+  // Шкаф улицы обслуживает много домов: адрес порта — по заказу на порту или по помещению линии, иначе обследованный дом этого шкафа
+  const portRow = portBox ? portBox.ports.find((p: any) => p.id === portId) : null;
+  const portUnit = portRow?.unit_id ? snap.units.find((u: any) => u.id === portRow.unit_id) : null;
+  const portAddr = (portRow?.order_id ? snap.orders.find((o: any) => o.order_id === portRow.order_id)?.address?.id : null)
+    ?? (portUnit ? snap.addresses.find((a: any) => a.address.location_id === portUnit.parent_id)?.address.id : null)
+    ?? (portRow?.unit_id ? snap.addresses.find((a: any) => a.address.location_id === portRow.unit_id)?.address.id : null);
+  const addrId = portBox ? (portAddr ?? snap.addresses.find((a: any) => a.serving_box_id === portBox.id && a.feasibility !== 'requires_check')?.address.id
+    ?? snap.addresses.find((a: any) => a.serving_box_id === portBox.id)?.address.id ?? site) : site;
   useEffect(() => { if (addrId !== site) setSite(addrId); }, [addrId]); // eslint-disable-line
   const a = snap.addresses.find((x: any) => x.address.id === addrId) ?? snap.addresses[0];
   const house = houses.find((h: any) => h.ents.some((e: any) => e.addr?.address.id === a.address.id) || h.self?.address.id === a.address.id) ?? houses[0];
@@ -830,16 +896,19 @@ function Atlas({ t, lang, snap, portId, site, setSite, go, flash }: { t: T; lang
     setSelUnit(null);
     const h = houses.find((x: any) => x.b.id === v);
     if (!h) return;
-    const first = h.ents.find((e: any) => e.addr?.address.id === 'ADDR-01') ?? h.ents[0];
+    const first = h.ents[0];
     setSite(first?.addr?.address.id ?? h.self?.address.id ?? site); go({ page: 'network' });
   };
-  // Многоквартирные дома — вкладками; частные дома с. Маншук (их сотни) — выпадающим списком, чтобы не ломать вёрстку
-  const village = houses.filter((h: any) => String(h.b.id).includes('-MNS-'));
-  const blocks = houses.filter((h: any) => !String(h.b.id).includes('-MNS-'));
+  // Многоквартирные дома (с подъездами) — вкладками; частные дома с. Маншук — выпадающим списком, чтобы не ломать вёрстку
+  const village = houses.filter((h: any) => !h.ents.length);
+  const blocks = houses.filter((h: any) => h.ents.length > 0).sort((x: any, y: any) => y.units - x.units);   // крупный ЖК первым
+  // ЖК: «ул. Целинная, д. 2 — 18-квартирный дом» (каз.: «ул. Целинная, 2 — 18 пәтерлі үй»)
+  const mduName = (h: any) => (kk ? String(h.b.name).replace(/^(\d+)-квартирный дом$/, '$1 пәтерлі үй') : h.b.name);
+  const mduTitle = (h: any) => `${h.street?.name}, ${kk ? '' : 'д. '}${h.b.number}${h.b.name && !String(h.b.name).startsWith('д.') ? ` — ${mduName(h)}` : ''}`;
   const switcher = (
     <div className="a-house-switch">
       <Seg<string> label={t('houses_l')} value={house.b.id} onChange={pickHouse}
-        items={blocks.map((h: any) => ({ v: h.b.id, label: h.b.full_name.startsWith('ЖК') ? h.b.full_name.split(',')[0] : `${h.street?.name}, ${h.b.number}` }))} />
+        items={blocks.map((h: any) => ({ v: h.b.id, label: mduTitle(h) }))} />
       {village.length > 0 && (
         <select className="a-house-select" aria-label={kk ? 'Мәншүк ауылының үйлері' : 'Дома с. Маншук'} data-testid="house-select-manshuk"
           value={village.some((h: any) => h.b.id === house.b.id) ? house.b.id : ''} onChange={(e) => e.target.value && pickHouse(e.target.value)}>
@@ -860,7 +929,8 @@ function Atlas({ t, lang, snap, portId, site, setSite, go, flash }: { t: T; lang
 
   // Смена дома или подъезда сбрасывает подсветку и открытое звено
   useEffect(() => { setHlApt(null); setHlPort(null); setChain(null); }, [house.b.id, a.serving_box_id]);
-  if (!house.ents.length) {
+  const box0 = snap.boxes.find((b: any) => b.id === a.serving_box_id);
+  if (!house.ents.length && (a.feasibility === 'requires_check' || !box0)) {
     const waiting = snap.orders.filter((o: any) => o.address.id === a.address.id);
     return (
       <>
@@ -881,7 +951,8 @@ function Atlas({ t, lang, snap, portId, site, setSite, go, flash }: { t: T; lang
           </>)}
           <div className="a-survey">
             <div><b>Как снять «Требуется проверка»</b><span>Техник выезжает на адрес, ставит точку GPS и подтверждает обследование: какая ОРК и сколько портов. После этого заказ подключается обычным путём.</span></div>
-            {a.address.id === 'ADDR-02' && canDo('demoConsole') && <button type="button" className="a-btn a-btn--primary a-btn--sm a-pultbtn" onClick={() => openPultFor('survey')} data-testid="survey-pult"><Icon name="mcp" />Провести обследование через пульт</button>}
+            {a.serving_box_id && canDo('confirm_survey') && <SurveyConfirm addressId={a.address.id} kk={kk} />}
+            {a.address.id === 'ADDR-MNS-001' && canDo('demoConsole') && <button type="button" className="a-btn a-btn--primary a-btn--sm a-pultbtn" onClick={() => openPultFor('survey')} data-testid="survey-pult"><Icon name="mcp" />Провести обследование через пульт</button>}
           </div>
         </section>
       </>
@@ -912,9 +983,9 @@ function Atlas({ t, lang, snap, portId, site, setSite, go, flash }: { t: T; lang
 
   return (
     <>
-      <Hero title={house.b.full_name.startsWith('ЖК') ? house.b.full_name.split(',')[0] : `${house.street?.name}, ${house.b.number}`} sub={<span>{house.street?.name}, {house.b.number} · {kk ? `${house.ents.length} кіреберіс · ${house.units} пәтер` : `${house.ents.length} ${house.ents.length === 1 ? 'подъезд' : 'подъезда'} · ${house.units} квартир`} · {t(`building_${house.b.build_model}`)}</span>} right={switcher} />
+      <Hero title={house.ents.length ? mduTitle(house) : (house.street ? `${house.street.name}, ${house.b.number ?? 'б/н'}` : house.b.full_name)} sub={<span>{house.ents.length ? <>{house.street?.name}, {house.b.number} · {kk ? `${house.ents.length} кіреберіс · ${house.units} пәтер` : `${house.ents.length} ${house.ents.length === 1 ? 'подъезд' : 'подъезда'} · ${house.units} квартир`} · </> : <>{kk ? 'Жеке үй' : 'Частный дом'} · </>}{t(`building_${house.b.build_model}`)}</span>} right={switcher} />
 
-      <section className="a-card a-house a-rise" aria-label={house.b.full_name} data-testid="house" data-model={house.b.build_model}>
+      {house.ents.length > 0 && <section className="a-card a-house a-rise" aria-label={house.b.full_name} data-testid="house" data-model={house.b.build_model}>
         {meta}
         <div className="a-house__sum" role="group" aria-label="Показать квартиры по состоянию">
           {(pre ? ['on', 'work', 'bad', 'free1'] : ['on', 'work', 'bad', 'req', 'none'] as AptState[]).map((k) => (
@@ -958,19 +1029,19 @@ function Atlas({ t, lang, snap, portId, site, setSite, go, flash }: { t: T; lang
             );
           })}
         </div>
-      </section>
+      </section>}
 
       <div className="w-atlas">
         <section className="a-card a-rise" aria-label={t('faceplate')}>
           <div className="a-card__bar a-card__bar--flat">
-            <h3 className="a-h3">{kk ? `${a.address.entrance}-кіреберіс` : `Подъезд ${a.address.entrance}`} · {box.name}</h3>
+            <h3 className="a-h3">{a.address.entrance ? <>{kk ? `${a.address.entrance}-кіреберіс` : `Подъезд ${a.address.entrance}`} · </> : null}{box.name}</h3>
             <span className="w-muted">{t('free_n', { n: box.counts.available })} · {box.counts.lit}/{box.counts.physical} {t('kpi_lit').toLowerCase()} · {box.spec_id}</span>
           </div>
           <ol className="a-path a-path--click" data-testid="scheme">
             {([
               // Формат «ёмкость / номер»: сколько всего портов у звена / через какой идёт эта ветка
               ['olt', down(p.olt.id) || down(p.olt_port.id), false, p.olt.name, `PON ${p.olt.capacity ?? '—'}/${pad2(p.olt_port.number)}`, `${ports(p.olt.capacity, 'PON-')} на OLT, ветка идёт через PON-${pad2(p.olt_port.number)}`],
-              ['odf', down(p.odf.id), false, p.odf.name, `${p.odf.capacity ?? '—'}/${p.odf.port ? pad2(p.odf.port) : '—'}`, `Шкаф на ${ports(p.odf.capacity)}, ветка в порту ${p.odf.port ?? '—'}`],
+              ...(p.odf.id ? [['odf', down(p.odf.id), false, p.odf.name, `${p.odf.capacity ?? '—'}/${p.odf.port ? pad2(p.odf.port) : '—'}`, `Шкаф на ${ports(p.odf.capacity)}, ветка в порту ${p.odf.port ?? '—'}`]] : []),
               ['splitter', down(p.splitter.id), !!port?.splitter_output, p.splitter.name, `${String(p.splitter.ratio).replace('x', '×')}${port?.splitter_output ? `/${pad2(port.splitter_output)}` : ''}`, `Делит сигнал на ${p.splitter.outputs}${port?.splitter_output ? `, этот порт — выход ${port.splitter_output}` : ''}`],
               ['box', down(p.box.id), true, box.name, `${box.counts.physical}/${port ? pad2(port.number) : '—'}`, `Коробка на ${ports(box.counts.physical)}${port ? `, выбран порт ${port.number}` : ''}`],
               ['ont', false, !!term, 'ONT', term?.serial ?? '—', term ? `Роутер ${term.serial}` : 'Выберите порт с роутером'],
@@ -1105,52 +1176,11 @@ function locationOf(t: T, lang: Lang, tt: any, snap: Snap): { main: string; note
   return { main: `${addrShort(tt.address?.name)}${tt.apartment ? `, ${aptLabel(lang, tt.apartment)}` : ''}`, note: `${tt.box?.name ?? ''} · ${t('port')} ${pad2(tt.port?.number ?? '')}` };
 }
 
-const STATUS_GROUP: Record<string, string> = { in_stock: 'stock', faulty: 'stock', issued: 'field', return_pending: 'field', removed: 'field', installed: 'installed' };
 
-function Registry({ t, lang, snap, go }: { t: T; lang: Lang; snap: Snap; go: (r: Route) => void }) {
-  const [q, setQ] = useState('');
-  const [kind, setKind] = useState('');
-  const [grp, setGrp] = useState('');
-  const base = snap.terminals.filter((x: any) => (!q || x.serial.toLowerCase().includes(q.trim().toLowerCase())) && (!kind || x.kind === kind));
-  const list = base.filter((x: any) => !grp || STATUS_GROUP[x.status] === grp);
-  const cnt = (g: string) => base.filter((x: any) => !g || STATUS_GROUP[x.status] === g).length;
-  return (
-    <>
-      <Hero title={t('ph_equipment')} right={<UtoActions lang={lang} snap={snap} />}
-        stats={<HeroStats label={t('col_status')} value={grp} onChange={setGrp} items={[
-          { v: 'field', n: cnt('field'), label: t('grp_field'), tone: cnt('field') ? 'warn' : undefined },
-          { v: 'stock', n: cnt('stock'), label: t('grp_stock') },
-          { v: 'installed', n: cnt('installed'), label: t('grp_installed') },
-          { v: '', n: cnt(''), label: t('q_all') },
-        ]} />} />
-      <UtoFlow lang={lang} snap={snap} onPick={setGrp} />
-      <div className="a-card a-card--table a-rise">
-        <div className="a-card__bar">
-          <label className="a-search"><Icon name="search" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('search_serial')} aria-label={t('search_serial')} data-testid="serial-search" /></label>
-          <Seg<string> label={t('kind_l')} value={kind} onChange={setKind} items={[{ v: '', label: t('all_kinds') }, { v: 'ONT', label: 'ONT' }, { v: 'WIFI_ROUTER', label: t('kind_WIFI_ROUTER') }, { v: 'MESH', label: t('kind_MESH') }]} />
-        </div>
-        <table className="w-table a-table" data-testid="registry">
-          <thead><tr><th>{t('col_serial')}</th><th>{t('kind_l')}</th><th>{t('col_status')}</th><th>{t('location_now')}</th><th>{t('order')}</th><th className="w-num">{t('changed')}</th></tr></thead>
-          <tbody>
-            {list.map((x: any) => {
-              const loc = locationOf(t, lang, x, snap);
-              return (
-                <tr key={x.serial} onClick={() => go({ page: 'equipment', id: x.serial })} data-serial={x.serial}>
-                  <td><a className="w-mono a-idlink" href={toHash({ page: 'equipment', id: x.serial })} onClick={(e) => e.stopPropagation()}>{x.serial}</a></td>
-                  <td>{t(`kind_${x.kind}`)}</td>
-                  <td><Tag tone={termTone(x.status)}>{TERMINAL_STATUS[lang][x.status]}</Tag></td>
-                  <td>{loc.main}{loc.note && <small className="w-sub">{loc.note}</small>}</td>
-                  <td>{x.order_id ? <span className="w-mono">{x.order_id}</span> : <span className="w-muted">—</span>}</td>
-                  <td className="w-num w-mono w-muted">{stamp(x.updated_at)}</td>
-                </tr>
-              );
-            })}
-            {!list.length && <tr><td colSpan={6} className="w-empty">{t('search_empty')}</td></tr>}
-          </tbody>
-        </table>
-      </div>
-    </>
-  );
+/** 14.12: «Склад и оборудование» — экран по макету: заголовок, склады, показатели, вкладки, плашки неподтверждённых документов, таблица
+ *  с поиском, фильтрами и страницами (web/src/uto.tsx UtoPanel). Прежние баннер, схема «по рукам» и реестр свёрнуты в него. */
+function Registry({ lang, snap }: { t: T; lang: Lang; snap: Snap; go: (r: Route) => void }) {
+  return <UtoPanel lang={lang} snap={snap} />;
 }
 
 function Passport({ t, lang, snap, serial }: { t: T; lang: Lang; snap: Snap; serial: string; go: (r: Route) => void }) {
@@ -1339,7 +1369,7 @@ function OrderDetail({ t, lang, o, snap }: { t: T; lang: Lang; o: any; snap: Sna
 
       <div className="a-res3">
         <section className={`a-card a-res tone-${n.port_state ? portTone(n.port_state) : 'mute'} a-rise`} data-row="port">
-          <div className="a-res__h"><span className="a-res__ico"><Icon name="box" /></span><h3>{t('res_port')}</h3><Tag tone={n.port_state ? portTone(n.port_state) : 'mute'}>{n.port_state ? PORT_STATE[lang][n.port_state] : (o.order_status === 'cancelled' ? t('cancelled_l') : t('not_reserved'))}</Tag></div>
+          <div className="a-res__h"><span className="a-res__ico a-res__ico--pic"><Pic3d name="connector" /></span><h3>{t('res_port')}</h3><Tag tone={n.port_state ? portTone(n.port_state) : 'mute'}>{n.port_state ? PORT_STATE[lang][n.port_state] : (o.order_status === 'cancelled' ? t('cancelled_l') : t('not_reserved'))}</Tag></div>
           {n.port_id ? <>
             <a className="a-res__big w-mono" href={toHash({ page: 'network', id: n.port_id })}>{n.box_name} · {pad2(n.port_number)}</a>
             <div className="a-facts">
@@ -1351,14 +1381,14 @@ function OrderDetail({ t, lang, o, snap }: { t: T; lang: Lang; o: any; snap: Sna
           </> : <p className="a-res__empty">—</p>}
         </section>
         <section className={`a-card a-res tone-${te.status ? termTone(te.status) : 'mute'} a-rise`} data-row="ont">
-          <div className="a-res__h"><span className="a-res__ico"><Icon name="ont" /></span><h3>{t('res_equipment')}</h3><Tag tone={te.status ? termTone(te.status) : 'mute'}>{te.status ? TERMINAL_STATUS[lang][te.status] : t('no_ont')}</Tag></div>
+          <div className="a-res__h"><span className="a-res__ico a-res__ico--pic"><Pic3d name="ont" /></span><h3>{t('res_equipment')}</h3><Tag tone={te.status ? termTone(te.status) : 'mute'}>{te.status ? TERMINAL_STATUS[lang][te.status] : t('no_ont')}</Tag></div>
           {te.serial ? <>
             <span className="a-res__big"><Id v={te.serial} t={t} href={toHash({ page: 'equipment', id: te.serial })} /></span>
             <div className="a-facts"><div><span>{t('installer')}</span><b>{o.no_truck_roll ? t('no_truck_roll') : (installer || '—')}</b></div><div><span>{t('model_l')}</span><b>{term?.model ?? '—'}</b></div>{te.ownership && <div><span>{t('ownership_l')}</span><b>{t(`own_${te.ownership}`)}</b></div>}</div>
           </> : <p className="a-res__empty">—</p>}
         </section>
         <section className={`a-card a-res tone-${svcTone(s.status)} a-rise`} data-row="service">
-          <div className="a-res__h"><span className="a-res__ico"><Icon name="signal" /></span><h3>{t('res_service')}</h3><Tag tone={svcTone(s.status)}>{s.status ? SERVICE_STATUS[lang][s.status] : SERVICE_STATUS[lang].none}</Tag></div>
+          <div className="a-res__h"><span className="a-res__ico a-res__ico--pic"><Pic3d name="drop" /></span><h3>{t('res_service')}</h3><Tag tone={svcTone(s.status)}>{s.status ? SERVICE_STATUS[lang][s.status] : SERVICE_STATUS[lang].none}</Tag></div>
           {s.status ? <>
             <span className="a-res__big">{s.source ? <span data-testid="service-source">{SOURCE[lang][s.source]}</span> : '—'}</span>
             <div className="a-facts">
@@ -1401,7 +1431,7 @@ function QrCode({ value, size = 132 }: { value: string; size?: number }) {
   return (
     <svg className="a-qr" width={size} height={size} viewBox={`-2 -2 ${path.n + 4} ${path.n + 4}`} role="img" aria-label={value} shapeRendering="crispEdges">
       <rect x="-2" y="-2" width={path.n + 4} height={path.n + 4} fill="#fff" />
-      <path d={path.d} fill="#0B1F3A" />
+      <path d={path.d} fill="#0A1F44" />
     </svg>
   );
 }
@@ -1612,4 +1642,12 @@ function Toast({ t, lang, ev, onClose }: { t: T; lang: Lang; ev: any; onClose: (
       </div>
     </div>
   );
+}
+
+/** 14.12: «Все / Рабочие / Демонстрационные» — заявки и наряды; оборудование, сеть и склад не фильтруются */
+function DemoSwitch({ lang }: { lang: Lang }) {
+  const v = useDemoFilter();
+  const kk = lang === 'kk';
+  const items: Array<[DemoFilter, string, string]> = [['all', kk ? 'Барлығы' : 'Все', kk ? 'Барлық өтінімдер мен нарядтар' : 'Все заявки и наряды'], ['work', kk ? 'Жұмыс' : 'Рабочие', kk ? 'Демонстрацияда жасалған өтінімдер ғана' : 'Только заявки, созданные на демонстрации'], ['demo', kk ? 'Демо' : 'Демонстрационные', kk ? 'Сақталған демо-сценарийлер' : 'Сохранённые демонстрационные сценарии']];
+  return <span className="demo-sw" role="group" aria-label={kk ? 'Өтінімдер сүзгісі' : 'Фильтр заявок'}>{items.map(([k, label, hint]) => <button key={k} type="button" className={v === k ? 'is-active' : ''} aria-pressed={v === k} title={hint} onClick={() => setDemoFilter(k)}>{label}</button>)}</span>;
 }

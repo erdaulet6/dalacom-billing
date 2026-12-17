@@ -8,7 +8,7 @@ import { PUBLIC_URL } from "../config.ts";
 import { clock } from "../clock.ts";
 import { TmfError } from "./errors.ts";
 import { publish } from "./events.ts";
-import { getSpec, schemaProps, deref, type ApiSpec, type Route } from "./specs.ts";
+import { getSpec, schemaProps, deref, ATTRIBUTE_EXTENSIONS, SUBCLASSES, SCHEMA_PATH, type ApiSpec, type Route } from "./specs.ts";
 import { store } from "./store.ts";
 
 export { TmfError };
@@ -49,6 +49,20 @@ export function collMeta(api: string, coll: string): CollMeta {
 
 export function hrefOf(api: string, coll: string, id: string) {
   return `${PUBLIC_URL}${getSpec(api).basePath}${coll}/${id}`;
+}
+
+/**
+ * TMF630: a document carrying Dalacom attributes is the sub-class of SUBCLASSES (@type, @baseType, @schemaLocation);
+ * without them it is the base type again. A @type set by the client to another sub-class is left as it is.
+ */
+export function applySubclass(api: string, coll: string, doc: any) {
+  const sub = SUBCLASSES[api]?.[coll];
+  if (!sub) return;
+  const t = doc["@type"];
+  if (t !== undefined && t !== sub.type && t !== sub.baseType) return;
+  const extended = (ATTRIBUTE_EXTENSIONS[api] ?? []).some((x) => x.coll === coll && doc[x.attribute] !== undefined);
+  if (extended) Object.assign(doc, { "@type": sub.type, "@baseType": sub.baseType, "@schemaLocation": `${PUBLIC_URL}${SCHEMA_PATH}/${sub.type}.schema.json` });
+  else if (t === sub.type) { doc["@type"] = sub.baseType; delete doc["@baseType"]; delete doc["@schemaLocation"]; }
 }
 
 type Phase = "beforeCreate" | "afterCreate" | "beforePatch" | "afterPatch" | "beforeDelete";
@@ -97,6 +111,7 @@ export const repo = {
     if (doc["@type"] === undefined) doc["@type"] = m.type;
     const ctx: HookCtx = { api, coll, scope, external: !!opts.external, headers: opts.headers };
     await repo.run("beforeCreate", api, coll, doc, ctx);
+    applySubclass(api, coll, doc);
     if (store.get(api, coll, scope, doc.id)) throw new TmfError(409, `${m.type} with id '${doc.id}' already exists`, "Conflict", "ALREADY_EXISTS");
     doc.href = hrefOf(api, coll, doc.id);
     store.insert(api, coll, scope, doc.id, reorder(doc));
@@ -115,6 +130,7 @@ export const repo = {
     if (next["@type"] === undefined) next["@type"] = prev["@type"];
     const ctx: HookCtx = { api, coll, scope, prev, patch: changes, external: !!opts.external, headers: opts.headers };
     await repo.run("beforePatch", api, coll, next, ctx);
+    applySubclass(api, coll, next);
     const changed = Object.keys({ ...prev, ...next }).filter((k) => JSON.stringify(prev[k]) !== JSON.stringify(next[k]) && !UPDATE_TS.includes(k));
     if (!changed.length) return prev;
     const now = clock.nowUtc();
@@ -143,6 +159,7 @@ export const repo = {
     const m = collMeta(api, coll);
     doc.href = hrefOf(api, coll, doc.id);
     if (doc["@type"] === undefined) doc["@type"] = m.type;
+    applySubclass(api, coll, doc);
     const prev = store.get(api, coll, "", doc.id);
     const next = reorder(doc);
     if (!prev) {

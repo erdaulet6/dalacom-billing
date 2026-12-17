@@ -1,0 +1,33 @@
+/* «Конструктор сети» (15.12): формы слева, карта справа */
+.ne { color: #171822; min-width: 0; }
+.ne-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
+.ne-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px; padding: 4px; border-radius: 12px; background: #fff; box-shadow: inset 0 0 0 1px #E6E8F0; }
+.ne-tabs button { padding: 8px 12px; border: 0; border-radius: 9px; background: none; font: 600 13.5px var(--font, inherit); color: #4B4E63; cursor: pointer; }
+.ne-tabs button.on { background: #6745D3; color: #fff; }
+.ne-work { display: grid; grid-template-columns: minmax(360px, 42fr) minmax(0, 58fr); gap: 14px; align-items: start; }
+.ne-form { min-width: 0; padding: 4px 20px 20px; background: #fff; border-radius: 16px; box-shadow: inset 0 0 0 1px #E6E8F0; max-height: calc(100vh - 190px); overflow: auto; }
+.ne-form h3 { margin: 18px 0 10px; font: 700 16px var(--display, inherit); }
+.ne-g2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; } .ne-g3 { display: grid; grid-template-columns: 90px 90px minmax(0, 1fr); gap: 10px; margin-top: 8px; }
+.ne-f { display: grid; gap: 4px; min-width: 0; font-size: 13px; } .ne-f > span { color: #686B80; font-weight: 600; } .ne-f small { color: #8A8DA0; font-size: 11.5px; }
+.ne-f input, .ne-f select, .ne-row input { width: 100%; height: 38px; padding: 0 10px; border: 0; border-radius: 10px; background: #F3F4F8; font: 500 14px var(--font, inherit); color: #171822; outline: none; box-sizing: border-box; }
+.ne-f input:focus, .ne-f select:focus, .ne-row input:focus { box-shadow: inset 0 0 0 2px #6745D3; }
+.ne-row { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; } .ne-row input { flex: 1; min-width: 160px; }
+.ne-form > .a-btn, .ne-form > button.a-btn { margin-top: 10px; }
+.ne-pt { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 2px; padding: 8px 10px; border-radius: 10px; background: #F8F7FE; font-size: 13px; color: #4B4E63; }
+.ne-pt > span { flex: 1; min-width: 140px; font-family: 'IBM Plex Mono', monospace; font-size: 12.5px; } .ne-pt .a-btn.on { background: #EA7A0C; color: #fff; }
+.ne-chk { display: flex; gap: 8px; align-items: center; margin-top: 10px; font-size: 13.5px; } .ne-chk input { accent-color: #6745D3; }
+.ne-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 260px; overflow: auto; }
+.ne-list li { display: flex; gap: 6px; align-items: center; }
+.ne-list li > button:first-child { flex: 1; display: grid; gap: 2px; padding: 8px 10px; border: 0; border-radius: 10px; background: #F6F7FA; text-align: left; cursor: pointer; font: inherit; color: #171822; }
+.ne-list li > button:first-child:hover { background: #F0EDFD; } .ne-list b { font-size: 13.5px; font-weight: 600; } .ne-list small { font-size: 12px; color: #686B80; }
+.ne-ok { margin: 12px 0 0; padding: 10px 12px; border-radius: 10px; background: #E7F6EE; color: #18864B; font-weight: 600; font-size: 13.5px; }
+.ne-del { color: #C9302C !important; }
+.ne-ports, .ne-fibers { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.ne-ports li { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 6px 10px; border-radius: 10px; background: #F6F7FA; font-size: 13px; }
+.ne-ports label { display: flex; gap: 4px; align-items: center; color: #4B4E63; } .ne-ports input { accent-color: #6745D3; }
+.ne-fibers { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); } .ne-fibers li { display: flex; gap: 6px; align-items: center; } .ne-fibers b { width: 26px; text-align: right; font-size: 13px; }
+.ne-fibers select { flex: 1; height: 32px; border: 0; border-radius: 8px; background: #F3F4F8; font: 500 13px var(--font, inherit); }
+.ne-map { position: relative; isolation: isolate; height: calc(100vh - 190px); min-height: 460px; border-radius: 16px; overflow: hidden; box-shadow: inset 0 0 0 1px #E6E8F0; }
+.ne-map__c { position: absolute; inset: 0; } .ne-map__c.is-pick { cursor: crosshair; }
+.ne-hint { position: absolute; z-index: 800; top: 12px; left: 50%; transform: translateX(-50%); padding: 8px 14px; border-radius: 10px; background: #EA7A0C; color: #fff; font: 600 13px var(--font, inherit); box-shadow: 0 4px 12px rgba(0, 0, 0, .2); }
+@media (max-width: 1100px) { .ne-work { grid-template-columns: 1fr; } .ne-form { max-height: none; } .ne-map { height: 60vh; } }

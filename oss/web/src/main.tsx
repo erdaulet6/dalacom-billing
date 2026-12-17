@@ -15,6 +15,7 @@ import './workspace.css';
 import './auyl.css';
 import './v2.css';
 import './console.css';
+import './console-1412.css';
 import { App } from './App.tsx';
 
 createRoot(document.getElementById('root')!).render(<App />);

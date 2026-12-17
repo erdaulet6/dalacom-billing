@@ -51,6 +51,10 @@ export const SPEC = {
   /** POSTPAID_CLOSE_AFTER_MIN_DAYS: 45 (doc «Hold 45 дней», FR-X-05: Financial Hold ends on day 46) — a postpaid contract on minimal access for this many days with the debt unpaid is closed
    *  (TMF622 delete, terminationReason NON_PAYMENT), the debt stays on the account for collection (user, 10.12.2026; Hold doc S3/FR-X-05) */
   postpaidCloseAfterMinDays: Number(env.POSTPAID_CLOSE_AFTER_MIN_DAYS ?? 45),
+  /** POSTPAID_AUTO_CLOSE: on | off (default off — business decision 13.12.2026: no automatic termination for debt until the rule is
+   *  confirmed). Off: on day 46 billing opens an exception NONPAYMENT_REVIEW for a responsible employee, who confirms the
+   *  disconnection or keeps the contract. The console setting postpaid_auto_close (admin, with basis and approval number) overrides */
+  postpaidAutoClose: String(env.POSTPAID_AUTO_CLOSE ?? "off") === "on",
   /** POSTPAID_GRACE_DAYS: 15 — OPEN (question №26: 15 days or 0) */
   postpaidGraceDays: Number(env.POSTPAID_GRACE_DAYS ?? env.GRACE_DAYS ?? 15),
   /** PREPAID_RECHECK_TIME: 23:59 (D-03) */
@@ -103,14 +107,42 @@ export const OSS = {
   /** OSS_MODE=tmf: the token OSS must send on its TMF641/TMF638 event callbacks to billing */
   eventToken: env.OSS_EVENT_TOKEN ?? "demo-oss-token",
   /** which OSS service (TMF638 Service.id) realizes the product of a tech order: "ORD-0901=SVC-ORD-0901,…" */
-  serviceMap: Object.fromEntries((env.OSS_SERVICE_MAP ?? "ORD-0901=SVC-ORD-0901,ORD-0902=SVC-ORD-0902,ORD-2101=SVC-LINE-MNS-FLAT16-003,ORD-2102=SVC-LINE-MNS-FLAT16-008,ORD-2103=SVC-LINE-MNS-FLAT16-017,ORD-0803=SVC-ORD-0801,ORD-0703=SVC-ORD-0701")
+  serviceMap: Object.fromEntries((env.OSS_SERVICE_MAP ?? "ORD-0901=SVC-ORD-0901,ORD-0902=SVC-ORD-0902,ORD-2101=SVC-LINE-MNS146-003,ORD-2102=SVC-LINE-MNS146-008,ORD-2103=SVC-LINE-MNS146-017,ORD-0803=SVC-ORD-0801,ORD-0703=SVC-ORD-0701")
     .split(",").map((s) => s.trim().split("=").map((x) => x.trim().toUpperCase())).filter((kv) => kv.length === 2 && kv[0] && kv[1])) as Record<string, string>,
   retryBaseMs: Number(env.OSS_RETRY_BASE_MS ?? 3000),
   /** attempts of one access-mode series = MODE_ORDER_MAX_RETRIES (spec v1.2.1, D-01) */
   maxAttempts: Number(env.MODE_ORDER_MAX_RETRIES ?? env.OSS_MAX_ATTEMPTS ?? 5),
-  pollMs: Number(env.TECH_POLL_MS ?? 2000),
+  pollMs: Number(env.TECH_POLL_MS ?? 1000),
   /** prepaid without money: speed is lowered to this profile, the line is not cut (agreed in the tech module contract) */
   welcomeProfile: env.WELCOME_PROFILE ?? "WELCOME-1M",
+  /** restriction for non-payment (handoff2, OSS brief «Профили»): the service stays active, operatingStatus = limited —
+   *  1 Мбит/с + the always-open whitelist; NOT the WELCOME-1M profile (that one is a flat without a contract / after disconnection).
+   *  Sent to OSS as commercial_block / commercial_unblock. */
+  limitedProfile: "limited",
+};
+
+/**
+ * WFM (who and when does the field work). Business package «пакет OSS/WFM», WFM brief §«Связь с другими доменами»:
+ * CRM takes the visit time and the assignment from WFM over TMF646 and gets the work orders over TMF697.
+ *  own  — billing's own hourly slots and installer pick (appointments.ts, workorders.ts) — the demo without the tech module
+ *  tech — the WFM of the DALACOM tech module: searchTimeSlot / workOrder / appointment there; billing keeps TMF697 / TMF646
+ *         mirrors with the same ids; the installer app acts through /api/integration/wfm/… (src/domain/wfmTech.ts)
+ */
+export const WFM = {
+  mode: (env.WFM_MODE ?? (env.OSS_MODE === "tech" ? "tech" : "own")) as "own" | "tech",
+  /** the tech module accepts new service orders (ORD-…) from the order module only (its token «orders») */
+  ordersToken: env.TECH_ORDERS_TOKEN ?? "demo-orders-token",
+  /** the work specification of a connection with an ONT installation (TMF713 catalog of the tech module) */
+  installSpec: env.WFM_INSTALL_SPEC ?? "WS-INSTALL-ONT",
+  /** the visit after a failed remote autotest (OSS brief §10 «Без выезда») */
+  fixSpec: env.WFM_FIX_SPEC ?? "WS-CONNECT-FIX",
+  /** billing and the tech module share the ВПТС addresses (ADDR-MNS-…, 11.12): this is only for an old billing id of the illustrated
+   *  map (MNS-h…) that the start-up migration could not move: "MNS-h65=ADDR-MNS-029,…". Nothing is guessed. */
+  addressMap: Object.fromEntries((env.TECH_ADDRESS_MAP ?? "").split(",").map((s) => s.trim().split("=").map((x) => x.trim())).filter((kv) => kv.length === 2 && kv[0] && kv[1])) as Record<string, string>,
+  pollMs: Number(env.WFM_POLL_MS ?? env.TECH_POLL_MS ?? 1000),
+  /** 14.12 (решение 3): срок брони времени визита до заказа, мин — как DALACOM_SLOT_HOLD_MIN техучёта (30 по решению руководства 13.12);
+   *  после срока бронь отменяется синхронно в WFM, CRM и биллинге */
+  holdMin: Number(env.VISIT_HOLD_MIN ?? 30),
 };
 
 /**

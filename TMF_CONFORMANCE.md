@@ -1,6 +1,6 @@
 # TMF_CONFORMANCE — DALACOM BSS/OSS Billing
 
-Матрица соответствия TM Forum Open API. Документ сгенерирован командой `npm run conformance` 2026-12-10 13:34 UTC по фактическим результатам; разделы проверки схем, официального CTK и сертификации описаны отдельно.
+Матрица соответствия TM Forum Open API. Документ сгенерирован командой `npm run conformance` 2026-12-11 05:44 UTC по фактическим результатам; разделы проверки схем, официального CTK и сертификации описаны отдельно.
 
 **Итог:** 438/438 операций дали ожидаемый ответ на проверочном прогоне; автотесты: 85 пройдено, 0 не пройдено; официальный CTK: TMF666 1363/1363, TMF678 552/552, TMF676 91/91, TMF654 509/509, TMF620 2051/2051, TMF637 237/237, TMF622 81/81, TMF681 749/749, TMF632 616/616, TMF669 298/298, TMF629 150/150. Сертификация TM Forum не проводилась.
 
@@ -408,7 +408,7 @@ ODA-компоненты (архитектура): TMFC024 BillingAccountManagem
 | hub | POST | `/hub` | registerListener | Реализовано: хранение по спецификации | 201 | ✔ 201 | — | conformance: probe |
 | listener | POST | `/listener/geographicAddressValidationStateChangeEvent` | listenToGeographicAddressValidationStateChangeEvent | Реализовано: хранение по спецификации | 201 | ✔ 201 | — | conformance: probe |
 | geographicAddressValidation | GET | `/geographicAddressValidation` | listGeographicAddressValidation | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ GeographicAddressValidation ×1 | order-to-cash: карта сети Маншук |
-| geographicAddress | GET | `/geographicAddress` | listGeographicAddress | Реализовано: проекция журнала (только чтение) | 200 | ✔ 200 | ✔ GeographicAddress ×126 | order-to-cash: карта сети Маншук |
+| geographicAddress | GET | `/geographicAddress` | listGeographicAddress | Реализовано: проекция журнала (только чтение) | 200 | ✔ 200 | ✔ GeographicAddress ×146 | order-to-cash: карта сети Маншук |
 | geographicAddressValidation | GET | `/geographicAddressValidation/{id}` | retrieveGeographicAddressValidation | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ GeographicAddressValidation | order-to-cash: карта сети Маншук |
 | geographicAddress | GET | `/geographicAddress/{id}` | retrieveGeographicAddress | Реализовано: проекция журнала (только чтение) | 200 | ✔ 200 | ✔ GeographicAddress | order-to-cash: карта сети Маншук |
 | geographicAddress | GET | `/geographicAddress/{geographicAddressId}/geographicSubAddress` | listGeographicSubAddress | Реализовано: проекция журнала (только чтение) | 200 | ✔ 200 | ✔ GeographicSubAddress | order-to-cash: карта сети Маншук |
@@ -606,6 +606,8 @@ ODA-компоненты (архитектура): TMFC024 BillingAccountManagem
 | TMF654 | POST | `/bucket` | ✔ 201 | ✔ Bucket | CTK-TMF654-PrepayBalance 4.0.0 вызывает POST /bucket, в TMF654-PrepayBalance-v4.0.0.swagger.json (и во втором файле v4.0.0 репозитория) операции нет. Создаются только немонетарные бакеты (voice/data/sms/other) без финансового эффекта; денежный бакет создаётся вместе с предоплатным лицевым счётом, POST с usageType=monetary → 409. |
 
 Других операций сверх спецификаций нет; тело ответа расширения валидируется по определению ресурса из оригинального файла.
+
+**Оформление атрибутов-расширений по TMF630 (подклассы).** Документ, в котором есть атрибуты из таблицы выше, — подкласс: `@type` DalacomProductOffering / DalacomProductOfferingPrice / DalacomPartyRole, `@baseType` — базовый тип (ProductOffering / ProductOfferingPrice / PartyRole), `@schemaLocation` — JSON-схема добавленных атрибутов, которую отдаёт сам сервер: `/schema/dalacom/<тип>.schema.json` (файлы в `specs/dalacom/`, схема — allOf из определения закреплённого официального файла и добавленных атрибутов). Документ без этих атрибутов остаётся базовым типом. Подкласс ставит движок при любой записи (`applySubclass` в `src/engine/repo.ts`, реестр `SUBCLASSES` в `src/engine/specs.ts`); `@type`, заданный клиентом как другой подкласс, не меняется. Проверка: `npm run check:tmf-fields` — каждый такой документ проходит по своей опубликованной схеме.
 
 ## 3. Проверка по оригинальным схемам
 

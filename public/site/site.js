@@ -15,7 +15,7 @@ fetch('/dalacom/v1/tariffs').then((r) => (r.ok ? r.json() : null)).then((list) =
     const pp = li.querySelector('[data-promo-price]');
     if (!pp) continue;
     const pr = t.promotion;
-    if (pr) { promo = pr; pp.textContent = `${num(full - Math.round(full * pr.percentage / 100))} ₸ первые ${pr.months} мес`; }
+    if (pr) { promo = pr; pp.textContent = `${num(pr.promoPriceMinor ?? full)} ₸ первые ${pr.months} мес`; }   // the server price (whole tenge, rule 13.12.2026)
     pp.hidden = !pr;
   }
   const box = document.querySelector('[data-promo]');

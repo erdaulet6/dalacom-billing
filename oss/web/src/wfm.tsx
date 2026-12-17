@@ -1,13 +1,13 @@
 /**
  * Наряды (WFM, TMF697 / TMF713 / TMF646).
  *   Инсталлятор — «Мой день»: текущий наряд, этапы (принял → в пути → на месте → работа), чек-лист закрытия
- *   (скан порта и ONT, фото до/после, материалы, подпись абонента). «Выполнено» доступно, только когда собрано всё.
+ *   (скан ONT, фото до/после, материалы, подтверждение абонента SMS-кодом). «Выполнено» доступно, только когда собрано всё.
  *   Руководитель полевой службы — доска: цифры дня, исключения с предложением системы, полосы бригады по часам.
  *   Остальные видят доску и карточки без кнопок.
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Icon } from './icons.tsx';
+import { Icon, MAT_PIC, Pic3d } from './icons.tsx';
 import { canDo, type User } from './handbook.tsx';
 import { toHash, type Route, type Snap } from './useLive.ts';
 import type { Lang } from './i18n.ts';
@@ -17,6 +17,9 @@ const D = {
     title_my: 'Мой день', title_board: 'Наряды', sub_my: 'Ваши наряды на сегодня. Закрыть наряд можно, когда собраны все данные.',
     sub_board: 'Доска руководителя полевой службы: назначение автоматическое, вы разбираете только исключения.',
     now: 'Сейчас', next: 'Следующий', later: 'Ещё сегодня', upcoming: 'Ближайшие дни', none_today: 'На сегодня нарядов нет.', all_done: 'Все наряды на сегодня закрыты. Новые появятся здесь сами, как только система их назначит.',
+    plan_t: 'Распределитель · теневой режим', plan_hint: 'Наряд получает лучший по баллам инсталлятор; при равных баллах — тот, у кого в этот день уже есть работа рядом (многоэтажки — {r1} м, частный сектор — {r2} м). Накануне в {t} система считает рекомендации по маршрутам на завтра — назначения сама не меняет. Подтверждённые визиты не трогаются. Расстояния — по прямой, это оценка, а не пробег.',
+    plan_today: 'Сегодня', plan_tomorrow: 'Завтра', plan_counts: 'предварительно {p} · закреплено {f}', plan_none: 'Оптимизации маршрутов ещё не было.',
+    opt_btn: 'Рассчитать рекомендации на завтра', smart_t: 'Умный распределитель (тень, {n} дн.)', smart_sum: 'совпал с действующим назначением в {a} из {t}', smart_none: 'решений пока нет', smart_diff: '{ref} · {tm} · назначен {act}, тень — {sh}', rel_same_entrance: 'тот же подъезд', rel_same_house: 'тот же дом', rel_neighbour: 'соседний дом', rel_same_complex: 'тот же ЖК', rel_within_near: 'до 1 км', smart_cmp: 'Сравнение с базовым WFM №16 ({n} реш.): средний крюк назначенного {a} м, рекомендованного {b} м — по прямой, оценка', rel_same_street: 'та же улица', rel_same_settlement: 'тот же посёлок', rel_none: 'рядом работ нет', detour: 'крюк {m} м по прямой', prop_t: 'Рекомендовано передать', plan_shadow_sum: 'Теневой расчёт на {d}: по прямой сейчас {a} км, по рекомендации {b} км (оценка, не пробег). Назначения не менялись.', prop_none: 'Передавать некого — маршруты уже оптимальны.', firm_btn: 'Закрепить наряды на сегодня', plan_state: 'Назначение', firm_l: 'Закреплено', prelim_l: 'Предварительно',
     materials: 'Материалы на руках', onts: 'ONT на руках', to_return: 'Сдать на склад', low: 'мало', min: 'норма', none: 'нет',
     stats_today: 'Нарядов сегодня', stats_work: 'В работе', stats_na: 'Не назначено', stats_risk: 'Угроза срыва', stats_done: 'Выполнено',
     exceptions: 'Исключения', no_exc: 'Исключений нет: всё назначено и идёт по плану.', crew: 'Инсталляторы сегодня', all: 'Все наряды',
@@ -44,13 +47,13 @@ const D = {
     lg: { install: 'Монтаж', repair: 'Ремонт', outage: 'Авария', replace: 'Замена', survey: 'Обследование' } as Record<string, string>,
     k_not_assigned: 'Не назначено', k_held: 'Отложен', k_failed: 'Не выполнен', k_risk: 'Угроза срыва', k_off_zone: 'Отметка вне адреса', k_overuse: 'Перерасход материалов',
     proposal: 'Система предлагает', assign: 'Назначить', manual: 'Вручную', hold: 'Отложить', auto: 'Автоназначение', no_free: 'Свободных с нужным навыком нет',
-    absent: { vacation: 'отпуск', sick: 'больничный', training: 'обучение', no_show: 'невыход', off_line: 'снят с линии' } as Record<string, string>, load: 'загрузка', at_now: 'сейчас',
+    absent: { vacation: 'отпуск', sick: 'больничный', training: 'обучение', no_show: 'невыход', off_line: 'снят с линии', business_trip: 'в командировке', day_off: 'выходной' } as Record<string, string>, load: 'загрузка', at_now: 'сейчас',
     st: { accepted: 'Принял', enroute: 'В пути', onsite: 'На месте', started: 'Работа', finished: 'Закрыт' } as Record<string, string>,
     go_accept: 'Принять наряд', go_enroute: 'Выехал — в пути', go_onsite: 'Я на месте', go_start: 'Начать работу',
     complete: 'Выполнено', left: 'Осталось: {n}', no_client: 'Абонента нет', fail: 'Не выполнено', need_info: 'Нужна информация',
     pickup: 'Сначала получите ONT на складе под этот заказ — кладовщик выдаст его на вас.',
     checklist: 'Чек-лист закрытия', scan_ph: 'Отсканируйте QR или введите вручную', save: 'Сохранить', take: 'Сфотографировать', retake: 'Ещё фото',
-    sign_here: 'Подпись абонента', clear: 'Очистить', note_ph: 'Что найдено: ОРК, свободный порт, особенности', reason: 'Причина',
+    note_ph: 'Что найдено: ОРК, свободный порт, особенности', reason: 'Причина',
     reason_ph: 'Например: нет доступа в подъезд', send: 'Отправить', cancel: 'Отмена', close: 'Закрыть', open: 'Открыть',
     visit: 'Визит', order: 'Заказ', address: 'Адрес', customer: 'Абонент', port: 'Порт', ont: 'ONT', assignee: 'Исполнитель', method_auto: 'авто', method_manual: 'вручную',
     tmf: 'TMF697 WorkOrder', back: 'Ко всем нарядам', apt: 'кв.', planned: 'норматив', min_u: 'мин', geo_far: 'вне адреса: {m} м', geo_ok: '{m} м до адреса',
@@ -59,14 +62,26 @@ const D = {
     mat_title: 'Материалы', on_hands: 'На руках', low_stock: 'Ниже минимума — заявка на склад создана', get_stock: 'Получить на складе (скан)',
     get_stock_how: 'Подойдите к складу: кладовщик сканирует QR на ONT и выдаёт его на вас под заказ, расходники — по количеству. Выдача сразу появится здесь.',
     nothing_to_pick: 'Под ваши наряды получать ничего не нужно.',
+    recv: 'Получил на складе', recv_how: 'Отсканируйте QR на упаковке материала (или введите код) и укажите, сколько получили. Остаток на руках увеличится сразу.',
+    ret: 'Сдать на склад', ret_how: 'Отсканируйте каждый сдаваемый материал и укажите, сколько у вас фактически. Если не совпадёт с учётом — руководитель полевой службы увидит расхождение.',
+    code: 'Код материала', add_line: 'Добавить', to_send: 'К отправке', recv_go: 'Записать получение', ret_go: 'Сдать',
+    ont_by_uto: 'ONT под заказ выдаёт склад УТО со сканом серийного номера — он сразу появится в «ONT на руках».',
+    repl: 'Заявки на пополнение', repl_item: '{m}: на руках {q} {u}, минимум {min} {u} (на {n} подключения)', low_req: 'заявка {id}',
+    k_reconcile: 'Расхождение при сдаче', resolve: 'Разобрано', jeo_auto: 'Система: {t}', crm_told: 'CRM уведомлена',
+    sched: 'График смен', sched_hint: 'Смены и отсутствия на неделю. Новое отсутствие сразу переназначает работы.', day_off: 'выходной',
+    catalog: 'Каталог работ и нормы', c_work: 'Вид работы', c_visit: 'Визит', c_norm: 'Норматив', c_skill: 'Навык', c_sla: 'Срок', c_close: 'Обязательно при закрытии',
+    c_mat: 'Норма материалов', c_complex: 'сложная', yes: 'да', no: 'нет', h_u: 'ч', abs_kind: 'Тип отсутствия',
   },
   kk: {
     title_my: 'Менің күнім', title_board: 'Нарядтар', sub_my: 'Бүгінгі нарядтарыңыз. Барлық дерек жиналғанда ғана жабуға болады.',
     sub_board: 'Далалық қызмет басшысының тақтасы: тағайындау автоматты, сіз тек ерекшеліктерді шешесіз.',
     now: 'Қазір', next: 'Келесі', later: 'Бүгін тағы', upcoming: 'Жақын күндер', none_today: 'Бүгінге наряд жоқ.', all_done: 'Бүгінгі нарядтардың бәрі жабылды. Жаңалары жүйе тағайындағанда осында өзі шығады.',
+    plan_t: 'Бөлгіш · көлеңкелі режим', plan_hint: 'Нарядты ұпайы ең жоғары инсталлятор алады; ұпайлары тең болса — сол күні жанында жұмысы бар инсталлятор (көпқабатты үйлер — {r1} м, жеке сектор — {r2} м). Алдыңғы күні {t}-де жүйе ертеңгі маршруттар бойынша ұсыныстар есептейді — тағайындауды өзі өзгертпейді. Расталған келулерге тиіспейді. Қашықтық — түзу сызықпен, бұл жүріс емес, бағалау.',
+    plan_today: 'Бүгін', plan_tomorrow: 'Ертең', plan_counts: 'алдын ала {p} · бекітілген {f}', plan_none: 'Маршруттар әлі оңтайландырылған жоқ.',
+    opt_btn: 'Ертеңге ұсыныстарды есептеу', smart_t: 'Ақылды бөлгіш (көлеңке, {n} күн)', smart_sum: 'қолданыстағы тағайындаумен {t} рет ішінде {a} рет сәйкес келді', smart_none: 'әзірге шешім жоқ', smart_diff: '{ref} · {tm} · тағайындалған {act}, көлеңке — {sh}', rel_same_entrance: 'сол кіреберіс', rel_same_house: 'сол үй', rel_neighbour: 'көрші үй', rel_same_complex: 'сол тұрғын кешен', rel_within_near: '1 км дейін', smart_cmp: 'WFM №16 базалық алгоритмімен салыстыру ({n} шешім): тағайындалғанның орташа айналмасы {a} м, ұсынылғанның {b} м — түзу сызықпен, бағалау', rel_same_street: 'сол көше', rel_same_settlement: 'сол ауыл', rel_none: 'жақын жұмыс жоқ', detour: 'түзу сызықпен {m} м айналма', prop_t: 'Беру ұсынылады', plan_shadow_sum: '{d} көлеңкелі есеп: түзу сызықпен қазір {a} км, ұсыныс бойынша {b} км (бағалау, жүріс емес). Тағайындаулар өзгерген жоқ.', prop_none: 'Беретін ешкім жоқ — маршруттар оңтайлы.', firm_btn: 'Бүгінгі нарядтарды бекіту', plan_state: 'Тағайындау', firm_l: 'Бекітілген', prelim_l: 'Алдын ала',
     materials: 'Қолдағы материалдар', onts: 'Қолдағы ONT', to_return: 'Қоймаға тапсыру', low: 'аз', min: 'норма', none: 'жоқ',
     stats_today: 'Бүгінгі нарядтар', stats_work: 'Жұмыста', stats_na: 'Тағайындалмаған', stats_risk: 'Бұзылу қаупі', stats_done: 'Орындалды',
-    exceptions: 'Ерекшеліктер', no_exc: 'Ерекшелік жоқ: бәрі тағайындалған, жоспар бойынша.', crew: 'Бүгінгі монтажшылар', all: 'Барлық нарядтар',
+    exceptions: 'Ерекшеліктер', no_exc: 'Ерекшелік жоқ: бәрі тағайындалған, жоспар бойынша.', crew: 'Бүгінгі инсталляторлар', all: 'Барлық нарядтар',
     auto_hint: 'Тағайындау автоматты; мұнда — тек жүйе өзі шешпегені',
     reassign: 'Қайта тағайындау', assign_manual: 'Қолмен тағайындау', tomorrow: 'Ертеңге ауыстыру', back_auto: 'Автотағайындауға қайтару',
     instead: '{n} орнына', free_at: '{t} бос', km: '{k} км', skill_l: '«{s}» дағдысы, {l}', load_h: 'күндік жүктеме {h} сағ', ont_hand: 'ONT қолында',
@@ -86,26 +101,35 @@ const D = {
     s_no_start: '«Ауысымды бастау» жоқ · ауысым {t}-тен', s_moved: 'жұмыстар берілді', abs_t: { vacation: 'Демалыс', sick: 'Ауруханада', training: 'Оқу' } as Record<string, string>,
     sk: { ftth_install: 'FTTH қосу', ftth_repair: 'FTTH жөндеу', fiber_splice: 'Талшықты дәнекерлеу', survey: 'Мекенжайды зерттеу' } as Record<string, string>,
     lvl: { trainee: 'тағылымдамашы', regular: 'маман', senior: 'аға маман' } as Record<string, string>,
-    nobody: '«{s}» дағдысы бар бос монтажшы жоқ', busy: 'бос емес', until: '{d} дейін', wait_crm: 'Келудің жаңа уақытын CRM абонентпен келіседі',
+    nobody: '«{s}» дағдысы бар бос инсталлятор жоқ', busy: 'бос емес', until: '{d} дейін', wait_crm: 'Келудің жаңа уақытын CRM абонентпен келіседі',
     s_onsite: 'Орнында', s_enroute: 'Жолда', s_free: '{t} дейін бос', s_off: 'Ауысымда емес', s_free_all: 'Бос',
     lg: { install: 'Монтаж', repair: 'Жөндеу', outage: 'Апат', replace: 'Ауыстыру', survey: 'Зерттеу' } as Record<string, string>,
     k_not_assigned: 'Тағайындалмаған', k_held: 'Кейінге қалдырылды', k_failed: 'Орындалмады', k_risk: 'Бұзылу қаупі', k_off_zone: 'Мекенжайдан тыс белгі', k_overuse: 'Материал артық жұмсалды',
     proposal: 'Жүйе ұсынады', assign: 'Тағайындау', manual: 'Қолмен', hold: 'Кейінге қалдыру', auto: 'Автотағайындау', no_free: 'Қажетті дағдысы бар бос маман жоқ',
-    absent: { vacation: 'демалыс', sick: 'ауырып жатыр', training: 'оқу', no_show: 'шықпады', off_line: 'желіден шығарылды' } as Record<string, string>, load: 'жүктеме', at_now: 'қазір',
+    absent: { vacation: 'демалыс', sick: 'ауырып жатыр', training: 'оқу', no_show: 'шықпады', off_line: 'желіден шығарылды', business_trip: 'іссапарда', day_off: 'демалыс күні' } as Record<string, string>, load: 'жүктеме', at_now: 'қазір',
     st: { accepted: 'Қабылдады', enroute: 'Жолда', onsite: 'Орнында', started: 'Жұмыс', finished: 'Жабық' } as Record<string, string>,
     go_accept: 'Нарядты қабылдау', go_enroute: 'Шықтым — жолда', go_onsite: 'Мен орнындамын', go_start: 'Жұмысты бастау',
     complete: 'Орындалды', left: 'Қалды: {n}', no_client: 'Абонент жоқ', fail: 'Орындалмады', need_info: 'Ақпарат керек',
     pickup: 'Алдымен осы тапсырысқа ONT-ты қоймадан алыңыз — қоймашы сізге береді.',
     checklist: 'Жабу тізімі', scan_ph: 'QR-ды сканерлеңіз немесе қолмен енгізіңіз', save: 'Сақтау', take: 'Суретке түсіру', retake: 'Тағы сурет',
-    sign_here: 'Абоненттің қолы', clear: 'Тазалау', note_ph: 'Не табылды: ОРК, бос порт, ерекшеліктер', reason: 'Себеп',
+    note_ph: 'Не табылды: ОРК, бос порт, ерекшеліктер', reason: 'Себеп',
     reason_ph: 'Мысалы: подъезге кіру мүмкін емес', send: 'Жіберу', cancel: 'Бас тарту', close: 'Жабу', open: 'Ашу',
     visit: 'Бару', order: 'Тапсырыс', address: 'Мекенжай', customer: 'Абонент', port: 'Порт', ont: 'ONT', assignee: 'Орындаушы', method_auto: 'авто', method_manual: 'қолмен',
     tmf: 'TMF697 WorkOrder', back: 'Барлық нарядтарға', apt: 'пәт.', planned: 'норматив', min_u: 'мин', geo_far: 'мекенжайдан тыс: {m} м', geo_ok: 'мекенжайға дейін {m} м',
-    state_reason: 'Себеп', jeo: 'Бұзылу қаупі', pick_inst: 'Монтажшы', time: 'Уақыт', who: 'Сіздің атыңыздан жазылады', read_only: 'Қарау: өзгертуді далалық қызмет басшысы жасайды.',
+    state_reason: 'Себеп', jeo: 'Бұзылу қаупі', pick_inst: 'Инсталлятор', time: 'Уақыт', who: 'Сіздің атыңыздан жазылады', read_only: 'Қарау: өзгертуді далалық қызмет басшысы жасайды.',
     issue_mat: 'Материал беру', issued: 'Берілді', qty: 'Саны',
     mat_title: 'Материалдар', on_hands: 'Қолда', low_stock: 'Минимумнан төмен — қоймаға өтінім жасалды', get_stock: 'Қоймадан алу (сканерлеу)',
     get_stock_how: 'Қоймаға барыңыз: қоймашы ONT-тағы QR-ды сканерлеп, тапсырысқа сізге береді, шығын материалдары — саны бойынша. Беру осында бірден шығады.',
     nothing_to_pick: 'Нарядтарыңызға ештеңе алу керек емес.',
+    recv: 'Қоймадан алдым', recv_how: 'Материал қаптамасындағы QR-ды сканерлеңіз (немесе кодын енгізіңіз) және қанша алғаныңызды көрсетіңіз. Қолдағы қалдық бірден артады.',
+    ret: 'Қоймаға тапсыру', ret_how: 'Тапсыратын әр материалды сканерлеп, нақты қаншасы бар екенін көрсетіңіз. Есеппен сәйкес келмесе — далалық қызмет басшысы айырмашылықты көреді.',
+    code: 'Материал коды', add_line: 'Қосу', to_send: 'Жіберуге', recv_go: 'Алғанын жазу', ret_go: 'Тапсыру',
+    ont_by_uto: 'Тапсырысқа ONT-ты УТО қоймасы сериялық нөмірін сканерлеп береді — ол бірден «Қолдағы ONT» тізімінде шығады.',
+    repl: 'Толықтыру өтінімдері', repl_item: '{m}: қолда {q} {u}, минимум {min} {u} ({n} қосылымға)', low_req: '{id} өтінімі',
+    k_reconcile: 'Тапсыру кезіндегі айырмашылық', resolve: 'Шешілді', jeo_auto: 'Жүйе: {t}', crm_told: 'CRM хабардар етілді',
+    sched: 'Ауысым кестесі', sched_hint: 'Аптаға арналған ауысымдар мен келмеулер. Жаңа келмеу жұмыстарды бірден қайта тағайындайды.', day_off: 'демалыс',
+    catalog: 'Жұмыстар каталогы және нормалар', c_work: 'Жұмыс түрі', c_visit: 'Бару', c_norm: 'Норматив', c_skill: 'Дағды', c_sla: 'Мерзім', c_close: 'Жабу үшін міндетті',
+    c_mat: 'Материал нормасы', c_complex: 'күрделі', yes: 'иә', no: 'жоқ', h_u: 'сағ', abs_kind: 'Келмеу түрі',
   },
 };
 type Dict = typeof D.ru;
@@ -117,8 +141,8 @@ const STATE_TONE: Record<string, string> = { acknowledged: 'info', pending: 'war
 const STATE_KK: Record<string, string> = { acknowledged: 'Қабылданды', rejected: 'Қабылданбады', pending: 'Күтуде', held: 'Кейінге қалдырылды', inProgress: 'Жұмыста',
   cancelled: 'Бас тартылды', completed: 'Орындалды', failed: 'Орындалмады', partial: 'Ішінара' };
 const stateLabel = (lang: Lang, v: { state: string; state_label: string }) => (lang === 'kk' ? STATE_KK[v.state] ?? v.state_label : v.state_label);
-const CLOSE_KK: Record<string, string> = { service_ok: 'Жүйе растады: қызмет жұмыс істейді', scan_port: 'ОРК портының QR-ы', scan_ont: 'ONT сериялық нөмірі', photo_before: 'Жұмысқа дейінгі сурет', photo_after: 'Жұмыстан кейінгі сурет',
-  signature: 'Абоненттің қолы', materials: 'Материалдарды есептен шығару', geo: 'Мекенжайда «орнындамын» белгісі', note: 'Не табылды (ОРК және бос порт)' };
+const CLOSE_KK: Record<string, string> = { service_ok: 'Жүйе растады: қызмет жұмыс істейді', scan_ont: 'ONT сериялық нөмірі', photo_before: 'Жұмысқа дейінгі сурет', photo_after: 'Жұмыстан кейінгі сурет',
+  customer_sms: 'Абонент монтажды SMS-кодпен растады', materials: 'Материалдарды есептен шығару', geo: 'Мекенжайда «орнындамын» белгісі', note: 'Не табылды (ОРК және бос порт)', dismantle: 'Шешілген ONT жиынтығы мен күйі' };
 const MAT_KK: Record<string, string> = { 'MAT-DROP': 'Дроп-кабель', 'MAT-CONN': 'SC/APC коннекторы', 'MAT-ROSETTE': 'Оптикалық розетка', 'MAT-PATCH': 'SC/APC патч-корд 1 м', 'MAT-CLAMP': 'Анкерлік қысқыш' };
 
 /* ── Данные ── */
@@ -157,31 +181,81 @@ export function WorkPage({ lang, snap, user, id, go, header, mode }: { lang: Lan
 /* ═══════════════ Материалы (экран 8 пакета) ═══════════════ */
 function MaterialsPage({ lang, snap, q, header }: { lang: Lang; snap: Snap; q: string; header: (t: string, s: ReactNode, r?: ReactNode) => ReactNode }) {
   const d = D[lang];
-  const [data, err] = useJson<any>(`/api/wfm/my${q}`, snap.version);
-  const [pick, setPick] = useState(false);
+  const [data, err, reload] = useJson<any>(`/api/wfm/my${q}`, snap.version);
+  const [mode, setMode] = useState<null | 'receive' | 'return'>(null);
   const head = header(d.mat_title, <span>{d.on_hands}{data ? ` · ${data.installer.name}` : ''}</span>);
   if (err) return <>{head}<p className="u-err" role="alert">{err}</p></>;
   if (!data) return <>{head}<div className="w-loading">…</div></>;
-  const low = data.materials.items.some((i: any) => i.low);
+  const m = data.materials;
+  const low = m.items.filter((i: any) => i.low);
   const waiting = data.today.concat(data.upcoming).filter((v: any) => v.characteristic?.needs_pickup && ['acknowledged', 'inProgress', 'pending', 'held'].includes(v.state));
+  const inst = q ? data.installer.id : undefined;
   return (
     <>
       {head}
       <div className="wf-matpage">
-        <Materials lang={lang} m={data.materials} />
-        {low && <p className="a-note wf-low" role="status"><Icon name="info" />{d.low_stock}</p>}
-        <button type="button" className="a-btn a-btn--ghost" aria-expanded={pick} onClick={() => setPick((x) => !x)}><Icon name="ont" />{d.get_stock}</button>
-        {pick && (
+        <PersonalStock lang={lang} installerId={data.installer.id} version={snap.version} m={m} />
+        {low.length > 0 && (
+          <section className="a-card" data-testid="wfm-replenish">
+            <h3 className="a-h3">{d.repl} <span className="a-count">{low.length}</span></h3>
+            <ul className="wf-list">{low.map((i: any) => <li key={i.id} className="wf-row wf-row--flat">
+              <span className="wf-row__m"><b>{fmt(d.repl_item, { m: lang === 'kk' ? MAT_KK[i.id] ?? i.name : i.name, q: i.qty, u: i.unit, min: i.min_on_hand, n: m.min_connections ?? 3 })}</b>
+                {i.request && <small>{fmt(d.low_req, { id: i.request })}</small>}</span><span className="w-tag w-tag--warn">{d.low}</span></li>)}</ul>
+          </section>
+        )}
+        <div className="wf-actions__sec">
+          {/* 14.12 (решение 4): «Получил на складе» без документа склада убран — получение только приёмкой документа ДП в «Мой склад» */}
+          <button type="button" className="a-btn a-btn--ghost" aria-expanded={mode === 'return'} onClick={() => setMode((x) => (x === 'return' ? null : 'return'))} data-act="mat_return">{d.ret}</button>
+        </div>
+        {mode && <ScanMaterials key={mode} lang={lang} mode={mode} installer={inst} onDone={reload} />}
+        {waiting.length > 0 && (
           <section className="a-card">
-            <p className="w-muted">{d.get_stock_how}</p>
-            {waiting.length ? <ul className="wf-list">{waiting.map((v: any) => <li key={v.id} className="wf-row wf-row--flat"><span className="wf-row__t">{hm(v.assignment?.start)}</span>
+            <h3 className="a-h3">{d.get_stock}</h3>
+            <p className="w-muted">{d.ont_by_uto}</p>
+            <ul className="wf-list">{waiting.map((v: any) => <li key={v.id} className="wf-row wf-row--flat"><span className="wf-row__t">{hm(v.assignment?.start)}</span>
               <span className="wf-row__m"><b>{v.order_id} · {v.id}</b><small>{addrShort(v.address?.name)}{v.apartment ? `, ${d.apt} ${v.apartment}` : ''}</small></span><span className="w-tag w-tag--warn">ONT</span></li>)}</ul>
-              : <p className="w-muted">{d.nothing_to_pick}</p>}
           </section>
         )}
         <p className="wf-tmf">ONT — Resource (TMF639) с relatedParty «держатель»; расходники — запас с количеством (расширение)</p>
       </div>
     </>
+  );
+}
+
+/** Скан материалов на складе: получение (правило 37) или сдача со сверкой (правило 41). */
+function ScanMaterials({ lang, mode, installer, onDone }: { lang: Lang; mode: 'receive' | 'return'; installer?: string; onDone: () => void }) {
+  const d = D[lang];
+  const [code, setCode] = useState('');
+  const [qty, setQty] = useState('');
+  const [lines, setLines] = useState<Array<{ code: string; qty: number }>>([]);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const add = () => {
+    const c = code.trim(); const n = Number(qty);
+    if (!c || !Number.isFinite(n) || n < 0) return;
+    setLines((l) => [...l, { code: c, qty: n }]); setCode(''); setQty('');
+  };
+  const send = async () => {
+    setBusy(true); setMsg(null);
+    try { const j = await post(`/api/wfm/materials/${mode}`, { items: lines, ...(installer ? { installer_id: installer } : {}) }); setMsg({ ok: true, text: j.message }); setLines([]); onDone(); }
+    catch (e: any) { setMsg({ ok: false, text: e.message }); }
+    setBusy(false);
+  };
+  const name = (c: string) => { const id = c.toUpperCase().replace(/^DALACOM:MAT:/, ''); return (lang === 'kk' ? MAT_KK[id] : MAT_RU[id]) ?? id; };
+  return (
+    <section className="a-card" data-testid={`wfm-mat-${mode}`}>
+      <h3 className="a-h3">{mode === 'receive' ? d.recv : d.ret}</h3>
+      <p className="w-muted">{mode === 'receive' ? d.recv_how : d.ret_how}</p>
+      <form className="wf-in" onSubmit={(e) => { e.preventDefault(); add(); }}>
+        <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="DALACOM:MAT:MAT-DROP" aria-label={d.code} name="code" autoComplete="off" autoCapitalize="characters" spellCheck={false} list="wf-mat-codes" />
+        <input value={qty} onChange={(e) => setQty(e.target.value)} type="number" inputMode="decimal" min={0} step="any" placeholder={d.qty} aria-label={d.qty} name="qty" />
+        <button type="submit" className="a-btn a-btn--ghost a-btn--sm" disabled={!code.trim() || qty === ''}>{d.add_line}</button>
+        <datalist id="wf-mat-codes">{Object.keys(MAT_RU).map((k) => <option key={k} value={k}>{MAT_RU[k]}</option>)}</datalist>
+      </form>
+      {lines.length > 0 && <ul className="wf-list">{lines.map((l, i) => <li key={i} className="wf-row wf-row--flat"><span className="wf-row__m"><b>{name(l.code)}</b><small className="w-mono">{l.code}</small></span><b>{l.qty}</b></li>)}</ul>}
+      <button type="button" className="a-btn a-btn--primary a-btn--sm" disabled={!lines.length || busy} onClick={send}>{busy ? '…' : mode === 'receive' ? d.recv_go : d.ret_go}</button>
+      {msg && <p className={msg.ok ? 'wf-msg' : 'u-err'} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}
+    </section>
   );
 }
 
@@ -225,6 +299,7 @@ function ShiftBar({ lang, sh, onChange }: { lang: Lang; sh: any; onChange: () =>
   const d = D[lang];
   const [busy, setBusy] = useState(false);
   const [dlg, setDlg] = useState<null | 'wont_come' | 'cant_continue'>(null);
+  const [absType, setAbsType] = useState('sick');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   if (!sh || !canDo('wfm_execute')) return null;
   const send = async (body: any) => {
@@ -242,7 +317,7 @@ function ShiftBar({ lang, sh, onChange }: { lang: Lang; sh: any; onChange: () =>
     <section className="a-card wf-shiftbar" data-testid="wfm-shift">
       <div className="wf-shiftbar__m">
         <b>{sh.off ? fmt(d.sh_off, { r: d.absent[sh.off.type] ?? sh.off.type }) : sh.started ? fmt(d.sh_started, { t: hm(sh.started) }) : sh.start ? `${d.shift_from.replace('{t}', hm(sh.start))}` : d.sh_none}</b>
-        {pending && <small>{fmt(d.sh_wait, { r: sh.request.reason })}</small>}
+        {pending && <small>{fmt(d.sh_wait, { r: `${sh.request.type ? `${d.abs_t[sh.request.type] ?? sh.request.type}: ` : ''}${sh.request.reason}` })}</small>}
         {!sh.started && !sh.off && sh.start && <small>{d.sh_hint}</small>}
       </div>
       {!sh.off && sh.start && (
@@ -253,7 +328,11 @@ function ShiftBar({ lang, sh, onChange }: { lang: Lang; sh: any; onChange: () =>
         </div>
       )}
       {msg && <p className={msg.ok ? 'wf-msg' : 'u-err'} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}
-      {dlg && <ReasonDialog lang={lang} title={dlg === 'wont_come' ? d.sh_wont : d.sh_cant} onClose={() => setDlg(null)} onSubmit={async (reason) => { await send({ action: dlg, reason }); setDlg(null); }} />}
+      {dlg && <ReasonDialog lang={lang} title={dlg === 'wont_come' ? d.sh_wont : d.sh_cant} onClose={() => setDlg(null)}
+        onSubmit={async (reason) => { await send(dlg === 'wont_come' ? { action: dlg, reason, type: absType } : { action: dlg, reason }); setDlg(null); }}>
+        {dlg === 'wont_come' && <label className="u-field"><span>{d.abs_kind}</span>
+          <select value={absType} onChange={(e) => setAbsType(e.target.value)} name="type">{['sick', 'vacation', 'training'].map((k) => <option key={k} value={k}>{d.abs_t[k]}</option>)}</select></label>}
+      </ReasonDialog>}
     </section>
   );
 }
@@ -312,6 +391,7 @@ function Materials({ lang, m }: { lang: Lang; m: any }) {
       <ul>
         {m.items.map((i: any) => (
           <li key={i.id} className={i.low ? 'is-low' : ''}>
+            <span className="wf-mat__pic"><Pic3d name={MAT_PIC[i.id] ?? 'box'} size={32} /></span>
             <span>{lang === 'kk' ? MAT_KK[i.id] ?? i.name : i.name}</span>
             <b>{i.qty} {i.unit}</b>
             {i.low && <span className="w-tag w-tag--warn" title={`${d.min}: ${i.min_on_hand} ${i.unit}`}>{d.low}</span>}
@@ -319,10 +399,10 @@ function Materials({ lang, m }: { lang: Lang; m: any }) {
         ))}
       </ul>
       <h4 className="a-h4">{d.onts}</h4>
-      {m.onts.length ? <ul>{m.onts.map((o: any) => <li key={o.serial}><a href={toHash({ page: 'equipment', id: o.serial })} className="w-mono">{o.serial}</a><small>{o.order_id}</small></li>)}</ul> : <p className="w-muted">{d.none}</p>}
+      {m.onts.length ? <ul>{m.onts.map((o: any) => <li key={o.serial}><span className="wf-mat__pic"><Pic3d name="ont" size={32} /></span><a href={toHash({ page: 'equipment', id: o.serial })} className="w-mono">{o.serial}</a><small>{o.order_id}</small></li>)}</ul> : <p className="w-muted">{d.none}</p>}
       {m.to_return.length > 0 && <>
         <h4 className="a-h4">{d.to_return}</h4>
-        <ul>{m.to_return.map((o: any) => <li key={o.serial}><a href={toHash({ page: 'equipment', id: o.serial })} className="w-mono">{o.serial}</a><small>{o.order_id}</small></li>)}</ul>
+        <ul>{m.to_return.map((o: any) => <li key={o.serial}><span className="wf-mat__pic"><Pic3d name="ont" size={32} /></span><a href={toHash({ page: 'equipment', id: o.serial })} className="w-mono">{o.serial}</a><small>{o.order_id}</small></li>)}</ul>
       </>}
     </section>
   );
@@ -343,7 +423,7 @@ function WoWork({ lang, v, onChange, label }: { lang: Lang; v: any; onChange: ()
   const open = ['acknowledged', 'inProgress'].includes(v.state);
   const act = async (body: any, key = body.action) => {
     setBusy(key); setMsg(null);
-    try { const j = await post(`/api/wfm/wo/${v.id}/act`, body); setMsg({ ok: true, text: j.message }); onChange(); }
+    try { const j = await post(`/api/wfm/wo/${v.id}/act`, body); setMsg({ ok: j.ok !== false, text: j.message }); onChange(); }   // ok:false — исключение записано (напр. серийный не совпал)
     catch (e: any) { setMsg({ ok: false, text: e.message }); }
     setBusy('');
   };
@@ -353,7 +433,8 @@ function WoWork({ lang, v, onChange, label }: { lang: Lang; v: any; onChange: ()
     navigator.geolocation.getCurrentPosition((p) => act({ action, lat: p.coords.latitude, lon: p.coords.longitude, accuracy_m: Math.round(p.coords.accuracy) }),
       () => act({ action }), { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 });
   };
-  const nextStage = !st.accepted ? 'accept' : !st.enroute ? 'enroute' : !st.onsite ? 'onsite' : !st.started ? 'start' : null;
+  // назначение автоматическое: «Принять» и «На месте» не нужны — «Выехал», затем «Начать работу» (с геоотметкой у адреса)
+  const nextStage = !st.enroute && !st.onsite ? 'enroute' : !st.started ? 'start' : null;
   const missing = v.required.filter((r: any) => !r.done);
   const needsSys = v.required.some((r: any) => r.key === 'service_ok');
   const readyForSys = needsSys && missing.every((r: any) => r.key === 'service_ok');
@@ -393,7 +474,7 @@ function WoWork({ lang, v, onChange, label }: { lang: Lang; v: any; onChange: ()
 
       {mine && open && nextStage && (
         <button type="button" className="a-btn a-btn--primary wf-big" disabled={!!busy || (nextStage === 'enroute' && pickup)}
-          onClick={() => (nextStage === 'enroute' || nextStage === 'onsite' ? geoAct(nextStage) : act({ action: nextStage }))} data-act={nextStage}>
+          onClick={() => geoAct(nextStage)} data-act={nextStage}>
           {busy === nextStage ? '…' : d[`go_${nextStage}` as keyof Dict] as string}
         </button>
       )}
@@ -443,12 +524,14 @@ function WoWork({ lang, v, onChange, label }: { lang: Lang; v: any; onChange: ()
 function CheckValue({ v, k, lang }: { v: any; k: string; lang: Lang }) {
   const c = v.characteristic;
   if (k === 'geo') { const m = c.stages?.onsite; return m ? <small>{hm(m.at)}{m.distance_m != null ? ` · ${fmt(m.in_zone ? D[lang].geo_ok : D[lang].geo_far, { m: m.distance_m })}` : ''}</small> : null; }
-  if (k === 'scan_port' || k === 'scan_ont') return c[k] ? <small className="w-mono">{c[k].value}</small> : null;
+  if (k === 'scan_ont') return c[k] ? <small className="w-mono">{c[k].value}</small> : null;
+  // подтверждение абонента: только факт и время — код нигде не показывается (14.12)
+  if (k === 'customer_sms') return c.customer_sms ? <small>{hm(c.customer_sms.at)} · SMS</small> : null;
   if (k === 'photo_before' || k === 'photo_after') return c[k]?.length ? <span className="wf-thumbs">{c[k].map((p: any, i: number) => <img key={i} src={p.url} alt="" loading="lazy" />)}</span> : null;
-  if (k === 'signature') return c.signature ? <span className="wf-thumbs"><img src={c.signature.url} alt="" className="is-sign" /></span> : null;
   if (k === 'materials') return c.materials ? <small>{Object.entries(c.materials.items).map(([m, q]) => `${lang === 'kk' ? MAT_KK[m] ?? m : NAME_RU[m] ?? m} ${q}`).join(', ')}
     {c.materials.overuse?.length ? <b className="a-warn"> · {D[lang].k_overuse.toLowerCase()}</b> : null}</small> : null;
   if (k === 'note') return c.note ? <small>{c.note.text}</small> : null;
+  if (k === 'dismantle') return c.dismantle ? <small>{c.dismantle.kit_label} · {c.dismantle.condition_label}{c.exceptions?.length ? <b className="a-warn"> · {c.exceptions.map((x: any) => x.label).join(', ')}</b> : null}</small> : null;
   return null;
 }
 const MAT_RU: Record<string, string> = { 'MAT-DROP': 'Дроп-кабель', 'MAT-CONN': 'Коннектор SC/APC', 'MAT-ROSETTE': 'Оптическая розетка', 'MAT-PATCH': 'Патч-корд SC/APC 1 м', 'MAT-CLAMP': 'Анкерный зажим' };
@@ -458,17 +541,17 @@ function CheckInput({ k, v, lang, busy, act }: { k: string; v: any; lang: Lang; 
   const d = D[lang];
   const [val, setVal] = useState('');
   const [mat, setMat] = useState<Record<string, string>>(() => Object.fromEntries(Object.entries(v.spec.norm as Record<string, number>).map(([m, q]) => [m, String(q)])));
-  if (k === 'scan_port' || k === 'scan_ont') {
+  if (k === 'scan_ont') {
     return (
       <form className="wf-in" onSubmit={(e) => { e.preventDefault(); if (val.trim()) act({ action: k, value: val.trim() }); }}>
-        <input value={val} onChange={(e) => setVal(e.target.value)} placeholder={k === 'scan_port' ? 'DALACOM:PORT:ORK-…' : 'DALACOM:ONT:…'} aria-label={d.scan_ph}
+        <input value={val} onChange={(e) => setVal(e.target.value)} placeholder="DALACOM:ONT:…" aria-label={d.scan_ph}
           autoComplete="off" autoCapitalize="characters" spellCheck={false} name={k} />
         <button type="submit" className="a-btn a-btn--ghost a-btn--sm" disabled={!val.trim() || busy === k}>{busy === k ? '…' : d.save}</button>
       </form>
     );
   }
   if (k === 'photo_before' || k === 'photo_after') return <PhotoInput v={v} k={k} lang={lang} busy={busy === k} act={act} />;
-  if (k === 'signature') return <SignPad v={v} lang={lang} busy={busy === k} act={act} />;
+  if (k === 'dismantle') return <DismantleInput lang={lang} busy={busy === 'dismantle_check'} act={act} />;
   if (k === 'note') {
     return (
       <form className="wf-in wf-in--col" onSubmit={(e) => { e.preventDefault(); if (val.trim()) act({ action: 'note', value: val.trim() }); }}>
@@ -521,37 +604,6 @@ function PhotoInput({ v, k, lang, busy, act }: { v: any; k: string; lang: Lang; 
   );
 }
 
-/** Подпись пальцем на экране. */
-function SignPad({ v, lang, busy, act }: { v: any; lang: Lang; busy: boolean; act: (b: any, key?: string) => Promise<void> }) {
-  const d = D[lang];
-  const ref = useRef<HTMLCanvasElement>(null);
-  const [has, setHas] = useState(false);
-  const drawing = useRef(false);
-  useEffect(() => {
-    const c = ref.current!;
-    const r = c.getBoundingClientRect();
-    c.width = Math.round(r.width * 2); c.height = Math.round(r.height * 2);
-    const g = c.getContext('2d')!;
-    g.scale(2, 2); g.lineWidth = 2.2; g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = '#0F2629';
-  }, []);
-  const pos = (e: React.PointerEvent) => { const r = ref.current!.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] as const; };
-  return (
-    <div className="wf-sign">
-      <canvas ref={ref} aria-label={d.sign_here} role="img"
-        onPointerDown={(e) => { drawing.current = true; ref.current!.setPointerCapture(e.pointerId); const [x, y] = pos(e); const g = ref.current!.getContext('2d')!; g.beginPath(); g.moveTo(x, y); }}
-        onPointerMove={(e) => { if (!drawing.current) return; const [x, y] = pos(e); const g = ref.current!.getContext('2d')!; g.lineTo(x, y); g.stroke(); setHas(true); }}
-        onPointerUp={() => { drawing.current = false; }} onPointerCancel={() => { drawing.current = false; }} />
-      <div className="wf-sign__bar">
-        <button type="button" className="a-btn a-btn--ghost a-btn--sm" onClick={() => { const c = ref.current!; c.getContext('2d')!.clearRect(0, 0, c.width, c.height); setHas(false); }}>{d.clear}</button>
-        <button type="button" className="a-btn a-btn--ghost a-btn--sm" disabled={!has || busy} onClick={async () => {
-          const up = await post('/api/wfm/upload', { work_order: v.id, kind: 'signature', data: ref.current!.toDataURL('image/png') });
-          await act({ action: 'signature', url: up.url }, 'signature');
-        }}>{busy ? '…' : d.save}</button>
-      </div>
-    </div>
-  );
-}
-
 export function ReasonDialog({ lang, title, onClose, onSubmit, children }: { lang: Lang; title: string; onClose: () => void; onSubmit: (reason: string) => Promise<void> | void; children?: ReactNode }) {
   const d = D[lang];
   const [val, setVal] = useState('');
@@ -595,6 +647,11 @@ function Board({ lang, snap, go, head }: { lang: Lang; snap: Snap; go: (r: Route
     try { const j = await post(`/api/wfm/crew/${id}`, body); setMsg({ ok: true, text: j.message }); reload(); }
     catch (e: any) { setMsg({ ok: false, text: e.message }); }
   };
+  const planAct = async (k: 'optimize' | 'firm') => {
+    setMsg(null);
+    try { const j = await post(`/api/wfm/routes/${k}`, {}); setMsg({ ok: true, text: j.message }); reload(); }
+    catch (e: any) { setMsg({ ok: false, text: e.message }); }
+  };
   if (err) return <>{head}<p className="u-err" role="alert">{err}</p></>;
   if (!data) return <>{head}<div className="w-loading">…</div></>;
   const run = async (id: string, body: any) => {
@@ -623,17 +680,37 @@ function Board({ lang, snap, go, head }: { lang: Lang; snap: Snap; go: (r: Route
       </div>
       {msg && <p className={msg.ok ? 'wf-msg' : 'u-err'} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}
 
+      {data.plan && <section className="a-card wf-plan" data-testid="wfm-plan">
+        <h3 className="a-h3">{d.plan_t}</h3>
+        <p className="wf-hint">{fmt(d.plan_hint, { r1: data.plan.radius.mkd_m, r2: data.plan.radius.private_m, t: data.plan.optimize_at })}</p>
+        <div className="wf-plan__days">{([['plan_today', data.plan.today], ['plan_tomorrow', data.plan.tomorrow]] as const).map(([k, x]: any) =>
+          <div key={k} className="wf-plan__day"><b>{d[k as keyof Dict] as string}</b><span>{fmt(d.plan_counts, { p: x.pre ?? 0, f: x.firm ?? 0 })}</span></div>)}</div>
+        {data.plan.last ? <p className="wf-plan__last"><Icon name="route" />{data.plan.last.shadow && data.plan.last.day
+          ? fmt(d.plan_shadow_sum, { d: `${String(data.plan.last.day).slice(8, 10)}.${String(data.plan.last.day).slice(5, 7)}`, a: String(data.plan.last.before_km).replace('.', ','), b: String(data.plan.last.after_km).replace('.', ',') })
+          : data.plan.last.summary}</p> : <p className="w-muted">{d.plan_none}</p>}
+        {data.plan.last?.shadow && <div className="wf-plan__props" data-testid="wfm-proposals"><b>{d.prop_t}</b>{(data.plan.last.moved ?? []).length
+          ? <ul>{(data.plan.last.moved as any[]).slice(0, 6).map((m) => <li key={m.wo}>{m.wo} · {new Date(m.start).toLocaleTimeString(lang === 'kk' ? 'kk-KZ' : 'ru-RU', { hour: '2-digit', minute: '2-digit' })} · {m.from_name} → {m.to_name}</li>)}</ul>
+          : <span className="w-muted">{d.prop_none}</span>}</div>}
+        {data.plan.smart && <div className="wf-plan__props" data-testid="wfm-smart"><b>{fmt(d.smart_t, { n: data.plan.smart.days })}</b>
+          <span className={data.plan.smart.total ? '' : 'w-muted'}>{data.plan.smart.total ? fmt(d.smart_sum, { a: data.plan.smart.agree, t: data.plan.smart.total }) : d.smart_none}</span>
+          {(data.plan.smart.diff ?? []).length > 0 && <ul>{(data.plan.smart.diff as any[]).map((x) => <li key={x.ref + x.start}>{fmt(d.smart_diff, { ref: x.ref, tm: new Date(x.start).toLocaleString(lang === 'kk' ? 'kk-KZ' : 'ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }), act: x.actual ?? '—', sh: x.shadow ?? '—' })}
+            {x.rel ? ` (${d[('rel_' + x.rel) as keyof Dict] as string}${x.detour_m != null ? ', ' + fmt(d.detour, { m: x.detour_m }) : ''})` : ''}</li>)}</ul>}
+          {data.plan.smart.compare?.decisions > 0 && <span className="w-muted" data-testid="wfm-smart-compare">{fmt(d.smart_cmp, { n: data.plan.smart.compare.decisions, a: data.plan.smart.compare.avg_detour_actual_m, b: data.plan.smart.compare.avg_detour_shadow_m })}</span>}</div>}
+        {lead && <div className="wf-actions__sec"><button type="button" className="a-btn a-btn--primary a-btn--sm" onClick={() => planAct('optimize')} data-act="routes_optimize">{d.opt_btn}</button>
+          <button type="button" className="a-btn a-btn--ghost a-btn--sm" onClick={() => planAct('firm')} data-act="routes_firm">{d.firm_btn}</button></div>}
+      </section>}
+
       <section className="a-card" data-testid="wfm-exceptions">
-        <h3 className="a-h3">{d.exceptions} <span className="a-count">{data.exceptions.length + data.people.length}</span></h3>
+        <h3 className="a-h3">{d.exceptions} <span className="a-count">{data.exceptions.length + data.people.length + (data.records?.length ?? 0)}</span></h3>
         <p className="wf-hint">{d.auto_hint}</p>
-        {!data.exceptions.length && !data.people.length && <p className="w-muted">{d.no_exc}</p>}
+        {!data.exceptions.length && !data.people.length && !data.records?.length && <p className="w-muted">{d.no_exc}</p>}
         <ul className="wf-exc">
           {data.people.map((p: any) => (
             <li key={p.kind + p.installer_id} className="is-bad" data-kind={p.kind}>
               <div className="wf-exc__m">
                 <div className="wf-exc__top"><span className="w-tag w-tag--bad">{p.kind === 'no_show' ? d.no_show : d.wont_come}</span></div>
                 <b className="wf-exc__t">{p.name}{p.shift_start ? ` · ${fmt(d.shift_from, { t: hm(p.shift_start) })}` : ''}</b>
-                <small>{p.kind === 'no_show' ? fmt(d.no_mark, { m: p.minutes }) + ' ' : `${p.reason}. `}{fmt(d.ahead, { n: p.works.length })}{p.works.length ? ` — ${p.works.map((w: any) => `${w.category} ${hm(w.start)}`).join(', ')}` : ''}</small>
+                <small>{p.kind === 'no_show' ? fmt(d.no_mark, { m: p.minutes }) + ' ' : `${p.from ? `${p.from.slice(8, 10)}.${p.from.slice(5, 7)}${p.to && p.to !== p.from ? `–${p.to.slice(8, 10)}.${p.to.slice(5, 7)}` : ''} · ` : ''}${p.type ? `${d.abs_t[p.type] ?? p.type}: ` : ''}${p.reason}. `}{fmt(d.ahead, { n: p.works.length })}{p.works.length ? ` — ${p.works.map((w: any) => `${w.category} ${hm(w.start)}`).join(', ')}` : ''}</small>
               </div>
               {p.works.length > 0 && <div className="wf-prop"><Icon name="user" /><div><b>{d.if_confirm}</b><small>{fmt(d.will_reassign, { n: p.works.length })}</small></div></div>}
               {lead && (
@@ -661,6 +738,7 @@ function Board({ lang, snap, go, head }: { lang: Lang; snap: Snap; go: (r: Route
                     <a className="wf-exc__id" href={toHash({ page: 'work', id: e.wo.id })} onClick={(ev) => { ev.preventDefault(); go({ page: 'work', id: e.wo.id }); }}>{e.wo.id}</a></div>
                   <b className="wf-exc__t">{e.wo.category} · {addrShort(e.wo.address?.name)}{e.wo.apartment ? `, ${d.apt} ${e.wo.apartment}` : ''}</b>
                   <small>{[visit, e.wo.assignment?.installer_name].filter(Boolean).join(' · ')}{why ? `${visit || e.wo.assignment ? ' — ' : ''}${why}` : ''}</small>
+                  {e.auto && <small data-testid="wfm-jeo-auto"><b>{fmt(d.jeo_auto, { t: e.auto.to_name ? `${d.reassign.toLowerCase()} → ${e.auto.to_name}` : d.no_free.toLowerCase() })}</b> · {d.crm_told} · {hm(e.auto.at)}</small>}
                 </div>
                 {p && (
                   <div className="wf-prop" data-testid="wfm-proposal">
@@ -686,6 +764,19 @@ function Board({ lang, snap, go, head }: { lang: Lang; snap: Snap; go: (r: Route
               </li>
             );
           })}
+          {(data.records ?? []).map((r: any) => (
+            <li key={r.id} className="is-warn" data-kind={r.kind}>
+              <div className="wf-exc__m">
+                <div className="wf-exc__top"><span className="w-tag w-tag--warn">{d[`k_${r.kind}` as keyof Dict] as string ?? r.kind}</span><span className="wf-exc__id">{r.id}</span></div>
+                <b className="wf-exc__t">{r.name} · {dm(r.at)} {hm(r.at)}</b>
+                <small>{r.text}</small>
+              </div>
+              {lead && <div className="wf-exc__a"><button type="button" className="a-btn a-btn--ghost a-btn--sm" onClick={async () => {
+                setMsg(null);
+                try { const j = await post(`/api/wfm/exceptions/${r.id}/resolve`, {}); setMsg({ ok: true, text: j.message }); reload(); } catch (er: any) { setMsg({ ok: false, text: er.message }); }
+              }}>{d.resolve}</button></div>}
+            </li>
+          ))}
         </ul>
         {!lead && <p className="a-note">{d.read_only}</p>}
       </section>
@@ -742,6 +833,44 @@ function Board({ lang, snap, go, head }: { lang: Lang; snap: Snap; go: (r: Route
             </li>
           ))}
         </ul>
+      </section>
+
+      {data.schedule && (
+        <section className="a-card a-card--table" data-testid="wfm-schedule">
+          <div className="a-card__bar"><h3 className="a-h3">{d.sched}</h3>
+            {lead && <button type="button" className="a-btn a-btn--ghost a-btn--sm" onClick={() => setAbsence({})}>{d.add_abs}</button>}</div>
+          <p className="wf-hint">{d.sched_hint}</p>
+          <div className="wf-tablewrap">
+            <table className="wf-table">
+              <thead><tr><th scope="col">{d.pick_inst}</th>{data.schedule.days.map((k: string) => <th key={k} scope="col">{dm(`${k}T12:00:00`)}</th>)}</tr></thead>
+              <tbody>{data.schedule.rows.map((r: any) => (
+                <tr key={r.id}><th scope="row">{r.name}</th>{r.cells.map((c: any) => (
+                  <td key={c.day} className={c.off.length ? 'is-off' : c.work.length ? '' : 'is-free'}>
+                    {c.off.length ? <span className="w-tag w-tag--warn">{d.absent[c.off[0].type] ?? c.off[0].type}</span>
+                      : c.work.length ? c.work.map((x: any, i: number) => <span key={i}>{hm(x.start)}–{hm(x.end)}</span>) : <small className="w-muted">{d.day_off}</small>}
+                  </td>))}</tr>))}</tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      <section className="a-card a-card--table" data-testid="wfm-catalog">
+        <div className="a-card__bar"><h3 className="a-h3">{d.catalog} <span className="a-count">{data.specs.length}</span></h3></div>
+        <div className="wf-tablewrap">
+          <table className="wf-table">
+            <thead><tr><th scope="col">{d.c_work}</th><th scope="col">{d.c_visit}</th><th scope="col">{d.c_norm}</th><th scope="col">{d.c_skill}</th><th scope="col">{d.c_sla}</th><th scope="col">{d.c_close}</th><th scope="col">{d.c_mat}</th></tr></thead>
+            <tbody>{data.specs.map((sp: any) => (
+              <tr key={sp.id}>
+                <th scope="row">{sp.name}{sp.complex && <> <span className="w-tag w-tag--info">{d.c_complex}</span></>}<small className="w-mono"> {sp.id}</small></th>
+                <td>{sp.appointment ? d.yes : d.no}</td>
+                <td>{sp.duration_min >= 60 && sp.duration_min % 60 === 0 ? `${sp.duration_min / 60} ${d.h_u}` : `${sp.duration_min} ${d.min_u}`}</td>
+                <td>{d.sk[sp.skill] ?? sp.skill}</td>
+                <td>{sp.sla_hours ? `${sp.sla_hours} ${d.h_u}` : '—'}</td>
+                <td><small>{sp.required.join(', ')}</small></td>
+                <td><small>{Object.keys(sp.norm).length ? Object.entries(sp.norm).map(([m, q]) => `${(lang === 'kk' ? MAT_KK[m] : MAT_RU[m]) ?? m} ${q}`).join(', ') : '—'}</small></td>
+              </tr>))}</tbody>
+          </table>
+        </div>
       </section>
 
       <section className="a-card a-card--table">
@@ -814,6 +943,7 @@ function WoPage({ lang, snap, id, go, header, backTo }: { lang: Lang; snap: Snap
             <h3 className="a-h3">{d.assignee}</h3>
             <dl className="wf-facts wf-facts--col">
               <div><dt>{d.assignee}</dt><dd>{v.assignment ? `${v.assignment.installer_name} (${v.assignment.method === 'auto' ? d.method_auto : d.method_manual})` : '—'}</dd></div>
+              {v.assignment && <div><dt>{d.plan_state}</dt><dd><span className={`w-tag ${v.assignment.firm ? 'w-tag--ok' : ''}`}>{v.assignment.firm ? d.firm_l : d.prelim_l}</span>{v.assignment.zone_reason ? <small className="wf-why">{v.assignment.zone_reason}</small> : null}</dd></div>}
               {v.appointment && <div><dt>{d.visit} · TMF646</dt><dd>{dm(v.appointment.start)} {hm(v.appointment.start)}–{hm(v.appointment.end)} · {v.appointment.status_label}</dd></div>}
               <div><dt>{d.planned}</dt><dd>{v.spec.duration_min} {d.min_u}{v.work.actual_duration ? ` · факт ${v.work.actual_duration} ${d.min_u}` : ''}</dd></div>
               {v.state_reason && <div><dt>{d.state_reason}</dt><dd>{v.state_reason}</dd></div>}
@@ -831,3 +961,73 @@ function WoPage({ lang, snap, id, go, header, backTo }: { lang: Lang; snap: Snap
 /** Для диалога выдачи ONT: инсталлятор, на которого назначен наряд по заказу. */
 export const assigneeOfOrder = (snap: Snap, orderId: string): string | null =>
   (snap.work_orders ?? []).find((w: any) => w.order_id === orderId && ['acknowledged', 'inProgress', 'pending', 'held'].includes(w.state))?.installer_id ?? null;
+
+/** Демонтаж (13.12): комплект и состояние снятого ONT — без автоматических штрафов, исключения видит руководитель */
+function DismantleInput({ lang, busy, act }: { lang: Lang; busy: boolean; act: (b: any, key?: string) => Promise<void> }) {
+  const kk = lang === 'kk';
+  const [kit, setKit] = useState('full'), [cond, setCond] = useState('ok');
+  const KIT: Array<[string, string, string]> = [['full', 'Полный: ONT, блок питания, патч-корд', 'Толық: ONT, қуат блогы, патч-корд'], ['no_psu', 'Нет блока питания', 'Қуат блогы жоқ'], ['no_patch', 'Нет патч-корда', 'Патч-корд жоқ'], ['ont_only', 'Только ONT', 'Тек ONT']];
+  const COND: Array<[string, string, string]> = [['ok', 'Исправен, без повреждений', 'Ақаусыз, зақымы жоқ'], ['damaged', 'Есть повреждения', 'Зақымы бар'], ['unknown', 'Не проверен', 'Тексерілмеген']];
+  return (
+    <form className="wf-in wf-in--col" onSubmit={(e) => { e.preventDefault(); act({ action: 'dismantle_check', kit, condition: cond }, 'dismantle_check'); }}>
+      <label className="u-field"><span>{kk ? 'Жиынтық' : 'Комплект'}</span><select value={kit} onChange={(e) => setKit(e.target.value)} name="kit">{KIT.map(([k, ru, kz]) => <option key={k} value={k}>{kk ? kz : ru}</option>)}</select></label>
+      <label className="u-field"><span>{kk ? 'Күйі' : 'Состояние'}</span><select value={cond} onChange={(e) => setCond(e.target.value)} name="condition">{COND.map(([k, ru, kz]) => <option key={k} value={k}>{kk ? kz : ru}</option>)}</select></label>
+      <button type="submit" className="a-btn a-btn--ghost a-btn--sm" disabled={busy}>{busy ? '…' : kk ? 'Сақтау' : 'Сохранить'}</button>
+    </form>
+  );
+}
+
+/* ── 14.12: личный склад инсталлятора — оборудование на руках по моделям, расходники, ожидает приёма, к возврату, история ── */
+type StockTab = 'equip' | 'cons' | 'pending' | 'return' | 'history';
+function PersonalStock({ lang, installerId, version, m }: { lang: Lang; installerId: string; version: unknown; m: any }) {
+  const kk = lang === 'kk';
+  const L = (ru: string, kz: string) => (kk ? kz : ru);
+  const [tab, setTab] = useState<StockTab>('equip');
+  const [s, err, reload] = useJson<any>(`/api/uto/stock/${encodeURIComponent(installerId)}`, version);
+  const [open, setOpen] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState('');
+  if (err) return <p className="u-err" role="alert">{err}</p>;
+  if (!s) return <div className="w-loading">…</div>;
+  const decide = async (doc: string, accept: boolean) => {
+    setBusy(doc); setMsg(null);
+    // 14.12: отказ — с причиной (склад проведёт сверку)
+    const reason = accept ? '' : (prompt(L('Причина отказа или расхождения', 'Бас тарту не айырмашылық себебі')) ?? '');
+    if (!accept && !reason.trim()) { setBusy(''); return; }
+    try { const j = await post('/api/uto/accept', { document: doc, accept, reason }); setMsg({ ok: true, text: j.message }); reload(); } catch (e: any) { setMsg({ ok: false, text: e.message }); }
+    setBusy('');
+  };
+  const tabs: Array<[StockTab, string, number | null]> = [['equip', L('Оборудование на руках', 'Қолдағы жабдық'), s.on_hand.total], ['cons', L('Расходные материалы', 'Шығын материалдары'), null],
+    ['pending', L('Ожидает приёма', 'Қабылдауды күтуде'), s.pending.reduce((a: number, d: any) => a + d.items, 0)], ['return', L('К возврату', 'Қайтаруға'), s.to_return.total], ['history', L('История операций', 'Операциялар тарихы'), null]];
+  const Groups = ({ groups }: { groups: any[] }) => groups.length ? <ul className="wf-stock">{groups.map((g: any) => {
+    const k = `${tab}:${g.spec_id ?? g.model}`;
+    return <li key={k}><button type="button" className="wf-stock__g" aria-expanded={open === k} onClick={() => setOpen(open === k ? null : k)}>
+      <Pic3d name="ont" size={28} /><span><b>{g.kind === 'ONT' ? 'ONT ' : ''}{g.vendor ? `${g.vendor} ` : ''}{g.model}</b></span><b className="wf-stock__n">{g.count} {L('шт.', 'дана')}</b><i className={`wf-stock__chev${open === k ? ' on' : ''}`} aria-hidden="true">›</i></button>
+      {open === k && <ul className="wf-stock__sn">{g.items.map((it: any) => <li key={it.serial}><a className="w-mono" href={toHash({ page: 'equipment', id: it.serial })}>{it.serial}</a>
+        {it.order_id ? <small>{L('под заказ', 'тапсырысқа')} {it.order_id}</small> : it.reserved_wo ? <small>{L('резерв под наряд', 'нарядқа резерв')} {it.reserved_wo}</small> : <small>{tab === 'equip' ? L('свободен', 'бос') : it.status_label}</small>}</li>)}</ul>}
+    </li>; })}</ul> : <p className="w-muted">{L('Нет', 'Жоқ')}</p>;
+  return (
+    <section className="a-card wf-ps" data-testid="personal-stock">
+      <div className="wf-ps__tabs" role="tablist" aria-label={L('Мой склад', 'Менің қоймам')}>
+        {tabs.map(([k, label, n]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{label}{n ? <span className="a-count">{n}</span> : null}</button>)}
+      </div>
+      {msg && <p className={msg.ok ? 'a-ok' : 'u-err'} role="status">{msg.text}</p>}
+      {tab === 'equip' && <>
+        <p className="w-muted">{L('Свободных ONT', 'Бос ONT')}: <b>{s.on_hand.free_ont}</b> · {L('под заказы и наряды', 'тапсырыстар мен нарядтарға')}: <b>{s.on_hand.reserved}</b>{s.replenishment ? <> · <span className="w-tag w-tag--warn">{L('заявка на пополнение', 'толықтыру өтінімі')} {s.replenishment.id}</span></> : null}</p>
+        <Groups groups={s.on_hand.by_model} />
+      </>}
+      {tab === 'cons' && <Materials lang={lang} m={{ ...m, onts: [], to_return: [] }} />}
+      {tab === 'pending' && (s.pending.length ? <ul className="wf-list">{s.pending.map((d: any) => <li key={d.id} className="wf-row wf-row--flat wf-ps__doc">
+        <span className="wf-row__m"><b>{d.id} · {d.items} {L('шт.', 'дана')}</b><small>{d.kind_label} · {d.from_name} · {d.basis}</small>{d.lines?.length ? <small>{d.lines.map((l: any) => `${l.name} ${l.qty_sent} ${l.unit}`).join(', ')}</small> : null}<small className="w-mono">{d.serials.slice(0, 6).join(', ')}{d.serials.length > 6 ? ` … +${d.serials.length - 6}` : ''}</small></span>
+        <span className="wf-ps__btns"><button type="button" className="a-btn a-btn--primary a-btn--sm" disabled={busy === d.id} onClick={() => decide(d.id, true)}>{L('Принять', 'Қабылдау')}</button>
+          <button type="button" className="a-btn a-btn--ghost a-btn--sm" disabled={busy === d.id} onClick={() => decide(d.id, false)}>{L('Отклонить', 'Бас тарту')}</button></span></li>)}</ul>
+        : <p className="w-muted">{L('Нет передач, ожидающих приёма.', 'Қабылдауды күтетін беру жоқ.')}</p>)}
+      {tab === 'return' && <><p className="w-muted">{L('Сдайте на склад: снятые при демонтаже, неисправные, ожидающие возврата.', 'Қоймаға тапсырыңыз: бөлшектеуде шешілген, ақаулы, қайтаруды күтетін.')}</p><Groups groups={s.to_return.by_model} /></>}
+      {tab === 'history' && (s.history.length ? <ul className="wf-list">{s.history.map((h: any) => <li key={h.id} className="wf-row wf-row--flat"><span className="wf-row__t">{hm(h.created_at)}</span>
+        <span className="wf-row__m"><b>{h.id} · {h.kind_label}</b><small>{h.from_name} → {h.to_name} · {h.items} {L('шт.', 'дана')} · {h.basis}</small></span>
+        <span className={`w-tag w-tag--${h.state === 'pending' ? 'warn' : h.state === 'rejected' ? 'bad' : 'ok'}`}>{h.state === 'pending' ? L('ждёт приёма', 'қабылдауды күтуде') : h.state === 'rejected' ? L('отклонён', 'қабылданбады') : L('проведён', 'өткізілді')}</span></li>)}</ul>
+        : <p className="w-muted">{L('Операций пока нет.', 'Әзірге операция жоқ.')}</p>)}
+      <p className="wf-tmf">{L('Каждое устройство — ресурс TMF639 с постоянным серийным номером; склад, ответственность и документы передачи — расширения DALACOM', 'Әр құрылғы — TMF639 ресурсы; қойма, жауапкершілік және беру құжаттары — DALACOM кеңейтімдері')}</p>
+    </section>
+  );
+}

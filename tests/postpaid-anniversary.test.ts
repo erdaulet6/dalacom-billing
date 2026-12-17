@@ -2,8 +2,8 @@
  * Постоплата: расчётный месяц от дня подключения (решение пользователя 10.12.2026).
  *   подключился 13.12 → месяц 13.12–12.01, счёт 13.01 на полный месяц (без пропорции по календарю), оплатить до 22.01;
  *   дни Hold внутри месяца не начисляются (пропорция по дням ЭТОГО месяца);
- *   минимальный доступ через 15 дней после срока; 45 дней минимального доступа без оплаты → договор закрыт (NON_PAYMENT),
- *   долг остаётся на лицевом счёте, предупреждения за 7, 3 и 1 день.
+ *   минимальный доступ через 15 дней после срока; 45 дней минимального доступа без оплаты → автоматического расторжения нет
+ *   (решение 13.12.2026): исключение сотруднику, отключение по его подтверждению; долг остаётся, напоминания за 7, 3 и 1 день.
  */
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -63,23 +63,52 @@ test("Hold 10 дней внутри месяца 13.01–12.02 не начисл
   assert.match(line.formula, /10 дн\. Hold не начисляются/);
 });
 
-test("45 дней минимального доступа без оплаты → договор закрыт (NON_PAYMENT), долг остаётся, предупреждения 7/3/1", async () => {
-  // счёт 13.01, срок 22.01, минимальный доступ с 06.02 (срок + 15 дней) — день 1; закрытие в 00:00 дня 46 = 22.03
+test("45 дней минимального доступа без оплаты: автоматического расторжения нет (решение 13.12.2026) — исключение сотруднику, отключение только по его подтверждению; долг и напоминания 7/3/1 сохраняются", async () => {
+  // счёт 13.01, срок 22.01, минимальный доступ с 06.02 (срок + 15 дней) — день 1; день 46 = 22.03
+  const off = await s.get(`${D}/settings/postpaid-auto-close`);
+  assert.equal(off.status, 200);
+  assert.equal(off.body.enabled, false, "по умолчанию автоматическое расторжение выключено");
   let a = await s.acc360(a2);
   assert.equal(a.accessState, "restricted", "с 06.02 — минимальный доступ");
   assert.equal(a.minStart, "2028-02-06");
   await s.setDate("2028-03-21");
   a = await s.acc360(a2);
   assert.equal(a.status, "OPEN");
-  const warn = a.messages.map((m: any) => JSON.stringify(m)).filter((t: string) => /договор будет закрыт/.test(t));
-  assert.equal(warn.length, 3, "предупреждения за 7, 3 и 1 день — по одному разу");
+  const msgs = a.messages.map((m: any) => JSON.stringify(m));
+  assert.equal(msgs.filter((t: string) => /договор будет закрыт/.test(t)).length, 0, "абоненту не грозим закрытием, пока правило не утверждено");
+  assert.equal(msgs.filter((t: string) => /не оплачен \d+ дн\., интернет работает на минимальной скорости/.test(t)).length, 3, "напоминания за 7, 3 и 1 день — по одному разу");
   await s.setDate("2028-03-22");
   await s.settle(600);
   a = await s.acc360(a2);
-  assert.equal(a.status, "CLOSED", "день 46 — договор закрыт");
+  assert.equal(a.status, "OPEN", "день 46 — договор НЕ закрыт автоматически");
+  assert.equal(a.accessState, "restricted", "остаётся минимальный доступ");
+  const att = (await s.get(`${D}/attention?open=1&accountId=${a2}`)).body.filter((x: any) => x.type === "NONPAYMENT_REVIEW");
+  assert.equal(att.length, 1, "исключение NONPAYMENT_REVIEW для ответственного сотрудника");
+  await s.setDate("2028-03-25"); await s.settle(400);
+  assert.equal((await s.get(`${D}/attention?open=1&accountId=${a2}`)).body.filter((x: any) => x.type === "NONPAYMENT_REVIEW").length, 1, "одно исключение, не по одному в день");
+  // без основания — нельзя; решение «оставить» — тоже с основанием
+  assert.equal((await s.post(`${D}/accounts/${a2}/nonpayment-decision`, { decision: "close" })).status, 422);
+  const close = await s.post(`${D}/accounts/${a2}/nonpayment-decision`, { decision: "close", reason: "долг не погашен, абонент на связь не выходит" });
+  assert.equal(close.status, 200, JSON.stringify(close.body));
+  a = await s.acc360(a2);
+  assert.equal(a.status, "CLOSED", "договор закрыт по подтверждению сотрудника");
   assert.ok(a.balances.outstanding > 0, "долг остаётся на лицевом счёте");
   assert.ok(a.journal.some((j: any) => j.entry === "COLLECTION"), "долг передан во взыскание");
+  assert.ok(a.journal.some((j: any) => j.entry === "TERMINATION" && /подтвердил сотрудник/.test(j.text)), "в журнале — кто подтвердил");
   assert.ok(a.messages.some((m: any) => /Договор закрыт/.test(JSON.stringify(m))));
+  assert.equal((await s.get(`${D}/attention?open=1&accountId=${a2}`)).body.filter((x: any) => x.type === "NONPAYMENT_REVIEW").length, 0, "исключение закрыто");
+  assert.equal((await s.post(`${D}/accounts/${a2}/nonpayment-decision`, { decision: "close", reason: "повтор" })).status, 409, "повторно отключить нельзя");
   // the 0 ₸ months on minimal access: no new bills after the first partial one
   assert.ok(a.bills.every((b: any) => b.amount_minor > 0));
 });
+
+test("переключатель автоматического расторжения: только с основанием и номером документа, каждое переключение в журнале", async () => {
+  assert.equal((await s.post(`${D}/settings/postpaid-auto-close`, { enabled: true })).status, 422, "без основания и документа — нельзя");
+  const on = await s.post(`${D}/settings/postpaid-auto-close`, { enabled: true, reason: "тест механизма", approvalRef: "ТЕСТ-1" });
+  assert.equal(on.status, 200, JSON.stringify(on.body));
+  assert.equal(on.body.enabled, true);
+  const off = await s.post(`${D}/settings/postpaid-auto-close`, { enabled: false, reason: "возврат к решению 13.12.2026", approvalRef: "ТЕСТ-2" });
+  assert.equal(off.body.enabled, false);
+  assert.ok(off.body.history.length >= 2 && /ТЕСТ-2/.test(off.body.history[0].text), "история переключений");
+});
+

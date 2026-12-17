@@ -8,18 +8,27 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { TestServer } from "./helpers.ts";
 
-const s = new TestServer({ ACCESS_CONTROL: "on" });
+const s = new TestServer({ ACCESS_CONTROL: "on", IDENTITY_STEP_UP: "on" });
 const D = "/dalacom/v1";
 const bearer = (t: string) => ({ Authorization: `Bearer ${t}` });
 let admin = "";
 
-/** SMS code (the demo answer carries it) → verify (gives the phone session) → login */
-async function appSignIn(phone: string) {
+/** SMS code (the demo answer carries it) → verify (gives the session of the TMF720 identity) → login.
+ *  A number that already owns connections signs in on a new device only after a second factor (here: the billing account number). */
+async function appSignIn(phone: string, account?: string) {
   const sent = (await s.post(`${D}/app/otp`, { phone })).body;
   const v = await s.post(`${D}/app/otp/verify`, { id: sent.id, code: String(sent.demoSms).match(/\d{4}/)![0] });
   assert.equal(v.status, 200, JSON.stringify(v.body));
-  assert.match(v.body.token, /^app_/);
-  return { verify: v.body, login: await s.post(`${D}/app/login`, { login: phone, otp: sent.id }) };
+  let verify = v.body, auth: any = {};
+  if (v.body.stepUp) {
+    assert.ok(account, "номеру с подключениями нужен второй фактор");
+    assert.equal(v.body.token, undefined, "без второго фактора — без сеанса");
+    const st = await s.post(`${D}/app/otp/step-up`, { id: sent.id, method: "account", value: account });
+    assert.equal(st.status, 200, JSON.stringify(st.body));
+    verify = st.body;
+  }
+  if (verify.token) auth = bearer(verify.token);
+  return { verify, login: await s.post(`${D}/app/login`, { login: phone, otp: sent.id }, auth) };
 }
 const phoneOfAccount = async (acc: string) => {
   const ba = (await s.get(`/tmf-api/accountManagement/v4/billingAccount/${acc}`, bearer(admin))).body;
@@ -48,7 +57,7 @@ test("приложение без входа: изменения запреще�
 
 test("абонент: своя сессия после SMS-кода, видит и меняет только свои лицевые счета", async () => {
   const phone = await phoneOfAccount("LS-100001");
-  const { login } = await appSignIn(phone);
+  const { login } = await appSignIn(phone, "LS-100001");
   assert.equal(login.status, 200, JSON.stringify(login.body));
   const t = login.body.token as string;
   const mine: string[] = login.body.accounts.map((a: any) => a.id);
@@ -76,6 +85,11 @@ test("инсталлятор: вход по рабочему номеру и SMS
   assert.equal((await s.get(`${D}/app/installers/${other.id}`, bearer(t))).status, 403, "чужие наряды");
   assert.equal((await s.post(`${D}/app/installers/${other.id}/jobs/WO-000001/stage`, { stage: "done" }, bearer(t))).status, 403);
   assert.equal((await s.get(`${D}/app/accounts/LS-100001`, bearer(t))).status, 403, "кабинет абонента — не для инсталлятора");
+  // WFM №18: отсутствие — только через руководителя; из приложения можно лишь «На смене»
+  const away = await s.post(`${D}/app/installers/INST-01/availability`, { availability: "dayOff" }, bearer(t));
+  assert.equal(away.status, 422, JSON.stringify(away.body));
+  assert.equal(away.body.code, "ABSENCE_NEEDS_LEAD");
+  assert.equal((await s.post(`${D}/app/installers/INST-01/availability`, { availability: "onShift" }, bearer(t))).status, 200);
 });
 
 test("ИИН скрыт без права «персональные данные», искать по ИИН и телефону нельзя", async () => {
@@ -117,7 +131,7 @@ test("регистрация без подключения (TMF632 Individual + 
   // чужие лицевые счета по-прежнему закрыты
   assert.equal((await s.get(`${D}/app/accounts/LS-100001`, bearer(again.token))).status, 403);
   // первый заказ на этого клиента: появляется лицевой счёт, клиент — Approved (TMF629)
-  const place = { id: "MNS-h66", role: "installationAddress", "@referredType": "GeographicAddress" };
+  const place = { id: "ADDR-MNS-045", role: "installationAddress", "@referredType": "GeographicAddress" };
   const slots = (await s.post("/tmf-api/appointment/v4/searchTimeSlot", { relatedPlace: place }, bearer(again.token))).body;
   const apt = (await s.post("/tmf-api/appointment/v4/appointment", { validFor: slots.availableTimeSlot[0].validFor, relatedPlace: place, relatedParty: [{ id: cust.body.id, role: "Customer", "@referredType": "Customer" }] }, bearer(again.token))).body;
   const order = await s.post("/tmf-api/productOrderingManagement/v4/productOrder", { notificationContact: phone, relatedParty: [{ id: cust.body.id, role: "Customer", "@referredType": "Customer" }],
@@ -155,7 +169,7 @@ test("кабинет по TM Forum: обращение TMF621 от своего 
   assert.equal((await s.patch(`/tmf-api/customerManagement/v4/customer/${cust.id}`, { status: "Approved" }, t)).status, 403);
   assert.equal((await s.patch(`/tmf-api/customerManagement/v4/customer/${cust.id}`, { contactMedium: [{ mediumType: "mobile", characteristic: { phoneNumber: "+7 700 111 11 11" } }] }, t)).status, 403);
   assert.equal((await s.patch(`/tmf-api/customerManagement/v4/customer/CUST-0001`, { characteristic: [] }, t)).status, 403, "чужой профиль");
-  const places = [{ id: "MNS-h66", name: "Маншук, Шёлкового пути, д. 7" }];
+  const places = [{ id: "ADDR-MNS-045", name: "Маншук, Шёлкового пути, д. 7" }];
   assert.equal((await s.patch(`/tmf-api/customerManagement/v4/customer/${cust.id}`, { characteristic: [{ name: "savedPlaces", valueType: "array", value: places }, { name: "notificationPreferences", valueType: "object", value: { sms: true, push: false, news: true } }] }, t)).status, 200);
   const me1 = (await s.get(`${D}/app/me`, t)).body;
   assert.equal(me1.profile.givenName, "Арман-Али");
@@ -164,7 +178,7 @@ test("кабинет по TM Forum: обращение TMF621 от своего 
   assert.equal(me1.tickets[0].id, tt.body.id);
 
   // заказ → договор-оферта TMF651 со ссылкой на шаблон и заказ
-  const place = { id: "MNS-h64", role: "installationAddress", "@referredType": "GeographicAddress" };
+  const place = { id: "ADDR-MNS-044", role: "installationAddress", "@referredType": "GeographicAddress" };
   const slots = (await s.post("/tmf-api/appointment/v4/searchTimeSlot", { relatedPlace: place }, t)).body;
   const aptR = await s.post("/tmf-api/appointment/v4/appointment", { validFor: slots.availableTimeSlot[0].validFor, relatedPlace: place, relatedParty: [{ id: cust.id, role: "Customer", "@referredType": "Customer" }] }, t);
   assert.equal(aptR.status, 201, JSON.stringify(aptR.body) + JSON.stringify(slots).slice(0, 300));
@@ -180,11 +194,11 @@ test("кабинет по TM Forum: обращение TMF621 от своего 
   assert.equal(agr.documentNumber, order.body.id);
   assert.equal(agr.engagedParty[0].id, cust.id);
   assert.equal(agr.agreementSpecification.id, "AS-OFFER");
-  assert.equal(me2.agreements[0].url, "/docs/oferta.html");
+  assert.equal(me2.agreements[0].url, "/docs/public-offer-dalacom.pdf");
 });
 
 test("обращение TMF621: клиент пишет из приложения → оператор отвечает и решает → ответ в приложении и уведомление TMF681; клиент сам обращение не меняет", async () => {
-  const { login } = await appSignIn("+7 701 000 11 01");                    // демо-абонент с лицевым счётом
+  const { login } = await appSignIn("+7 701 000 11 01", "LS-100001");       // демо-абонент с лицевым счётом (второй фактор — номер ЛС)
   const t = bearer(login.body.token);
   const me = (await s.get(`${D}/app/me`, t)).body;
   const tt = (await s.post("/tmf-api/troubleTicket/v4/troubleTicket", { name: "Интернет не работает", description: "Вечером пропадает интернет", severity: "minor", ticketType: "Интернет не работает",

@@ -2,7 +2,7 @@
  * Installer app (the user's mockups «Монтаж · Мои наряды» and «Профиль инсталлятора»): the jobs WFM assigned to the installer
  * (TMF697 work orders). A list with two tabs (active / done) → a job card: the place on a flat plan of the village, the visit,
  * the subscriber with a call button, the tariff, the details. Steps (prompt «демо-стенд», step 3): «Принять» → «Выехал» → «На месте» →
- * the checklist (6 marks + the system's 7th) → «Монтаж готов — проверить услугу» (up to 3 attempts; a diagnosis when it fails,
+ * the checklist (4 marks, the subscriber's SMS code, the system's check) → the service test starts by itself after the code (up to 3 attempts; a diagnosis when it fails,
  * «Исправил — повторить тест») → «Выполнено», open only after the system confirmed the service works (work order completed) —
  * OSS then switches the line on. «Передать заявку» rejects his assignment with the reason and WFM assigns another installer.
  * His status (on shift, day off, business trip, sick leave, vacation) is the TMF669 PartyRole characteristic "availability":
@@ -11,7 +11,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Emblem, Icon } from "../icons.tsx";
 import { LangSwitch, useLang } from "./lang.tsx";
-import { api, appToken, D, dd, geoToMap, initials, mapGeo, MONTHS_FULL, speedOf, WD } from "./shared.tsx";
+import { api, appToken, goHome, D, dd, initials, MONTHS_FULL, speedOf, WD } from "./shared.tsx";
+import { houseLabel, toXY, useVpts } from "./vmap.tsx";
+import { Map3D } from "./map3d.tsx";
+import { SmsConfirm, WfmInstallerApp } from "./installer-wfm.tsx";
+import { LoadError, Skeleton, SkeletonBlock, SkeletonList, SkeletonMap } from "./skeleton.tsx";
 
 /** two steps for the installer: accept the job → connected (the work order completes, OSS switches the line on) */
 const NEXT: Record<string, { to: string; label: string; icon: string; n: number }> = {
@@ -42,8 +46,25 @@ const stateOf = (j: any): [string, string] => j.state === "completed" ? (j.produ
 const AV_TONE: Record<string, string> = { onShift: "on", dayOff: "off", businessTrip: "trip", sickLeave: "sick", vacation: "off" };
 
 /** the dark brand bar of the mockup: DALACOM | Монтаж */
+/** the installer's first screen while the jobs come: the silhouette of «Мои наряды»; a failure → plain words and «Повторить» */
+export function InstallerSkeleton({ err, onRetry }: { err?: string; onRetry?: () => void }) {
+  return (
+    <div className="screen ins">
+      <Bar />
+      <div className="ins__body">
+        {err ? <LoadError text="Не удалось загрузить наряды. Проверьте связь и попробуйте ещё раз." onRetry={onRetry} />
+          : <SkeletonBlock label="Загружаем наряды" className="ins-skel">
+            <Skeleton h={20} w="52%" /><Skeleton h={12} w="40%" />
+            <Skeleton h={34} w="62%" r={10} style={{ marginTop: 16 }} /><Skeleton h={14} w="44%" />
+            <SkeletonList count={3} lines={2} className="ins-skel__l" />
+          </SkeletonBlock>}
+      </div>
+    </div>
+  );
+}
+
 function Bar({ right }: { right?: ReactNode }) {
-  return <div className="ins__bar"><span className="brand brand--light"><Emblem className="brand__g" /><b>DALACOM</b></span><i className="ins__div" aria-hidden="true" /><span className="ins__app">Монтаж</span><span className="grow" />{right}</div>;
+  return <div className="ins__bar"><a className="brand brand--light" href="/app/" onClick={goHome} aria-label="DALACOM — Мой день"><Emblem className="brand__g" /><b>DALACOM</b></a><i className="ins__div" aria-hidden="true" /><span className="ins__app">Монтаж</span><span className="grow" />{right}</div>;
 }
 
 /** the status line: a coloured dot and the state; «до …» when the day he is back is known */
@@ -107,17 +128,12 @@ export function InstallerApp({ id: id0, fixed, onLogout }: { id: string; fixed?:
   };
   const open = (j: string) => { setOpenJob(j); requestAnimationFrame(() => document.querySelector(".phone .screen")?.scrollTo?.(0, 0)); window.scrollTo(0, 0); };
 
-  if (!d) return (
-    <div className="screen ins" aria-busy={!err}>
-      <Bar />
-      <div className="ins__body">
-        {err ? <div className="err">{err}</div> : <span className="sr-only" role="status">Загрузка нарядов…</span>}
-        <i className="sk" style={{ width: "52%", height: 18 }} /><i className="sk" style={{ width: "40%", height: 12, marginTop: 10 }} />
-        <i className="sk" style={{ width: "62%", height: 34, marginTop: 26 }} /><i className="sk" style={{ width: "44%", height: 14, marginTop: 10 }} />
-        {[0, 1, 2].map((k) => <i key={k} className="sk" style={{ height: 64, marginTop: 18, borderRadius: 14 }} />)}
-      </div>
-    </div>
-  );
+  // the first load: the silhouette of «Мои наряды» (greeting, the day, the job cards); a failure → plain words and «Повторить»
+  const retry = () => { setErr(undefined); if (fixed) load(); else api("POST", `${D}/app/session/demo-installer`, { id }).then((r) => { appToken.set(r.token, "inst"); load(); }, (e) => setErr(e.message)); };
+  if (!d) return <InstallerSkeleton err={err} onRetry={retry} />;
+  // WFM_MODE=tech: the mobile workplace of the WFM brief («Мой день · Материалы · Профиль», the steps go to WFM of the tech module)
+  if (d.wfm === "tech") return <WfmInstallerApp d={d} id={id} onReload={load} onLogout={onLogout}
+    who={!fixed && all.length > 1 ? <label className="ins__who">Смотреть как<select value={id} onChange={(e) => setId(e.target.value)}>{all.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label> : null} />;
   const jobs = d.jobs as any[];
   const active = jobs.filter((j) => j.state !== "completed");
   const done = jobs.filter((j) => j.state === "completed");
@@ -134,7 +150,8 @@ export function InstallerApp({ id: id0, fixed, onLogout }: { id: string; fixed?:
     <div className="screen ins ins--job">
       <Bar right={<LangSwitch light />} />
       <JobCard j={job} busy={busy === job.id} err={err} onBack={() => setOpenJob(null)} onStep={() => step(job)} onDecline={() => setDecl(job)}
-        onMark={(item, done) => call(job, "checklist", { item, done })} onTest={() => call(job, "test")} onCantFix={(reason) => cantFix(job, reason)} onRefresh={load} />
+        onMark={(item, done) => call(job, "checklist", { item, done })} onTest={() => call(job, "test")} onCantFix={(reason) => cantFix(job, reason)} onRefresh={load}
+        smsPost={async (p, b) => { setErr(undefined); try { const r = await api("POST", `${D}/app/installers/${id}${p}`, b ?? {}); await load(); return r; } catch (e: any) { setErr(e.message); return null; } }} />
       {sheets}
     </div>
   );
@@ -195,9 +212,11 @@ export function InstallerApp({ id: id0, fixed, onLogout }: { id: string; fixed?:
 }
 
 /** the order's geoLocation «lat,lon» on the village map (the point the subscriber marked, or where his phone was) */
-const pointOf = (geo?: string | null) => { const m = /^\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)/.exec(geo ?? ""); return m ? geoToMap(Number(m[1]), Number(m[2])) : null; };
+const pointOf = (geo?: string | null) => { const m = /^\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)/.exec(geo ?? ""); return m ? { lat: Number(m[1]), lon: Number(m[2]) } : null; };
 /** a job (the mockup's right screen): title, status, the place on the plan, route, visit, subscriber, tariff, details, the next step */
-function JobCard({ j, busy, err, onBack, onStep, onDecline, onMark, onTest, onCantFix, onRefresh }: { j: any; busy: boolean; err?: string; onBack: () => void; onStep: () => void; onDecline: () => void;
+function JobCard({ j, busy, err, onBack, onStep, onDecline, onMark, onTest, onCantFix, onRefresh, smsPost }: { j: any; busy: boolean; err?: string; onBack: () => void; onStep: () => void; onDecline: () => void;
+  /** 14.12: монтаж подтверждает абонент SMS-кодом (вместо подписи) — запросы к /app/installers/:id/jobs/:wo/confirm-code */
+  smsPost: (path: string, body?: any) => Promise<any>;
   onMark: (item: string, done: boolean) => void; onTest: () => void; onCantFix: (reason: string) => void; onRefresh: () => void }) {
   const [why, setWhy] = useState<string | null>(null);
   const n = NEXT[j.stage];
@@ -205,7 +224,7 @@ function JobCard({ j, busy, err, onBack, onStep, onDecline, onMark, onTest, onCa
   const kz = useLang() === "kk";
   // the lines with numbers are written per language (the dictionary translates fixed texts only)
   const runTitle = test ? (kz ? `Жүйе қызметті тексеріп жатыр · ${test.maxAttempts} әрекеттің ${test.attempts}-і` : `Система проверяет услугу · попытка ${test.attempts} из ${test.maxAttempts}`) : "";
-  const failTitle = test ? (kz ? `Қызмет жұмыс істемейді: ${test.maxAttempts} әрекет сәтсіз` : `Услуга не работает: ${test.maxAttempts} попытки не прошли`) : "";
+  const failTitle = test ? (kz ? `Ақауды жою қажет · ${test.maxAttempts} тексеру әрекеті өтпеді` : `Требуется устранить неисправность · ${test.maxAttempts} попытки проверки не прошли`) : "";
   // the attempts of a running test appear one by one: ask the server again until it is over
   useEffect(() => { if (test?.state !== "running") return; const k = setInterval(onRefresh, 700); return () => clearInterval(k); }, [test?.state, onRefresh]);
   const listDone = (j.checklist ?? []).filter((x: any) => x.done).length, listAll = (j.checklist ?? []).length;
@@ -214,7 +233,7 @@ function JobCard({ j, busy, err, onBack, onStep, onDecline, onMark, onTest, onCa
   const day = dayOf(j);
   const phone = j.customer?.phone ? String(j.customer.phone).replace(/\s/g, "") : null;
   const route = j.geo ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(j.geo)}` : null;
-  const house = j.addressId?.startsWith("MNS-") ? j.addressId.slice(4) : null;
+  const house = j.addressId ?? null;
   return (
     <div className="ins__body jd">
       <button type="button" className="ins__back" onClick={onBack}><Icon name="back" />Мои наряды</button>
@@ -228,7 +247,7 @@ function JobCard({ j, busy, err, onBack, onStep, onDecline, onMark, onTest, onCa
       </div>
       <dl className="jd__rows">
         <div><dt>Плановый визит</dt><dd>{day ? <><Dt iso={day} />{timeOf(j) ? `, ${timeOf(j)}` : ""}</> : "—"}</dd></div>
-        {j.state === "completed" && <div><dt>Интернет включён</dt><dd>{j.productStatus === "active" ? <Dt iso={j.activationDate ?? j.completionDate} /> : <span className="muted">OSS включает…</span>}</dd></div>}
+        {j.state === "completed" && <div><dt>{j.productStatus !== "active" && j.lineReady ? "Линия" : "Интернет включён"}</dt><dd>{j.productStatus === "active" ? <Dt iso={j.activationDate ?? j.completionDate} /> : j.lineReady ? <span className="muted">Линия готова — тариф включится после оплаты абонента</span> : <span className="muted">OSS включает…</span>}</dd></div>}
         <div><dt>Абонент</dt><dd className="jd__who"><b>{j.customer?.name ?? "—"}</b>{phone && <a className="b-out" href={`tel:${phone}`}><Icon name="phone" />Позвонить</a>}</dd></div>
         <div><dt>Тариф</dt><dd>{j.tariff ?? "Услуга"}{speedOf(j.profile) ? <span className="nw"> · {speedOf(j.profile)} Мбит/с</span> : null}</dd></div>
       </dl>
@@ -239,7 +258,7 @@ function JobCard({ j, busy, err, onBack, onStep, onDecline, onMark, onTest, onCa
           <div><dt>Лицевой счёт</dt><dd translate="no">{j.account ?? "—"}</dd></div>
           <div><dt>Работа</dt><dd>Взять ONT со склада, проложить дроп, зарегистрировать ONT</dd></div>
           {j.declinedBy?.length > 0 && <div><dt>Передана</dt><dd>{j.declinedBy.at(-1)}</dd></div>}
-          {house && <div><dt>Карта сети</dt><dd><a href={`/map/manshuk/#obj=${house}`} target="_blank" rel="noreferrer">Открыть дом на карте ↗</a></dd></div>}
+          {house && <div><dt>Карта сети</dt><dd><a href={`/map/#${encodeURIComponent(house)}`} target="_blank" rel="noreferrer">Открыть дом на карте ↗</a></dd></div>}
         </dl>
       </details>
       {err && <div className="err">{err}</div>}
@@ -247,7 +266,11 @@ function JobCard({ j, busy, err, onBack, onStep, onDecline, onMark, onTest, onCa
         <ol className="job__steps job__steps--6">{STEPS.map((s, k) => <li key={s} className={k < stepNo ? "on" : k === stepNo ? "cur" : ""}>{s}</li>)}</ol>
         {j.stage === "onSite" && <div className="ck" role="group" aria-label="Чек-лист монтажа">
           <div className="ck__h"><b>Чек-лист</b><span translate="no">{kz ? `${listAll + 1}-ден ${listDone + (test?.state === "passed" ? 1 : 0)}` : `${listDone + (test?.state === "passed" ? 1 : 0)} из ${listAll + 1}`}</span></div>
-          {(j.checklist ?? []).map((x: any) => <label key={x.key} className={`ck__i ${x.done ? "on" : ""}`}>
+          {(j.checklist ?? []).map((x: any) => x.key === "customerSms"
+            // подтверждение абонента: ставит система после верного SMS-кода; код инсталлятор не видит
+            ? <div key={x.key} className={`ck__i ck__i--sys ${x.done ? "on" : ""}`}><i aria-hidden="true"><Icon name="check" /></i><span>{x.name}
+                {!x.done && <SmsConfirm j={j} busy={busy} post={smsPost} ready={(j.checklist ?? []).every((y: any) => y.key === "customerSms" || y.done)} />}</span></div>
+            : <label key={x.key} className={`ck__i ${x.done ? "on" : ""}`}>
             <input type="checkbox" checked={x.done} disabled={busy || !!test && test.state !== "failed"} onChange={(e) => onMark(x.key, e.target.checked)} /><i aria-hidden="true"><Icon name="check" /></i><span>{x.name}</span></label>)}
           <div className={`ck__i ck__i--sys ${test?.state === "passed" ? "on" : ""}`} aria-disabled="true"><i aria-hidden="true"><Icon name="check" /></i><span>{j.systemCheck}<small>ставит система, нажать нельзя</small></span></div>
         </div>}
@@ -261,10 +284,9 @@ function JobCard({ j, busy, err, onBack, onStep, onDecline, onMark, onTest, onCa
           {test.checks?.length > 0 && <ul className="st__ck">{test.checks.map((c: any) => <li key={c.name}><span>{c.name}</span>: <b translate="no">{c.value === "да" ? (kz ? "иә" : "да") : c.value}</b></li>)}</ul>}
           {test.generated && <small className="muted">Значения — симулятор OSS (демо)</small>}</div></div>}
         {j.stage !== "onSite" && <button className="b" disabled={busy} onClick={onStep}><Icon name={n.icon} />{busy ? "Отправляем…" : n.label}</button>}
-        {j.stage === "onSite" && !test && <button className="b" disabled={busy || listDone < listAll} onClick={onTest}><Icon name="router" />{busy ? "Отправляем…" : "Монтаж готов — проверить услугу"}</button>}
         {j.stage === "onSite" && test?.state === "failed" && j.state === "held" && <div className="st st--run" role="status"><Icon name="clock" /><div><b>Работа на паузе: ждёт сети</b><span>Разбирает оператор центра управления. Заказ в работе, услуга не включена, ONT за абонентом.</span>{j.note ? <small className="muted">{j.note}</small> : null}</div></div>}
         {j.stage === "onSite" && test?.state === "failed" && j.state !== "held" && <>
-          <button className="b" disabled={busy} onClick={onTest}><Icon name="check" />{busy ? "Отправляем…" : "Исправил — повторить тест"}</button>
+          <button className="b" disabled={busy} onClick={onTest}><Icon name="check" />{busy ? "Отправляем…" : "Повторить проверку"}</button>
           {why === null ? <button className="b b--ghost2" disabled={busy} onClick={() => setWhy("")}><Icon name="alert" />Не могу исправить</button> : <div className="cfx">
             <b className="cfx__h">Почему не можете исправить?</b>
             <div className="cfx__o">{["Авария на ветке", "BNG не применил профиль"].map((r) => <button key={r} type="button" className={why === r ? "on" : ""} aria-pressed={why === r} onClick={() => setWhy(r)}>{r}</button>)}</div>
@@ -278,50 +300,18 @@ function JobCard({ j, busy, err, onBack, onStep, onDecline, onMark, onTest, onCa
   );
 }
 
-/** the flat plan of the village around the house (public/map/manshuk-geo.json, made by map:import): streets, houses, the pin
- *  and the accuracy of the subscriber's geolocation as a circle; the street of the house is written along it */
-/** the plan around a house (from the village map): streets, the neighbours, the house in emerald with a pin. span — how many map
- *  units the frame is wide (250 ≈ 500 m); point — where the subscriber marked the gate on the map (a small emerald dot);
- *  bare — a thumbnail: no street name, no accuracy ring */
-export function MiniMap({ house, accuracyM = null, span = 250, point, bare }: { house: string; accuracyM?: number | null; span?: number; point?: { x: number; y: number } | null; bare?: boolean }) {
-  const [g, setG] = useState<any>();
-  useEffect(() => { mapGeo().then(setG); }, []);
-  if (!g) return <div className="mm mm--sk" aria-hidden="true" />;
-  const h = g.houses.find((x: any) => x.id === house);
-  if (!h) return null;
-  const W = span, H = W * 8 / 15, x0 = h.x - W / 2, y0 = h.y - H / 2;
-  const near = g.houses.filter((x: any) => Math.abs(x.x - h.x) < W && Math.abs(x.y - h.y) < H);
-  const st = g.streets.find((s: any) => s.n === h.street);
-  const path = (p: number[][]) => p.map((q, k) => `${k ? "L" : "M"}${q[0]} ${q[1]}`).join("");
-  const r = accuracyM ? Math.min(60, Math.max(6, accuracyM / g.unitM)) : 0;
-  // the label runs the way the street is read (left to right)
-  const lp: number[][] | null = st ? (st.p[0][0] <= st.p.at(-1)[0] ? st.p : [...st.p].reverse()) : null;
-  // where along the street the house is; the label is set beside it, wholly inside the frame (tried on both sides, nearest first)
-  let at = -1;
-  if (lp && !bare) {
-    const segs = lp.slice(1).map((q, k) => ({ a: lp[k], b: q, L: Math.hypot(q[0] - lp[k][0], q[1] - lp[k][1]) }));
-    const total = segs.reduce((m, x) => m + x.L, 0);
-    const pt = (len: number) => { let r = Math.max(0, Math.min(total, len)); for (const x of segs) { if (r <= x.L) { const t = r / x.L; return [x.a[0] + (x.b[0] - x.a[0]) * t, x.a[1] + (x.b[1] - x.a[1]) * t]; } r -= x.L; } return lp.at(-1)!; };
-    let best = 1e9, run = 0, me = 0;
-    for (const x of segs) { const dx = x.b[0] - x.a[0], dy = x.b[1] - x.a[1];
-      const t = Math.max(0, Math.min(1, ((h.x - x.a[0]) * dx + (h.y - x.a[1]) * dy) / (x.L * x.L))), dist = Math.hypot(x.a[0] + t * dx - h.x, x.a[1] + t * dy - h.y);
-      if (dist < best) { best = dist; me = run + t * x.L; } run += x.L; }
-    const half = (`ул. ${h.street}`.length * 6.2 * .56) / 2, m = 5;
-    const inside = (p: number[]) => p[0] > x0 + m && p[0] < x0 + W - m && p[1] > y0 + m && p[1] < y0 + H - m;
-    for (const off of [-34, 34, -52, 52, -20, 20]) { const c = me + off; if (c - half >= 0 && c + half <= total && inside(pt(c - half)) && inside(pt(c + half))) { at = c; break; } }
-  }
+/** the plan around a house on the 3D village map (map3d.tsx, the ВПТС houses): the neighbours, cables, poles and cabinets, the
+ *  house with its outline; point — the gate the subscriber marked («lat,lon», a red pin); bare — a thumbnail: houses only.
+ *  span and accuracyM are kept for the callers (the 3D camera frames the house by itself). */
+export function MiniMap({ house, accuracyM = null, span = 300, point, bare }: { house: string; accuracyM?: number | null; span?: number; point?: { lat: number; lon: number } | null; bare?: boolean }) {
+  void accuracyM; void span;
+  const data = useVpts();
+  if (data === undefined) return <div className={`mm mm--3d ${bare ? "mm--thumb" : ""}`}><SkeletonMap style={{ position: "absolute", inset: 0 }} /></div>;
+  const h = data?.houses.find((x) => x.id === house);
+  if (!data || !h) return null;
+  const pt = point ? toXY(data, point.lat, point.lon) : null;
   return (
-    <div className="mm" role="img" aria-label={`План: ${h.street}, ${h.number}`}>
-      <svg viewBox={`${x0} ${y0} ${W} ${H}`} preserveAspectRatio="xMidYMid slice">
-        <rect x={x0} y={y0} width={W} height={H} className="mm__bg" />
-        {g.streets.map((s: any) => <path key={s.n} d={path(s.p)} className={`mm__st ${s.main ? "mm__st--main" : ""}`} />)}
-        {near.map((x: any) => <rect key={x.id} x={x.x - 4.5} y={x.y - 3.5} width={9} height={7} rx={.8} transform={`rotate(${x.a} ${x.x} ${x.y})`} className={x.id === house ? "mm__h mm__h--me" : "mm__h"} />)}
-        {lp && at >= 0 && <><path id={`mm-${house}`} d={path(lp)} fill="none" stroke="none" /><text className="mm__lbl" dy="2.2"><textPath href={`#mm-${house}`} startOffset={at} textAnchor="middle">ул. {h.street}</textPath></text></>}
-        {r > 0 && !bare && <circle cx={h.x} cy={h.y} r={r} className="mm__acc" />}
-        {point && Math.abs(point.x - h.x) < W / 2 && Math.abs(point.y - h.y) < H / 2 && <g className="mm__pt"><circle cx={point.x} cy={point.y} r={span / 46} /><circle cx={point.x} cy={point.y} r={span / 110} /></g>}
-        <g className="mm__pin" transform={`translate(${h.x} ${h.y}) scale(${2.1 * span / 250})`}><g className="mm__drop"><path d="M0 0C-1.2-2.4-4.6-5.2-4.6-8.6a4.6 4.6 0 0 1 9.2 0C4.6-5.2 1.2-2.4 0 0Z" /><circle cy={-8.6} r={1.7} /></g></g>
-      </svg>
-    </div>
+    <div className={`mm mm--3d ${bare ? "mm--thumb" : ""}`}><Map3D selected={house} role={bare ? "subscriber" : "installer"} jobs={[house]} still point={pt ? { x: pt[0], y: pt[1] } : null} label={`План: ${houseLabel(h)}`} /></div>
   );
 }
 

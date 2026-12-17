@@ -23,13 +23,14 @@ import { afterCommit, all, one, run, seqId, tx } from "../db.ts";
 import { publish } from "../engine/events.ts";
 import { repo } from "../engine/repo.ts";
 import { fmt } from "../money.ts";
-import { productPriceOn } from "./catalog.ts";
-import { balances, getAccount, productsOf, syncAccount, syncProductStatuses, charOf, activateProduct, type Account } from "./accounts.ts";
+import { productPriceOn, trialDaysOf } from "./catalog.ts";
+import { balances, getAccount, productsOf, syncAccount, syncProductStatuses, charOf, activateProduct, setChars, availableBalance, type Account } from "./accounts.ts";
 import { C, journal, RU_REASON } from "./common.ts";
 import { dateOf } from "./accounts.ts";
 import { closeWOOnActivation, workOrderOfProduct } from "./workorders.ts";
 import { notify } from "./notify.ts";
-import { onPrepaidActivated } from "./cycle.ts";
+import { liveProducts, monthlyOf, onPrepaidActivated } from "./cycle.ts";
+import { tryAutopay } from "./paymethods.ts";
 import { hrefOf } from "../engine/repo.ts";
 import { syncOrdersForProduct } from "./orders.ts";
 import { serviceOf, tmfAttempt } from "./tmfoss.ts";
@@ -82,8 +83,8 @@ export function syncToTech(): string[] {
     if (!products.length) continue;
     const acc = getAccount(a.id)!;
     const restricted = acc.access_state === "restricted";
-    const command = "profile_change";
-    const profile = restricted ? OSS.welcomeProfile : charOf(products[0], "bandwidthProfile");
+    const command = restricted ? "commercial_block" : "commercial_unblock";
+    const profile = restricted ? OSS.limitedProfile : charOf(products[0], "bandwidthProfile");
     ids.push(enqueue(acc, restricted ? "restrict" : "restore", { command, profile, code: restricted ? (acc.access_reason ?? "overdue") : "sync", reason: `Синхронизация состояния с техучётом DALACOM: ${restricted ? "доступ ограничен" : "доступ открыт"}`, products }));
   }
   if (ids.length) journal(null, "OSS_ERROR", `Синхронизация с техучётом: отправлено команд ${ids.length} (${ids.join(", ")})`, { refType: "OssEvent", refId: ids[0] });
@@ -172,7 +173,7 @@ function sendModeOrder(accountId: string, target: Mode, reason: ModeReason, note
   const order = accessModeOrder(accountId, mode, note);
   const code = codeOf(reason, acc);
   const id = enqueue(getAccount(accountId)!, target === "MIN" ? "restrict" : "restore", {
-    command: "profile_change", profile: target === "MIN" ? OSS.welcomeProfile : tariffProfileOf(accountId), code: reason === "SYNC" ? "sync" : code, reason: note, refs, orderId: order,
+    command: target === "MIN" ? "commercial_block" : "commercial_unblock", profile: target === "MIN" ? OSS.limitedProfile : tariffProfileOf(accountId), code: reason === "SYNC" ? "sync" : code, reason: note, refs, orderId: order,
   });
   const amc = queuedId ?? seqId("AMC");
   if (queuedId) run("UPDATE access_mode_change SET status='REQUESTED', series=?, product_order_id=?, oss_event_id=?, requested_at=?, from_mode=? WHERE id=?", series, order, id, clock.nowIso(), modeOf(acc), amc);
@@ -230,6 +231,7 @@ function onModeConfirmed(e: any) {
     minDays = Math.max(0, diffDays(acc.min_start, today));
     run("UPDATE account SET min_start=NULL WHERE id=?", acc.id);
     run("UPDATE prepaid_cycle SET min_planned=NULL WHERE account_id=?", acc.id);
+    resolveAttention({ accountId: acc.id, type: "NONPAYMENT_REVIEW" }, "system", "долг оплачен, полный доступ подтверждён OSS");
   }
   if (amc) run("UPDATE access_mode_change SET status='CONFIRMED', confirmed_at=?, attempts=?, min_days=? WHERE id=?", clock.nowIso(), Number(e.attempts) + 1, minDays, amc.id);
   run("UPDATE account SET retry_target=NULL WHERE id=?", acc.id);
@@ -254,6 +256,53 @@ export const minPending = (accountId: string) => !!one("SELECT 1 FROM access_mod
 export const fullPending = (accountId: string) => !!one("SELECT 1 FROM access_mode_change WHERE account_id=? AND to_mode='FULL' AND status IN ('REQUESTED','QUEUED')", accountId);
 
 /** new subscription (activate) or tariff change (profile_change) — charging starts when OSS confirms */
+/* ───────────── prepaid: no commercial profile before the payment (13.12) ─────────────
+ * A new subscriber connection on prepaid (TMF622 order with a visit or by QR, the first service of the account, a paid tariff):
+ *   OSS reports the line up → «техническая готовность», the ONT stays on Welcome 1 Mbit/s (tech module: the order is registered
+ *   with WELCOME-1M) → the first month is requested (journal PREPAY_REQUEST + TMF681) → the payment (or the balance / autopay
+ *   already there) → TMF622-driven profile_change to the tariff in OSS → only on OSS confirmation: TMF637 active + one debit
+ *   (onPrepaidActivated). Failed OSS command → retried, nothing debited. Accounts opened by staff directly keep §6.1–6.3. */
+const optionsOf = (p: any) => productsOf(p.billingAccount.id).filter((x) => x.id !== p.id && !x.startDate && !["cancelled", "terminated"].includes(x.status)
+  && (x.productRelationship ?? []).some((r: any) => r.relationshipType === "reliesOn" && r.product?.id === p.id));
+/** the first month of a new connection: the internet + the options ordered with it (an option in a free trial — 0 now) */
+export function prepayNeed(p: any): number {
+  const today = clock.today();
+  return [p, ...optionsOf(p)].reduce((a, x) => a + (x !== p && trialDaysOf(x.productOffering?.id) > 0 ? 0 : monthlyOf(x, today)), 0);
+}
+export function prepayGated(p: any): boolean {
+  const acc = getAccount(p?.billingAccount?.id);
+  if (!acc || acc.payment_type !== "prepaid" || acc.status === "CLOSED") return false;
+  if (!p.productOrderItem?.[0]?.productOrderId) return false;
+  if (charOf(p, "installationType") !== "selfInstall" && !workOrderOfProduct(p.id)) return false;
+  if (liveProducts(acc.id).some((x) => x.id !== p.id)) return false;
+  return prepayNeed(p) > 0;
+}
+function techReady(p: any, by: string, cmdId: string) {
+  const accountId = p.billingAccount.id, now = clock.nowIso(), need = prepayNeed(p);
+  repo.upsert(C.product[0], C.product[1], { ...p, productCharacteristic: setChars(p.productCharacteristic, { activationState: "techReady", techReadyAt: now, prepayNeedMinor: need, prepayRequestedAt: now }) });
+  if (workOrderOfProduct(p.id)) closeWOOnActivation(p.id, clock.today());
+  journal(accountId, "TECH_READY", `Техническая готовность «${p.name}» (${by}, ${cmdId}): ONT на линии, профиль ${OSS.welcomeProfile} 1 Мбит/с — коммерческий профиль до оплаты не включается`, { refType: "Product", refId: p.id });
+  journal(accountId, "PREPAY_REQUEST", `Счёт на предоплату: ${fmt(need)} за первый месяц «${p.name}» — тариф включится после оплаты`, { refType: "Product", refId: p.id });
+  if (!tryPrepayActivation(accountId))
+    notify(accountId, "prepay_request", `prepay:${p.id}`, `Линия готова. Оплатите ${fmt(need)} за первый месяц — интернет «${p.name}» включится сразу после оплаты.`, { priority: "high" });
+}
+/** a payment (or the balance already there, or autopay) covers the first month of a technically ready line → the tariff to OSS */
+export function tryPrepayActivation(accountId: string): boolean {
+  let any = false;
+  for (const p of productsOf(accountId).filter((x) => !x.startDate && charOf(x, "activationState") === "techReady" && !charOf(x, "prepayPaidAt"))) {
+    const need = prepayNeed(p);
+    let bal = availableBalance(accountId);
+    if (bal < need && tryAutopay(accountId, need - bal, clock.today())) bal = availableBalance(accountId);
+    if (bal < need) continue;
+    const fresh = repo.get(C.product[0], C.product[1], p.id);
+    repo.upsert(C.product[0], C.product[1], { ...fresh, productCharacteristic: setChars(fresh.productCharacteristic, { prepayPaidAt: clock.nowIso(), prepayPaidMinor: need }) });
+    journal(accountId, "PREPAY_PAID", `Оплата поступила: на балансе ${fmt(bal)} покрывает первый месяц ${fmt(need)} — тариф «${p.name}» отправлен в OSS; списание — после подтверждения OSS`, { refType: "Product", refId: p.id });
+    requestActivation(repo.get(C.product[0], C.product[1], p.id), "profile_change", clock.today());
+    any = true;
+  }
+  return any;
+}
+
 export function requestActivation(product: any, kind: "activate" | "profile_change", requestedDate: string) {
   const acc = getAccount(product.billingAccount.id)!;
   const profile = charOf(product, "bandwidthProfile");
@@ -380,18 +429,25 @@ function simulateAttempt(e: any): Outcome {
   }
   if (e.action === "activate") {
     const p = repo.get(C.product[0], C.product[1], e.product_id);
+    const ready = charOf(p, "activationState") === "techReady";             // 13.12: the line is up on Welcome, the payment came — no planned date to wait for
     const planned = charOf(p, "requestedStartDate") ?? clock.today();
-    if (planned > clock.today()) return "waiting";                         // the line is activated on the planned date
-    if (e.command === "activate" && !selfInstallPaid(p)) return "waiting";  // ONT preinstalled: switched on once the first month is paid
+    if (!ready && planned > clock.today()) return "waiting";               // the line is activated on the planned date
+    // ONT preinstalled: switched on once the first month is paid; prepaid new connection — technical readiness first (13.12)
+    if (e.command === "activate" && !selfInstallPaid(p) && !prepayGated(p)) return "waiting";
   }
   if (simulator.hold && e.action !== "activate") return "waiting";        // a slow network: access-mode orders wait until released
   if (simulator.failNext > 0) { simulator.failNext--; return { ok: false, retry: true, error: simulator.lastError }; }
   const prods = JSON.parse(e.products) as string[];
   const text: Record<string, string> = {
-    commercial_block: `СИМУЛЯТОР OSS: commercial_block принят — порт и ONT без изменений, абоненту показывается уведомление о задолженности (${prods.join(", ")})`,
-    commercial_unblock: `СИМУЛЯТОР OSS: commercial_unblock — уведомление снято, доступ полный (${prods.join(", ")})`,
+    commercial_block: `СИМУЛЯТОР OSS: ограничение за неуплату — услуга active, operatingStatus limited: 1 Мбит/с + белый список (приложение DALACOM, Kaspi, банки, eGov); порт и ONT без изменений (${prods.join(", ")})`,
+    commercial_unblock: `СИМУЛЯТОР OSS: ограничение снято — скорость тарифа, белый список больше не нужен (${prods.join(", ")})`,
     terminate: `СИМУЛЯТОР OSS: услуга снята, порт освобождён и вернулся в свободные; ONT ждёт возврата (${prods.join(", ")})`,
-    service_terminate: `СИМУЛЯТОР OSS: договор снят с ONT (${e.reason_code ?? "CUSTOMER_REQUEST"}) — профиль ${OSS.welcomeProfile} 1 Мбит/с, Wi-Fi сброшен на пароль с наклейки (TR-069), ONT свободен для нового жильца; порт и ONT остаются на адресе (${prods.join(", ")})`,
+    service_terminate: (() => {
+      const pp = (JSON.parse(e.products) as string[]).map((id) => repo.get(C.product[0], C.product[1], id)).find((x: any) => x && !x.productRelationship?.length);
+      return pp && charOf(pp, "installationType") !== "selfInstall" && workOrderOfProduct(pp.id)
+        ? `СИМУЛЯТОР OSS: договор закрыт (${e.reason_code ?? "CUSTOMER_REQUEST"}), коммерческий доступ снят; ONT DALACOM ${charOf(pp, "ontSerial") ?? ""} — к демонтажу инсталлятором (наряд создаёт техучёт; в режиме симулятора наряд не создаётся) (${prods.join(", ")})`
+        : `СИМУЛЯТОР OSS: договор снят с ONT (${e.reason_code ?? "CUSTOMER_REQUEST"}) — профиль ${OSS.welcomeProfile} 1 Мбит/с, Wi-Fi сброшен на пароль с наклейки (TR-069), ONT свободен для нового жильца; порт и ONT остаются на адресе (${prods.join(", ")})`;
+    })(),
     profile_change: e.action === "hold" ? `СИМУЛЯТОР OSS: Hold — профиль ${e.profile}: 1 Мбит/с без обрыва сессии (CoA), ONT и Wi-Fi абонента без изменений (${prods.join(", ")})`
       : e.profile === OSS.welcomeProfile ? `СИМУЛЯТОР OSS: минимальный доступ — профиль ${e.profile}: 1 Мбит/с + белый список (приложение DALACOM, Kaspi, банки, eGov), связь не оборвана (${prods.join(", ")})` : `СИМУЛЯТОР OSS: полный доступ — профиль ${e.profile ?? "тарифа"} (${prods.join(", ")})`,
     activate: `СИМУЛЯТОР OSS: услуга активирована${e.profile ? `, профиль ${e.profile}` : ""} (${prods.join(", ")})`,
@@ -405,13 +461,16 @@ async function techAttempt(e: any): Promise<Outcome> {
   if (e.action === "activate" && e.command === "activate") return "waiting";  // confirmed by the bus poller (activation_succeeded)
   if (e.action === "activate") {
     const planned = charOf(prods[0], "requestedStartDate") ?? clock.today();
-    if (planned > clock.today()) return "waiting";
+    if (planned > clock.today() && charOf(prods[0], "activationState") !== "techReady") return "waiting";
   }
   const linked = prods.filter((p) => charOf(p, "techOrderId"));
   const replies: string[] = [];
   for (const p of linked) {
     const order = charOf(p, "techOrderId");
-    const body = { event_id: `${e.id}-${p.id}`, order_id: order, type: e.command, ...(e.command === "profile_change" ? { profile_id: e.profile ?? charOf(p, "bandwidthProfile") } : {}), ...(e.command === "service_terminate" ? { reason: e.reason_code } : {}), occurred_at: new Date().toISOString() };
+    // service_terminate: the dismantle work order needs who and where (name, phone, account) — the tech module has no CRM
+    const who = e.command === "service_terminate" ? (() => { const a = getAccount(p.billingAccount.id); const c = a ? repo.get("TMF629", "/customer", a.customer_id) : null;
+      return { customer: c?.name ?? null, contact: c?.contactMedium?.find((m: any) => m.mediumType === "mobile")?.characteristic?.phoneNumber ?? null, account: a?.id ?? null }; })() : {};
+    const body = { event_id: `${e.id}-${p.id}`, order_id: order, type: e.command, ...(e.command === "profile_change" ? { profile_id: e.profile ?? charOf(p, "bandwidthProfile") } : {}), ...(e.command === "service_terminate" ? { reason: e.reason_code, ...who } : {}), occurred_at: new Date().toISOString() };
     let r: Response;
     try {
       r = await fetch(`${OSS.techUrl}/api/integration/service-events`, { method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${OSS.techToken}` }, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) });
@@ -438,6 +497,13 @@ export async function confirm(id: string, response: string, activationDate?: str
     const e = one<any>("SELECT * FROM oss_event WHERE id=?", id);
     if (!e || e.status === "confirmed") return;
     run("UPDATE oss_event SET status='confirmed', oss_response=?, confirmed=?, attempts=attempts+1, last_error=NULL, next_attempt=NULL WHERE id=?", response, clock.nowIso(), id);
+    // prepaid new connection (13.12): the line is technically ready on Welcome 1 Mbit/s — no commercial profile before the payment
+    const gp = e.action === "activate" && e.command === "activate" ? repo.get(C.product[0], C.product[1], e.product_id) : null;
+    if (gp && !gp.startDate && prepayGated(gp)) {
+      techReady(gp, e.channel === "tech" ? "техучёт DALACOM" : e.channel === "tmf" ? "OSS DALACOM (TMF641/TMF638)" : "симулятор OSS", id);
+      publish("OSS", "AccessCommand", "StateChange", ossDoc(id));
+      return;
+    }
     if (e.product_order_id) {
       const o = repo.get(C.order[0], C.order[1], e.product_order_id);
       if (o) repo.upsert(C.order[0], C.order[1], { ...o, state: "completed", completionDate: clock.nowIso(), productOrderItem: (o.productOrderItem ?? []).map((i: any) => ({ ...i, state: "completed" })) });
@@ -446,7 +512,12 @@ export async function confirm(id: string, response: string, activationDate?: str
       const p = repo.get(C.product[0], C.product[1], e.product_id);
       if (p) {
         const by = e.channel === "tech" ? "техучёт DALACOM" : e.channel === "tmf" ? "OSS DALACOM (TMF641/TMF638)" : "симулятор OSS";
-        activateProduct(p.id, activationDate ?? charOf(p, "requestedStartDate") ?? clock.today(), id, by);
+        // the tariff starts on the day OSS CONFIRMED it (TMFS005): after a FAILED activation (fixed and retried later) the requested
+        // date that already passed never back-dates the start — no charge for the days the service did not work (ТЗ биллинга 13.12, этап 7)
+        const req = charOf(p, "requestedStartDate") as string | undefined, today = clock.today();
+        const failedBefore = Number(e.attempts) > 0 && !!e.last_error;   // the command failed at least once before this confirmation
+        const wasReady = charOf(p, "activationState") === "techReady";      // the prepaid line waited for the payment on Welcome: the tariff starts today
+        activateProduct(p.id, wasReady ? today : activationDate ?? (failedBefore ? (req && req > today ? req : today) : req ?? today), id, by);
         const fresh = repo.get(C.product[0], C.product[1], p.id);
         if (fresh?.startDate) {
           const date = dateOf(fresh.startDate)!;
@@ -458,9 +529,9 @@ export async function confirm(id: string, response: string, activationDate?: str
             if (e.command !== "activate" && prev) run("INSERT OR IGNORE INTO prepaid_cycle (product_id, account_id, anchor_day, next_date, pending_2359, unpaid_period, min_planned, updated) VALUES (?,?,?,?,?,?,?,?)", p.id, e.account_id, prev.anchor_day, prev.next_date > date ? prev.next_date : date, prev.pending_2359, prev.unpaid_period, prev.min_planned, clock.nowIso());
             else onPrepaidActivated(e.account_id, p.id, date);
           }
-          if (e.command === "activate") {
-            closeWOOnActivation(p.id, date);
-            notify(e.account_id, "activated", `act:${p.id}`, `Интернет «${p.name}» подключён ${date}. Начисление абонплаты — с этой даты. Спасибо, что выбрали DALACOM!`);
+          if (e.command === "activate" || wasReady) {
+            if (e.command === "activate") closeWOOnActivation(p.id, date);
+            notify(e.account_id, "activated", `act:${p.id}`, `Интернет работает! «${p.name}» подключён ${date}. Начисление абонплаты — с этой даты. Спасибо, что выбрали DALACOM!`);
           } else notify(e.account_id, "activated", `act:${p.id}`, `Тариф изменён на «${p.name}» с ${date}.`);
         }
       }

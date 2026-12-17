@@ -7,7 +7,7 @@ import { all, nextCounter, one, run, seqId } from "../db.ts";
 import { repo, TmfError } from "../engine/repo.ts";
 import { store } from "../engine/store.ts";
 import { fmt, money } from "../money.ts";
-import { isOption, isSellable, mustOffering, priceOn, oneTimePrices, discountPrices, OFFERING_PROFILE, profileOf, trialDaysOf, promotionFor, promotionOfPop, productPriceOn, termOf } from "./catalog.ts";
+import { isOption, isSellable, mustOffering, priceOn, oneTimePrices, discountPrices, OFFERING_PROFILE, profileOf, trialDaysOf, promotionFor, promotionOfPop, productPriceOn, promoOffMinor, termOf } from "./catalog.ts";
 import { requestActivation } from "./access.ts";
 import { BILLING, OSS } from "../config.ts";
 import { C, journal, ref } from "./common.ts";
@@ -218,11 +218,14 @@ export function syncProductStatuses(accountId?: string) {
     if (!acc) continue;
     const s = desiredStatus(p, acc);
     const restricted = confirmedRestricted(acc.id);
-    const profile = !restricted ? (charOf(p, "bandwidthProfile") ?? "full") : OSS.welcomeProfile;
+    const profile = !restricted ? (charOf(p, "bandwidthProfile") ?? "full") : OSS.limitedProfile;
     const chars = p.productCharacteristic?.some((c: any) => c.name === "accessProfile") ? setChars(p.productCharacteristic, { accessProfile: profile, accessMode: restricted ? "minimal" : "full" }) : p.productCharacteristic;
     if (s !== p.status || JSON.stringify(chars) !== JSON.stringify(p.productCharacteristic ?? [])) repo.upsert(C.product[0], C.product[1], { ...p, status: s, productCharacteristic: chars });
   }
 }
+
+/** 15.12: technical options are provided by fulfilment.ts (set at its load; no import cycle) */
+export const optionHooks: { start: (productId: string, why: string) => void } = { start: () => undefined };
 
 /** OSS confirmed the activation: charging starts on this date */
 export function activateProduct(productId: string, date: string, commandId: string, by: string) {
@@ -235,6 +238,9 @@ export function activateProduct(productId: string, date: string, commandId: stri
   // options ordered with the internet (ТВ+, SIM: productRelationship reliesOn) start together with it; a free trial moves their charging
   for (const k of productsOf(p.billingAccount.id).filter((x) => !x.startDate && !["cancelled", "terminated"].includes(x.status)
     && (x.productRelationship ?? []).some((r: any) => r.relationshipType === "reliesOn" && r.product?.id === productId))) {
+    // 15.12: an option with a technical way (OSS, УТО и WFM, external service, mobile operator) is provided first — money only after success
+    const fm = (repo.get(C.offering[0], C.offering[1], k.productOffering?.id ?? "")?.prodSpecCharValueUse ?? []).find((u: any) => u.name === "fulfilmentMode")?.productSpecCharacteristicValue?.[0]?.value;
+    if (fm && fm !== "none") { optionHooks.start(k.id, `интернет «${p.name}» подключён ${date}`); continue; }
     const trial = trialDaysOf(k.productOffering.id);
     const kn = { ...k, startDate: localDateTime(date), productCharacteristic: setChars(k.productCharacteristic, { activationState: "active", activationDate: date, ...(trial ? { chargeFrom: addDays(date, trial) } : {}) }) };
     kn.status = desiredStatus(kn, getAccount(p.billingAccount.id));
@@ -285,7 +291,7 @@ export function prepareConnect(accountId: string, offeringId: string, startDate:
 export function promoAlteration(offeringId: string, date: string, grossMinor: number) {
   const promo = promotionFor(offeringId, date, termOf(mustOffering(offeringId)) ?? 0);
   if (!promo) return null;
-  const off = Math.round(grossMinor * promo.percentage / 100);
+  const off = promoOffMinor(grossMinor, promo.percentage);
   return { name: promo.name, priceType: "discount", priority: 1, applicationDuration: promo.months, recurringChargePeriod: "month",
     description: `Акция ${promo.id}: −${promo.percentage}% к абонплате первые ${promo.months} оплаченных мес. — ${fmt(grossMinor - off)} вместо ${fmt(grossMinor)}`,
     price: { percentage: promo.percentage, taxIncludedAmount: money(-off), taxRate: BILLING.vatRateBp / 100 }, productOfferingPrice: ref(C.pop, promo.popId, promo.name), "@type": "PriceAlteration" };

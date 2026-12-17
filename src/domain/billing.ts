@@ -12,7 +12,7 @@ import { nextPeriod } from "../clock.ts";
 import { repo, TmfError } from "../engine/repo.ts";
 import { divRound, fmt, includedTax, money, prorate, toMinor } from "../money.ts";
 import { balances, dateOf, getAccount, getCustomer, mustAccount, productsOf, syncAccount, walletBalance, availableBalance, type Account } from "./accounts.ts";
-import { contractOf, priceVersions, oneTimePrices, productDiscounts, versionsFor } from "./catalog.ts";
+import { contractOf, priceVersions, oneTimePrices, productDiscounts, promoOffMinor, versionsFor } from "./catalog.ts";
 import { ADJUSTMENT_APPROVAL_MINOR } from "../config.ts";
 import { actor, can, requirePermission } from "../actor.ts";
 import { tx } from "../db.ts";
@@ -180,7 +180,8 @@ export function planLines(p: any, cyc: Cycle): Line[] {
         const from = seg.start > act ? seg.start : act, to = seg.end < addDays(until, -1) ? seg.end : addDays(until, -1);
         if (from > to || !seg.days) continue;
         const days = diffDays(from, to) + 1;
-        const amount = -Math.round(seg.amountMinor * disc.percentage / 100 * days / seg.days);
+        const full = promoOffMinor(seg.amountMinor, disc.percentage);
+        const amount = -(days >= seg.days ? full : Math.round(full * days / seg.days));
         if (!amount) continue;
         out.push({ ...base, kind: "discount", popId: disc.popId, version: null, unitMinor: seg.amountMinor, period, start: from, end: to, days, periodDays: seg.periodDays, amountMinor: amount,
           formula: `${disc.name}: −${disc.percentage}% от ${fmt(seg.amountMinor)}${days < seg.days ? ` × ${days}/${seg.days} дн.` : ""} = ${fmt(amount)} (акция ${act} — ${addDays(until, -1)})` });

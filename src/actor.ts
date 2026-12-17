@@ -10,6 +10,8 @@ export interface Operator {
   /** "system" only for the billing's own rules; employees and system users are "operator" and act by their TMF672 rights */
   role: "operator" | "system";
   functions?: string[]; roleName?: string;
+  /** a subscriber signed in to the app: the permanent id of his TMF720 DigitalIdentity and the confirmed login phone (+7XXXXXXXXXX) */
+  identityId?: string | null; loginPhone?: string;
 }
 const als = new AsyncLocalStorage<Operator>();
 const SYSTEM: Operator = { id: "system", name: "Система", role: "system" };

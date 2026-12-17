@@ -32,7 +32,9 @@ import { registerOfferingLifecycleHooks } from "./offeringLifecycle.ts";
 import { registerPriceApprovalHooks } from "./priceApproval.ts";
 import { checkServiceQualification, validateAddress } from "./places.ts";
 import { bookAppointment, searchTimeSlot } from "./appointments.ts";
+import { onWfmCompleted, techBookAppointment, techReleaseBooking, techSearchTimeSlot, wfmTech } from "./wfmTech.ts";
 import { ensureCustomerLink, resolveCustomer } from "./parties.ts";
+import { afterPartyCreate, guardCustomerCreate, guardPartyCreate } from "./identity.ts";
 import { registerPaymentMethodHooks } from "./paymethods.ts";
 import { checkPermission } from "./staff.ts";
 
@@ -112,14 +114,23 @@ export function registerHooks() {
   // TMF672: "may this user do that?" — the answer in characteristic permissionGranted, state done
   repo.on("TMF672", "/checkPermission", "beforeCreate", (doc) => { const a: any = actor(); checkPermission(doc, a.login ? a : undefined); });
   repo.on("TMF645", "/checkServiceQualification", "beforeCreate", (doc) => checkServiceQualification(doc));
-  repo.on("TMF646", "/searchTimeSlot", "beforeCreate", (doc) => searchTimeSlot(doc));
-  repo.on("TMF646", "/appointment", "beforeCreate", (doc) => bookAppointment(doc));
+  // the visit time: billing's own grid (WFM_MODE=own) or WFM of the tech module (WFM_MODE=tech, TMF646 there — wfmTech.ts)
+  // абоненту — только время: исполнитель и сведения о распределении не раскрываются (ТЗ 13.12; эндпоинт открыт без входа). Исполнителя закрепляет бронь в WFM.
+  repo.on("TMF646", "/searchTimeSlot", "beforeCreate", async (doc) => { await (wfmTech() ? techSearchTimeSlot(doc) : searchTimeSlot(doc)); for (const s of doc.availableTimeSlot ?? []) delete s.relatedParty; });
+  repo.on("TMF646", "/appointment", "beforeCreate", (doc) => (wfmTech() ? techBookAppointment(doc) : bookAppointment(doc)));
+  // визит отменён в CRM до заказа — WFM снимает бронь времени (исполнитель снова свободен)
+  repo.on("TMF646", "/appointment", "afterPatch", (doc) => { if (wfmTech() && doc?.status === "cancelled") void techReleaseBooking(doc); });
+  onWfmCompleted(activateAfterInstallation);
   // a TMF629 Customer created through the API (CRM / subscriber app) gets its billing link
   repo.on("TMF629", "/customer", "afterCreate", (doc) => { ensureCustomerLink(doc.id); });
   // readable sequential ids for parties and roles created through the API
-  repo.on("TMF632", "/individual", "beforeCreate", (doc) => { doc.id = seqId("IND", 4); doc.status ??= "initialized"; });
-  repo.on("TMF632", "/organization", "beforeCreate", (doc) => { doc.id = seqId("ORG", 4); doc.status ??= "initialized"; });
-  repo.on("TMF629", "/customer", "beforeCreate", (doc) => { doc.id = seqId("CUST", 4); doc.status ??= "Approved"; });
+  // one server-side identification for every channel (identity.ts): phones to +7XXXXXXXXXX, no second party with the same ИИН/БИН,
+  // the app registers only its own confirmed number, once; one Customer role per party
+  repo.on("TMF632", "/individual", "beforeCreate", (doc) => { guardPartyCreate(doc, "Individual"); doc.id = seqId("IND", 4); doc.status ??= "initialized"; });
+  repo.on("TMF632", "/organization", "beforeCreate", (doc) => { guardPartyCreate(doc, "Organization"); doc.id = seqId("ORG", 4); doc.status ??= "initialized"; });
+  repo.on("TMF632", "/individual", "afterCreate", (doc) => { afterPartyCreate(doc, "Individual"); });
+  repo.on("TMF632", "/organization", "afterCreate", (doc) => { afterPartyCreate(doc, "Organization"); });
+  repo.on("TMF629", "/customer", "beforeCreate", (doc) => { guardCustomerCreate(doc); doc.id = seqId("CUST", 4); doc.status ??= "Approved"; });
   // TMF621: a customer's request to support — the server numbers it and sets the dates; it starts «acknowledged»
   repo.on("TMF621", "/troubleTicket", "beforeCreate", (doc) => { doc.id = seqId("TT"); doc.status ??= "acknowledged"; doc.creationDate = clock.nowIso(); doc.lastUpdate = doc.creationDate; doc.statusChangeDate = doc.creationDate; });
   // TMF621: the operator answers (note) and moves the status; the history goes to statusChange, a reply reaches the customer (TMF681 when he has an account)

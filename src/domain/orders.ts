@@ -12,12 +12,14 @@
  * Orders without a productOffering (e.g. the official CTK payloads) are stored as plain TMF622 resources.
  */
 import { clock, isDate, localDateTime } from "../clock.ts";
-import { all, run, seqId } from "../db.ts";
+import { afterCommit, all, one, run, seqId } from "../db.ts";
 import { hrefOf, repo, TmfError } from "../engine/repo.ts";
 import { fmt, money } from "../money.ts";
-import { balances, charOf, connectTariff, dateOf, getAccount, getCustomer, neverPaid, productDoc, syncAccount } from "./accounts.ts";
-import { monthlyNeed } from "./cycle.ts";
-import { isOption, oneTimePrices, priceOn, productPriceOn, mustOffering, offeringTerms, termOf, testSaleScope } from "./catalog.ts";
+import { balances, charOf, connectTariff, dateOf, getAccount, getCustomer, neverPaid, productDoc, productsOf, syncAccount } from "./accounts.ts";
+import { monthlyNeed, monthlyOf } from "./cycle.ts";
+import { dueDateOf, postCycleOf } from "./billing.ts";
+import { addDays } from "../clock.ts";
+import { isOption, oneTimePrices, priceOn, productPriceOn, mustOffering, offeringTerms, profileOf, termOf, testSaleScope, trialDaysOf } from "./catalog.ts";
 import { isTestChannel } from "./offeringLifecycle.ts";
 import { requirePermission } from "../actor.ts";
 import { helperQuote, SB_SIM, SB_TV } from "./quote.ts";
@@ -30,7 +32,8 @@ import { addressRef, qualify } from "./places.ts";
 import { ontBySerial } from "./coverage.ts";
 import { takeoverCompleted, takeoverGate } from "./takeover-gate.ts";
 import { AP, appointmentDate, patchAppointment, slotLabel } from "./appointments.ts";
-import { cancelWO, createInstallationWO, installerOfWO, rejectedOf, stageOf, testView, workOrderOfProduct, WO_STAGES } from "./workorders.ts";
+import { cancelWO, createInstallationWO, installerOfWO, isTechMirror, rejectedOf, stageOf, testView, workOrderOfProduct, WO_STAGES } from "./workorders.ts";
+import { techCancelOrder, techCancelWorkOrder, techCreateWorkOrder, techRegisterOrder, wfmTech } from "./wfmTech.ts";
 export { WO_STAGES };
 
 const unprocessable = (msg: string, code: string) => new TmfError(422, msg, "Unprocessable Entity", code);
@@ -108,7 +111,7 @@ export function registerOrderHooks() {
     if (!accountId) {
       const party = (doc.relatedParty ?? []).find((p: any) => /customer/i.test(p.role ?? "") || p["@referredType"] === "Customer") ?? doc.relatedParty?.[0];
       if (!party) throw unprocessable("Укажите клиента: relatedParty (Customer TMF629 или Individual/Organization TMF632) или billingAccount", "CUSTOMER_REQUIRED");
-      const customerId = resolveCustomer(party, { phone: doc.notificationContact });
+      const customerId = resolveCustomer(party, { phone: doc.notificationContact }, "order");
       const type = String(chars.paymentType ?? "prepaid");
       if (!["prepaid", "postpaid"].includes(type)) throw unprocessable("paymentType: prepaid | postpaid", "INVALID_ACCOUNT_TYPE");
       const acc = await repo.create(C.account[0], C.account[1], { name: getCustomer(customerId)!.name, accountType: type, description: "Открыт по заказу TMF622", relatedParty: [customerRef(customerId)] });
@@ -124,9 +127,19 @@ export function registerOrderHooks() {
     doc.id = seqId("SO");
     const accRef = ref(C.account, acc.id, `${acc.id} · ${cust.name}`, "BillingAccount");
     let recurring = 0, oneTime = 0;
-    for (const { item: i, placeId, apt } of plan) {
+    for (const pl of plan) {
+      const { item: i, placeId } = pl;
+      let apt = pl.apt;
       const c = Object.fromEntries((i.product?.productCharacteristic ?? []).map((x: any) => [x.name, x.value]));
-      const product = connectTariff(acc.id, String(i.productOffering.id), date, c.techOrderId ? String(c.techOrderId) : undefined);
+      // WFM_MODE=tech: the visit goes to WFM of the tech module — first its service order (ORD-…) for the address (TMF641 chain of the
+      // package: CRM order → OSS service order → WFM work order), so the subscription is linked to it from the start (techOrderId)
+      const tw = wfmTech() && placeId && c.installationType !== "selfInstall"
+        ? await techRegisterOrder({ ord: String(c.techOrderId ?? `ORD-${doc.id}`), placeId, flat: c.flat != null ? String(c.flat) : null, customer: cust.name,
+          // prepaid first connection (13.12): the line comes up on Welcome 1 Mbit/s; the tariff profile goes to OSS after the payment
+          tariff: acc.payment_type === "prepaid" && !productsOf(acc.id).some((x: any) => x.startDate) && (priceOn(String(i.productOffering.id), date)?.amountMinor ?? 0) > 0
+            // линия поднимается на Welcome, а совместимость ONT проверяется по целевому профилю тарифа («WELCOME-1M>BB-500», 14.12)
+            ? `WELCOME-1M>${profileOf(mustOffering(String(i.productOffering.id))) ?? ""}` : String(i.productOffering.id) }) : undefined;
+      const product = connectTariff(acc.id, String(i.productOffering.id), date, tw?.ord ?? (c.techOrderId ? String(c.techOrderId) : undefined));
       const q = placeId ? qualify(placeId) : undefined;
       const cabinet = q?.address?.route?.cabinet;
       // ONT preinstalled by the developer: the subscriber activates it by its QR code — no work order, no installer visit
@@ -158,7 +171,7 @@ export function registerOrderHooks() {
           { name: "installationType", value: "selfInstall", valueType: "string" }, { name: "ontSerial", value: ont!.serial, valueType: "string" }, ...(ont!.flat ? [{ name: "flat", value: ont!.flat, valueType: "string" }] : []),
           ...(c.wifiSsid ? [{ name: "wifiSsid", value: String(c.wifiSsid).slice(0, 32), valueType: "string" }] : []), ...(c.wifiPasswordSet ? [{ name: "wifiPasswordSet", value: true, valueType: "boolean" }] : [])] } : {}),
         ...(placeId ? { place: [addressRef(placeId)] } : {}),
-        ...(cabinet ? { realizingResource: [{ id: cabinet, name: cabinet, "@referredType": "PhysicalResource" }] } : {}),
+        ...(cabinet ? { realizingResource: [{ id: cabinet, name: q?.address?.route?.cabinetName ?? cabinet, "@referredType": "PhysicalResource" }] } : {}),
         productOrderItem: [{ productOrderId: doc.id, orderItemId: String(i.id), orderItemAction: "add", role: "installation", "@referredType": "ProductOrderItem" }],
       };
       if (geo) (updated as any).productCharacteristic = [...((updated as any).productCharacteristic ?? product.productCharacteristic ?? []).filter((x: any) => !["geoLocation", "geoAccuracyM"].includes(x.name)),
@@ -166,7 +179,14 @@ export function registerOrderHooks() {
       if (term != null) (updated as any).productCharacteristic = [...((updated as any).productCharacteristic ?? []).filter((x: any) => x.name !== "contractTermMonths"), { name: "contractTermMonths", value: term, valueType: "number" }];
       repo.upsert(C.product[0], C.product[1], updated);
       if (self) takeoverCompleted(ont!.serial, doc.id);
-      const woId = self ? undefined : createInstallationWO({ product: updated, orderId: doc.id, orderItemId: String(i.id), accountId: acc.id, customerId: cust.id, addressId: placeId, appointmentId: apt?.id, techOrderId: c.techOrderId ? String(c.techOrderId) : undefined });
+      let woId: string | undefined;
+      if (tw && !self) {
+        // TMF697 in WFM (auto-assigned by its score) + TMF646 at the chosen time; billing keeps mirrors with the same ids
+        const r = await techCreateWorkOrder({ ord: tw.ord, addressId: tw.addressId, product: updated, orderId: doc.id, orderItemId: String(i.id), accountId: acc.id, customerId: cust.id, customerName: cust.name,
+          phone: doc.notificationContact ? String(doc.notificationContact) : cust.phone ?? undefined, placeId: placeId!, apt });
+        woId = r.workOrder;
+        if (r.appointment) apt = r.appointment;
+      } else if (!self) woId = createInstallationWO({ product: updated, orderId: doc.id, orderItemId: String(i.id), accountId: acc.id, customerId: cust.id, addressId: placeId, appointmentId: apt?.id, techOrderId: c.techOrderId ? String(c.techOrderId) : undefined });
       journal(acc.id, "ORDER", `Заказ ${doc.id}: «${product.name}» с ${date}${apt ? ` (${slotLabel(apt)})` : ""}${q?.address ? `, ${q.address.name}` : ""}${self ? `${ont!.flat ? `, кв. ${ont!.flat}` : ""}; ONT ${ont!.serial} установлен застройщиком — без выезда инсталлятора, активация после оплаты${c.wifiSsid ? `; Wi-Fi «${c.wifiSsid}»${c.wifiPasswordSet ? ", пароль абонента передан на ONT" : ""}` : ""}${otp ? "; телефон подтверждён SMS-кодом" : ""}` : `; наряд ${woId}${otp ? "; телефон подтверждён SMS-кодом" : ""}`}`, { refType: "ProductOrder", refId: doc.id });
       const price = priceOn(String(i.productOffering.id), date, term)?.amountMinor ?? 0;
       const ot = oneTimePrices(String(i.productOffering.id)).reduce((a, x) => a + x.amountMinor, 0);
@@ -178,8 +198,10 @@ export function registerOrderHooks() {
       if (kids.length) {
         const sims = kids.filter((k: any) => k.productOffering.id === SB_SIM).length, tvs = kids.filter((k: any) => k.productOffering.id === SB_TV).length;
         if (tvs > 1) throw unprocessable("ТВ+ подключается один раз", "OPTION_LIMIT");
-        if (sims + tvs !== kids.length) throw unprocessable("К интернету подключаются только ТВ+ и SIM-карты", "OPTIONS_NOT_ALLOWED");
-        const qt = helperQuote({ offeringId: String(i.productOffering.id), sims, tv: tvs > 0, date, termMonths: term });
+        // 15.12: the other options of the catalog (created in the CRM) — checked by the same quote: on sale, allowed on the tariff, quantity
+        const xs = new Map<string, number>();
+        for (const k of kids) { const id = String(k.productOffering.id); if (id !== SB_SIM && id !== SB_TV) xs.set(id, (xs.get(id) ?? 0) + 1); }
+        const qt = helperQuote({ offeringId: String(i.productOffering.id), sims, tv: tvs > 0, date, termMonths: term, extras: [...xs].map(([offeringId, quantity]) => ({ offeringId, quantity })) });
         for (const k of kids) {
           const kp = productDoc({ id: seqId("PRD"), offeringId: String(k.productOffering.id), accountId: acc.id, requestedDate: date, status: "pendingActive",
             relationship: [{ relationshipType: "reliesOn", product: ref(C.product, product.id, product.name) }] });
@@ -191,7 +213,7 @@ export function registerOrderHooks() {
           Object.assign(k, { state: "inProgress", billingAccount: accRef, product: { id: kp.id, href: (kp as any).href, name: kp.name, "@referredType": "Product" },
             itemPrice: [{ name: "Абонентская плата", priceType: "recurring", recurringChargePeriod: "month", price: { taxIncludedAmount: money(kPrice) } }] });
         }
-        journal(acc.id, "ORDER", `Заказ ${doc.id}: к «${product.name}» — ${[tvs ? "ТВ+" : "", sims ? `${sims} SIM` : ""].filter(Boolean).join(" и ")}; итого ${fmt(qt.totalMinor)}/мес${qt.trialDays ? `, ТВ+ первые ${qt.trialDays} дней бесплатно` : ""}`, { refType: "ProductOrder", refId: doc.id });
+        journal(acc.id, "ORDER", `Заказ ${doc.id}: к «${product.name}» — ${[tvs ? "ТВ+" : "", sims ? `${sims} SIM` : "", ...[...xs].map(([id, n]) => `${repo.get(C.offering[0], C.offering[1], id)?.name ?? id}${n > 1 ? ` × ${n}` : ""}`)].filter(Boolean).join(" и ")}; итого ${fmt(qt.totalMinor)}/мес${qt.trialDays ? `, ТВ+ первые ${qt.trialDays} дней бесплатно` : ""}`, { refType: "ProductOrder", refId: doc.id });
       }
       Object.assign(i, {
         state: "inProgress", billingAccount: accRef,
@@ -258,6 +280,10 @@ export function registerOrderHooks() {
       run("UPDATE oss_event SET status='failed', last_error=?, next_attempt=NULL WHERE product_id=? AND action='activate' AND status='sent'", `Отменено: заказ ${order.id} — ${why}`, p.id);
       const w = workOrderOfProduct(p.id);
       cancelWO(w, `заказ ${order.id} отменён: ${why}`);
+      // the OSS order cascades by itself (port, ONT return or ONT stays, WFM work order); without an OSS order — only the WFM work order
+      const techOrd = charOf(p, "techOrderId");
+      if (techOrd && wfmTech()) afterCommit(() => { void techCancelOrder(String(techOrd), `Заказ ${order.id} отменён в CRM: ${why}`, w && isTechMirror(w) ? w.id : undefined); });
+      else if (w && isTechMirror(w)) afterCommit(() => { void techCancelWorkOrder(w.id, `Заказ ${order.id} отменён в CRM: ${why}`); });
       journal(p.billingAccount.id, "ORDER", `Заказ ${order.id} отменён (${why}): подписка ${p.id} не активирована — начислений нет; наряд ${w?.id ?? "—"} и визит отменены`, { refType: "ProductOrder", refId: order.id });
       syncAccount(p.billingAccount.id);
     }
@@ -291,10 +317,53 @@ function visitNote(w: any, stage: string) {
   if (!t) return STAGE_NOTE[stage];
   if (w.state === "held") return "на линии причина на стороне сети — разбирает оператор центра управления";
   return t.state === "running" ? `идёт подключение: система проверяет связь (попытка ${t.attempts} из ${t.maxAttempts})`
-    : t.state === "failed" ? "инсталлятор устраняет неисправность на линии" : "связь проверена — инсталлятор закрывает наряд";
+    : t.state === "failed" ? "Инсталлятор завершает настройку подключения. Мы сообщим, когда интернет будет готов." : "связь проверена — инсталлятор закрывает наряд";
 }
 
 /** order tracker (subscriber app, console): built from TMF622 + TMF697 + TMF646 + TMF637 */
+/** what the first prepaid debit of an order will take: every product of the order at today's price, minus the promotion; ТВ+ in its trial — 0 */
+export function firstPaymentOf(o: any) {
+  return linkedProducts(o).reduce((a: number, x: any) => a + (x.productOffering?.id === SB_TV && trialDaysOf(SB_TV) >= 30 ? 0 : monthlyOf(x, clock.today())), 0);
+}
+/** prepaid new connection (13.12): техготовность → счёт на предоплату → ожидается оплата / оплата поступила → тариф в OSS → начисления.
+ *  Read from the product (TMF637 characteristics written by access.techReady / tryPrepayActivation), the OSS command and the charges. */
+const dm = (iso?: string) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)} ${iso.slice(11, 16)}` : "");   // clock.nowIso — local time with offset
+function prepaidSteps(p: any, need: number) {
+  const accountId = p.billingAccount.id;
+  const ready = charOf(p, "techReadyAt") as string | undefined, reqAt = charOf(p, "prepayRequestedAt") as string | undefined, paidAt = charOf(p, "prepayPaidAt") as string | undefined;
+  const activated = !!p.startDate, charged = activated && !neverPaid(p.id);
+  const amount = Number(charOf(p, "prepayNeedMinor") ?? need);
+  const cmd = one<any>("SELECT status, last_error FROM oss_event WHERE product_id=? AND action='activate' AND command='profile_change' ORDER BY created DESC, id DESC LIMIT 1", p.id);
+  const failed = !activated && cmd?.status === "failed";
+  const short = Math.max(0, amount - balances(accountId).available);
+  return [
+    { key: "ready", title: "Техническая готовность", done: !!ready || activated, at: ready, note: ready ? `ONT на линии · ${dm(ready)} · до оплаты 1 Мбит/с` : undefined },
+    { key: "invoice", title: `Счёт на предоплату ${fmt(amount)}`, done: !!reqAt || activated, at: reqAt, note: reqAt ? `за первый месяц · ${dm(reqAt)}` : undefined },
+    { key: "paid", title: paidAt || activated ? "Оплата поступила" : "Ожидается оплата", done: !!paidAt || activated, at: paidAt,
+      note: paidAt ? `${fmt(Number(charOf(p, "prepayPaidMinor") ?? amount))} · ${dm(paidAt)}` : ready ? (short ? `пополните баланс на ${fmt(short)} — тариф включится сразу` : "проверяем баланс") : undefined },
+    { key: "activated", title: activated ? `Тариф включён в OSS ${charOf(p, "activationDate")}` : failed ? "Ошибка активации — устраняем" : "Активация тарифа в OSS", done: activated, bad: failed || undefined,
+      note: failed ? "OSS не подтвердила — повторяем автоматически, деньги не списаны" : paidAt && !activated ? "OSS включает профиль тарифа — несколько секунд" : undefined },
+    { key: "charges", title: "Начисления начаты", done: charged, note: charged ? `с ${charOf(p, "activationDate")} · ${fmt(amount)} за месяц` : undefined },
+  ];
+}
+/** postpaid (13.12): подключение → начисления с дня подключения → конец расчётного месяца → счёт TMF678 → оплата (TMF676) */
+function postpaidSteps(p: any) {
+  const accountId = p.billingAccount.id, activated = !!p.startDate, act = charOf(p, "activationDate") as string | undefined;
+  const d = (x?: string) => (x ? x.split("-").reverse().join(".") : "");
+  const cyc = activated ? postCycleOf(accountId) : null;
+  const bill = one<any>("SELECT id, amount_minor, bill_date, due_date, period_end FROM bill WHERE account_id=? ORDER BY bill_date, id LIMIT 1", accountId);
+  const paid = bill ? one<any>("SELECT COALESCE(SUM(amount_minor),0) a FROM allocation WHERE bill_id=? AND reversed_at IS NULL", bill.id)?.a ?? 0 : 0;
+  const end = bill?.period_end ?? cyc?.end;
+  const billDate = bill?.bill_date ?? (end ? addDays(end, 1) : undefined);
+  const due = bill?.due_date ?? (billDate ? dueDateOf(billDate) : undefined);
+  return [
+    { key: "activated", title: activated ? `Интернет подключён ${act}` : "Активация в сети", done: activated, note: !activated ? "OSS включает порт — несколько секунд" : undefined },
+    { key: "charges", title: "Начисления начаты", done: activated, note: activated ? `с ${d(act)} · постоплата, до счёта платить не нужно` : undefined },
+    { key: "period", title: end ? `Расчётный месяц до ${d(end)}` : "Расчётный месяц", done: !!end && clock.today() > end },
+    { key: "bill", title: bill ? `Счёт ${bill.id} · ${fmt(bill.amount_minor)}` : billDate ? `Счёт ${d(billDate)}` : "Счёт после расчётного месяца", done: !!bill },
+    { key: "paidpost", title: bill && paid >= bill.amount_minor ? "Оплата поступила" : "Оплата счёта", done: !!bill && paid >= bill.amount_minor, note: due ? `оплатить до ${d(due)}` : undefined },
+  ];
+}
 export function orderTracker(orderId: string) {
   const o = repo.get(C.order[0], C.order[1], orderId);
   if (!o) throw new TmfError(404, `Заказ ${orderId} не найден`, "Not Found", "NOT_FOUND");
@@ -305,31 +374,45 @@ export function orderTracker(orderId: string) {
   const activated = !!p?.startDate;
   if (charOf(p, "installationType") === "selfInstall") {
     const price = p?.productOffering?.id ? productPriceOn(p, p.productOffering.id, clock.today())?.amountMinor ?? 0 : 0;
+    const prepaidSI = o.billingAccount?.id ? getAccount(o.billingAccount.id)?.payment_type === "prepaid" : false;
     const paid = activated || (o.billingAccount?.id ? balances(o.billingAccount.id).wallet >= price : false);
+    // postpaid (кредит): nothing is paid before the connection — the month runs from the connection day, the bill on the next day (10.12)
+    const cyc = !prepaidSI && activated && o.billingAccount?.id ? postCycleOf(o.billingAccount.id) : null;
+    const billDate = cyc ? addDays(cyc.end, 1) : undefined;
+    const payStep = !price ? { key: "paid", title: "Welcome · 1 Мбит/с — без оплаты", done: true, note: "бесплатно и без срока, пока ONT дома" }
+      : prepaidSI ? { key: "paid", title: "Оплата первого месяца", done: paid, note: paid ? "аванс за месяц поступил" : `пополните баланс на ${fmt(price)} — тариф включится после оплаты` }
+      : { key: "postpaid", title: "Постоплата: оплата после расчётного месяца", done: activated, note: billDate ? `первый счёт ${billDate.split("-").reverse().join(".")}, оплатить до ${dueDateOf(billDate).split("-").reverse().join(".")}` : "расчётный месяц начнётся со дня подключения" };
+    // prepaid paid tariff: the 13.12 sequence (QR skips the visit); an old line activated before the gate keeps the short form
+    const gatedSI = prepaidSI && price > 0 && (!!charOf(p, "techReadyAt") || !activated);
     const steps = [
       { key: "accepted", title: "Заказ принят", done: true, at: o.orderDate },
       { key: "ont", title: `ONT ${charOf(p, "ontSerial")} найден по QR-коду`, done: true, note: `${charOf(p, "flat") ? `кв. ${charOf(p, "flat")} · установлен застройщиком` : "установлен в доме заранее"}, инсталлятор не нужен` },
-      price ? { key: "paid", title: "Оплата первого месяца", done: paid } : { key: "paid", title: "Welcome · 1 Мбит/с — без оплаты", done: true, note: "бесплатно и без срока, пока ONT дома" },
+      ...(gatedSI ? prepaidSteps(p, firstPaymentOf(o)) : !prepaidSI && price > 0 ? postpaidSteps(p) : [payStep,
+        { key: "activated", title: activated ? `Интернет подключён ${charOf(p, "activationDate")}` : "Активация в сети", done: activated, note: (paid || !prepaidSI) && !activated ? "OSS включает порт — несколько секунд" : undefined }]),
       ...(charOf(p, "wifiSsid") ? [{ key: "wifi", title: `Wi-Fi «${charOf(p, "wifiSsid")}»`, done: true, note: charOf(p, "wifiPasswordSet") ? "свой пароль передан на ONT" : "пароль — с наклейки ONT" }] : []),
-      { key: "activated", title: activated ? `Интернет подключён ${charOf(p, "activationDate")}` : "Активация в сети", done: activated, note: paid && !activated ? "OSS включает порт — несколько секунд" : undefined },
     ];
-    return { id: o.id, state: o.state, account: o.billingAccount?.id, kind: "selfInstall", product: p ? { id: p.id, name: p.name, status: p.status } : undefined, ontSerial: charOf(p, "ontSerial"), orderTotalPrice: o.orderTotalPrice, steps };
+    return { id: o.id, state: o.state, account: o.billingAccount?.id, kind: "selfInstall", paymentType: prepaidSI ? "prepaid" : "postpaid", product: p ? { id: p.id, name: p.name, status: p.status } : undefined, ontSerial: charOf(p, "ontSerial"), orderTotalPrice: o.orderTotalPrice, steps };
   }
   const stage = stageOf(w);
   const prepaid = o.billingAccount?.id ? getAccount(o.billingAccount.id)?.payment_type === "prepaid" : false;
   const paidOnce = !!p && !neverPaid(p.id);
-  const month = o.billingAccount?.id && prepaid ? monthlyNeed(o.billingAccount.id) || (p?.productOffering?.id ? productPriceOn(p, p.productOffering.id, clock.today())?.amountMinor ?? 0 : 0) : 0;
+  // the first payment = ALL subscriptions of the order (internet + SIM + ТВ+) with the running promotion and the ТВ+ trial —
+  // the same server rule as the debit (cycle.monthlyOf); before 13.12 it took the internet alone at the full price (7 999 instead of 9 779)
+  const month = o.billingAccount?.id && prepaid ? (paidOnce ? monthlyNeed(o.billingAccount.id) : firstPaymentOf(o)) : 0;
   const swap = rejectedOf(w).at(-1);
   const steps = [
     { key: "accepted", title: "Заказ принят", done: true, at: o.orderDate },
     { key: "assigned", title: inst ? `Инсталлятор назначен: ${inst.name}` : "Назначение инсталлятора", done: !!inst, note: inst ? (swap ? `${swap.description} — система сразу назначила замену` : `наряд ${w.id} · рейтинг ${inst.rating} · ${inst.phone ?? ""}`) : undefined },
     { key: "visit", title: `Визит ${apt ? `${appointmentDate(apt)}, ${slotLabel(apt)}` : charOf(p, "requestedStartDate") ?? ""}`, done: w?.state === "completed", note: w?.state === "completed" ? `монтаж выполнен ${String(w.completionDate ?? "").slice(0, 10)}` : visitNote(w, stage) },
-    // prepaid (аванс): the visit → the payment for the internet → «Интернет подключён» (the user, 10.12); access itself follows §6.2 (23:59, then 1 Mbit/s)
-    ...(prepaid ? [{ key: "paid", title: "Оплата за интернет", done: paidOnce, note: paidOnce ? "первый месяц оплачен" : w?.state === "completed" ? `пополните баланс на ${fmt(month)} — первое списание включит тариф` : `${fmt(month)} за первый месяц` }] : []),
-    { key: "activated", title: activated && (!prepaid || paidOnce) ? `Интернет подключён ${charOf(p, "activationDate")}` : "Активация услуги", done: activated && (!prepaid || paidOnce) },
+    // prepaid (аванс), 13.12: монтаж → техготовность → счёт → оплата → тариф в OSS → начисления (no commercial profile before the payment);
+    // a line activated before the gate existed keeps the 10.12 form
+    ...(prepaid && month > 0 && p && (!!charOf(p, "techReadyAt") || !activated) ? prepaidSteps(p, month)
+      : !prepaid && p ? postpaidSteps(p)
+      : [...(prepaid ? [{ key: "paid", title: "Оплата за интернет", done: paidOnce, note: paidOnce ? "первый месяц оплачен" : `${fmt(month)} за первый месяц` }] : []),
+        { key: "activated", title: activated && (!prepaid || paidOnce) ? `Интернет подключён ${charOf(p, "activationDate")}` : "Активация услуги", done: activated && (!prepaid || paidOnce) }]),
   ];
   return { id: o.id, state: o.state, account: o.billingAccount?.id, product: p ? { id: p.id, name: p.name, status: p.status } : undefined,
-    kind: "technicianVisit", stage, installer: inst ? { id: inst.id, name: inst.name, phone: inst.phone, rating: inst.rating, kind: inst.kind } : undefined,
+    kind: "technicianVisit", paymentType: prepaid ? "prepaid" : "postpaid", firstMonthMinor: prepaid ? month : undefined, stage, installer: inst ? { id: inst.id, name: inst.name, phone: inst.phone, rating: inst.rating, kind: inst.kind } : undefined,
     workOrder: w ? { id: w.id, state: w.state } : undefined, test: w && stage === "onSite" ? testView(w) : null, appointment: apt ? { id: apt.id, status: apt.status, validFor: apt.validFor } : undefined, orderTotalPrice: o.orderTotalPrice, steps };
 }
 

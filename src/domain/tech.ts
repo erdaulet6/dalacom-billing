@@ -6,16 +6,19 @@
  *    A pending "activate" OSS command for that order is confirmed with the real activation date → charging starts (TMFS005).
  *  - commands to the module are sent by the OSS queue (access.ts, channel "tech").
  */
+import { charOf } from "./accounts.ts";
 import { OSS } from "../config.ts";
 import { localDate } from "../clock.ts";
 import { getSetting, one, run, setSetting, tx } from "../db.ts";
 import { journal } from "./common.ts";
 import { confirm } from "./access.ts";
-import { assignInstaller, createInstallationWO, workOrderOfProduct } from "./workorders.ts";
+import { assignInstaller, createInstallationWO, isTechMirror, workOrderOfProduct } from "./workorders.ts";
 import { getAccount } from "./accounts.ts";
 import { installerView } from "./parties.ts";
 import { repo } from "../engine/repo.ts";
+import { notifyOutage } from "./tmfoss.ts";
 import { C } from "./common.ts";
+import { refreshTechLines } from "./techLines.ts";
 
 export const techState = { online: false, checkedAt: "", lastError: "" as string | null, lastPoll: "", received: 0, applied: 0, url: OSS.techUrl };
 
@@ -32,11 +35,19 @@ export async function techHealth() {
   return techState;
 }
 
-/** read new activation results from the tech module's bus and confirm matching activation commands */
+/** 15.12: one poll at a time — a slow answer must not let the next round read later offsets and apply them out of order */
+let polling = false;
 export async function pollTechBus() {
+  if (polling) return;
+  polling = true;
+  try { await pollTechBusOnce(); } finally { polling = false; }
+}
+/** read new activation results from the tech module's bus and confirm matching activation commands */
+async function pollTechBusOnce() {
   if (OSS.mode !== "tech") return;
   await techHealth();
   if (!techState.online) return;
+  await refreshTechLines();   // the lines OSS holds for orders — the map must not offer an address that is already connected
   let feed: any;
   try {
     const r = await fetch(`${OSS.techUrl}/api/bus/dalacom.service.inventory?group=billing&commit=true&limit=100`, { signal: AbortSignal.timeout(4000) });
@@ -51,8 +62,25 @@ export async function pollTechBus() {
       const ev = m.event ?? {};
       const res = ev.event?.resource ?? {};
       if (ev.title === "terminal_issued" && res.order_id && res.installer) await tx(() => setSetting(`tech.installer.${String(res.order_id).toUpperCase()}`, String(res.installer)));
+      // 13.12: the ONT of a disconnected subscriber — dismantle work order, removed by the installer, received, diagnosed (the stand and CRM see it)
+      if (["dismantle_requested", "terminal_dismantled", "terminal_received_back", "terminal_diagnosed"].includes(ev.title)) {
+        const serial = String(res.id ?? res.ont_serial ?? "").toUpperCase();
+        const p = serial ? repo.list(C.product[0], C.product[1], (x: any) => String(charOf(x, "ontSerial") ?? "").toUpperCase() === serial).at(-1) : undefined;
+        if (p?.billingAccount?.id) await tx(() => journal(p.billingAccount.id, "DISMANTLE", `ТЕХУЧЁТ DALACOM: ${ev.description ?? ev.title}`, { refType: "Product", refId: p.id }));
+      }
     }
   } catch { /* resource topic is optional for billing */ }
+  // a mass outage (TMF656 on dalacom.service.problem): OSS asks CRM to tell the subscribers behind the failed element — and later that it is over
+  try {
+    const pr = await fetch(`${OSS.techUrl}/api/bus/dalacom.service.problem?group=billing&commit=true&limit=100`, { signal: AbortSignal.timeout(4000) });
+    const pf: any = await pr.json();
+    for (const m of pf?.messages ?? pf?.data?.messages ?? []) {
+      const ev = m.event ?? {};
+      if (ev.title !== "problem_customer_notice") continue;
+      const sp = ev.event?.serviceProblem?.serviceProblem ?? ev.event?.serviceProblem;
+      if (sp?.id) await notifyOutage(sp);
+    }
+  } catch { /* the problem topic is optional: no outage news this round */ }
   const messages = feed?.messages ?? feed?.data?.messages ?? [];
   for (const m of messages) {
     techState.received++;
@@ -60,15 +88,17 @@ export async function pollTechBus() {
     const kind = ev.title as string;
     const order = ev.event?.service?.order_id ?? m.key;
     if (!order || !["activation_succeeded", "activation_failed"].includes(kind)) continue;
-    const cmd = one<any>("SELECT * FROM oss_event WHERE action='activate' AND command='activate' AND status='sent' AND upper(tech_order_id)=upper(?) ORDER BY created LIMIT 1", order);
-    if (!cmd) continue;
+    // a failed attempt of the acceptance test does not close the activation: OSS retries, the installer fixes and retests
+    // (handoff2: «до 3 попыток», «Исправил — повторить тест») — a later activation_succeeded still confirms it
+    const cmd = one<any>("SELECT * FROM oss_event WHERE action='activate' AND command='activate' AND status IN ('sent','failed') AND upper(tech_order_id)=upper(?) ORDER BY created LIMIT 1", order);
+    if (!cmd || (cmd.status === "failed" && ["cancelled", "terminated"].includes(repo.get(C.product[0], C.product[1], cmd.product_id ?? "")?.status))) continue;
     if (kind === "activation_succeeded") {
       // WFM fact from the tech module (terminal_issued: ONT issued to INST-xx): the installer of the TMF697 work order
       const inst = getSetting(`tech.installer.${String(order).toUpperCase()}`);
       const p = cmd.product_id ? repo.get(C.product[0], C.product[1], cmd.product_id) : undefined;
       if (inst && p && installerView(inst)) await tx(() => {
         const w = workOrderOfProduct(p.id);
-        if (w) assignInstaller(w, inst);
+        if (w) { if (!isTechMirror(w)) assignInstaller(w, inst); }   // a WFM work order already names its installer
         else createInstallationWO({ product: p, accountId: p.billingAccount.id, customerId: getAccount(p.billingAccount.id)!.customer_id, installerId: inst, techOrderId: String(order).toUpperCase() });
       });
       const date = localDate(new Date(ev.eventTime ?? Date.now()));

@@ -1,6 +1,6 @@
 /* DALACOM layer for the Manshuk GPON map:
  *  - every house card gets a "DALACOM" block: can this house be connected, and a button that opens the subscriber app
- *    with the address already chosen (/app/?addr=MNS-<house>);
+ *    with the address already chosen (/app/?addr=ADDR-MNS-NNN — the house id of the ВПТС scheme);
  *  - houses with DALACOM subscribers are painted (active / waiting for the installer / speed lowered) — no personal data;
  *  - a header badge with live counts; the layer refreshes on billing events (SSE).
  * The original map stays untouched: scripts/import-map.ts adds only the hooks this file listens to. */
@@ -24,6 +24,12 @@
   // ?sub=1 — the subscriber's map tab: only houses, roads and village places; no cables, cabinets, poles, outage labels or own
   // search and card (the app draws its own search and house sheet over the map and listens to "map:building")
   const SUB = EMBED && /[?&]sub=1/.test(location.search);
+  // ?net=1 — the network map inside a page (the console «Схема села», the atlas, the installer's plan, /map/): cables, cabinets,
+  // poles and the OLT stay; the map's own search and card are hidden — the page draws its own; the chosen house gets its outline
+  const NET = EMBED && !SUB && /[?&]net=1/.test(location.search);
+  const netMode = () => { document.body.classList.add("dc-net"); layersButton(); document.addEventListener("map:building", (e) => window.ManshukMap.mark?.(e.detail?.id)); };
+  if (EMBED && /[?&]still=1/.test(location.search)) document.body.classList.add("dc-still"); // a preview: no controls
+  if (NET) { if (window.ManshukMap) netMode(); else document.addEventListener("map:ready", netMode); }
   const subMode = () => {
     document.body.classList.add("dc-sub");
     window.ManshukMap.sub?.();
@@ -31,7 +37,7 @@
   };
   // this file is loaded deferred: the map may already be ready (map:ready fired while the page was parsed)
   if (SUB) { if (window.ManshukMap) subMode(); else document.addEventListener("map:ready", subMode); }
-  else if (EMBED) { if (window.ManshukMap) layersButton(); else document.addEventListener("map:ready", layersButton); }
+  else if (EMBED && !NET) { if (window.ManshukMap) layersButton(); else document.addEventListener("map:ready", layersButton); }
   if (EMBED) document.addEventListener("click", (e) => { const a = e.target.closest && e.target.closest('a[href^="/app/"]'); if (a) { e.preventDefault(); openApp(a.getAttribute("href")); } }, true);
   const API = "/dalacom/v1";
   // TM Forum APIs: TMF645 service qualification for a house, TMF637 products (place = TMF673 address) for the overlay
@@ -76,10 +82,10 @@
       const products = await fetch(PRODUCTS).then((r) => r.json());
       const buildings = {};
       for (const p of products) {
-        const place = (p.place || []).find((x) => String(x.id || "").startsWith("MNS-"));
+        const place = (p.place || []).find((x) => /^ADDR-MNS-\d+/.test(String(x.id || "")));
         if (!place || ["terminated", "cancelled"].includes(p.status)) continue;
         const st = p.status === "suspended" ? "restricted" : p.status === "active" ? "active" : "pending";
-        const id = place.id.slice(4);
+        const id = /^ADDR-MNS-\d+/.exec(place.id)[0];   // a flat of a ЖК (ADDR-MNS-146-2) belongs to its block
         if (!buildings[id] || st === "restricted" || (st === "active" && buildings[id].subscriber === "pending")) buildings[id] = { subscriber: st };
       }
       const v = Object.values(buildings);
@@ -93,13 +99,13 @@
     if (!card || SUB) return;
     // the map's own «Подключить интернет» only shows a demo toast — it now opens the DALACOM app for this house
     const own = card.querySelector("#connect");
-    if (own) own.onclick = () => openApp(`/app/?addr=${encodeURIComponent("MNS-" + id)}`);
+    if (own) own.onclick = () => openApp(`/app/?addr=${encodeURIComponent(id)}`);
     const box = document.createElement("section");
     box.className = "dc-box";
     box.innerHTML = `<div class="dc-h"><span class="dc-logo"></span>DALACOM · домашний интернет</div><p class="dc-v">Проверяем подключение…</p>`;
     card.appendChild(box);
     try {
-      const addrId = `MNS-${id}`;
+      const addrId = id;
       const sq = await fetch(SQ, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ instantSyncQualification: true, provideUnavailabilityReason: true,
         serviceQualificationItem: [{ id: "1", service: { serviceSpecification: { id: "CFS_InternetAccess_GPON", "@referredType": "ServiceSpecification" }, place: [{ id: addrId, role: "installationAddress", "@referredType": "GeographicAddress" }] } }] }) }).then((r) => r.json());
       const it = sq.serviceQualificationItem?.[0] || {};

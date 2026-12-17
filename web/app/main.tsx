@@ -8,7 +8,7 @@
  * Every step is a TM Forum call: TMF673 address validation, TMF645 qualification, TMF646 slots and appointment, TMF632/629 party and
  *   customer, TMF622 order, TMF697 work order (the installer closes it). Demo mode: test payments; "installer done" is a button.
  */
-import { StrictMode, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { StrictMode, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import "@fontsource/golos-text/400.css";
 import "@fontsource/golos-text/500.css";
@@ -16,20 +16,27 @@ import "@fontsource/golos-text/600.css";
 import "@fontsource/geologica/600.css";
 import "@fontsource/geologica/700.css";
 import "@fontsource/geologica/800.css";
-import "./app.css";
-import "./redesign.css";
-import { Emblem, Icon, Wordmark } from "../icons.tsx";
+import "./styles.css";
+import { startSheetDrag } from "./sheetdrag.ts";
+import { Emblem, Icon, QrScanMark, Wordmark } from "../icons.tsx";
+import { SmsBanner } from "./smsbanner.tsx";
 
-import { api, appToken, setAppRole, D, TA, TMF, EMBED, dd, extrasOf, fmtPhone, GRID, gridTariffs, initials, planName, priceOf, qs as query, speedOf, store, toTop, tg, tgm, tgp, uid } from "./shared.tsx";
-import { Connect, PasswordInput, qualify, whyNot } from "./connect.tsx";
-import { InstallerApp } from "./installer.tsx";
+import { api, appToken, goHome, setAppRole, D, TA, TMF, EMBED, dd, extrasOf, fmtPhone, GRID, gridTariffs, initials, planName, priceOf, qs as query, speedOf, store, toTop, tg, tgm, tgp, uid } from "./shared.tsx";
+import { Connect, DateStep, PasswordInput, qualify, tell, whyNot } from "./connect.tsx";
+import { InstallerApp, InstallerSkeleton } from "./installer.tsx";
 import { WifiPortal } from "./portal.tsx";
 import { Builder, type Sel } from "./builder.tsx";
 import { ProfileMenu } from "./profile.tsx";
+import { deviceToken, hasLocalPasskey, passkeyLogin, passkeySupported, StepUp } from "./identity.tsx";
 import { Hero } from "./hero.tsx";
+import { houseLabel, useVpts, type VHouse } from "./vmap.tsx";
+import { Map3D } from "./map3d.tsx";
 import { startI18n } from "./i18n.ts";
 import { LangPick, LangSwitch, useLang } from "./lang.tsx";
 import { Splash, splashWanted } from "./splash.tsx";
+import { startGlass } from "./glass.ts";
+import { ConnectionCard } from "./connection.tsx";
+import { Appear, LoadError, Skeleton, SkeletonAvatar, SkeletonBlock, SkeletonCard, SkeletonList, SkeletonText, forgetKept, keep, kept } from "./skeleton.tsx";
 
 /** decided once at start, before the home hero reads its own «already seen» flag */
 const SPLASH = splashWanted();
@@ -44,12 +51,23 @@ const readMe = (): Me | null => { try { return JSON.parse(store.get(ME_KEY) ?? "
 function App() {
   return <><AppBody /><LangPick /></>;
 }
+/** the demo stand (web/stand, «Начать заново»): the phone forgets its sign-in and opens the app from the start */
+if (parent !== window) addEventListener("message", (e) => {
+  if (e.source !== parent || e.data?.type !== "dalacom:reset") return;
+  try { for (const k of Object.keys(localStorage)) if (k.startsWith("dalacom-") && k !== "dalacom-lang") localStorage.removeItem(k); } catch { /* private mode */ }
+  location.replace(`/app/?intro=0&embed=1&lang=${encodeURIComponent(String(e.data.lang ?? "ru"))}`);
+});
 /** an employee signed in to the app (TMF691 userinfo + session token); kept on the phone like the subscriber's account */
 const STAFF_KEY = "dalacom-app-staff";
 type Staff = { token: string; userinfo: { sub: string; name: string; role: string; userAssets: any[] }; installer: { id: string; name: string } | null };
 function AppBody() {
   const qs = query();
   const [staff, setStaff] = useState<Staff | null>(() => { try { return JSON.parse(store.get(STAFF_KEY) ?? "null"); } catch { return null; } });
+  // the installer's sign-in is no longer valid (shared.tsx api → 401): back to the sign-in screen
+  useEffect(() => {
+    const off = (e: Event) => { if ((e as CustomEvent).detail === "inst" && !query().get("installer")) { store.set(STAFF_KEY, null); setStaff(null); setAppRole("sub"); } };
+    addEventListener("dalacom:signed-out", off); return () => removeEventListener("dalacom:signed-out", off);
+  }, []);
   if (qs.has("wifi")) { setAppRole("sub"); return <WifiPortal />; }   // prototype: Wi-Fi of the ONT → captive portal → cabinet
   if (qs.get("installer")) { setAppRole("inst"); return <div className="phone"><DemoInstaller id={qs.get("installer")!} /></div>; }
   // one app: an installer who signed in sees only his own work orders (TMF697), the subscriber screens are not his
@@ -64,9 +82,9 @@ function AppBody() {
 function DemoInstaller({ id }: { id: string }) {
   const [ok, setOk] = useState(false);
   const [err, setErr] = useState<string>();
-  useEffect(() => { api("POST", `${D}/app/session/demo-installer`, { id }).then((r) => { appToken.set(r.token, "inst"); setOk(true); }, (e) => setErr(e.message)); }, [id]);
-  if (err) return <div className="screen"><div className="body"><div className="err">{err}</div></div></div>;
-  return ok ? <InstallerApp id={id} /> : <div className="screen" aria-busy="true" />;
+  const start = () => { setErr(undefined); api("POST", `${D}/app/session/demo-installer`, { id }).then((r) => { appToken.set(r.token, "inst"); setOk(true); }, (e) => setErr(e.message)); };
+  useEffect(start, [id]);
+  return ok ? <InstallerApp id={id} /> : <InstallerSkeleton err={err} onRetry={start} />;
 }
 
 /** wide screens show the installer app next to the subscriber app once a job is assigned: the whole path at a glance */
@@ -74,34 +92,55 @@ const wide = () => matchMedia("(min-width: 1000px)").matches;
 
 function Subscriber({ onStaff }: { onStaff: (s: Staff) => void }) {
   const qs = query();
-  const preAddr = qs.get("addr");   // from the network map: /app/?addr=MNS-h48
+  const preAddr = qs.get("addr");   // from the village map: /app/?addr=ADDR-MNS-048
   const preOnt = qs.get("ont");     // QR code on a preinstalled ONT: /app/?ont=DLCM010
   const [account, setAccount] = useState<string | null>(appToken.get("sub") ? store.get(KEY) : null);
   const [me, setMe] = useState<Me | null>(appToken.get("sub") ? readMe() : null);
-  const [tab, setTab] = useState<Tab>(qs.has("login") ? "me" : "home");
-  const [flow, setFlow] = useState<{ qr?: boolean; addr?: string; tariff?: string; months?: number; sims?: number; tv?: boolean; me?: { customerId: string; name: string; phone: string } } | null>(preAddr || preOnt ? {} : null);
-  const [tariffs, setTariffs] = useState<any[]>([]);
-  const [allTariffs, setAllTariffs] = useState<any[]>([]);
-  const [inst, setInst] = useState<string | null>(null);
-  const [insideAcc, setInsideAcc] = useState<string | null>(null);
-  useEffect(() => { api("GET", `${D}/tariffs`).then((t: any[]) => { setAllTariffs(t); setTariffs(gridTariffs(t)); }, () => undefined); }, []);
+  const [tab, setTab] = useState<Tab>(qs.has("login") ? "me" : qs.get("tab") === "map" ? "map" : "home");
+  const [flow, setFlow] = useState<{ qr?: boolean; addr?: string; tariff?: string; months?: number; sims?: number; tv?: boolean; extras?: Record<string, number>; me?: { customerId: string; name: string; phone: string } } | null>(preAddr || preOnt ? {} : null);
+  const [tariffs, setTariffs] = useState<any[]>(() => gridTariffs(kept<any[]>("tariffs") ?? []));
+  const [allTariffs, setAllTariffs] = useState<any[]>(() => kept<any[]>("tariffs") ?? []);
+  const retryTariffs = useRef<() => void>(() => undefined);
+  // the tariffs: when the server does not answer (restarted, no network) the app asks again every few seconds instead of a
+  // «Загрузка…» that never ends; meanwhile «Главная» says plainly that there is no connection
+  const [offline, setOffline] = useState(false);
+  useEffect(() => {
+    let stop = false, t: any;
+    const load = () => api("GET", `${D}/tariffs`).then((x: any[]) => { if (stop) return; setOffline(false); keep("tariffs", x); setAllTariffs(x); setTariffs(gridTariffs(x)); },
+      () => { if (stop) return; setOffline(true); clearTimeout(t); t = setTimeout(load, 3000); });
+    retryTariffs.current = () => { clearTimeout(t); load(); };
+    load(); const back = () => { if (offline) { clearTimeout(t); load(); } };
+    addEventListener("online", back);
+    return () => { stop = true; clearTimeout(t); removeEventListener("online", back); };
+  }, []);
   const go = (t: Tab) => { setTab(t); toTop(); };
   const signIn = (acc: string) => { store.set(KEY, acc); setAccount(acc); go("me"); };
   const signInProspect = (m: Me) => { store.set(ME_KEY, JSON.stringify(m)); setMe(m); go("me"); };
-  const signOut = () => { api("POST", `${D}/auth/app/logout`, { token: appToken.get("sub") }).catch(() => undefined); appToken.set(null, "sub"); store.set(KEY, null); store.set(ME_KEY, null); setAccount(null); setMe(null); setInst(null); go("home"); };
-  const connect = (s?: Sel) => { setFlow(s ? { tariff: s.offering.id, months: s.months, sims: s.sims, tv: s.tv } : {}); toTop(); };
+  // the subscriber's sign-in is no longer valid (shared.tsx api → 401): forget it, the cabinet tab shows the sign-in
+  useEffect(() => {
+    const off = (e: Event) => { if ((e as CustomEvent).detail === "sub") { forgetKept(); store.set(KEY, null); store.set(ME_KEY, null); setAccount(null); setMe(null); } };
+    addEventListener("dalacom:signed-out", off); return () => removeEventListener("dalacom:signed-out", off);
+  }, []);
+  // the logo in any header: «Главная» (a connection flow in progress is left, as the back button would)
+  useEffect(() => {
+    const home = () => { if (flow) leave(); go("home"); };
+    addEventListener("dalacom:home", home); return () => removeEventListener("dalacom:home", home);
+  });
+  const signOut = () => { forgetKept(); api("POST", `${D}/auth/app/logout`, { token: appToken.get("sub") }).catch(() => undefined); appToken.set(null, "sub"); store.set(KEY, null); store.set(ME_KEY, null); setAccount(null); setMe(null); go("home"); };
+  const connect = (s?: Sel) => { setFlow(s ? { tariff: s.offering.id, months: s.months, sims: s.sims, tv: s.tv, extras: s.extras } : {}); toTop(); };
   const leave = () => { history.replaceState(null, "", "/app/"); setFlow(null); };
-  /** auto = the job was just assigned (open the side phone only where it fits); a tap opens it anyway */
-  const showInstaller = (id: string, auto = false, acc?: string) => { if (acc) setInsideAcc(acc); if (wide()) setInst(id); else if (!auto) window.open(`/app/?installer=${encodeURIComponent(id)}&intro=0`, "_blank"); };
+  /** the app is one phone (the user, 11.12): the three columns live on the demo stand (web/stand, npm run stand → :8790).
+   *  auto = the job was just assigned — nothing opens by itself; a tap opens the installer's phone in a new tab */
+  const showInstaller = (id: string, auto = false, _acc?: string) => { if (!auto) window.open(`/app/?installer=${encodeURIComponent(id)}&intro=0`, "_blank"); };
   const phone = flow ? (
     <div className="phone">
-      <Connect qr={flow.qr} preAddr={flow.addr ?? preAddr} preOnt={preOnt} preTariff={flow.tariff} preMonths={flow.months} preSims={flow.sims} preTv={flow.tv} me={flow.me} onBack={leave} onDone={(a) => { leave(); signIn(a); }} onInstaller={(id, acc) => showInstaller(id, true, acc)} />
+      <Connect qr={flow.qr} preAddr={flow.addr ?? preAddr} preOnt={preOnt} preTariff={flow.tariff} preMonths={flow.months} preSims={flow.sims} preTv={flow.tv} preExtras={flow.extras} me={flow.me} onBack={leave} onDone={(a) => { leave(); signIn(a); }} onInstaller={(id, acc) => showInstaller(id, true, acc)} />
     </div>
   ) : (
     <div className="phone">
       {SPLASH && tab === "home" && <Splash />}
       <div className="view">
-        {tab === "home" && <Home account={account} tariffs={tariffs} all={allTariffs} onConnect={connect} onTab={go} onQr={() => { setFlow({ qr: true }); toTop(); }} />}
+        {tab === "home" && <Home offline={offline} onRetry={() => retryTariffs.current()} account={account} tariffs={tariffs} all={allTariffs} onConnect={connect} onTab={go} onQr={() => { setFlow({ qr: true }); toTop(); }} />}
         {tab === "map" && <MapScreen onConnect={(addr) => { setFlow({ addr }); toTop(); }} />}
         {tab === "help" && <Help onTab={go} />}
         {tab === "me" && (account ? <Cabinet account={account} onLogout={signOut} onInstaller={(id, acc) => showInstaller(id, true, acc)} onSwitch={signIn} onAdd={(me) => { setFlow({ me }); toTop(); }} />
@@ -118,64 +157,50 @@ function Subscriber({ onStaff }: { onStaff: (s: Staff) => void }) {
       </nav>
     </div>
   );
-  // one stable tree: the subscriber phone keeps its place (and its state) when the installer phone appears next to it
-  return (
-    <div className={inst ? "duo" : "solo"}>
-      <div className="duo__col">{inst ? <div className="duo__cap"><b>Абонент</b><span>приложение DALACOM</span></div> : null}{phone}</div>
-      {inst ? <Inside account={insideAcc ?? account} /> : null}
-      {inst ? <div className="duo__col"><div className="duo__cap"><b>Инсталлятор</b><span>сюда падает заявка</span><button className="lnk" onClick={() => setInst(null)}>скрыть</button></div>
-        <div className="phone phone--frame"><iframe title="Приложение инсталлятора" src={`/app/?installer=${encodeURIComponent(inst)}&embed=1&intro=0`} /></div></div> : null}
-      {inst ? <Presenter onRestart={() => { signOut(); setInsideAcc(null); location.replace("/app/?intro=0"); }} /> : null}
-    </div>
-  );
+  return phone;
 }
 
 
-/** «Карта»: the village map for the subscriber (/map/manshuk/?embed=1&sub=1 — houses, roads and places, no network internals).
- *  The app draws the search and the house sheet: a tap on a house (the map's "map:building") or a found address asks TMF645
- *  whether it can be connected; «Подать заявку» opens the connection flow with that address already chosen. */
-type House = { id: string; street: string; number: string };
-const houseTitle = (h: House) => `${h.street}, ${h.number}`;
+/** «Карта»: the 3D village map for the subscriber (map3d.tsx — the real houses of the ВПТС scheme, the roof says the status).
+ *  The app draws the search and the house sheet: a tap on a house or a found address asks TMF645 whether it can be connected;
+ *  «Подать заявку» opens the connection flow with that address already chosen. */
 function MapScreen({ onConnect }: { onConnect: (addrId: string) => void }) {
-  const frame = useRef<HTMLIFrameElement>(null);
-  const [houses, setHouses] = useState<House[]>([]);
+  const data = useVpts();
   const [q, setQ] = useState("");
   const [focus, setFocus] = useState(false);
-  const [sel, setSel] = useState<{ id: string; title: string; v?: any; alarm?: any; err?: boolean } | null>(null);
+  const [sel, setSel] = useState<{ id: string; title: string; sub?: string; v?: any; err?: boolean } | null>(null);
   const ask = useRef(0);
-  const map = () => (frame.current?.contentWindow as any)?.ManshukMap;
-  const pick = useCallback(async (id: string, list: House[]) => {
-    const h = list.find((x) => x.id === id);
+  const pick = useCallback(async (h: VHouse) => {
     const n = ++ask.current;
-    setSel({ id, title: h ? houseTitle(h) : id });
+    const title = h.title ? `${h.title}${h.number ? `, ${h.number}` : ""}` : houseLabel(h);
+    setSel({ id: h.id, title });
     try {
-      const a = await api("GET", `${TA.address}/${encodeURIComponent(`MNS-${id}`)}`);
+      const a = await api("GET", `${TA.address}/${encodeURIComponent(h.id)}`);
       const v = await qualify(a);
-      const alarm = map()?.status?.(id) === "alarm" ? map()?.alarm?.() : null;
-      if (n === ask.current) setSel({ id, title: h ? houseTitle(h) : a.name, v, alarm });
+      if (n === ask.current) setSel({ id: h.id, title, v });
     } catch { if (n === ask.current) setSel((s) => s && { ...s, err: true }); }
   }, []);
-  const onLoad = () => {
-    const doc = frame.current?.contentDocument;
-    if (!doc) return;
-    let list: House[] = [];
-    try { list = JSON.parse(doc.getElementById("data")?.textContent ?? "{}").buildings.map((b: any) => ({ id: b.id, street: b.street, number: String(b.number) })); } catch { /* no data: search stays empty */ }
-    list.push({ id: "flat16", street: "Восточная", number: "11, 18-квартирный дом" });   // ЖК: one more address of the network (coverage.ts MDU)
-    setHouses(list);
-    doc.addEventListener("map:building", (e: any) => { if (e.detail?.id) pick(e.detail.id, list); });
-  };
-  const close = () => { ask.current++; setSel(null); map()?.close?.(); };
+  const close = () => { ask.current++; setSel(null); };
   const norm = (x: string) => x.toLowerCase().replace(/ё/g, "е").replace(/[.,]/g, " ").replace(/\s+/g, " ").trim();
-  const found = q.trim().length > 0 ? houses.filter((h) => norm(houseTitle(h)).includes(norm(q))).slice(0, 6) : [];
-  const choose = (h: House) => { setQ(houseTitle(h)); setFocus(false); (document.activeElement as HTMLElement)?.blur(); map()?.select?.(h.id); };
+  const dup = useMemo(() => { const m = new Map<string, number>(); for (const h of data?.houses ?? []) m.set(houseLabel(h), (m.get(houseLabel(h)) ?? 0) + 1); return m; }, [data]);
+  const found = q.trim().length > 0 && data ? data.houses.filter((h) => norm(`${houseLabel(h)} ${h.name} ${h.title ?? ""}`).includes(norm(q))).slice(0, 6) : [];
+  const choose = (h: VHouse) => { setQ(houseLabel(h)); setFocus(false); (document.activeElement as HTMLElement)?.blur(); pick(h); };
   const v = sel?.v, why = v && !v.available ? whyNot(v.verdict) : null;
-  const tone = sel?.alarm ? "bad" : !v ? "wait" : v.available ? "ok" : why && ["connected", "pending"].includes(why.kind) ? "info" : "warn";
+  const tone = !v ? "wait" : v.available ? "ok" : why && ["connected", "pending"].includes(why.kind) ? "info" : "warn";
+  // the map's free band: below the header, above the house sheet — the village and the chosen house are fitted there
+  const top = useRef<HTMLElement>(null), sheet = useRef<HTMLElement>(null), scr = useRef<HTMLDivElement>(null);
+  const [pad, setPad] = useState({ top: 0, bottom: 0 });
+  useEffect(() => {
+    const m = () => { const s = scr.current?.getBoundingClientRect(), a = top.current?.getBoundingClientRect(), b = sheet.current?.getBoundingClientRect(); if (!s || !a || !b) return;
+      setPad({ top: Math.max(0, Math.round(a.bottom - s.top)), bottom: Math.max(0, Math.round(s.bottom - b.top)) }); };
+    m(); const ro = new ResizeObserver(m); [top.current, sheet.current, scr.current].forEach((x) => x && ro.observe(x)); return () => ro.disconnect();
+  }, []);
   return (
-    <div className="screen mapscr">
+    <div className="screen mapscr" ref={scr}>
       <div className="mapscr__map">
-        <iframe ref={frame} title="Карта села Маншук Маметова" src="/map/manshuk/?embed=1&sub=1" onLoad={onLoad} />
+        <Map3D selected={sel?.id} pad={pad} onHouse={(id) => { const h = data?.houses.find((x) => x.id === id); if (h) pick(h); }} label="Карта подключения: дома села Маншук" />
       </div>
-      <header className="mtop">
+      <header className="mtop" ref={top}>
         <div className="mtop__row"><Brand /><i className="mtop__div" aria-hidden="true" /><h1 className="mtop__t">Карта подключения</h1></div>
       <div className={`msearch ${focus && found.length ? "msearch--open" : ""}`}>
         <label className="msearch__f"><Icon name="search" /><input type="search" value={q} placeholder="Найти свой дом" aria-label="Адрес дома" autoComplete="off" enterKeyHint="search"
@@ -183,24 +208,26 @@ function MapScreen({ onConnect }: { onConnect: (addrId: string) => void }) {
           onKeyDown={(e) => { if (e.key === "Enter" && found[0]) choose(found[0]); if (e.key === "Escape") setQ(""); }} />
           {q && <button type="button" className="msearch__x" aria-label="Очистить" onClick={() => setQ("")}><Icon name="close" /></button>}</label>
         {focus && q.trim() && <ul className="msearch__l" aria-label="Найденные дома">
-          {found.length ? found.map((h) => <li key={h.id}><button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => choose(h)}><Icon name="pin" /><span><b>{houseTitle(h)}</b><small>с. Маншук</small></span></button></li>)
+          {found.length ? found.map((h) => <li key={h.id}><button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => choose(h)}><Icon name="pin" />
+            <span><b translate="no">{houseLabel(h)}</b><small>с. Маншук{(dup.get(houseLabel(h)) ?? 0) > 1 && h.code ? <> · <span translate="no">{h.code}</span></> : null}</small></span></button></li>)
             : <li className="msearch__none">Такого адреса на карте нет. Проверьте улицу и номер дома.</li>}
         </ul>}
       </div>
-        <ul className="mleg" aria-label="Цвет крыши"><li><i className="mleg--on" />Подключён</li><li><i className="mleg--can" />Можно подключить</li><li><i className="mleg--none" />Далеко от оптики</li></ul>
+        <ul className="mleg" aria-label="Цвет крыши"><li><i className="mleg--on" />Подключён</li><li><i className="mleg--can" />Можно подключить</li><li><i className="mleg--wait" />Подключается</li><li><i className="mleg--none" />Далеко от оптики</li><li><i className="mleg--soc" />Соц. объект</li></ul>
       </header>
-        <section className={`hsheet ${sel ? "hsheet--on" : ""}`} aria-live="polite" aria-label="Выбранный дом">
+        <section ref={sheet} className={`hsheet ${sel ? "hsheet--on" : ""}`} aria-live="polite" aria-label="Выбранный дом">
           <i className="hsheet__grip" aria-hidden="true" />
           {sel ? <>
             <button type="button" className="hsheet__x" aria-label="Закрыть" onClick={close}><Icon name="close" /></button>
-            <h2 className="hsheet__t">{sel.title}</h2>
+            <h2 className="hsheet__t" translate="no">{sel.title}</h2>
             <p className="hsheet__s">с. Маншук</p>
-            <p className={`hsheet__st hsheet__st--${sel.err ? "warn" : tone}`}><i aria-hidden="true" />{sel.err ? "Не удалось проверить дом. Попробуйте ещё раз."
-              : sel.alarm ? `Авария ${sel.alarm.id} · восстановим ${sel.alarm.eta}` : !v ? "Проверяем подключение…" : v.available ? "Подключение доступно" : why!.title}</p>
-            {why && !sel.alarm && <p className="hsheet__why">{why.text}</p>}
-            {v?.available ? <button type="button" className="b hsheet__go" onClick={() => onConnect(`MNS-${sel.id}`)}>Подать заявку<Icon name="arrow" /></button>
-              : why && ["survey", "far", "ports"].includes(why.kind) ? <button type="button" className="b b--soft hsheet__go" onClick={() => onConnect(`MNS-${sel.id}`)}>Оставить заявку<Icon name="arrow" /></button>
-              : !v && !sel.err ? <span className="hsheet__sk" aria-hidden="true" /> : null}
+            {!v && !sel.err ? <div className="hsheet__skel" role="status" aria-busy="true"><span className="sr-only">Проверяем подключение</span><Skeleton h={18} w="62%" /></div>
+              : <p className={`hsheet__st hsheet__st--${sel.err ? "warn" : tone} skel-in`}><i aria-hidden="true" />{sel.err ? "Не удалось проверить дом." : v!.available ? (v!.flats ? "ONT уже стоит в каждой квартире" : "Подключение доступно") : why!.title}</p>}
+            {sel.err && <button type="button" className="b b--soft hsheet__go" onClick={() => { const h = data?.houses.find((x) => x.id === sel.id); if (h) pick(h); }}>Повторить</button>}
+            {why && <p className="hsheet__why">{why.text}</p>}
+            {v?.available ? <button type="button" className="b hsheet__go" onClick={() => onConnect(sel.id)}>Подключить этот дом<Icon name="arrow" /></button>
+              : why && ["survey", "far", "ports"].includes(why.kind) ? <button type="button" className="b b--soft hsheet__go" onClick={() => onConnect(sel.id)}>Оставить заявку<Icon name="arrow" /></button>
+              : !v && !sel.err ? <Skeleton h={54} r={14} className="hsheet__sk2" /> : null}
           </> : <>
             <h2 className="hsheet__t hsheet__t--idle">Выберите свой дом</h2>
             <p className="hsheet__why">Нажмите на дом на карте или найдите его по адресу — покажем, можно ли подключить интернет.</p>
@@ -228,10 +255,37 @@ function TabIcon({ name, on }: { name: Tab; on: boolean }) {
     : <svg {...p}><g fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="7.8" r="3.7" /><path strokeLinejoin="round" d="M4.5 20.6a7.5 7.5 0 0 1 15 0Z" /></g></svg>;
 }
 
+/** «Модем DALACOM уже дома?»: the DALACOM QR mark; a tap sweeps the scan line once, then the camera opens */
+function QrCard({ onQr }: { onQr: () => void }) {
+  const [go, setGo] = useState(false);
+  const tap = () => {
+    if (go) return;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) { onQr(); return; }
+    setGo(true); setTimeout(() => { setGo(false); onQr(); }, 460);
+  };
+  return <button type="button" className="qrin" onClick={tap}><span className="qrin__ic"><QrScanMark className={go ? "qrs--go" : ""} /></span>
+    <span><b>Модем DALACOM уже дома?</b><small>Сканируйте QR-код на наклейке</small></span><Icon name="chev" /></button>;
+}
+
+/** a mass outage on the subscriber's line (OSS TMF656 → CRM TMF681): a banner until the line is back; updates live from the stream */
+function OutageBanner({ account }: { account: string }) {
+  const lang = useLang();
+  const [o, setO] = useState<{ active: boolean; since?: string; text?: string } | null>(null);
+  useEffect(() => {
+    let stop = false; const load = () => api("GET", `${D}/app/accounts/${account}/outage`).then((x) => { if (!stop) setO(x); }, () => undefined);
+    load(); const es = new EventSource(`${D}/stream`); let t: any; es.onmessage = () => { clearTimeout(t); t = setTimeout(load, 400); };
+    return () => { stop = true; es.close(); clearTimeout(t); };
+  }, [account]);
+  if (!o?.active) return null;
+  const since = o.since ? new Date(o.since).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Almaty" }) : null;
+  return <div className="outage" role="alert"><span className="outage__ic" aria-hidden="true"><Icon name="warn" /></span>
+    <div><b>Авария на линии{since ? <span className="outage__t" translate="no">{lang === "kk" ? ` · ${since}-тен бері` : ` · с ${since}`}</span> : null}</b><p>{o.text}</p></div></div>;
+}
+
 function Brand({ light }: { light?: boolean }) {
   return light
-    ? <span className="brand brand--light"><Emblem className="brand__g" /><b>DALACOM</b></span>
-    : <span className="brand"><Wordmark className="brand__wm" /></span>;
+    ? <a className="brand brand--light" href="/app/" onClick={goHome} aria-label="DALACOM — на главную"><Emblem className="brand__g" /><b>DALACOM</b></a>
+    : <a className="brand" href="/app/" onClick={goHome} aria-label="DALACOM — на главную"><Wordmark className="brand__wm" /></a>;
 }
 
 function Plan({ t, onConnect, wide }: { t: any; onConnect: (id: string) => void; wide?: boolean }) {
@@ -253,14 +307,27 @@ const topSpeed = (all: any[]) => { const v = all.filter((t) => t.isSellable && t
 /** the one-time connection fee of the internet offers on sale (TMF620 oneTime POP); none → 0 ₸ */
 const connectionFee = (all: any[]) => { const net = all.filter((t) => t.isSellable && t.speed); return net.length ? Math.max(0, ...net.map((t) => (t.oneTime ?? []).reduce((a: number, x: any) => a + x.amountMinor, 0))) : null; };
 
-function Home({ account, tariffs, all, onConnect, onTab, onQr }: { account: string | null; tariffs: any[]; all: any[]; onConnect: (s?: Sel) => void; onTab: (t: Tab) => void; onQr: () => void }) {
+/** the tariff builder's silhouette: the title, the plan tabs, the term and the «Ваш выбор» card */
+function BuilderSkeleton() {
+  return <div className="skel-bld">
+    <Skeleton h={26} w="62%" r={10} />
+    <div className="skel-bld__tabs">{[0, 1, 2].map((k) => <Skeleton key={k} h={84} r={18} />)}</div>
+    <Skeleton h={44} r={14} />
+    <SkeletonCard lines={4} action />
+  </div>;
+}
+
+function Home({ offline, onRetry, account, tariffs, all, onConnect, onTab, onQr }: { offline?: boolean; onRetry?: () => void; account: string | null; tariffs: any[]; all: any[]; onConnect: (s?: Sel) => void; onTab: (t: Tab) => void; onQr: () => void }) {
   return (
     <div className="screen">
       <div className="bar bar--home"><Brand /><span className="grow" /><LangSwitch /></div>
       <div className="body body--home">
-        <Hero speed={topSpeed(all)} fee={connectionFee(all)} onCheck={() => onConnect()} />
-        <button type="button" className="qrin" onClick={onQr}><span className="qrin__ic"><Icon name="qr" /></span><span><b>Модем DALACOM уже дома?</b><small>Подключитесь по QR-коду на наклейке — без выезда инсталлятора</small></span><Icon name="chev" /></button>
-        {all.length ? <Builder all={all} onConnect={onConnect} /> : <div className="muted">Загрузка…</div>}
+        {account && <OutageBanner account={account} />}
+        <Hero speed={topSpeed(all)} fee={connectionFee(all)} loading={!all.length} onCheck={() => onConnect()} />
+        <QrCard onQr={onQr} />
+        {all.length ? <Appear><Builder all={all} onConnect={onConnect} /></Appear>
+          : <>{offline && <LoadError text="Нет связи с сервером. Тарифы появятся сами, как только связь вернётся." onRetry={onRetry} />}
+            <SkeletonBlock label="Загружаем тарифы" className="bld-skel"><BuilderSkeleton /></SkeletonBlock></>}
         <h2 className="why-t">Почему DALACOM</h2>
         <ul className="why">
           {WHY.map(([img, t, s]) => <li key={img} className="why__i"><img src={`/app/img/${img}.webp`} alt="" width={855} height={430} loading="lazy" decoding="async" /><div><b>{t}</b><span>{s}</span></div></li>)}
@@ -305,8 +372,11 @@ function Help({ onTab }: { onTab: (t: Tab) => void }) {
  *  (the server answers with TMF691 userinfo and his party role), any other phone — the subscriber cabinet. */
 /** signed in, no connection yet (TMF629 Customer, status Prospective): connect from here, the name and phone are already known */
 function Prospect({ me, onConnect, onMap, onLogout }: { me: Me; onConnect: () => void; onMap: () => void; onLogout: () => void }) {
-  const [order, setOrder] = useState<any>();
-  useEffect(() => { api("GET", `${D}/app/me`).then((m) => setOrder((m.orders ?? []).find((o: any) => !["completed", "cancelled"].includes(o.state))), () => undefined); }, []);
+  // undefined = still asking (skeleton), null = no order; the answer is kept for the session (no flash of «нет подключения»)
+  const [order, setOrder] = useState<any>(() => kept(`prospect:${me.phone}`));
+  const [oErr, setOErr] = useState(false);
+  const loadOrder = () => { setOErr(false); return api("GET", `${D}/app/me`).then((m) => setOrder(keep(`prospect:${me.phone}`, (m.orders ?? []).find((o: any) => !["completed", "cancelled"].includes(o.state)) ?? null)), () => setOErr(true)); };
+  useEffect(() => { loadOrder(); }, []);
   const first = me.name.split(/\s+/)[0];
   return (
     <div className="screen">
@@ -317,12 +387,13 @@ function Prospect({ me, onConnect, onMap, onLogout }: { me: Me; onConnect: () =>
           <div className="cab-hi"><b>Сәлем,<br /><span translate="no">{first}</span>!</b><span translate="no">{fmtPhone(me.phone)}</span></div>
           <img className="cab-hero__art" src="/app/img/router.webp" alt="" width={868} height={430} decoding="async" />
         </div>
-        {order ? <div className="cab-state">
+        {order === undefined ? (oErr ? <LoadError onRetry={loadOrder} /> : <SkeletonBlock label="Загружаем заявку"><SkeletonCard lines={2} action /></SkeletonBlock>)
+        : order ? <div className="cab-state skel-in">
           <span className="cab-state__k">{`Заявка ${order.id}`}</span>
           <b>{order.workOrderState === "completed" ? "Монтаж выполнен — включаем интернет" : "Заявка принята, инсталлятор приедет"}</b>
           {order.visit?.start && <p>{`Визит: ${dd(String(order.visit.start).slice(0, 10))}, ${String(order.visit.start).slice(11, 16)}–${String(order.visit.end ?? "").slice(11, 16)}`}{order.installer ? ` · ${order.installer}` : ""}</p>}
           {order.place && <p className="muted">{order.place}</p>}
-        </div> : <div className="cab-state">
+        </div> : <div className="cab-state skel-in">
           <b>Подключения пока нет</b>
           <button className="b cab-state__go" onClick={onConnect}>Подключить интернет<Icon name="arrow" /></button>
           <button className="lnk cab-state__map" onClick={onMap}><Icon name="pin" />Найти свой дом на карте</button>
@@ -369,7 +440,8 @@ function Register({ phone, onDone }: { phone: string; onDone: (m: Me) => void })
  *  The same POST /app/otp + /app/otp/verify + /app/login as before; a new number is registered after the code (TMF632 + TMF629). */
 function Login({ onDone, onProspect, onConnect, onStaff }: { onDone: (acc: string) => void; onProspect: (m: Me) => void; onConnect: () => void; onStaff: (s: Staff) => void }) {
   const [phone, setPhone] = useState("+7 ");
-  const [step, setStep] = useState<"phone" | "code" | "reg">("phone");
+  const [step, setStep] = useState<"phone" | "code" | "second" | "reg">("phone");
+  const [second, setSecond] = useState<string[]>([]);
   const [dir, setDir] = useState<"fwd" | "back">("fwd");
   const [sent, setSent] = useState<{ id: string; sms: string }>();
   const [code, setCode] = useState("");
@@ -395,14 +467,29 @@ function Login({ onDone, onProspect, onConnect, onStaff }: { onDone: (acc: strin
     if (!sent || c.length !== 4 || busy) return;
     setBusy(true); setErr(undefined);
     try {
-      const v = await api("POST", `${D}/app/otp/verify`, { id: sent.id, code: c }); if (v?.token) appToken.set(v.token);
-      const r = await api("POST", `${D}/app/login`, { login: phone, otp: sent.id });
-      if (r.staff) return onStaff(r.staff);
-      appToken.set(r.token, "sub");
-      if (r.account) onDone(r.account);
-      else if (r.customer) onProspect({ customerId: r.customer.id, name: r.customer.name, phone });
-      else to("reg");                                      // a new phone: register (TMF632 + TMF629), no connection needed
+      const v = await api("POST", `${D}/app/otp/verify`, { id: sent.id, code: c, device: deviceToken() });
+      // a number that already owns connections, on a device not seen before: the second step (решение 13.12.2026)
+      if (v?.stepUp) { setSecond(v.stepUp.methods); to("second"); return; }
+      if (v?.token) appToken.set(v.token);
+      await finish();
     } catch (e: any) { setErr(e.message); setCode(""); } finally { setBusy(false); }
+  };
+  const finish = async () => {
+    const r = await api("POST", `${D}/app/login`, { login: phone, otp: sent!.id });
+    if (r.staff) return onStaff(r.staff);
+    appToken.set(r.token, "sub");
+    if (r.account) onDone(r.account);
+    else if (r.customer) onProspect({ customerId: r.customer.id, name: r.customer.name, phone });
+    else to("reg");                                        // a new phone: register (TMF632 + TMF629), no connection needed
+  };
+  // quick sign-in: the passkey of this phone (Face ID / Touch ID); the session opens without SMS
+  const byKey = async () => {
+    setBusy(true); setErr(undefined);
+    try {
+      const r = await passkeyLogin(); appToken.set(r.token, "sub");
+      const me = await api("GET", `${D}/app/me`);
+      if (me.accounts?.length) onDone(me.accounts.at(-1).id); else if (me.customer) onProspect({ customerId: me.customer.id, name: me.customer.name, phone: me.phone }); else { setPhone(me.phone); to("reg"); }
+    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
   const mmss = (n: number) => `0:${String(n).padStart(2, "0")}`;
   return (
@@ -418,6 +505,7 @@ function Login({ onDone, onProspect, onConnect, onStaff }: { onDone: (acc: strin
             {err && <div className="err">{err}</div>}
             <button className="b lg__go" disabled={!full || busy}>{busy ? "Отправляем…" : "Получить код"}</button>
           </form>
+          {hasLocalPasskey() && passkeySupported() && <button type="button" className="b b--soft lg__go" disabled={busy} onClick={byKey}>Войти по Face ID / Touch ID</button>}
           <p className="lg__note">Новый номер зарегистрируем после подтверждения.</p>
           <div className="lg__sec">
             <h2 className="lg__h2">Ещё не подключены?</h2>
@@ -439,7 +527,7 @@ function Login({ onDone, onProspect, onConnect, onStaff }: { onDone: (acc: strin
           <h1 className="lg__h">Введите код из SMS</h1>
           <p className="lg__p lg__to"><span>Код отправлен на</span> <b translate="no">{fmtPhone(phone)}</b></p>
           <button type="button" className="lg__link lg__link--sm" onClick={() => { setSent(undefined); to("phone", "back"); }}>Изменить номер</button>
-          <div className="sms" role="status"><span className="sms__ic"><Icon name="phone" /></span><div><b>Демо · SMS</b><span>{sent.sms}</span></div></div>
+          <SmsBanner text={sent.sms} onCode={(c) => { setCode(c); verify(c); }} />
           <form className="lg__f" onSubmit={(e) => { e.preventDefault(); verify(code); }}>
             <label className="lbl" htmlFor="c-code">Код из SMS</label>
             <input id="c-code" ref={codeRef} className="in lg__code" inputMode="numeric" autoComplete="one-time-code" maxLength={4} value={code}
@@ -451,6 +539,11 @@ function Login({ onDone, onProspect, onConnect, onStaff }: { onDone: (acc: strin
           <button type="button" className="lg__link lg__link--sm lg__again" disabled={wait > 0 || busy} onClick={send}>
             Отправить код повторно{wait > 0 && <span className="lg__t" translate="no">{mmss(wait)}</span>}
           </button>
+        </>}
+        {step === "second" && sent && <>
+          <button type="button" className="lg__back" aria-label="Назад" onClick={() => { setSent(undefined); to("phone", "back"); }}><Icon name="arrow" /></button>
+          <StepUp otp={sent.id} methods={second} onDone={async (r) => { appToken.set(r.token); setBusy(true); try { await finish(); } catch (e: any) { setErr(e.message); } finally { setBusy(false); } }} />
+          {err && <div className="err">{err}</div>}
         </>}
         {step === "reg" && <Register phone={phone} onDone={onProspect} />}
       </div>
@@ -471,58 +564,36 @@ function Accounts({ a, onSwitch, onAdd }: { a: any; onSwitch: (id: string) => vo
   </div>;
 }
 
-/** «Что происходит внутри» (prompt «демо-стенд», §2, §6): the centre column between the subscriber's and the installer's phone.
- *  Four lanes CRM / OSS / WFM / Биллинг (wait — grey, run — pulsing, done — check, bad — red) and the log «время · кто → кому: что»,
- *  all from the real records of the account (server: /app/accounts/:id/inside). It follows the phones by itself — no «Далее». */
-function Inside({ account }: { account: string | null }) {
-  const [d, setD] = useState<any>();
-  const load = useCallback(() => { if (account) api("GET", `${D}/app/accounts/${account}/inside`).then(setD, () => undefined); }, [account]);
-  useEffect(() => {
-    load();
-    const es = new EventSource(`${D}/stream`); let k: any;
-    es.onmessage = () => { clearTimeout(k); k = setTimeout(load, 250); };
-    const iv = setInterval(load, 1500);   // the attempts of a service test change by time, not by events
-    return () => { es.close(); clearInterval(iv); clearTimeout(k); };
-  }, [load]);
-  const mark = (s: string) => (s === "done" ? <Icon name="check" /> : s === "bad" ? <b aria-hidden="true">!</b> : <i aria-hidden="true" />);
-  return <section className="inz" aria-label="Что происходит внутри">
-    <h2 className="inz__h">Что происходит внутри</h2>
-    {!account || !d ? <p className="inz__wait">Ждём заявку…</p> : <>
-      <div className="inz__lanes">{d.lanes.map((l: any) => <div key={l.key} className="inz__ln">
-        <b className="inz__n" translate="no">{l.name}</b>
-        <ol className="inz__s">{l.steps.map((s: any) => <li key={s.key} className={`inz__st inz__st--${s.state}`} title={s.note ?? undefined}>{mark(s.state)}<span>{s.title}</span></li>)}</ol>
-      </div>)}</div>
-      <h3 className="inz__lh">Журнал событий</h3>
-      <ul className="inz__log">{d.log.map((e: any) => <li key={e.id}><time translate="no">{e.time}</time><b>{e.who}</b><span>{e.text}</span></li>)}</ul>
-    </>}
-  </section>;
-}
 
-/** the presenter's panel above the three columns (prompt «демо-стенд», §2): РУС/ҚАЗ, «Проверка не пройдёт», «Начать заново» */
-function Presenter({ onRestart }: { onRestart: () => void }) {
-  const [f, setF] = useState<boolean | null>(null);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => { api("GET", `${D}/app/demo/presenter`).then((x) => setF(!!x.failsFirst), () => setF(null)); }, []);
-  if (f === null) return null;
-  const set = (on: boolean) => api("POST", `${D}/app/demo/presenter`, { failsFirst: on }).then((x) => setF(!!x.failsFirst), () => undefined);
-  const restart = async () => { setBusy(true); try { await api("POST", `${D}/app/demo/presenter`, { restart: true }); onRestart(); } finally { setBusy(false); } };
-  return <div className="pp" role="group" aria-label="Панель ведущего">
-    <b className="pp__t">Панель ведущего</b>
-    <LangSwitch />
-    <label className="pp__sw"><input type="checkbox" checked={f} onChange={(e) => set(e.target.checked)} /><i aria-hidden="true" />Проверка не пройдёт</label>
-    <button type="button" className="pp__b" disabled={busy} onClick={restart}>{busy ? "Сбрасываем…" : "Начать заново"}</button>
+
+/** the cabinet's silhouette (the mockup «E»): the number and the bell, the tariff card with balance and speed, the strip,
+ *  three actions, «Мой интернет» and the assistant — no zero balance before the answer */
+function CabinetSkeleton() {
+  return <div className="screen cab cab2">
+    <div className="ct"><Skeleton w={170} h={30} r={15} /><span className="grow" /><SkeletonAvatar size={40} /></div>
+    <SkeletonBlock label="Загружаем кабинет" className="body skel-cab">
+      <div className="skel-card"><Skeleton h={20} w="56%" /><Skeleton h={12} w="44%" />
+        <div className="skel-cab__t"><div><Skeleton h={11} w="40%" /><Skeleton h={30} w="78%" r={10} /></div><div><Skeleton h={11} w="40%" /><Skeleton h={30} w="70%" r={10} /></div></div></div>
+      <Skeleton h={56} r={18} />
+      <div className="skel-cab__q">{[0, 1, 2].map((k) => <div key={k}><SkeletonAvatar size={52} /><Skeleton h={11} w={64} /></div>)}</div>
+      <SkeletonCard lines={2} />
+      <SkeletonCard lines={3} />
+    </SkeletonBlock>
   </div>;
 }
 
 function Cabinet({ account, onLogout, onInstaller, onSwitch, onAdd }: { account: string; onLogout: () => void; onInstaller: (id: string, account?: string) => void;
   onSwitch: (id: string) => void; onAdd: (me: { customerId: string; name: string; phone: string }) => void }) {
-  const [a, setA] = useState<any>();
+  const [a, setA] = useState<any>(() => kept(`acc:${account}`));
   const [err, setErr] = useState<string>();
+  const [retrying, setRetrying] = useState(false);
   const [tab, setTab] = useState<"home" | "inbox">("home");
   const [sheet, setSheet] = useState<ReactNode>(null);
   const [undoBusy, setUndoBusy] = useState(false);
   const lang = useLang();
-  const load = useCallback(() => api("GET", `${D}/app/accounts/${account}`).then(setA, (e) => setErr(e.message)), [account]);
+  // the last answer is kept for the session: a tab change or a background refresh never blanks the cabinet
+  const load = useCallback(() => api("GET", `${D}/app/accounts/${account}`).then((x) => { keep(`acc:${account}`, x); setA(x); setErr(undefined); }, (e) => setErr(e.message)), [account]);
+  useEffect(() => { setA(kept(`acc:${account}`)); setErr(undefined); }, [account]);
   useEffect(() => { load(); const es = new EventSource(`${D}/stream`); let t: any; es.onmessage = () => { clearTimeout(t); t = setTimeout(load, 300); }; return () => es.close(); }, [load]);
   // the internet is on and the ONT still has the sticker password → once, the window to create one's own Wi-Fi (the user, 10.12)
   useEffect(() => {
@@ -537,8 +608,10 @@ function Cabinet({ account, onLogout, onInstaller, onSwitch, onAdd }: { account:
   const visitInst = a?.orders?.find((o: any) => o.state === "inProgress" && o.kind === "technicianVisit")?.installer?.id;
   useEffect(() => { if (visitInst && a?.id) onInstaller(visitInst, a.id); }, [visitInst, a?.id]);
   useEffect(() => { if (runTest?.state !== "running") return; const k = setInterval(load, 800); return () => clearInterval(k); }, [runTest?.state, load]);
-  if (err) return <div className="screen"><div className="body"><div className="err">{err}</div><button className="b" onClick={onLogout}>Выйти из кабинета</button></div></div>;
-  if (!a) return <div className="screen"><div className="body muted">Загрузка…</div></div>;
+  if (!a && err) return <div className="screen cab cab2"><div className="ct"><h1 className="ct__h">Кабинет</h1></div><div className="body">
+    <LoadError text="Не удалось загрузить кабинет. Проверьте связь и попробуйте ещё раз." busy={retrying} onRetry={async () => { setRetrying(true); await load(); setRetrying(false); }} />
+    <button className="b b--ghost2" onClick={onLogout}>Выйти из кабинета</button></div></div>;
+  if (!a) return <CabinetSkeleton />;
   const pre = a.paymentType === "prepaid";
   const p = a.products.find((x: any) => x.status !== "terminated") ?? a.products[0];
   const pending = a.orders.find((o: any) => o.state === "inProgress");
@@ -552,7 +625,7 @@ function Cabinet({ account, onLogout, onInstaller, onSwitch, onAdd }: { account:
   /** T9: cancel a disconnection planned for the end of the paid period */
   const undoOff = async () => { setUndoBusy(true); try { await api("POST", `${D}/app/accounts/${a.id}/disconnect/cancel`, {}); await load(); } catch (e: any) { setErr(e.message); } finally { setUndoBusy(false); } };
   const unread = a.messages.length;
-  const pay = () => setSheet(<PaySheet a={a} onClose={close} />);
+  const pay = () => setSheet(<PaySheet a={a} onClose={close} needMinor={p?.lineReady && !p.prepayPaid ? p.prepayNeedMinor ?? undefined : undefined} />);
   const sub = (x: ReactNode, t: string) => setSheet(<CabSheet title={t} onClose={() => setSheet(null)}>{x}</CabSheet>);
   const wifiOk = !!(p?.ontSerial && p.status === "active");
   const addr = (x: any) => (x?.address ?? "").replace(/^Маншук,\s*/, "") || "—";
@@ -561,9 +634,9 @@ function Cabinet({ account, onLogout, onInstaller, onSwitch, onAdd }: { account:
   const sp = speed ?? "—";
   const add = () => onAdd({ customerId: a.customer.id, name: a.customer.name, phone: a.customer.phone ?? "" });
   // the order in progress (TMF622 tracker) lives in «Мои заказы» (the user, 10.12), not on the main cabinet screen
-  const tracker = pending ? (
+  const tracker = pending?.kind === "technicianVisit" ? <div className="pm-trk"><ConnectionCard o={pending} onPay={pay} /></div> : pending ? (
     <div className="pm-trk"><div className="card__t"><Icon name="order" />Заказ {pending.id}</div>
-          <ol className="trk">{pending.steps.map((s: any, i: number) => <li key={s.key} className={s.done ? "done" : pending.steps.findIndex((x: any) => !x.done) === i ? "cur" : ""}><i>{s.done ? <Icon name="check" /> : i + 1}</i><span>{s.title}{s.note ? <em>{s.note}</em> : null}</span></li>)}</ol>
+          <ol className="trk">{pending.steps.map((s: any, i: number) => <li key={s.key} className={s.done ? "done" : s.bad ? "bad" : pending.steps.findIndex((x: any) => !x.done) === i ? "cur" : ""}><i>{s.done ? <Icon name="check" /> : i + 1}</i><span>{s.title}{s.note ? <em>{s.note}</em> : null}</span></li>)}</ol>
           {pending.installer && <div className="inst__row inst__row--mini"><span className="ava">{initials(pending.installer.name)}</span><div className="grow"><b>{pending.installer.name}</b><span className="muted small"><Icon name="star" /> {pending.installer.rating} · инсталлятор</span></div>
             {pending.installer.phone && <a className="ib" href={`tel:${pending.installer.phone.replace(/\s/g, "")}`} aria-label="Позвонить инсталлятору"><Icon name="phone" /></a>}</div>}
         </div>
@@ -585,7 +658,8 @@ function Cabinet({ account, onLogout, onInstaller, onSwitch, onAdd }: { account:
         <span className="grow" />
         <button className="ct__ib" aria-label={unread ? `Уведомления: ${unread}` : "Уведомления"} onClick={() => { setTab("inbox"); toTop(); }}><Icon name="bell" />{unread ? <b translate="no">{unread > 9 ? "9+" : unread}</b> : null}</button>
       </div>
-      <div className="body">
+      <div className="body skel-in">
+        <OutageBanner account={a.id} />
         {p ? <div className="cc">
           <button className="cc__h" onClick={() => sub(<SvcCard a={a} p={p} status={status} />, "Моя услуга")}>
             <span><b>{planName(p)}</b><small>{p.promo ? <><s translate="no">{tgm(p.price)}</s> <span translate="no">{tgm(p.promo.priceMinor)}</span></> : <span translate="no">{tgm(p.price)}</span>} <span>в месяц</span> · <span>{term}</span></small>
@@ -598,6 +672,10 @@ function Cabinet({ account, onLogout, onInstaller, onSwitch, onAdd }: { account:
           </div>
         </div> : <div className="cc"><div className="cc__h"><span><b>Нет подключённых услуг</b></span></div></div>}
         {!closed && <Strip a={a} pre={pre} slow={slow} speed={sp} onPay={pay} />}
+        {a.visitRequest && <div className="cst cst--warn"><p>{a.visitRequest.state === "requested"
+            ? <><b>Нужен визит инсталлятора.</b> Подключение задерживается: автоматическая проверка линии не прошла{a.visitRequest.diagnosis?.metric ? <> ({String(a.visitRequest.diagnosis.metric).toLowerCase()})</> : null}. Выберите удобное время.</>
+            : <><b>Визит инсталлятора</b> {String(a.visitRequest.start ?? "").slice(8, 10)}.{String(a.visitRequest.start ?? "").slice(5, 7)} в {String(a.visitRequest.start ?? "").slice(11, 16)}: инсталлятор устранит неисправность на линии.</>}</p>
+          {a.visitRequest.state === "requested" && <button className="b cst__b" onClick={() => setSheet(<CabSheet title="Время визита" onClose={() => setSheet(null)}><VisitPick a={a} onDone={close} /></CabSheet>)}>Выбрать время</button>}</div>}
         {a.takeover && <div className="cst cst--warn"><p translate="no">{kz ? <><b>Жаңа тұрғын</b> сіздің мекенжайыңызда интернет қосқысы келеді. Жауап беріңіз.</> : <><b>Новый жилец</b> хочет подключить интернет по вашему адресу. Ответьте.</>}</p>
           <button className="b cst__b" onClick={() => setSheet(<TakeoverSheet a={a} t={a.takeover} onClose={close} />)}>{kz ? "Жауап беру" : "Ответить"}</button></div>}
         {a.disconnect && <div className="cst cst--warn"><p translate="no">{kz ? <>Интернет <b>{dmy(a.disconnect.date)}</b> ажыратылады — төленген кезеңнің соңында.</> : <>Интернет отключится <b>{dmy(a.disconnect.date)}</b> — в конце оплаченного периода.</>}</p>
@@ -606,6 +684,15 @@ function Cabinet({ account, onLogout, onInstaller, onSwitch, onAdd }: { account:
             : a.hold.state === "scheduled" ? (kz ? <>Үзіліс жоспарланды: <b>{dmy(a.hold.from)} — {dmy(a.hold.lastDay)}</b>.</> : <>Пауза запланирована: <b>{dmy(a.hold.from)} — {dmy(a.hold.lastDay)}</b>.</>)
             : kz ? <>Интернет <b>{dmy(a.hold.lastDay)}</b> қоса алғанда 1 Мбит/с үзілісте, {dmy(a.hold.until)} өзі қайтады.</> : <>Интернет на паузе (1 Мбит/с) до <b>{dmy(a.hold.lastDay)}</b> включительно, вернётся сам {dmy(a.hold.until)}.</>}</p>
           {(a.hold.state === "on" || a.hold.state === "scheduled") && <button className="b cst__b" onClick={() => setSheet(<HoldSheet a={a} onClose={close} />)}>{kz ? "Толығырақ" : "Подробнее"}</button>}</div>}
+        {/* 14.12: код подтверждения монтажа — входящее SMS (демо-стенд; в рабочем режиме только SMS-шлюз). Абонент сообщает код инсталлятору */}
+        {a.installSms && <><SmsBanner key={a.installSms.id} from="DALACOM" text={a.installSms.text} />
+          <div className="cst cst--info cst--sms" role="status"><p><b>{kz ? "Монтажды растау коды" : "Код подтверждения монтажных работ"}</b><br />
+            <span className="cst__code" translate="no">{/\b(\d{6})\b/.exec(a.installSms.text)?.[1]}</span><br />
+            {kz ? "Жабдық орнатылғаннан кейін кодты инсталляторға айтыңыз. Код 5 минут жарамды." : "Сообщите код инсталлятору после завершения установки оборудования. Код действует 5 минут."}</p></div></>}
+        {p?.lineReady && <div className={`cst ${p.prepayPaid ? "cst--info" : "cst--warn"}`} role="status"><p translate="no">{p.prepayPaid
+            ? (kz ? <><b>Төлем түсті</b><br />OSS тарифті қосып жатыр — бірнеше секунд.</> : <><b>Оплата поступила</b><br />OSS включает тариф — несколько секунд.</>)
+            : (kz ? <><b>Желі дайын</b><br />Бірінші ай үшін <span className="nw">{tgm(p.prepayNeedMinor ?? 0)}</span> төлеңіз — тариф бірден қосылады. Оған дейін 1 Мбит/с.</> : <><b>Линия готова</b><br />Оплатите <span className="nw">{tgm(p.prepayNeedMinor ?? 0)}</span> за первый месяц — тариф включится сразу. До оплаты — 1 Мбит/с.</>)}</p>
+          {!p.prepayPaid && <button className="b cst__b" onClick={() => setSheet(<PaySheet a={a} onClose={close} needMinor={p.prepayNeedMinor ?? undefined} />)}>{kz ? "Төлеу" : "Оплатить"}</button>}</div>}
         {pending?.kind === "technicianVisit" && ["enRoute", "onSite"].includes(pending.stage) && (() => {
           const who = pending.installer?.name ?? (kz ? "Инсталлятор" : "Инсталлятор"), tst = pending.test;
           const [title, line] = pending.stage === "enRoute"
@@ -613,7 +700,7 @@ function Cabinet({ account, onLogout, onInstaller, onSwitch, onAdd }: { account:
             : !tst ? [kz ? "Инсталлятор орнында" : "Инсталлятор на месте", kz ? `${who} ONT-ты қосып жатыр.` : `${who} подключает ONT.`]
             : tst.state === "running" ? [kz ? "Қосылып жатыр…" : "Идёт подключение…", kz ? `Жүйе байланысты тексеріп жатыр: ${tst.maxAttempts} әрекеттің ${tst.attempts}-і.` : `Система проверяет связь: попытка ${tst.attempts} из ${tst.maxAttempts}.`]
             : tst.state === "failed" && pending.workOrder?.state === "held" ? [kz ? "Желі жағында ақау" : "Причина на стороне сети", kz ? "Оны орталық басқару операторы шешеді. Тапсырыс жұмыста, ақы алынбайды." : "Разбирает оператор центра управления. Заказ в работе, начислений нет."]
-            : tst.state === "failed" ? [kz ? "Желіде ақау" : "На линии неисправность", kz ? `${who} оны жойып жатыр, содан кейін тексеру қайталанады.` : `${who} устраняет её, затем проверка повторится.`]
+            : tst.state === "failed" ? [kz ? "Инсталлятор қосылымды баптауды аяқтап жатыр" : "Инсталлятор завершает настройку подключения", kz ? "Интернет дайын болғанда хабарлаймыз." : "Мы сообщим, когда интернет будет готов."]
             : [kz ? "Байланыс тексерілді" : "Связь проверена", kz ? "Интернет жұмыс істейді — инсталлятор нарядты жабады." : "Интернет работает — инсталлятор закрывает наряд."];
           return <div className={`cst ${tst?.state === "failed" ? "cst--warn" : "cst--info"}`} role="status"><p translate="no"><b>{title}</b><br />{line}</p>
             {pending.installer?.phone && <a className="b cst__b" href={`tel:${pending.installer.phone.replace(/\s/g, "")}`}>{kz ? "Қоңырау" : "Позвонить"}</a>}</div>;
@@ -629,7 +716,7 @@ function Cabinet({ account, onLogout, onInstaller, onSwitch, onAdd }: { account:
           <button className="cc__h" onClick={() => sub(<>
               {wifiOk ? <><div className="pmrow"><span>{p.wifiSsid ?? `DALACOM-${p.ontSerial.slice(-3)}`}<small className="muted"> · ONT {p.ontSerial}</small></span><span className="muted small">{p.wifiPasswordSet ? "свой пароль" : "пароль с наклейки"}</span></div>
                 <button className="b b--soft" onClick={() => setSheet(<WifiSheet a={a} p={p} create={!p.wifiPasswordSet} onSaved={load} onClose={close} />)}><Icon name="lock" />{p.wifiPasswordSet ? "Сменить имя и пароль Wi-Fi" : "Создать свою сеть Wi-Fi"}</button></> : <p className="muted">Роутер ещё не привязан к услуге — после подключения здесь можно будет сменить имя и пароль Wi-Fi.</p>}
-              <a className="b b--ghost2" href="/map/manshuk/" target="_blank" rel="noopener"><Icon name="map" />Карта сети</a>
+              <a className="b b--ghost2" href="/map/" target="_blank" rel="noopener"><Icon name="map" />Карта сети</a>
               {!closed && p.status !== "pendingActive" && <div className="svcact">
                 <button className="b b--soft" onClick={() => setSheet(<HoldSheet a={a} onClose={close} />)}><Icon name="clock" />{held ? "Пауза (Hold)" : "Поставить на паузу (Hold)"}</button>
                 {a.disconnect ? <button className="b b--ghost2" disabled={undoBusy} onClick={undoOff}>Отменить отключение</button>
@@ -671,6 +758,19 @@ function Cabinet({ account, onLogout, onInstaller, onSwitch, onAdd }: { account:
 }
 
 /** a plain bottom sheet of the cabinet (title, ✕, content) — inside the phone frame on desktop */
+/** OSS asked for a visit after 3 failed autotests (no truck roll, OSS brief §10): WFM's exact times → the agreed visit goes to OSS */
+function VisitPick({ a, onDone }: { a: any; onDone: () => void }) {
+  const vr = a.visitRequest;
+  const [slot, setSlot] = useState<any>();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string>();
+  const book = async () => { setBusy(true); setErr(undefined); try { await api("POST", `${D}/app/accounts/${a.id}/visit`, { validFor: slot.validFor }); onDone(); } catch (e: any) { setErr(e.message); } finally { setBusy(false); } };
+  return <>
+    {err && <div className="err">{err}</div>}
+    <DateStep addr={{ id: vr.place, name: vr.place }} spec={vr.spec} slot={slot} onSlot={setSlot} onNext={() => { if (!busy) void book(); }} next={busy ? "Записываем…" : "Записаться на визит"} />
+  </>;
+}
+
 function CabSheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   useEffect(() => { const k = (e: KeyboardEvent) => e.key === "Escape" && onClose(); addEventListener("keydown", k); return () => removeEventListener("keydown", k); }, [onClose]);
   return (
@@ -760,35 +860,41 @@ const dayMonth = (d: string) => `${Number(d.slice(8, 10))} ${MONTHS_GEN[Number(d
 
 /** «Моя услуга»: what the subscriber has — internet speed, TV+, mobile SIMs, contract term (from the TMF637 products) */
 let CATALOG: Promise<any[]> | null = null;   // TMF620 offerings (public), read once: what each product of the subscriber includes
-const catalog = () => (CATALOG ??= api("GET", `${D}/tariffs`).catch(() => []));
+const catalog = () => (CATALOG ??= api("GET", `${D}/tariffs`).catch(() => { CATALOG = null; return []; }));
 function SvcCard({ a, p, status }: { a: any; p: any; status: string[] }) {
-  const [cat, setCat] = useState<any[]>([]);
+  const [cat, setCat] = useState<any[] | undefined>(() => kept<any[]>("tariffs"));
   useEffect(() => { catalog().then(setCat); }, []);
   if (!p) return null;
+  if (!cat) return <SkeletonBlock label="Загружаем услугу" className="card svc"><SkeletonText lines={2} h={14} /><SkeletonList count={2} avatar lines={1} /></SkeletonBlock>;
   const live = a.products.filter((x: any) => !["terminated", "cancelled"].includes(x.status));
   const off = (id: string) => cat.find((t) => t.id === id);
-  const items: [string, string, string][] = [];
+  const items: [string, string, string, boolean?][] = [];
   let sims = 0, tv = false;
   for (const x of live) {
     const o = off(x.offeringId), c = o?.category ?? "", parts: string[] = (o?.bundle ?? []).map((b: any) => String(b.name ?? ""));
     const sp = speedOf(x.tariffProfile ?? x.profile ?? o?.profile);   // a speed profile (BB-…) = home internet, whatever the category name
-    if (/^Интернет|Всё в одном/.test(c) || /^NET-/.test(x.offeringId ?? "") || (sp && !/^OPT-/.test(x.offeringId ?? ""))) {
+    if (/^Интернет/.test(c) || /^NET-/.test(x.offeringId ?? "") || (sp && !["PO-TV-PLUS", "PO-MOB-SIM"].includes(x.offeringId))) {
       items.push(["router", "Интернет", x.offeringId === "NET-1" ? "1 Мбит/с · бесплатно" : `${sp ?? "—"} Мбит/с · оптика GPON`]);
       if (parts.some((n) => /ТВ/.test(n))) tv = true;
       sims += parts.filter((n) => /SIM/.test(n)).length;
     } else if (c === "Мобильная связь") items.push(["phone", "Мобильная связь", [planName(o ?? x), o?.description].filter(Boolean).join(" · ")]);
-    else if (/^OPT-TV/.test(x.offeringId ?? "")) tv = true;
-    else if (x.offeringId === "OPT-SIM") sims++;
+    else if (x.offeringId === "PO-TV-PLUS") tv = true;
+    else if (x.offeringId === "PO-MOB-SIM") sims++;
+    // 15.12: the other options of the catalog — with the state of providing them (money only after the service works)
+    else if (c === "Опции") {
+      const st = x.activationState;
+      const word = st === "activating" ? "подключается — начислим после подключения" : st === "failed" ? "не удалось подключить — деньги не списаны, мы повторим" : st === "deactivating" ? "отключается" : o?.description ?? "";
+      items.push(["plus", o?.name ?? x.name, word, st === "activating" || st === "failed" || st === "deactivating" ? false : true]);
+    }
   }
-  const speed = speedOf(p.tariffProfile ?? p.profile);
-  if (tv) items.push(["tv", "TV+", speed === "500" ? "200+ каналов и онлайн-кинотеатр" : "150+ каналов, приставка 4K"]);
-  if (sims) items.push(["phone", "Мобильная связь", `${sims} SIM · 30 ГБ, 500 мин`]);
+  if (tv) items.push(["tv", "ТВ+", off("PO-TV-PLUS")?.description ?? "Интерактивное ТВ"]);
+  if (sims) items.push(["phone", "Мобильная связь", `${sims} SIM · ${off("PO-MOB-SIM")?.description ?? "голос и мобильный интернет"}`]);
   return (
     <div className="card svc">
       <div className="svc__h"><span className="muted small">Моя услуга</span><b>{planName(p)}</b>
         <span className="chip3">{p.contractTermMonths ? `Договор ${p.contractTermMonths / 12 === 1 ? "1 год" : `${p.contractTermMonths / 12} года`}` : "Без договора"}</span>
         {status[0] && <span className={`st st--${status[1]} svc__st`}><i />{status[0]}</span>}</div>
-      {items.length > 0 && <ul className="svc__l">{items.map(([ic, t, d], k) => <li key={k}><span className="svc__ic"><Icon name={ic} /></span><span><b>{t}</b><small>{d}</small></span><i className="svc__ok"><Icon name="check" /></i></li>)}</ul>}
+      {items.length > 0 && <ul className="svc__l">{items.map(([ic, t, d, ok], k) => <li key={k}><span className="svc__ic"><Icon name={ic} /></span><span><b>{t}</b><small>{d}</small></span>{ok !== false ? <i className="svc__ok"><Icon name="check" /></i> : <i className="svc__ok svc__ok--wait"><Icon name="clock" /></i>}</li>)}</ul>}
     </div>
   );
 }
@@ -845,6 +951,7 @@ function HoldSheet({ a, onClose, type }: { a: any; onClose: () => void; type?: "
   const [later, setLater] = useState(false);
   const [start, setStart] = useState(addD(today, 1));
   const [ext, setExt] = useState<number>();
+  const [open, setOpen] = useState<null | "start" | "reason">(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
   const [done, setDone] = useState<string>();
@@ -872,27 +979,59 @@ function HoldSheet({ a, onClose, type }: { a: any; onClose: () => void; type?: "
       </Sheet2>);
   }
   const from = later ? start : today;
-  const until = addD(from, days);
+  const until = addD(from, days), last = addD(until, -1);
+  // 15.12 (макет пользователя): сумма-обещание сверху, срок — одна полоса, «Начало» и «Причина» — строки, ниже — что будет по датам
+  const MON = kz ? ["қаңтар", "ақпан", "наурыз", "сәуір", "мамыр", "маусым", "шілде", "тамыз", "қыркүйек", "қазан", "қараша", "желтоқсан"]
+    : ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+  const dl = (d: string) => `${Number(d.slice(8, 10))} ${MON[Number(d.slice(5, 7)) - 1]}`;
+  const range = from.slice(0, 7) === last.slice(0, 7) ? `${Number(from.slice(8, 10))}–${dl(last)}` : `${dl(from)} – ${dl(last)}`;
+  const dword = (n: number) => kz ? "күн" : n % 10 === 1 && n % 100 !== 11 ? "день" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? "дня" : "дней";
+  const reasonName = (reasons.find(([k]) => k === reason) ?? reasons[0])[kz ? 2 : 1];
   return (
-    <Sheet2 title={T("Пауза интернета (Hold)", "Интернет үзілісі (Hold)")} onClose={onClose}>
-      {!h.available && h.reason ? <><p className="muted">{h.reason}</p><button className="b" onClick={onClose}>Понятно</button></> : <>
-        <p className="muted" translate="no">{T(`Уезжаете? Поставьте интернет на паузу от ${h.min} до ${h.max} дней: он останется на 1 Мбит/с (мессенджеры, приложение, оплата), абонплата 0 ₸. Линия и ONT останутся за вами.`,
-          `Кетесіз бе? Интернетті ${h.min}–${h.max} күнге үзіліске қойыңыз: ол 1 Мбит/с жылдамдықта қалады (мессенджерлер, қосымша, төлем), абонент төлемі 0 ₸. Желі мен ONT сізде қалады.`)}</p>
-        <div className="ps__chips hold__d" role="radiogroup" aria-label={T("Срок паузы", "Үзіліс мерзімі")}>{opts.map((n) => <button key={n} type="button" role="radio" aria-checked={days === n} className={days === n ? "on" : ""} onClick={() => setDays(n)}><span translate="no">{n} <small>{kz ? "күн" : "дн."}</small></span>{days === n && <Icon name="check" />}</button>)}</div>
-        <div className="lbl">{T("Причина", "Себебі")}</div>
-        <div className="ps__chips hold__r" role="radiogroup" aria-label={T("Причина", "Себебі")}>{reasons.map(([k, ru, kk]) => <button key={k} type="button" role="radio" aria-checked={reason === k} className={reason === k ? "on" : ""} onClick={() => setReason(k)}>{kz ? kk : ru}</button>)}</div>
-        <div className="lbl">{T("Начало", "Басталуы")}</div>
-        <div className="ps__chips hold__r" role="radiogroup" aria-label={T("Начало", "Басталуы")}>
-          <button type="button" role="radio" aria-checked={!later} className={!later ? "on" : ""} onClick={() => setLater(false)}>{T("Сегодня", "Бүгін")}</button>
-          <button type="button" role="radio" aria-checked={later} className={later ? "on" : ""} onClick={() => setLater(true)}>{T("С другой даты", "Басқа күннен")}</button></div>
-        {later && <input className="in" type="date" aria-label={T("Дата начала паузы", "Үзілістің басталу күні")} value={start} min={addD(today, 1)} max={addD(today, h.startAheadMax ?? 30)} onChange={(e) => e.target.value && setStart(e.target.value)} />}
-        <div className="ps__row"><span>{T("Пауза", "Үзіліс")}</span><b translate="no">{dmy(from)} — {dmy(addD(until, -1))}</b></div>
-        <div className="ps__row"><span>{T("Интернет вернётся сам", "Интернет өзі қайтады")}</span><b translate="no">{dmy(until)}</b></div>
-        <div className="ps__row"><span>{T("Перерасчёт", "Қайта есептеу")}</span><b translate="no">{pre ? (a.next?.date ? `${kz ? "есептен шығару" : "списание"} ${dmy(a.next.date)} → ${dmy(addD(a.next.date, days))}` : kz ? "төленген күндер сақталады" : "оплаченные дни сохранятся") : kz ? `${days} күн шотқа кірмейді` : `${days} дн. не войдут в счёт`}</b></div>
+    <Sheet2 title={T("Пауза интернета", "Интернет үзілісі")} onClose={onClose}>
+      {!h.available && h.reason ? <><p className="muted">{h.reason}</p><button className="b" onClick={onClose}>Понятно</button></> : <div className="hz">
+        <div className="hz__promo"><span className="hz__pi" aria-hidden="true"><Icon name="pausec" /></span>
+          <span><b>{T("0 ₸ за время паузы", "Үзіліс кезінде 0 ₸")}</b><small>{T("Скорость — 1 Мбит/с. Линия и роутер останутся за вами.", "Жылдамдық — 1 Мбит/с. Желі мен роутер сізде қалады.")}</small></span></div>
+        <h3 className="hz__h">{T("Срок в днях", "Мерзімі, күн")}</h3>
+        <div className="hz__seg" role="radiogroup" aria-label={T("Срок паузы в днях", "Үзіліс мерзімі, күн")}>
+          {opts.map((n) => <button key={n} type="button" role="radio" aria-checked={days === n} className={days === n ? "on" : ""} onClick={() => setDays(n)}><span translate="no">{n}</span></button>)}</div>
+        <div className="hz__rows">
+          <div className="hz__dd">
+            <button type="button" className="hz__row" aria-expanded={open === "start"} aria-haspopup="listbox" onClick={() => setOpen(open === "start" ? null : "start")}>
+              <Icon name="calendar" /><span className="hz__k">{T("Начало", "Басталуы")}</span>
+              <span className="hz__v" translate="no">{later ? dl(from) : `${T("Сегодня", "Бүгін")}, ${dl(today)}`}</span><Icon name="chev" /></button>
+            {open === "start" && <><button type="button" className="hz__scrim" aria-label={T("Закрыть", "Жабу")} onClick={() => setOpen(null)} />
+              <ul className="hz__menu" role="listbox" aria-label={T("Начало", "Басталуы")}>
+                <li><button type="button" role="option" aria-selected={!later} className={!later ? "on" : ""} onClick={() => { setLater(false); setOpen(null); }}>{T("Сегодня", "Бүгін")}{!later && <Icon name="check" />}</button></li>
+                <li><button type="button" role="option" aria-selected={later} className={later ? "on" : ""} onClick={() => setLater(true)}>{T("С другой даты", "Басқа күннен")}{later && <Icon name="check" />}</button></li>
+                {later && <li className="hz__menu-date"><input className="in" type="date" aria-label={T("Дата начала паузы", "Үзілістің басталу күні")} value={start} min={addD(today, 1)} max={addD(today, h.startAheadMax ?? 30)} onChange={(e) => { if (e.target.value) { setStart(e.target.value); setOpen(null); } }} /></li>}
+              </ul></>}
+          </div>
+          <div className="hz__dd">
+            <button type="button" className="hz__row" aria-expanded={open === "reason"} aria-haspopup="listbox" onClick={() => setOpen(open === "reason" ? null : "reason")}>
+              <Icon name="suitcase" /><span className="hz__k">{T("Причина", "Себебі")}</span><span className="hz__v">{reasonName}</span><Icon name="chev" /></button>
+            {open === "reason" && <><button type="button" className="hz__scrim" aria-label={T("Закрыть", "Жабу")} onClick={() => setOpen(null)} />
+              <ul className="hz__menu" role="listbox" aria-label={T("Причина", "Себебі")}>{reasons.map(([k, ru, kk]) =>
+                <li key={k}><button type="button" role="option" aria-selected={reason === k} className={reason === k ? "on" : ""} onClick={() => { setReason(k); setOpen(null); }}>{kz ? kk : ru}{reason === k && <Icon name="check" />}</button></li>)}</ul></>}
+          </div>
+        </div>
+        <div className="hz__plan">
+          <ol className="hz__tl">
+            <li><b translate="no">{range}</b><span>{T("Интернет на паузе", "Интернет үзілісте")}</span></li>
+            <li><b translate="no">{dl(until)}</b><span>{T("Скорость восстановится автоматически", "Жылдамдық автоматты түрде қалпына келеді")}</span></li>
+          </ol>
+          <div className="hz__bill"><Icon name="calendar" />
+            {pre ? <span><b>{T("Следующее списание", "Келесі есептен шығару")}</b>{a.next?.date
+              ? <span className="hz__mv" translate="no"><s>{dl(a.next.date)}</s> → <em>{dl(addD(a.next.date, days))}</em></span>
+              : <span className="hz__mv">{T("оплаченные дни сохранятся", "төленген күндер сақталады")}</span>}</span>
+              : <span><b>{T("Счёт за месяц", "Айлық шот")}</b><span className="hz__mv"><em translate="no">{T(`${days} ${dword(days)} паузы не войдут в счёт`, `Үзілістің ${days} күні шотқа кірмейді`)}</em></span></span>}
+          </div>
+        </div>
         {h.left < (h.perYear ?? 45) && <div className="hint" translate="no">{T(`Пауза — не больше ${h.perYear} дней за год: осталось ${h.left} дн.`, `Үзіліс — жылына ${h.perYear} күннен аспайды: ${h.left} күн қалды.`)}</div>}
         {err && <div className="err">{err}</div>}
-        <button className="b ps__go" disabled={busy} onClick={() => go("hold", { days, reason, ...(later ? { start } : {}), ...(type ? { type } : {}) }, later ? T(`Пауза запланирована с ${dmy(from)}`, `Үзіліс ${dmy(from)} бастап жоспарланды`) : T(`Пауза до ${dmy(addD(until, -1))} включительно`, `Үзіліс ${dmy(addD(until, -1))} қоса алғанда`))}><span translate="no">{busy ? T("Отправляем…", "Жіберіп жатырмыз…") : T(`Поставить на паузу на ${days} дн.`, `${days} күнге үзіліске қою`)}</span></button>
-      </>}
+        <button className="b ps__go hz__go" disabled={busy} onClick={() => go("hold", { days, reason, ...(later ? { start } : {}), ...(type ? { type } : {}) }, later ? T(`Пауза запланирована с ${dmy(from)}`, `Үзіліс ${dmy(from)} бастап жоспарланды`) : T(`Пауза до ${dmy(last)} включительно`, `Үзіліс ${dmy(last)} қоса алғанда`))}>
+          <span translate="no">{busy ? T("Отправляем…", "Жіберіп жатырмыз…") : T(`Поставить на паузу на ${days} ${dword(days)}`, `${days} күнге үзіліске қою`)}</span></button>
+      </div>}
     </Sheet2>
   );
 }
@@ -907,6 +1046,7 @@ function OffSheet({ a, onClose, onHold }: { a: any; onClose: () => void; onHold:
   const [why, setWhy] = useState<string>();
   const [when, setWhen] = useState<"now" | "periodEnd">(a.paidUntil ? "periodEnd" : "now");
   const [sure, setSure] = useState(false);
+  const [pickWhy, setPickWhy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
   const [done, setDone] = useState<any>();
@@ -925,24 +1065,47 @@ function OffSheet({ a, onClose, onHold }: { a: any; onClose: () => void; onHold:
       <button className="b ps__go" onClick={onHold}><Icon name="clock" />{T("Поставить на паузу", "Үзіліске қою")}</button>
       <button className="b b--ghost2" onClick={() => setStep("form")}>{T("Нет, отключить", "Жоқ, ажырату")}</button>
     </Sheet2>);
+  // 15.12 (макет пользователя): причина — строкой, «Когда отключить?» — две карточки-радио, что будет — одним блоком, красная кнопка
+  const MON = kz ? ["қаңтар", "ақпан", "наурыз", "сәуір", "мамыр", "маусым", "шілде", "тамыз", "қыркүйек", "қазан", "қараша", "желтоқсан"]
+    : ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+  const dl = (d: string) => `${Number(d.slice(8, 10))} ${MON[Number(d.slice(5, 7)) - 1]}`;
+  const isToday = date === a.today;
+  const ontBack = (a.products ?? []).some((p: any) => p.ontReturn && !["terminated", "cancelled"].includes(p.status));
+  const whyName = why ? (reasons.find(([ru]) => ru === why) ?? [why, why])[kz ? 1 : 0] : T("Выберите", "Таңдаңыз");
   return (
     <Sheet2 title={T("Отключить интернет", "Интернетті ажырату")} onClose={onClose}>
-      <div className="lbl">{T("Почему уходите?", "Неге кетесіз?")}</div>
-      <div className="ps__chips hold__r off__r" role="radiogroup" aria-label={T("Причина", "Себебі")}>{reasons.map(([ru, kk]) => <button key={ru} type="button" role="radio" aria-checked={why === ru} className={why === ru ? "on" : ""} onClick={() => setWhy(ru)}>{kz ? kk : ru}</button>)}</div>
-      {pre && a.paidUntil && <><div className="lbl">{T("Когда отключить", "Қашан ажырату")}</div>
-        <div className="ps__chips hold__r" role="radiogroup" aria-label={T("Когда отключить", "Қашан ажырату")}>
-          <button type="button" role="radio" aria-checked={when === "periodEnd"} className={when === "periodEnd" ? "on" : ""} onClick={() => setWhen("periodEnd")}><span translate="no">{T(`${dmy(a.paidUntil)}, в конце оплаченного`, `${dmy(a.paidUntil)}, төленген соңында`)}</span></button>
-          <button type="button" role="radio" aria-checked={when === "now"} className={when === "now" ? "on" : ""} onClick={() => setWhen("now")}>{T("Сегодня", "Бүгін")}</button></div></>}
-      <ul className="offl">
-        <li translate="no">{T(`Договор ${a.id} закроется ${date === a.today ? "сегодня" : dmy(date)}.`, `${a.id} шарты ${date === a.today ? "бүгін" : dmy(date)} жабылады.`)}</li>
-        <li>{pre ? (when === "periodEnd" ? T("Оплаченный период используете полностью.", "Төленген кезеңді толық пайдаланасыз.") : T("Остаток аванса вернём.", "Аванс қалдығын қайтарамыз.")) : T("Придёт последний счёт — за дни до отключения.", "Соңғы шот келеді — ажыратылғанға дейінгі күндер үшін.")}</li>
-        <li>{T("ONT остаётся в квартире — возвращать не нужно. Он перейдёт на бесплатные 1 Мбит/с, Wi-Fi сбросится на пароль с наклейки.", "ONT пәтерде қалады — қайтарудың қажеті жоқ. Ол тегін 1 Мбит/с-қа ауысады, Wi-Fi жапсырмадағы құпия сөзге қайтарылады.")}</li>
-        <li>{T("Счета и оплата останутся в приложении.", "Шоттар мен төлем қосымшада қалады.")}</li>
-      </ul>
-      <label className="chk2"><input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} /><i aria-hidden="true" /><span>{T("Понимаю, что интернет отключится", "Интернет ажыратылатынын түсінемін")}</span></label>
-      {err && <div className="err">{err}</div>}
-      <button className="b ps__go b--off" disabled={!sure || !why || busy} onClick={off}><span translate="no">{busy ? T("Отключаем…", "Ажыратып жатырмыз…") : date === a.today ? T("Отключить интернет", "Интернетті ажырату") : T(`Отключить ${dmy(date)}`, `${dmy(date)} ажырату`)}</span></button>
-      {!why && <div className="hint">{T("Выберите причину — так мы станем лучше.", "Себебін таңдаңыз — осылай біз жақсарамыз.")}</div>}
+      <div className="oz">
+        <p className="oz__acc" translate="no">{T(`Лицевой счёт ${a.id}`, `Дербес шот ${a.id}`)}</p>
+        <div className="hz__rows">
+          <div className="hz__dd">
+            <button type="button" className="hz__row" aria-expanded={pickWhy} aria-haspopup="listbox" onClick={() => setPickWhy(!pickWhy)}>
+              <Icon name="chat" /><span className="hz__k">{T("Причина", "Себебі")}</span><span className={`hz__v ${why ? "" : "oz__ph"}`}>{whyName}</span><Icon name="chev" /></button>
+            {pickWhy && <><button type="button" className="hz__scrim" aria-label={T("Закрыть", "Жабу")} onClick={() => setPickWhy(false)} />
+              <ul className="hz__menu" role="listbox" aria-label={T("Причина", "Себебі")}>{reasons.map(([ru, kk]) =>
+                <li key={ru}><button type="button" role="option" aria-selected={why === ru} className={why === ru ? "on" : ""} onClick={() => { setWhy(ru); setPickWhy(false); }}>{kz ? kk : ru}{why === ru && <Icon name="check" />}</button></li>)}</ul></>}
+          </div>
+        </div>
+        {pre && a.paidUntil && <>
+          <h3 className="hz__h">{T("Когда отключить?", "Қашан ажырату керек?")}</h3>
+          <div className="oz__when" role="radiogroup" aria-label={T("Когда отключить", "Қашан ажырату")}>
+            <button type="button" role="radio" aria-checked={when === "periodEnd"} className={when === "periodEnd" ? "on" : ""} onClick={() => setWhen("periodEnd")}>
+              <i aria-hidden="true" /><span><b translate="no">{dl(a.paidUntil)}</b><small>{T("В конце оплаченного периода", "Төленген кезең соңында")}</small></span></button>
+            <button type="button" role="radio" aria-checked={when === "now"} className={when === "now" ? "on" : ""} onClick={() => setWhen("now")}>
+              <i aria-hidden="true" /><span><b>{T("Сегодня", "Бүгін")}</b>{pre && <small>{T("Остаток аванса вернём", "Аванс қалдығын қайтарамыз")}</small>}</span></button>
+          </div></>}
+        <div className="oz__plan">
+          <div className="oz__it"><Icon name="wifioff" /><span><b translate="no">{isToday ? T("Интернет отключится сегодня", "Интернет бүгін ажыратылады") : T(`${dl(date)} интернет отключится`, `${dl(date)} интернет ажыратылады`)}</b>
+            {!pre && <small>{T("Придёт последний счёт — за дни до отключения.", "Соңғы шот келеді — ажыратылғанға дейінгі күндер үшін.")}</small>}</span></div>
+          <div className="oz__it"><Icon name="routerc" />{ontBack
+            ? <span><b>{T("Инсталлятор заберёт роутер", "Инсталлятор роутерді алып кетеді")}</b><small>{T("Время визита согласуем с вами.", "Келу уақытын сізбен келісеміз.")}</small></span>
+            : <span><b>{T("Роутер остаётся в квартире", "Роутер пәтерде қалады")}</b><small>{T("Он перейдёт на бесплатные 1 Мбит/с, Wi-Fi сбросится на пароль с наклейки.", "Ол тегін 1 Мбит/с-қа ауысады, Wi-Fi жапсырмадағы құпия сөзге қайтарылады.")}</small></span>}</div>
+        </div>
+        <div className="oz__docs"><Icon name="bill" /><span><b>{T("Счета и платежи", "Шоттар мен төлемдер")}</b><small>{T("История останется в приложении.", "Тарих қосымшада қалады.")}</small></span></div>
+        <label className="chk2"><input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} /><i aria-hidden="true" /><span>{T("Понимаю, что интернет отключится", "Интернет ажыратылатынын түсінемін")}</span></label>
+        {err && <div className="err">{err}</div>}
+        <button className="b ps__go b--off oz__go" disabled={!sure || !why || busy} onClick={off}><span translate="no">{busy ? T("Отключаем…", "Ажыратып жатырмыз…") : isToday ? T("Отключить сегодня", "Бүгін ажырату") : T(`Отключить ${dl(date)}`, `${dl(date)} ажырату`)}</span></button>
+        {!why && <div className="hint">{T("Выберите причину — так мы станем лучше.", "Себебін таңдаңыз — осылай біз жақсарамыз.")}</div>}
+      </div>
     </Sheet2>
   );
 }
@@ -981,7 +1144,8 @@ function ModelSheet({ a, to, onClose }: { a: any; to: "prepaid" | "postpaid"; on
   const [err, setErr] = useState<string>();
   const [done, setDone] = useState<any>();
   const go = async () => { setBusy(true); setErr(undefined); try { setDone(await api("POST", `${D}/app/accounts/${a.id}/payment-model`, { model: to })); } catch (e: any) { setErr(e.message); } finally { setBusy(false); } };
-  const title = to === "prepaid" ? "Перейти на аванс" : "Перейти на постоплату";
+  const kz = useLang() === "kk", T = (ru: string, kk: string) => (kz ? kk : ru);
+  const title = to === "prepaid" ? T("Перейти на аванс", "Авансқа өту") : T("Перейти на постоплату", "Кейін төлеуге өту");
   if (done) {
     const q = done.quote;
     return <Sheet2 title={title} onClose={onClose}><div className="fin"><div className="fin__ic"><Icon name="check" /></div>
@@ -992,17 +1156,20 @@ function ModelSheet({ a, to, onClose }: { a: any; to: "prepaid" | "postpaid"; on
   }
   return (
     <Sheet2 title={title} onClose={onClose}>
-      {to === "postpaid"
-        ? <ul className="offl"><li>Платите после месяца: месяц считается от дня перехода, счёт — на следующий день после него, оплатить за 9 дней.</li><li>Уже оплаченные дни аванса доработают, остаток баланса пойдёт в первый счёт.</li></ul>
-        : <ul className="offl"><li>Платите за месяц вперёд, расчётный день — день оплаты.</li><li>Сначала оплатите дни этого месяца и месяц вперёд — сумму покажем после заявки.</li></ul>}
-      <p className="muted">Сменить можно только без долга.</p>
+      <ul className="ptl">{(to === "postpaid"
+        ? [["calendar", T("Оплата после месяца", "Ай өткен соң төлем"), T("Месяц считается от дня перехода. Счёт придёт на следующий день, оплатить — за 9 дней.", "Ай ауысқан күннен бастап есептеледі. Шот келесі күні келеді, 9 күн ішінде төлеу керек.")],
+           ["wallet", T("Остаток аванса", "Аванс қалдығы"), T("Оплаченные дни доработают, остаток баланса пойдёт в первый счёт.", "Төленген күндер аяғына дейін жұмыс істейді, баланс қалдығы алғашқы шотқа есептеледі.")]]
+        : [["calendar", T("Оплата вперёд", "Алдын ала төлем"), T("Платите за месяц вперёд. Расчётный день — день оплаты.", "Бір ай алдын ала төлейсіз. Есеп күні — төлем күні.")],
+           ["wallet", T("Первый платёж", "Алғашқы төлем"), T("Дни этого месяца и месяц вперёд. Сумму покажем после заявки.", "Осы айдың күндері және бір ай алдын ала. Соманы өтінімнен кейін көрсетеміз.")]]
+      ).map(([ic, h, tx]) => <li key={ic}><span className="ptl__ic" aria-hidden="true"><Icon name={ic} /></span><span><b>{h}</b>{tx}</span></li>)}</ul>
+      <p className="ptl__note"><Icon name="info" />{T("Сменить можно только без долга.", "Тек қарызсыз ауыстыруға болады.")}</p>
       {err && <div className="err">{err}</div>}
       <button className="b ps__go" disabled={busy} onClick={go}>{busy ? "Отправляем…" : title}</button>
     </Sheet2>
   );
 }
 
-function PaySheet({ a, onClose }: { a: any; onClose: () => void }) {
+function PaySheet({ a, onClose, needMinor }: { a: any; onClose: () => void; needMinor?: number }) {
   const pre = a.paymentType === "prepaid";
   const kz = useLang() === "kk";
   // one month of all services of the account (server: internet + SIM + ТВ+, the promotion counted) — the amount is never typed by hand
@@ -1012,7 +1179,8 @@ function PaySheet({ a, onClose }: { a: any; onClose: () => void }) {
   const due = pre ? debitParts(a.next).filter((p) => p.date === a.next?.date) : [];
   const paid = pre ? debitParts(a.next).filter((p) => p.date && p.date > (a.next?.date ?? "")) : [];
   const sum = (v: number) => (Math.round(v * 100) % 100 ? v.toFixed(2).replace(".", ",") : String(Math.round(v)));
-  const [amount, setAmount] = useState(sum(need || month));
+  // «Линия готова — оплатите первый месяц»: сумма приходит из баннера (сервер: prepayNeedMinor), пока у счёта ещё нет списаний
+  const [amount, setAmount] = useState(sum(needMinor ? needMinor / 100 : need || month));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
   const [key] = useState(uid);
@@ -1064,4 +1232,7 @@ function PaySheet({ a, onClose }: { a: any; onClose: () => void }) {
 
 if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("/app/sw.js", { scope: "/app/" }).catch(() => undefined);
 startI18n();
+if (!/[?&]login=1/.test(location.search)) tell("open", "Открыл приложение DALACOM");
+startSheetDrag();
 createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>);
+startGlass();

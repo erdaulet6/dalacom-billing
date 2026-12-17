@@ -18,7 +18,7 @@ const sources = JSON.parse(readFileSync(join(ROOT, "specs/sources.json"), "utf8"
 const s = new TestServer();
 before(async () => {
   await s.start(); await s.reset();
-  for (const [i, h] of ["MNS-h41", "MNS-h62", "MNS-h106"].entries()) await s.appOrder(`Схема Тест${i}`, `+7 700 900 00 0${i}`, "PO-DAL300", h, i);
+  for (const [i, h] of ["ADDR-MNS-031", "ADDR-MNS-043", "ADDR-MNS-051"].entries()) await s.appOrder(`Схема Тест${i}`, `+7 700 900 00 0${i}`, "PO-DAL300", h, i);
 });
 after(() => s.dispose());
 
@@ -89,8 +89,8 @@ test("TMF630: fields, фильтры, сортировка, пагинация",
   assert.ok(st.body.every((b: any) => b.state === "settled"));
   const nested = await s.get(`${B}?billingAccount.id=LS-100002`);
   assert.ok(nested.body.length === 2 && nested.body.every((b: any) => b.billingAccount.id === "LS-100002"));
-  const gt = await s.get(`${B}?amountDue.value.gt=10000`);
-  assert.ok(gt.body.length > 0 && gt.body.every((b: any) => b.amountDue.value > 10000));
+  const gt = await s.get(`${B}?amountDue.value.gt=4000`);
+  assert.ok(gt.body.length > 0 && gt.body.every((b: any) => b.amountDue.value > 4000));
   const page = await s.get(`${B}?sort=-billDate&offset=1&limit=2`);
   assert.equal(page.body.length, 2);
   assert.equal(page.headers.get("x-total-count"), "5");
@@ -101,15 +101,15 @@ test("TMF630: ошибки в формате Error, 404, 405 + Allow, непат
   const nf = await s.get(`${basePath.TMF678}/customerBill/NOPE`);
   assert.equal(nf.status, 404);
   for (const k of ["code", "reason", "message", "status", "@type"]) assert.ok(k in nf.body, k);
-  const na = await s.call("DELETE", `${basePath.TMF678}/customerBill/INV-202610-000001`);
+  const na = await s.call("DELETE", `${basePath.TMF678}/customerBill/INV-202701-000001`);
   assert.equal(na.status, 405);
   assert.match(na.headers.get("allow") ?? "", /GET/);
-  const np = await s.patch(`${basePath.TMF678}/customerBill/INV-202611-000004`, { amountDue: { unit: "KZT", value: 1 } });
+  const np = await s.patch(`${basePath.TMF678}/customerBill/INV-202702-000004`, { amountDue: { unit: "KZT", value: 1 } });
   assert.equal(np.status, 400);
   assert.equal(np.body.code, "NOT_PATCHABLE");
-  const computed = await s.patch(`${basePath.TMF678}/customerBill/INV-202611-000004`, { state: "settled" });
+  const computed = await s.patch(`${basePath.TMF678}/customerBill/INV-202702-000004`, { state: "settled" });
   assert.equal(computed.status, 422);
-  const hold = await s.patch(`${basePath.TMF678}/customerBill/INV-202611-000004`, { state: "onHold" });
+  const hold = await s.patch(`${basePath.TMF678}/customerBill/INV-202702-000004`, { state: "onHold" });
   assert.equal(hold.status, 200);
   assert.equal(hold.body.state, "onHold");
 });
@@ -128,7 +128,9 @@ test("TMF666/TMF637 через стандартные POST: создание с�
   assert.equal(activated.status, "active");
   assert.ok(activated.startDate, "startDate = подтверждённая дата активации");
   assert.equal(pr.body.productPrice[0].price.taxIncludedAmount.value, 5799);
-  const retired = await s.post(`${basePath.TMF637}/product`, { status: "created", productOffering: { id: "PO-HOME-50" }, billingAccount: { id: ba.body.id } });
+  // TMF620 lifecycle: предложение снято с продажи (Retired) в тестовой базе — новая подписка на него не создаётся
+  assert.equal((await s.patch("/tmf-api/productCatalogManagement/v4/productOffering/PO-DAL500", { lifecycleStatus: "Retired" })).status, 200);
+  const retired = await s.post(`${basePath.TMF637}/product`, { status: "created", productOffering: { id: "PO-DAL500" }, billingAccount: { id: ba.body.id } });
   assert.equal(retired.status, 422);
   assert.equal(retired.body.code, "OFFERING_NOT_SELLABLE");
   const bod = await s.post(`${basePath.TMF678}/customerBillOnDemand`, { billingAccount: { id: "LS-100001" } });
@@ -149,5 +151,5 @@ test("TMF654 POST /bucket (расширение из CTK 4.0.0): немонет�
   const m = await s.post(B, { usageType: "monetary", partyAccount: { id: "LS-100003" } });
   assert.equal(m.status, 409);
   const wallet = (await s.get(`${B}/BKT-LS-100003`)).body.remainingValue.amount;
-  assert.equal(wallet, 4530, "денежный баланс не изменился");
+  assert.equal(wallet, 6303, "денежный баланс не изменился (акция — вниз до тенге, решение 13.12)");
 });

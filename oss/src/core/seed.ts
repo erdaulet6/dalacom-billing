@@ -1,3 +1,4 @@
+import { DEMO_DUPLICATES, purgeOrders } from './demo-clean.ts';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { type Db, ROOT, tx } from './db.ts';
@@ -13,38 +14,32 @@ type SeedOrder = {
 };
 type Named = { id: string; name: string; rka_id: string | null; parent?: string };
 type Building = {
-  id: string; code: string; parent: string; number: string; complex: string | null; rka_id: string | null; origin: 'rka' | 'manual';
   lat: number | null; lon: number | null; geo_source: string | null; geo_accuracy_m: number | null; geo_measured_at: string | null;
   geo_status: 'confirmed' | 'unconfirmed'; developer: string | null; build_model: 'classic' | 'preinstalled';
-  entrances: Array<{ n: number; from: number; to: number; floors: number; per_floor: number }>;
 };
 
+/**
+ * Демо-слой поверх реальной сети с. Маншук: тестовые заказы, склад ONT, состояния для сценариев.
+ * Сеть, дома, шкафы и ЖК (многоквартирные дома) — из db/seed-manshuk.json (loadManshuk).
+ */
 interface Seed {
-  locations: { regions: Named[]; localities: Named[]; streets: Named[]; buildings: Building[] };
+  locations: { regions: Named[] };
   resource_specs: Array<{ id: string; category: string; name: string; port_count?: number; attrs: object }>;
   service_profiles: Array<{ id: string; name: string; kind: string; down_mbps: number; up_mbps: number }>;
-  olts: Array<{ id: string; name: string; site?: string; pon_capacity?: number }>;
-  olt_ports: Array<{ id: string; olt_id: string; name: string; slot: number; number: number }>;
-  odfs: Array<{ id: string; name: string; capacity?: number }>;
-  splitters: Array<{ id: string; name: string; ratio: string; outputs: number; olt_port_id: string; odf_id: string; spec: string; odf_port?: number }>;
-  boxes: Array<{ id: string; name: string; capacity: number; splitter_id: string; location: string; lit_ports: Record<string, number>; spec: string; location_id: string }>;
-  addresses: Array<{ id: string; name: string; house: string | null; entrance: string | null; lat: number | null; lon: number | null; serving_box_id: string | null; feasibility: string; note: string | null; location_id: string }>;
   installers: Array<{ id: string; name: string; phone: string }>;
   warehouses: Array<{ id: string; name: string }>;
+  surveyed: { addresses: string[]; note: string };
   orders: SeedOrder[];
   terminals: Array<{ serial: string; kind: string; model: string; spec: string }>;
-  developer_lines: {
-    building: string; handover_at: string; ont_prefix: string; model: string; spec: string; warehouse: string; installer: string; document_ref: string;
-    boxes: Record<string, string>; exceptions: Record<string, { service: 'activation_failed'; reason: string }>;
-  };
+  preinstalled: { building: string; exceptions: Record<string, { service: 'activation_failed'; reason: string }> };
   bus_consumers: Array<{ group: string; topics: string[] }>;
-  geo: Record<'olt' | 'switch' | 'box', Record<string, { lat: number; lon: number; source: string; accuracy_m: number; measured_at: string }>>;
-  switches: Array<{ id: string; name: string; spec: string; model: string; serial: string; site: string; cabinet: string; locks: number; ports: Record<string, string> }>;
 }
 
 export const TABLES_IN_DELETE_ORDER = [
+  'uto_move_items', 'uto_moves', 'uto_replenishments', 'uto_import_previews', 'uto_batches',
+  'oss_visit_requests', 'oss_demand',
   'alarms', 'service_problems', 'whitelist_versions', 'discrepancies', 'doc_uploads',
-  'service_tests', 'wfm_reassignments', 'wfm_absence_requests', 'wfm_shift_marks', 'wfm_profiles', 'wfm_geo_marks', 'wfm_material_moves', 'wfm_material_stock', 'wfm_materials', 'wfm_appointments', 'wfm_assignments', 'wfm_works', 'wfm_work_orders', 'wfm_shifts', 'wfm_skills', 'wfm_work_specs',
+  'service_tests', 'wfm_exceptions', 'wfm_replenishments', 'wfm_reassignments', 'wfm_absence_requests', 'wfm_shift_marks', 'wfm_profiles', 'wfm_geo_marks', 'wfm_material_moves', 'wfm_material_stock', 'wfm_materials', 'wfm_appointments', 'wfm_assignments', 'wfm_works', 'wfm_work_orders', 'wfm_shifts', 'wfm_skills', 'wfm_work_specs',
   'tmf_deliveries', 'service_orders', 'cable_segments', 'structures', 'device_diag', 'device_mgmt', 'bus_consumers', 'bus_messages', 'outbox', 'events', 'incidents', 'service_events', 'activation_events', 'services', 'terminal_history',
   'box_ports', 'terminals', 'orders', 'addresses', 'boxes', 'splitters', 'odfs', 'olt_ports', 'olts', 'installers', 'warehouses',
   'geo_history', 'geo_points', 'switch_ports', 'switches', 'service_profiles', 'resource_specs', 'locations',
@@ -56,24 +51,28 @@ export const unitIdOf = (buildingCode: string, apt: number | string) => `LOC-U-$
 export const entranceIdOf = (buildingCode: string, n: number | string) => `LOC-E-${buildingCode}-${n}`;
 export const qrPayloadOf = (serial: string) => `DALACOM:ONT:${serial}`;
 /** Профиль скорости по названию тарифа (в общей сборке его задаёт продуктовый каталог). */
-export const profileForTariff = (tariff?: string | null) => {
-  const m = String(tariff ?? '').match(/(1000|500|300|200|100)/);
-  return m ? `BB-${m[1]}` : null;
-};
+import { profileForTariff, targetProfileOf } from './profiles.ts';
+export { profileForTariff, targetProfileOf };
+
+type Ins = (sql: string, ...args: Array<string | number | null>) => unknown;
+type Loc = (l: { id: string; parent: string | null; level: string; name: string; full_name: string; rka_id: string | null; origin: string; floor?: number | null;
+  number?: string | null; b?: Building | null }) => unknown;
 
 /** Полный сброс к начальному состоянию демо. Выполняется одной транзакцией — дашборд обновится сам. */
-export function resetDemo(db: Db) {
+/** Сброс демо. prune: true — для живого стенда (сервер, npm run reset, пульт, MCP): сидовые дубли сценариев удаляются (14.12),
+ *  без него — полный набор сида для автотестов (check.ts опирается на ORD-0801, ORD-0902, DAL-ONT-002). */
+export function resetDemo(db: Db, opts: { prune?: boolean } = {}) {
   const seed = JSON.parse(readFileSync(resolve(ROOT, 'db/seed.json'), 'utf8')) as Seed;
   const RECEIVED_AT = '2026-11-01T06:00:00.000Z';
   const STOCK_AT = '2026-11-25T06:00:00.000Z';
   const NOW = new Date().toISOString();
   const SEED_ACTOR = 'system:seed';
-  const boxName = (id: string) => seed.boxes.find((b) => b.id === id)?.name ?? id;
   tx(db, () => {
     db.exec('PRAGMA defer_foreign_keys = ON');
     for (const t of TABLES_IN_DELETE_ORDER) db.exec(`DELETE FROM ${t}`);
     db.exec(`DELETE FROM sqlite_sequence WHERE name IN ('events','terminal_history','outbox')`);
-    const ins = (sql: string, ...args: Array<string | number | null>) => db.prepare(sql).run(...args);
+    const ins: Ins = (sql, ...args) => db.prepare(sql).run(...args);
+    const boxName = (id: string) => (db.prepare('SELECT name FROM boxes WHERE id = ?').get(id) as { name: string } | undefined)?.name ?? id;
     const ev = (at: string, action: string, orderId: string | null, summary: string, data: object, extra: { ont?: string | null; port?: string | null; source?: string | null } = {}) =>
       ins(`INSERT INTO events(at, action, order_id, ont_serial, port_id, channel, source, actor, summary, data) VALUES(?,?,?,?,?, 'seed', ?, ?, ?, ?)`,
         at, action, orderId, extra.ont ?? null, extra.port ?? null, extra.source ?? null, SEED_ACTOR, summary, JSON.stringify(data));
@@ -82,73 +81,37 @@ export function resetDemo(db: Db) {
       ins(`INSERT INTO terminal_history(serial, at, action, from_status, to_status, order_id, installer_id, warehouse_id, address_id, box_id, port_id, actor, document_ref, note)
            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, h.serial, h.at, h.action, h.from, h.to, h.order ?? null, h.installer ?? null, h.warehouse ?? null,
       h.address ?? null, h.box ?? null, h.port ?? null, SEED_ACTOR, h.doc ?? null, h.note);
-    const loc = (l: { id: string; parent: string | null; level: string; name: string; full_name: string; rka_id: string | null; origin: string; floor?: number | null;
-      number?: string | null; b?: Building | null }) =>
+    const loc: Loc = (l) =>
       ins(`INSERT INTO locations(id, parent_id, level, name, full_name, rka_id, origin, floor, number, lat, lon, geo_source, geo_accuracy_m, geo_measured_at, geo_status, developer, build_model, updated_at)
            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       l.id, l.parent, l.level, l.name, l.full_name, l.rka_id, l.origin, l.floor ?? null, l.number ?? null,
       l.b?.lat ?? null, l.b?.lon ?? null, l.b?.geo_source ?? null, l.b?.geo_accuracy_m ?? null, l.b?.geo_measured_at ?? null, l.b?.geo_status ?? null,
       l.level === 'building' ? (l.b?.developer ?? null) : null, l.level === 'building' ? (l.b?.build_model ?? null) : null, RECEIVED_AT);
 
-    /* ── Адресный справочник: регион → нас. пункт → улица → дом → подъезд → квартира ── */
-    const L = seed.locations;
-    const nameOf = new Map<string, string>();
-    for (const r of L.regions) { loc({ id: r.id, parent: null, level: 'region', name: r.name, full_name: r.name, rka_id: r.rka_id, origin: 'rka' }); nameOf.set(r.id, r.name); }
-    for (const r of L.localities) { loc({ id: r.id, parent: r.parent!, level: 'locality', name: r.name, full_name: r.name, rka_id: r.rka_id, origin: 'rka' }); nameOf.set(r.id, r.name); }
-    for (const s of L.streets) {
-      const full = `${nameOf.get(s.parent!)}, ${s.name}`;
-      loc({ id: s.id, parent: s.parent!, level: 'street', name: s.name, full_name: full, rka_id: s.rka_id, origin: 'rka' }); nameOf.set(s.id, s.name);
-    }
-    const unitsByBuilding = new Map<string, Map<string, string>>(); // building → apt → unit id
-    for (const b of L.buildings) {
-      const street = L.streets.find((s) => s.id === b.parent)!;
-      const locality = L.localities.find((l) => l.id === street.parent)!;
-      const base = `${b.complex ? `${b.complex}, ` : `${locality.name}, `}${street.name}, ${b.number}`;
-      loc({ id: b.id, parent: b.parent, level: 'building', name: `д. ${b.number}`, full_name: base, rka_id: b.rka_id, origin: b.origin, number: b.number, b });
-      const units = new Map<string, string>();
-      for (const e of b.entrances) {
-        const eid = entranceIdOf(b.code, e.n);
-        // Подъезд в РКА отсутствует: появляется из обследования.
-        loc({ id: eid, parent: b.id, level: 'entrance', name: `Подъезд ${e.n}`, full_name: `${base}, подъезд ${e.n}`, rka_id: null, origin: 'survey', number: String(e.n), b });
-        for (let apt = e.from; apt <= e.to; apt++) {
-          const id = unitIdOf(b.code, apt);
-          const floor = Math.floor((apt - e.from) / e.per_floor) + 1;
-          loc({ id, parent: eid, level: 'unit', name: `кв. ${apt}`, full_name: `${base}, кв. ${apt}`,
-            rka_id: b.rka_id ? `${b.rka_id}-${pad(apt, 3)}` : null, origin: b.rka_id ? 'rka' : 'survey', floor, number: String(apt), b });
-          units.set(String(apt), id);
-        }
-      }
-      unitsByBuilding.set(b.id, units);
-    }
-
-    /* ── Каталог ── */
+    /* ── Регион, каталог, склад, инсталляторы ── */
+    for (const r of seed.locations.regions) loc({ id: r.id, parent: null, level: 'region', name: r.name, full_name: r.name, rka_id: r.rka_id, origin: 'rka' });
     for (const s of seed.resource_specs) ins('INSERT INTO resource_specs(id, category, name, version, port_count, attrs) VALUES(?,?,?,1,?,?)', s.id, s.category, s.name, s.port_count ?? null, JSON.stringify(s.attrs));
     for (const p of seed.service_profiles) ins('INSERT INTO service_profiles VALUES(?,?,?,?,?)', p.id, p.name, p.kind, p.down_mbps, p.up_mbps);
-
-    /* ── Сеть ── */
-    for (const o of seed.olts) ins('INSERT INTO olts(id, name, site, pon_capacity) VALUES(?,?,?,?)', o.id, o.name, o.site ?? null, o.pon_capacity ?? 16);
-    for (const p of seed.olt_ports) ins('INSERT INTO olt_ports VALUES(?,?,?,?,?)', p.id, p.olt_id, p.name, p.slot, p.number);
-    for (const o of seed.odfs) ins('INSERT INTO odfs(id, name, capacity) VALUES(?,?,?)', o.id, o.name, o.capacity ?? 16);
-    for (const s of seed.splitters) ins('INSERT INTO splitters(id, name, ratio, outputs, olt_port_id, odf_id, spec_id, odf_port) VALUES(?,?,?,?,?,?,?,?)', s.id, s.name, s.ratio, s.outputs, s.olt_port_id, s.odf_id, s.spec, s.odf_port ?? null);
     for (const w of seed.warehouses) ins('INSERT INTO warehouses VALUES(?,?)', w.id, w.name);
     for (const i of seed.installers) ins('INSERT INTO installers VALUES(?,?,?)', i.id, i.name, i.phone);
-    for (const b of seed.boxes) {
-      ins('INSERT INTO boxes(id, name, spec_id, capacity, splitter_id, location_id, location) VALUES(?,?,?,?,?,?,?)', b.id, b.name, b.spec, b.capacity, b.splitter_id, b.location_id, b.location);
-      for (let n = 1; n <= b.capacity; n++) {
-        const out = b.lit_ports[String(n)] ?? null;
-        ins(`INSERT INTO box_ports(id, box_id, number, splitter_output, condition, state, updated_at) VALUES(?,?,?,?, 'ok', 'free', ?)`,
-          `${b.id}-P${pad(n)}`, b.id, n, out, RECEIVED_AT);
+
+    /* ── Реальная сеть с. Маншук (исполнительная схема) и ЖК ── */
+    const mdus = loadManshuk(db, ins, loc, RECEIVED_AT, SEED_ACTOR);
+
+    // Демо: дома с тестовыми заказами считаются обследованными — шкаф из схемы подтверждён.
+    for (const id of seed.surveyed.addresses) {
+      ins(`UPDATE addresses SET feasibility = 'confirmed', note = ? WHERE id = ? AND serving_box_id IS NOT NULL`, seed.surveyed.note, id);
+    }
+    /** Помещение заказа: квартира МКД или частный дом целиком (дом = одно помещение). */
+    const dwellingOf = (o: SeedOrder) => {
+      const a = db.prepare('SELECT location_id FROM addresses WHERE id = ?').get(o.address_id) as { location_id: string };
+      if (o.apartment) {
+        const u = db.prepare(`SELECT u.id FROM locations u JOIN locations e ON e.id = u.parent_id WHERE u.level = 'unit' AND u.number = ? AND (e.id = ? OR e.parent_id = ?)`)
+          .get(o.apartment, a.location_id, a.location_id) as { id: string } | undefined;
+        return u?.id ?? null;
       }
-    }
-    for (const a of seed.addresses) {
-      ins('INSERT INTO addresses(id, location_id, name, house, entrance, lat, lon, serving_box_id, feasibility, note) VALUES(?,?,?,?,?,?,?,?,?,?)',
-        a.id, a.location_id, a.name, a.house, a.entrance, a.lat, a.lon, a.serving_box_id, a.feasibility, a.note);
-    }
-    const unitOfOrder = (o: SeedOrder) => {
-      const a = seed.addresses.find((x) => x.id === o.address_id)!;
-      const ent = db.prepare('SELECT parent_id FROM locations WHERE id = ?').get(a.location_id) as { parent_id: string } | undefined;
-      const building = ent ? db.prepare(`SELECT id FROM locations WHERE id IN (?, ?) AND level = 'building'`).get(a.location_id, ent.parent_id) as { id: string } | undefined : undefined;
-      return building && o.apartment ? (unitsByBuilding.get(building.id)?.get(o.apartment) ?? null) : null;
+      const l = db.prepare(`SELECT level FROM locations WHERE id = ?`).get(a.location_id) as { level: string } | undefined;
+      return l?.level === 'building' ? a.location_id : null;
     };
 
     /* ── УТО: склад ── */
@@ -160,54 +123,49 @@ export function resetDemo(db: Db) {
         doc: 'Приходная накладная № ПН-2026/0417 (демо)', note: 'Оприходован на тестовый склад' });
     }
 
-    /* ── Модель застройщика: ONT в каждой квартире при сдаче дома, Free 1 Мбит до оплаты ── */
-    const DL = seed.developer_lines;
-    const devB = L.buildings.find((b) => b.id === DL.building)!;
-    const lineOfApt = new Map<string, { serial: string; port: string; box: string; unit: string; service: string; address: string }>();
-    let lines = 0;
-    for (const e of devB.entrances) {
-      const boxId = DL.boxes[String(e.n)];
-      const addr = seed.addresses.find((a) => a.serving_box_id === boxId)!;
-      for (let apt = e.from; apt <= e.to; apt++) {
-        const serial = `${DL.ont_prefix}${pad(apt, 3)}`;
-        const portNo = apt - e.from + 1;
-        const portId = `${boxId}-P${pad(portNo)}`;
-        const unit = unitIdOf(devB.code, apt);
-        const svcId = `SVC-LINE-${devB.code}-${pad(apt, 3)}`;
-        const recv = shift(DL.handover_at, -60 * 24 * 7);
-        ins(`INSERT INTO terminals(serial, kind, model, spec_id, status, port_id, address_id, unit_id, qr_payload, updated_at) VALUES(?, 'ONT', ?, ?, 'installed', ?, ?, ?, ?, ?)`,
-          serial, DL.model, DL.spec, portId, addr.id, unit, qrPayloadOf(serial), DL.handover_at);
-        hist({ serial, at: recv, action: 'received', from: null, to: 'in_stock', warehouse: DL.warehouse, doc: 'Приходная накладная № ПН-2026/0388 (демо)', note: 'Оприходован под объект застройщика' });
-        hist({ serial, at: DL.handover_at, action: 'preinstalled', from: 'in_stock', to: 'installed', installer: DL.installer, warehouse: DL.warehouse, address: addr.id,
-          box: boxId, port: portId, doc: DL.document_ref, note: `Установлен при сдаче дома: кв. ${apt}, ${boxName(boxId)}, порт ${portNo}` });
-        ins(`UPDATE box_ports SET state = 'occupied', ont_serial = ?, unit_id = ?, updated_at = ? WHERE id = ?`, serial, unit, DL.handover_at, portId);
-        const exc = DL.exceptions[String(apt)];
-        const actAt = shift(DL.handover_at, 20);
-        const st = exc ? 'activation_failed' : 'active';
-        ins(`INSERT INTO services(id, order_id, unit_id, port_id, ont_serial, profile_id, status, source, reason, event_id, updated_at, activated_at, baseline_at)
-             VALUES(?, NULL, ?, ?, ?, 'WELCOME-1M', ?, 'simulator', ?, ?, ?, ?, ?)`,
-          svcId, unit, portId, serial, st, exc?.reason ?? null, `SEED-ACT-${svcId}`, actAt, exc ? null : actAt, DL.handover_at);
-        ins(`INSERT INTO activation_events(event_id, order_id, service_id, ont_serial, status, source, occurred_at, reason, received_at, applied, fingerprint)
-             VALUES(?, NULL, ?, ?, ?, 'simulator', ?, ?, ?, 1, 'seed')`, `SEED-ACT-${svcId}`, svcId, serial, exc ? 'failed' : 'active', actAt, exc?.reason ?? null, actAt);
-        lineOfApt.set(String(apt), { serial, port: portId, box: boxId, unit, service: svcId, address: addr.id });
-        lines++;
-      }
+    /* ── ЖК: ONT в каждой квартире (модель застройщика), Free 1 Мбит/с до оплаты ── */
+    const PI = seed.preinstalled;
+    const piMdu = mdus.find((m) => m.building === PI.building);
+    if (!piMdu) throw new Error(`seed.json preinstalled.building ${PI.building}: такого ЖК нет в seed-manshuk.json`);
+    const lineOfUnit = new Map<string, { serial: string; port: string; box: string; unit: string; service: string; address: string }>();
+    for (const mdu of mdus) {
+    for (const e of mdu.entrances) for (let apt = e.from; apt <= e.to; apt++) {
+      const address = e.address_id;
+      const serial = `${mdu.ont_prefix}${pad(apt)}`;
+      const portId = `${e.box_id}-P${pad(apt - e.from + 1)}`;
+      const unit = unitIdOf(mdu.code, apt);
+      const svcId = `SVC-LINE-${mdu.code}-${pad(apt, 3)}`;
+      ins(`INSERT INTO terminals(serial, kind, model, spec_id, status, port_id, address_id, unit_id, qr_payload, updated_at) VALUES(?, 'ONT', ?, NULL, 'installed', ?, ?, ?, ?, ?)`,
+        serial, mdu.ont_model, portId, address, unit, qrPayloadOf(serial), RECEIVED_AT);
+      hist({ serial, at: RECEIVED_AT, action: 'preinstalled', from: null, to: 'installed', address, box: e.box_id, port: portId,
+        note: `Установлен в квартире застройщиком${mdu.developer ? ` (${mdu.developer})` : ''}: кв. ${apt}` });
+      ins(`UPDATE box_ports SET state = 'occupied', ont_serial = ?, unit_id = ?, updated_at = ? WHERE id = ?`, serial, unit, RECEIVED_AT, portId);
+      const exc = mdu === piMdu ? PI.exceptions[String(apt)] : undefined;
+      const actAt = shift(RECEIVED_AT, 20);
+      ins(`INSERT INTO services(id, order_id, unit_id, port_id, ont_serial, profile_id, status, source, reason, event_id, updated_at, activated_at, baseline_at)
+           VALUES(?, NULL, ?, ?, ?, 'WELCOME-1M', ?, 'simulator', ?, ?, ?, ?, ?)`,
+        svcId, unit, portId, serial, exc ? 'activation_failed' : 'active', exc?.reason ?? null, `SEED-ACT-${svcId}`, actAt, exc ? null : actAt, RECEIVED_AT);
+      ins(`INSERT INTO activation_events(event_id, order_id, service_id, ont_serial, status, source, occurred_at, reason, received_at, applied, fingerprint)
+           VALUES(?, NULL, ?, ?, ?, 'simulator', ?, ?, ?, 1, 'seed')`, `SEED-ACT-${svcId}`, svcId, serial, exc ? 'failed' : 'active', actAt, exc?.reason ?? null, actAt);
+      lineOfUnit.set(unit, { serial, port: portId, box: e.box_id, unit, service: svcId, address });
     }
-    ins(`INSERT INTO events(at, action, channel, actor, summary, data) VALUES(?, 'developer_handover', 'seed', ?, ?, ?)`, DL.handover_at, SEED_ACTOR,
-      `${devB.complex}: дом сдан, ${lines} квартир с установленным ONT. Линии включены на профиле Free 1 Мбит/с.`,
-      JSON.stringify({ building: devB.id, lines, document: DL.document_ref }));
+    ins(`INSERT INTO events(at, action, channel, actor, summary, data) VALUES(?, 'developer_handover', 'seed', ?, ?, ?)`, RECEIVED_AT, SEED_ACTOR,
+      `ЖК ${mdu.street}, д. ${mdu.number} (${mdu.title}): ONT в каждой из ${mdu.flats} квартир (подъездов ${mdu.entrances.length}). Линии включены на профиле Free 1 Мбит/с.`,
+      JSON.stringify({ building: mdu.building, lines: mdu.flats }));
+    }
 
     /* ── Заказы ── */
     for (const o of seed.orders) {
       const at = o.at ?? '2026-11-29T08:00:00.000Z';
       const created = shift(at, -60 * 24 * 2);
-      const unit = unitOfOrder(o);
+      const unit = dwellingOf(o);
       ins(`INSERT INTO orders(id, address_id, unit_id, customer, apartment, tariff, status, created_at) VALUES(?,?,?,?,?,?, 'new', ?)`,
         o.id, o.address_id, unit, o.customer, o.apartment ?? null, o.tariff, created);
 
       if (o.line) {
-        // Абонент оформил договор на готовую линию застройщика — без выезда инсталлятора.
-        const line = lineOfApt.get(o.apartment!)!;
+        // Жилец оформил договор на готовую линию квартиры — без выезда инсталлятора.
+        const line = lineOfUnit.get(unit ?? '');
+        if (!line) throw new Error(`seed.json ${o.id}: у квартиры ${o.apartment} (${o.address_id}) нет линии ЖК`);
         ins(`UPDATE orders SET status = 'installed', installed_at = ?, no_truck_roll = 1 WHERE id = ?`, at, o.id);
         ins(`UPDATE box_ports SET order_id = ?, updated_at = ? WHERE id = ?`, o.id, at, line.port);
         ins(`UPDATE terminals SET order_id = ?, ownership = ?, updated_at = ? WHERE serial = ?`, o.id, o.ownership ?? 'operator', at, line.serial);
@@ -291,35 +249,13 @@ export function resetDemo(db: Db) {
       }
     }
 
-    /* ── Коммутатор агрегации и геоточки оборудования (TMF675) ── */
-    for (const s of seed.switches ?? []) {
-      const spec = seed.resource_specs.find((x) => x.id === s.spec);
-      const n = spec?.port_count ?? 24;
-      ins(`INSERT INTO switches(id, name, spec_id, model, serial, port_count, site, cabinet, locks, status) VALUES(?,?,?,?,?,?,?,?,?, 'installed')`,
-        s.id, s.name, s.spec, s.model, s.serial, n, s.site, s.cabinet, s.locks);
-      for (let k = 1; k <= n; k++) ins('INSERT INTO switch_ports VALUES(?,?,?,?)', s.id, k, s.ports[String(k)] ? 'occupied' : 'free', s.ports[String(k)] ?? null);
-    }
-    // История точек домов: откуда взята исходная координата
-    for (const b of L.buildings) {
-      if (b.lat != null) ins('INSERT INTO geo_history(object_type, object_id, lat, lon, source, accuracy_m, at, actor) VALUES(?,?,?,?,?,?,?,?)',
-        'building', b.id, b.lat, b.lon, b.geo_source ?? 'seed', b.geo_accuracy_m, b.geo_measured_at ?? RECEIVED_AT, SEED_ACTOR);
-    }
-    for (const [type, objs] of Object.entries(seed.geo ?? {})) {
-      for (const [id, g] of Object.entries(objs)) {
-        ins('INSERT INTO geo_points VALUES(?,?,?,?,?,?,?,?)', type, id, g.lat, g.lon, g.source, g.accuracy_m, g.measured_at, SEED_ACTOR);
-        ins('INSERT INTO geo_history(object_type, object_id, lat, lon, source, accuracy_m, at, actor) VALUES(?,?,?,?,?,?,?,?)', type, id, g.lat, g.lon, g.source, g.accuracy_m, g.measured_at, SEED_ACTOR);
-      }
-    }
-    /* ── Реальная сеть с. Маншук (исполнительная схема) ── */
-    loadManshuk(db, ins, loc, RECEIVED_AT, SEED_ACTOR);
-
     /* ── TR-069 (симулятор ACS): исключения. Остальные установленные роутеры на связи — это выводится из учёта ── */
     const DAY = 86_400_000;
     const offlineAt = new Date(Date.now() - 5 * DAY - 3 * 3_600_000).toISOString();
-    // кв. 7 «Алтын Дала»: ONT не зарегистрирован на OLT — до ACS не доходит ни одного Inform
-    ins('INSERT INTO device_mgmt VALUES(?,?,?,?,?,?)', 'DAL-ONT-007', 0, null, null, 'Ни разу не выходил на связь: ONT не зарегистрирован на OLT', NOW);
-    // кв. 20 «Береке»: был на связи, потом пропал — в квартире отключили питание
-    ins('INSERT INTO device_mgmt VALUES(?,?,?,?,?,?)', 'DAL-ONT-B020', 0, offlineAt, shift(offlineAt, -12 * 24 * 60), 'Был на связи и пропал — чаще всего в квартире отключили питание.', NOW);
+    // ORD-0802: ONT не зарегистрирован на OLT — до ACS не доходит ни одного Inform
+    ins('INSERT INTO device_mgmt(serial, online, last_inform_at, boot_at, note, updated_at) VALUES(?,?,?,?,?,?)', 'DAL-ONT-007', 0, null, null, 'Ни разу не выходил на связь: ONT не зарегистрирован на OLT', NOW);
+    // кв. 10 ЖК ул. Целинная, 2: был на связи, потом пропал — в квартире отключили питание (симуляция)
+    ins('INSERT INTO device_mgmt(serial, online, last_inform_at, boot_at, note, updated_at) VALUES(?,?,?,?,?,?)', `${piMdu.ont_prefix}10`, 0, offlineAt, shift(offlineAt, -12 * 24 * 60), 'Был на связи и пропал — чаще всего в квартире отключили питание.', NOW);
 
     /* ── Подписчики шины (consumer groups соседних команд) ── */
     for (const c of seed.bus_consumers) for (const t of c.topics) ins('INSERT INTO bus_consumers VALUES(?,?,0,?)', c.group, t, NOW);
@@ -330,8 +266,9 @@ export function resetDemo(db: Db) {
     seedAssurance(db, SEED_ACTOR);
 
     ins(`INSERT INTO events(at, action, channel, actor, summary) VALUES(?, 'demo_reset', 'seed', ?, ?)`, NOW, SEED_ACTOR,
-      'Демо-данные загружены: ЖК «Алтын Дала» (ONT по заявке), ЖК «Береке» (ONT в каждой квартире), ADDR-02 без РКА. ORD-1001 ждёт резерва, DAL-ONT-003 на складе.');
+      `Демо-данные загружены: сеть с. Маншук по исполнительной схеме, ЖК ${mdus.map((m) => `${m.street}, д. ${m.number}`).join(' и ')} с ONT в каждой квартире, тестовые заказы на частных домах. ORD-1001 ждёт резерва, ORD-1004 — обследования, DAL-ONT-003 на складе.`);
   });
+  if (opts.prune) tx(db, () => { purgeOrders(db, DEMO_DUPLICATES.orders, DEMO_DUPLICATES.workOrders, 'Демо-стенд без дублей сценариев'); });
 }
 
 /* ───────────── Сеть с. Маншук: db/seed-manshuk.json ───────────── */
@@ -347,19 +284,23 @@ type ManshukSeed = {
   olt_ports: Array<{ id: string; olt_id: string; name: string; slot: number; number: number }>;
   switch: { id: string; name: string; spec: string; model: string; serial: string; site: string; cabinet: string; locks: number; ports: Record<string, string> };
   site: { id: string; lat: number; lon: number };
-  splitters: Array<{ id: string; name: string; ratio: string; outputs: number; olt_port_id: string; spec: string; parent: string | null; parent_output: number | null; location: string; closure: string | null }>;
+  splitters: Array<{ id: string; name: string; ratio: string | null; outputs: number | null; olt_port_id: string; spec: string; parent: string | null; parent_output: number | null; location: string; closure: string | null }>;
   boxes: Array<{ id: string; name: string; capacity: number; splitter_id: string | null; spec: string; location: string; location_id: string | null; lit_ports: Record<string, number>; lat: number; lon: number }>;
-  structures: Array<{ id: string; kind: string; name: string; lat: number | null; lon: number | null; note: string | null; parent?: string }>;
+  structures: Array<{ id: string; kind: string; name: string; lat: number | null; lon: number | null; note: string | null; parent?: string; spec?: string }>;
   cable_segments: Array<{ id: string; cable_name: string; fibers: number; from_id: string; to_id: string; length_m: number | null; geometry: number[][]; note: string | null }>;
+  /** ЖК посёлка (решение заказчика): здание — из buildings, сеть (PON, сплиттеры, ОРКСПн подъездов, кабель) — в общих списках выше. */
+  mdu: Array<{
+    building: { id: string; code: string; title: string; developer: string | null };
+    entrances: Array<{ n: number; from: number; to: number; floors: number; per_floor: number; address_id: string; box_id: string }>;
+    ont_serial_prefix: string; ont_model: string;
+  }>;
 };
 
 /**
  * Загружает сеть Маншука в те же таблицы, что и демо (адреса TMF673, каталог TMF634, ресурсы TMF639, геоточки TMF675).
  * Чего нет на схеме, не выдумываем: адреса «требуют проверки» (unverified), модель и серийный номер коммутатора — «не указаны».
  */
-function loadManshuk(db: Db, ins: (sql: string, ...a: Array<string | number | null>) => unknown,
-  loc: (l: { id: string; parent: string | null; level: string; name: string; full_name: string; rka_id: string | null; origin: string; number?: string | null; b?: Building | null }) => unknown,
-  at: string, actor: string) {
+function loadManshuk(db: Db, ins: Ins, loc: Loc, at: string, actor: string) {
   const M = JSON.parse(readFileSync(resolve(ROOT, 'db/seed-manshuk.json'), 'utf8')) as ManshukSeed;
   const g = M.geo;
   const geoB = (lat: number, lon: number) => ({ lat, lon, geo_source: g.source, geo_accuracy_m: g.accuracy_m, geo_measured_at: g.measured_at, geo_status: 'unconfirmed' as const,
@@ -388,13 +329,14 @@ function loadManshuk(db: Db, ins: (sql: string, ...a: Array<string | number | nu
   }
 
   const specOf = (k: string) => ({ pole: 'POLE', manhole: 'MANHOLE-KKS', closure: 'OMSP', site: null } as Record<string, string | null>)[k];
+  // Тип узла из схемы (ОМСп / ОПСп), иначе — по виду; коэффициент деления, которого нет на схеме, — пустой (не заполняем)
   for (const s of M.structures) {
     ins(`INSERT INTO structures(id, kind, name, spec_id, locality_id, parent_id, lat, lon, geo_source, geo_accuracy_m, geo_measured_at, note) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-      s.id, s.kind, s.name, specOf(s.kind), L.id, s.parent ?? null, s.lat, s.lon, s.lat == null ? null : g.source, s.lat == null ? null : g.accuracy_m, s.lat == null ? null : g.measured_at, s.note);
+      s.id, s.kind, s.name, s.spec ?? specOf(s.kind), L.id, s.parent ?? null, s.lat, s.lon, s.lat == null ? null : g.source, s.lat == null ? null : g.accuracy_m, s.lat == null ? null : g.measured_at, s.note);
   }
   for (const s of M.splitters) {
     ins(`INSERT INTO splitters(id, name, ratio, outputs, olt_port_id, odf_id, spec_id, odf_port, parent_splitter_id, parent_output, location, closure_id) VALUES(?,?,?,?,?, NULL, ?, NULL, ?,?,?,?)`,
-      s.id, s.name, s.ratio, s.outputs, s.olt_port_id, s.spec, s.parent, s.parent_output, s.location, s.closure);
+      s.id, s.name, s.ratio ?? '', s.outputs ?? 0, s.olt_port_id, s.spec, s.parent, s.parent_output, s.location, s.closure);
   }
   for (const b of M.boxes) {
     ins('INSERT INTO boxes(id, name, spec_id, capacity, splitter_id, location_id, location) VALUES(?,?,?,?,?,?,?)', b.id, b.name, b.spec, b.capacity, b.splitter_id, b.location_id, b.location);
@@ -414,7 +356,46 @@ function loadManshuk(db: Db, ins: (sql: string, ...a: Array<string | number | nu
     ins(`INSERT INTO cable_segments(id, cable_name, spec_id, fibers, from_id, to_id, length_m, geometry, locality_id, note) VALUES(?,?,?,?,?,?,?,?,?,?)`,
       c.id, c.cable_name, `CABLE-OK${c.fibers}`, c.fibers, c.from_id, c.to_id, c.length_m, JSON.stringify(c.geometry), L.id, c.note);
   }
+  const mdus = M.mdu.map((D) => loadMdu(M, D, ins, loc, at));
   ins(`INSERT INTO events(at, action, channel, actor, summary, data) VALUES(?, 'network_imported', 'seed', ?, ?, ?)`, at, actor,
     `Сеть с. Маншук загружена по исполнительной схеме: ${M.boxes.length} шкафов, ${M.structures.filter((s) => s.kind === 'pole').length} опор, ${M.cable_segments.length} участков кабеля, ${M.buildings.length} домов. Координаты — привязка к OSM, ±${g.accuracy_m} м.`,
     JSON.stringify({ locality: L.id, kato: L.kato }));
+  return mdus;
+}
+
+/**
+ * ЖК: здание уже загружено из buildings — здесь оно становится многоквартирным (подъезды, квартиры, модель застройщика).
+ * Квартиры подъезда N — на портах 1…k его ОРКСПн (box_id), точка обслуживания — адрес подъезда (address_id):
+ * если адрес есть в схеме (ADDR-MNS-028), он переносится на подъезд, иначе создаётся.
+ */
+function loadMdu(M: ManshukSeed, D: ManshukSeed['mdu'][number], ins: Ins, loc: Loc, at: string) {
+  const B = D.building, L = M.locality;
+  const bs = M.buildings.find((b) => b.id === B.id);
+  if (!bs) throw new Error(`${B.id}: здания ЖК нет в buildings`);
+  const street = M.streets.find((s) => s.id === bs.parent);
+  if (!street || !bs.number) throw new Error(`${B.id}: у ЖК должны быть улица и номер дома`);
+  const flats = D.entrances.reduce((n, e) => n + (e.to - e.from + 1), 0);
+  const base = `${L.name}, ${street.name}, ${bs.number}`;
+  ins(`UPDATE locations SET name = ?, full_name = ?, developer = ?, build_model = 'preinstalled' WHERE id = ?`, B.title, `${base} (${B.title})`, B.developer, B.id);
+  const geo = { lat: bs.lat, lon: bs.lon, geo_source: null, geo_accuracy_m: null, geo_measured_at: null, geo_status: 'unconfirmed' as const, developer: B.developer, build_model: 'preinstalled' as const };
+  for (const e of D.entrances) {
+    const box = M.boxes.find((b) => b.id === e.box_id);
+    if (!box || box.capacity < e.to - e.from + 1) throw new Error(`${B.id}, подъезд ${e.n}: ОРКСПн ${e.box_id} нет или в ней меньше портов, чем квартир`);
+    const eid = entranceIdOf(B.code, e.n);
+    loc({ id: eid, parent: B.id, level: 'entrance', name: `Подъезд ${e.n}`, full_name: `${base}, подъезд ${e.n}`, rka_id: null, origin: 'manual', number: String(e.n), b: geo });
+    for (let apt = e.from; apt <= e.to; apt++) {
+      loc({ id: unitIdOf(B.code, apt), parent: eid, level: 'unit', name: `кв. ${apt}`, full_name: `${base}, кв. ${apt}`, rka_id: null, origin: 'manual',
+        floor: Math.floor((apt - e.from) / e.per_floor) + 1, number: String(apt), b: geo });
+    }
+    const note = `${B.title}: ONT в каждой квартире (кв. ${e.from}–${e.to} — порты 1–${e.to - e.from + 1} ${box.name}).`;
+    if (M.addresses.some((a) => a.id === e.address_id)) {
+      ins(`UPDATE addresses SET location_id = ?, name = ?, entrance = ?, serving_box_id = ?, feasibility = 'confirmed', note = ? WHERE id = ?`,
+        eid, D.entrances.length > 1 ? `${base}, подъезд ${e.n}` : base, String(e.n), e.box_id, note, e.address_id);
+    } else {
+      ins(`INSERT INTO addresses(id, location_id, name, house, entrance, lat, lon, serving_box_id, feasibility, note) VALUES(?,?,?,?,?,?,?,?, 'confirmed', ?)`,
+        e.address_id, eid, D.entrances.length > 1 ? `${base}, подъезд ${e.n}` : base, bs.number, String(e.n), bs.lat, bs.lon, e.box_id, note);
+    }
+  }
+  return { building: B.id, code: B.code, title: B.title, developer: B.developer, street: street.name, number: bs.number, flats, entrances: D.entrances,
+    ont_prefix: D.ont_serial_prefix, ont_model: D.ont_model };
 }

@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { D, get } from "./api.ts";
 import { Icon } from "./icons.tsx";
 import "./atlas.css";
+import { Map3D } from "./app/map3d.tsx";
 
 type Port = { n: number; state: string; address?: string | null; addressId?: string | null; ont?: string | null; service?: string | null; status?: string | null; product?: string | null; account?: string | null; order?: string | null; flat?: number | null };
 type Ork = { id: string; short: string; where: string; pole?: string | null; ports: Port[]; house?: string | null; source: string };
@@ -36,25 +37,6 @@ function Row({ onClick, children }: { onClick: () => void; children: ReactNode }
 }
 const free = (ports: Port[]) => ports.filter((p) => p.state === "free").length;
 
-/** the village scheme from the Visio layer of the ВПТС «Маншук» scheme (no map underlay) */
-function Scheme({ net }: { net: any }) {
-  // the drawing is cropped to what is on it (lines, poles, ОРК), with a small margin
-  const xs = [...net.segs.flatMap((g: number[]) => [g[0], g[2]]), ...net.orks.map((k: any) => k.x), ...net.dots.map((d: number[]) => d[0])];
-  const ys = [...net.segs.flatMap((g: number[]) => [g[1], g[3]]), ...net.orks.map((k: any) => k.y), ...net.dots.map((d: number[]) => d[1])];
-  const X0 = Math.min(...xs) - 0.6, X1 = Math.max(...xs) + 0.6, Y0 = Math.min(...ys) - 0.6, Y1 = Math.max(...ys) + 0.6;
-  const X = (x: number) => (x - X0).toFixed(2), Y = (y: number) => (Y1 - y).toFixed(2);
-  const col = (id: string) => (id.includes("(2)") ? "#B86E1E" : id.startsWith("50/0/") ? "#0E8C96" : "#0B5E3E");
-  return (
-    <svg className="at-scheme" viewBox={`0 0 ${(X1 - X0).toFixed(2)} ${(Y1 - Y0).toFixed(2)}`} preserveAspectRatio="xMidYMid meet" role="img" aria-label="Схема сети села: трассы, опоры, узлы и ОРК">
-      {net.segs.map((g: number[], i: number) => <line key={`s${i}`} x1={X(g[0])} y1={Y(g[1])} x2={X(g[2])} y2={Y(g[3])} stroke="#9CC9A6" strokeWidth={0.09} strokeLinecap="round" />)}
-      {net.dots.map((d: number[], i: number) => <circle key={`d${i}`} cx={X(d[0])} cy={Y(d[1])} r={0.07} fill="#fff" stroke="#7D8B86" strokeWidth={0.03} />)}
-      {net.kk.map((d: number[], i: number) => <rect key={`k${i}`} x={(d[0] - X0 - 0.06).toFixed(2)} y={(Y1 - d[1] - 0.06).toFixed(2)} width={0.12} height={0.12} fill="#E0A042" />)}
-      {net.marks.filter((m: any) => m.t === "АТС50").map((m: any) => <g key="ats"><circle cx={X(m.x)} cy={Y(m.y)} r={0.22} fill="#06452F" /><text x={(m.x - X0 + 0.3).toFixed(2)} y={(Y1 - m.y - 0.25).toFixed(2)} fontSize={0.42} fontWeight={600} fill="#0A2E33">АТС50 · OLT50</text></g>)}
-      {net.nodes.map((n: any) => <path key={n.id} d={`M${X(n.x)} ${(Y1 - n.y - 0.26).toFixed(2)} l0.26 0.26 l-0.26 0.26 l-0.26 -0.26z`} fill={n.id.includes("2") ? "#B86E1E" : "#0B5E3E"} stroke="#fff" strokeWidth={0.05} />)}
-      {net.orks.map((k: any) => <rect key={k.id} x={(k.x - X0 - 0.18).toFixed(2)} y={(Y1 - k.y - 0.18).toFixed(2)} width={0.36} height={0.36} rx={0.08} fill={col(k.id)} stroke="#fff" strokeWidth={0.05} />)}
-    </svg>
-  );
-}
 
 /** the port card: line id, address, ONT, service, the chain OLT → node → ОРК → ONT */
 function PortCard({ v, g, k, p, types, flat, onClose }: { v: any; g: Group; k: Ork; p: Port; types: any; flat?: [number, string]; onClose: () => void }) {
@@ -188,8 +170,8 @@ export function Atlas({ id, tick }: { id?: string; tick: number }) {
       <div className="at-vh"><div className="at-k">{v.region}</div><h2>{v.name}</h2><div className="small muted">{v.node} · {v.source}</div></div>
       {v.demo && <div className="at-note warn"><Icon name="info" />Пример другой топологии со шкафами ОРШ: данные вымышлены, модель та же — тип узла берётся из каталога.</div>}
       <div className="at-top">
-        {v.scheme ? <a className="card at-mini" href="#/oss-scheme" onClick={(e) => { if (!document.querySelector("a[href='#/oss-scheme']")) { e.preventDefault(); open("/map/manshuk/", "_blank", "noopener"); } }}>
-          <div className="at-mini__s"><Scheme net={data.scheme} /></div>
+        {v.scheme ? <a className="card at-mini" href="#/oss-scheme" onClick={(e) => { if (!document.querySelector("a[href='#/oss-scheme']")) { e.preventDefault(); open("/map/", "_blank", "noopener"); } }}>
+          <div className="at-mini__s at-mini__s--3d"><Map3D role="staff" still label="Схема села Маншук с сетью" /></div>
           <div className="at-between at-mini__f"><span><b>Схема села</b><small>{v.stats.poles} опоры · {v.stats.ork} ОРК · реальные трассы</small></span><Icon name="chev" /></div></a>
           : <div className="card at-hint"><Icon name="net" /><p>Исполнительная схема этого села ещё не загружена.</p></div>}
         <div className="at-stats">

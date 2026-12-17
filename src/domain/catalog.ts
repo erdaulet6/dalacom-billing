@@ -16,9 +16,7 @@ import { approvalOf, creatorOf } from "./offeringLifecycle.ts";
 /** speed profile in the DALACOM tech-accounting catalog (service_profiles) for each tariff */
 export const OFFERING_PROFILE: Record<string, string> = {
   // сетка «2026 BSS v1»: профиль по скорости; BB-200 — новый профиль для 200 Мбит/с (завести в каталоге OSS / техучёта)
-  "NET-1": "WELCOME-1M", "NET-WIFI100": "BB-100", "NET-100": "BB-100", "NET-200": "BB-200", "NET-500": "BB-500",
-  "TV-100": "BB-100", "TV-200": "BB-200", "TV-500": "BB-500", "ALL-100": "BB-100", "ALL-200": "BB-200", "ALL-500": "BB-500",
-  "PO-PILOT-TEST": "BB-100", "PO-GPON-100": "BB-100", "PO-GPON-300": "BB-300", "PO-GPON-500": "BB-500", "PO-HOME-100": "BB-100", "PO-HOME-300": "BB-300", "PO-HOME-500TV": "BB-500", "PO-START-500": "BB-500", "PO-BIZ-1000": "BB-500", "PO-HOME-50": "BB-100",
+  "NET-1": "WELCOME-1M",
 };
 
 /** amountMinor = the monthly sum the customer pays (net + VAT); netMinor = the catalog price without VAT */
@@ -110,10 +108,19 @@ function pops(offeringId: string): any[] {
 export function oneTimePrices(offeringId: string) {
   return pops(offeringId).filter((p) => p.priceType === "oneTime" && p.price).map((p) => ({ popId: p.id, name: p.name, amountMinor: withVat(toMinor(p.price.value, "price")) }));
 }
+/** The one promotion rounding rule of DALACOM (commercial decision 13.12.2026, replaces the fractional promo prices of the
+ *  first Excel for new offers): the promotional price of the internet is rounded DOWN to a whole tenge in the subscriber's
+ *  favour — 7 999 ₸ −50 % = 3 999 ₸ (not 3 999,50). Returns the discount in minor units (tiyn): gross − floor-to-tenge(price).
+ *  Internal VAT and proration keep full precision — this rounds only the monthly promotional price. */
+export function promoOffMinor(grossMinor: number, percentage: number) {
+  const promoPrice = Math.floor((grossMinor * (100 - percentage)) / 100 / 100) * 100;
+  return Math.max(0, grossMinor - promoPrice);
+}
 /** promotional discounts: percentage of the recurring charge for the first N months after activation */
 export function discountPrices(offeringId: string) {
   return pops(offeringId).filter((p) => p.priceType === "discount" && typeof p.percentage === "number" && p.recurringChargePeriodType !== "day")
-    .map((p) => ({ popId: p.id, name: p.name, percentage: p.percentage as number, months: Number(p.recurringChargePeriodLength ?? 1) }));
+    .map((p) => ({ popId: p.id, name: p.name, percentage: p.percentage as number, months: Number(p.recurringChargePeriodLength ?? 1),
+      version: String(p.version ?? "1"), from: dateOf(p.validFor?.startDateTime) ?? null, to: p.validFor?.endDateTime ? addDays(dateOf(p.validFor.endDateTime)!, -1) : null /* inclusive */ }));
 }
 
 /* ───── TMF671 promotions («Dalacom_Тарифы_TMForum с учетам акции.xlsx», лист «АКЦИИ», 10.12.2026) ─────
@@ -138,13 +145,21 @@ export function activePromotions(date = clock.today()): PromoTerms[] {
   return repo.list(C.promotion[0], C.promotion[1]).filter((x) => !/retired|in design|inDesign/i.test(String(x.lifecycleStatus ?? ""))).map(promoTerms)
     .filter((t) => t.from <= date && (!t.to || date < t.to) && t.percentage > 0 && t.months > 0);
 }
+/** a ProductOfferingPrice valid on a date (validFor; endDateTime exclusive) */
+export function popValidOn(popId: string, date: string) {
+  const p = repo.get(C.pop[0], C.pop[1], popId);
+  if (!p) return false;
+  const from = dateOf(p.validFor?.startDateTime) ?? "1970-01-01", to = dateOf(p.validFor?.endDateTime);
+  return from <= date && (!to || date < to);
+}
 /** the promotion a NEW connection of this offering gets on this date (the first match), with its discount POP of this offering */
 export function promotionFor(offeringId: string, date: string, termMonths = 0) {
   const own = new Set((offering(offeringId)?.productOfferingPrice ?? []).map((r: any) => r.id));
   for (const t of activePromotions(date)) {
     if (t.offerings.length && !t.offerings.includes(offeringId)) continue;
     if (termMonths < t.minTermMonths) continue;
-    const popId = t.popIds.find((id) => own.has(id));
+    // the discount price version valid on the connection day (TMF620 POP validFor; a closed version keeps its products)
+    const popId = t.popIds.find((id) => own.has(id) && popValidOn(id, date));
     if (popId) return { ...t, popId };
   }
   return null;
@@ -314,7 +329,12 @@ export function tariffsView() {
     noContract: (() => { const v = priceVersions(o.id, 0).find((x) => x.from <= clock.today() && (!x.to || clock.today() <= x.to)); return v && priceVersions(o.id, 0)[0]?.popId !== priceVersions(o.id)[0]?.popId ? v : null; })(),
     oneTime: oneTimePrices(o.id), discounts: discountPrices(o.id), profile: profileOf(o) ?? null,
     /** TMF671: the promotion a new connection of this offering gets today (the storefront shows the price during it) */
-    promotion: (() => { const t = promotionFor(o.id, clock.today(), termOf(o) ?? 0); return t ? { id: t.id, name: t.name, percentage: t.percentage, months: t.months, popId: t.popId, segment: t.segment, until: t.to ?? null } : null; })(),
+    promotion: (() => { const t = promotionFor(o.id, clock.today(), termOf(o) ?? 0); if (!t) return null;
+      // the promo price of the internet from the one server rule (promoOffMinor: floor to a whole tenge), so no client recomputes it
+      const full = priceVersions(o.id).find((x) => x.from <= clock.today() && (!x.to || clock.today() <= x.to))?.amountMinor;
+      const pop = repo.get(C.pop[0], C.pop[1], t.popId);
+      return { id: t.id, name: t.name, percentage: t.percentage, months: t.months, popId: t.popId, popVersion: String(pop?.version ?? "1"), segment: t.segment, until: t.to ?? null,
+        ...(full != null ? { discountMinor: promoOffMinor(full, t.percentage), promoPriceMinor: full - promoOffMinor(full, t.percentage) } : {}) }; })(),
     isBundle: !!o.isBundle, bundle: (o.bundledProductOffering ?? []).map((b: any) => ({ id: b.id, name: b.name, ...(b.bundledProductOfferingOption ? {
       min: b.bundledProductOfferingOption.numberRelOfferLowerLimit, max: b.bundledProductOfferingOption.numberRelOfferUpperLimit, default: b.bundledProductOfferingOption.numberRelOfferDefault } : {}) })),
     /** Speed Boost line: download speed (prodSpecCharValueUse), contract term (productOfferingTerm), the storefront price (not charged), free trial days */
