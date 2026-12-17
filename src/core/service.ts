@@ -1,18 +1,25 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { type Db, tx, nowIso, stateVersion } from './db.ts';
 import { DomainError, fail } from './errors.ts';
-import { profileForTariff } from './seed.ts';
+import { profileForTariff, targetProfileOf } from './seed.ts';
 import { createWfm, WFM_EVENTS, type Diagnosis } from './wfm.ts';
 import { createAssurance, type Assurance } from './assurance.ts';
+import { createNetOverview } from './netoverview.ts';
+import { createAtlas } from './atlas.ts';
+import { createNetEdit } from './netedit.ts';
 import { SETTINGS } from './settings.ts';
+import { seedSpecCharDefs } from './migrations.ts';
+import { readXlsx, writeXlsx } from './xlsx.ts';
+import { isDemoOrder, isDemoWorkOrder } from './demo-clean.ts';
 
 /* ═══════════════════════════ Типы ═══════════════════════════ */
 
 export type PortState = 'free' | 'reserved' | 'occupied';
 export type PortDisplayState = PortState | 'not_lit' | 'faulty';
-export type TerminalStatus = 'in_stock' | 'issued' | 'installed' | 'return_pending' | 'removed' | 'faulty';
+export type TerminalStatus = 'in_stock' | 'issued' | 'installed' | 'return_pending' | 'removed' | 'faulty'
+  | 'awaiting_dismantle' | 'awaiting_diagnosis' | 'ready_for_reuse' | 'in_repair' | 'written_off' | 'in_transit';   // 13.12: расширения DALACOM жизненного цикла ONT
 export type ServiceStatus = 'pending_activation' | 'active' | 'activation_failed' | 'terminated';
-export type Feasibility = 'available' | 'requires_check' | 'no_free_ports';
+export type Feasibility = 'available' | 'requires_check' | 'no_free_ports' | 'already_connected';
 export type ActivationSource = 'simulator' | 'stand';
 
 export interface Ctx {
@@ -47,6 +54,8 @@ interface TerminalRow {
   serial: string; kind: 'ONT' | 'WIFI_ROUTER' | 'MESH'; model: string; spec_id: string | null; status: TerminalStatus;
   warehouse_id: string | null; installer_id: string | null; order_id: string | null; port_id: string | null; address_id: string | null;
   unit_id: string | null; qr_payload: string | null; ownership: 'operator' | 'installment' | 'subscriber'; updated_at: string;
+  vendor?: string | null; mac?: string | null; inventory_no?: string | null; batch_id?: string | null; received_on?: string | null; pending_to?: string | null; reserved_wo?: string | null;
+  condition?: string | null; responsible?: string | null; invoice_no?: string | null;   // 14.12: поступление (миграция 2026-12-14-11)
 }
 interface AddressRow {
   id: string; location_id: string | null; name: string; house: string | null; entrance: string | null; lat: number | null; lon: number | null;
@@ -65,13 +74,14 @@ interface ProfileRow { id: string; name: string; kind: 'welcome' | 'tariff'; dow
 export const LABEL_RU = {
   port: { free: 'Свободен', reserved: 'Зарезервирован', occupied: 'Занят', not_lit: 'Не заведён в линию', faulty: 'Неисправен' },
   terminal: {
-    in_stock: 'На складе', issued: 'Выдан инсталлятору', installed: 'Установлен',
-    return_pending: 'Ожидает возврата на склад', removed: 'Снят, ожидает приёмки', faulty: 'Неисправен (на складе)',
+    in_stock: 'На складе', issued: 'Выдан инсталлятору', installed: 'Установлен у абонента',
+    return_pending: 'Ожидает возврата на склад', removed: 'Снят инсталлятором', faulty: 'Неисправен',
+    awaiting_dismantle: 'Ожидает демонтажа', awaiting_diagnosis: 'Ожидает диагностики', ready_for_reuse: 'Готов к повторной установке', in_repair: 'В ремонте', written_off: 'Списан', in_transit: 'Ожидает приёма',
   },
   service: { pending_activation: 'Ожидает активации', active: 'Активна', activation_failed: 'Не прошла проверку (3 попытки)', terminated: 'Отключена' },
   termination: { CUSTOMER_REQUEST: 'по заявке абонента', NON_PAYMENT: 'за неуплату', TENANT_CHANGE: 'смена жильца', HOLD_EXPIRED: 'истёк Hold', RELOCATION: 'переезд' },
   wifi: { DEFAULT: 'Wi-Fi с наклейки ONT', CUSTOMER: 'Wi-Fi абонента', RESET_PENDING: 'Ждёт сброса Wi-Fi (ONT не на связи)' },
-  feasibility: { available: 'Техническая возможность есть', requires_check: 'Требуется проверка', no_free_ports: 'Нет свободных портов' },
+  feasibility: { available: 'Техническая возможность есть', requires_check: 'Требуется проверка', no_free_ports: 'Нет свободных портов', already_connected: 'Адрес уже подключён' },
   source: { simulator: 'Симулятор', stand: 'Стенд' },
   ownership: { operator: 'Собственность оператора', installment: 'Рассрочка 12 мес.', subscriber: 'Выкуплен абонентом' },
   origin: { rka: 'Импорт из РКА', survey: 'Полевое обследование', manual: 'Создан вручную' },
@@ -130,6 +140,17 @@ const EVENT_MAP: Record<string, { type: string; topic: string; api: string; enti
   terminal_issued: { type: 'ResourceStateChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
   installation_confirmed: { type: 'ResourceStateChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
   terminal_returned: { type: 'ResourceStateChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  dismantle_requested: { type: 'ResourceStateChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  batch_posted: { type: 'ResourceCreateEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  stock_moved: { type: 'ResourceAttributeValueChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  // 14.12 (склад УТО): списание, поступление расходников на склад, расхождение при приёме выдачи
+  terminal_written_off: { type: 'ResourceStateChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  stock_materials_received: { type: 'ResourceAttributeValueChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  stock_discrepancy: { type: 'ResourceAttributeValueChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  ont_replenishment: { type: 'ResourceAttributeValueChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  terminal_dismantled: { type: 'ResourceStateChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  terminal_received_back: { type: 'ResourceStateChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  terminal_diagnosed: { type: 'ResourceStateChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
   terminal_replaced: { type: 'ResourceStateChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
   line_assigned: { type: 'ResourceAttributeValueChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
   activation_succeeded: { type: 'ServiceStateChangeEvent', topic: TOPICS.service, api: 'TMF638', entity: 'service' },
@@ -139,6 +160,7 @@ const EVENT_MAP: Record<string, { type: string; topic: string; api: string; enti
   commercial_unblock: { type: 'ServiceOperatingStatusChangeEvent', topic: TOPICS.service, api: 'TMF638', entity: 'service' },
   service_terminated: { type: 'ServiceStateChangeEvent', topic: TOPICS.service, api: 'TMF638', entity: 'service' },
   wifi_reset: { type: 'ResourceAttributeValueChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  wifi_configured: { type: 'ResourceAttributeValueChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
   incident_started: { type: 'AlarmCreateEvent', topic: TOPICS.alarm, api: 'TMF642', entity: 'alarm' },
   incident_cleared: { type: 'AlarmStateChangeEvent', topic: TOPICS.alarm, api: 'TMF642', entity: 'alarm' },
   geo_updated: { type: 'GeographicLocationAttributeValueChangeEvent', topic: TOPICS.resource, api: 'TMF675', entity: 'geographicLocation' },
@@ -147,11 +169,32 @@ const EVENT_MAP: Record<string, { type: string; topic: string; api: string; enti
   terminals_transferred: { type: 'ResourceAttributeValueChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
   inventory_counted: { type: 'ResourceAttributeValueChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
   olt_added: { type: 'ResourceCreateEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  // 15.12: конструктор сети и атлас (TMF639 ресурсы, TMF673 адреса); смоделированные участки демо-стенда — отдельно, с признаком SIMULATED
+  network_resource_created: { type: 'ResourceCreateEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  network_resource_updated: { type: 'ResourceAttributeValueChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  network_resource_deleted: { type: 'ResourceDeleteEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  network_location_created: { type: 'GeographicAddressCreateEvent', topic: TOPICS.resource, api: 'TMF673', entity: 'geographicAddress' },
+  subscriber_line_recorded: { type: 'ResourceCreateEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
+  atlas_simulation_changed: { type: 'ResourceAttributeValueChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
   device_ping: { type: 'ResourceAttributeValueChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
   device_rebooted: { type: 'ResourceStateChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
   device_inform: { type: 'ResourceStateChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
   problem_created: { type: 'ServiceProblemCreateEvent', topic: TOPICS.problem, api: 'TMF656', entity: 'serviceProblem' },
   problem_state_changed: { type: 'ServiceProblemStateChangeEvent', topic: TOPICS.problem, api: 'TMF656', entity: 'serviceProblem' },
+  // 15.12: рабочее место диспетчера — этап, диагностика, устранение, проверка восстановления, ответственный, расчётное время, эскалация, демо-сценарий
+  problem_stage: { type: 'ServiceProblemAttributeValueChangeEvent', topic: TOPICS.problem, api: 'TMF656', entity: 'serviceProblem' },
+  problem_diagnosed: { type: 'ServiceProblemAttributeValueChangeEvent', topic: TOPICS.problem, api: 'TMF656', entity: 'serviceProblem' },
+  problem_remote_fix: { type: 'ServiceProblemAttributeValueChangeEvent', topic: TOPICS.problem, api: 'TMF656', entity: 'serviceProblem' },
+  problem_verified: { type: 'ServiceProblemAttributeValueChangeEvent', topic: TOPICS.problem, api: 'TMF656', entity: 'serviceProblem' },
+  problem_verify_failed: { type: 'ServiceProblemAttributeValueChangeEvent', topic: TOPICS.problem, api: 'TMF656', entity: 'serviceProblem' },
+  problem_verify_unavailable: { type: 'ServiceProblemAttributeValueChangeEvent', topic: TOPICS.problem, api: 'TMF656', entity: 'serviceProblem' },
+  problem_assigned: { type: 'ServiceProblemAttributeValueChangeEvent', topic: TOPICS.problem, api: 'TMF656', entity: 'serviceProblem' },
+  problem_eta: { type: 'ServiceProblemAttributeValueChangeEvent', topic: TOPICS.problem, api: 'TMF656', entity: 'serviceProblem' },
+  problem_cause_confirmed: { type: 'ServiceProblemAttributeValueChangeEvent', topic: TOPICS.problem, api: 'TMF656', entity: 'serviceProblem' },
+  problem_escalated: { type: 'ServiceProblemAttributeValueChangeEvent', topic: TOPICS.problem, api: 'TMF656', entity: 'serviceProblem' },
+  problem_simulated: { type: 'ServiceProblemAttributeValueChangeEvent', topic: TOPICS.problem, api: 'TMF656', entity: 'serviceProblem' },
+  problem_settings_changed: { type: 'ServiceProblemAttributeValueChangeEvent', topic: TOPICS.problem, api: 'TMF656', entity: 'serviceProblem' },
+  alarm_correlated: { type: 'AlarmAttributeValueChangeEvent', topic: TOPICS.alarm, api: 'TMF642', entity: 'alarm' },
   alarm_cleared: { type: 'AlarmStateChangeEvent', topic: TOPICS.alarm, api: 'TMF642', entity: 'alarm' },
   whitelist_changed: { type: 'ResourceAttributeValueChangeEvent', topic: TOPICS.resource, api: 'TMF639', entity: 'resource' },
   wo_created: { type: 'WorkOrderCreateEvent', topic: TOPICS.workforce, api: 'TMF697', entity: 'workOrder' },
@@ -159,6 +202,7 @@ const EVENT_MAP: Record<string, { type: string; topic: string; api: string; enti
   wo_assigned: { type: 'WorkOrderAttributeValueChangeEvent', topic: TOPICS.workforce, api: 'TMF697', entity: 'workOrder' },
   wo_stage: { type: 'WorkOrderAttributeValueChangeEvent', topic: TOPICS.workforce, api: 'TMF697', entity: 'workOrder' },
   wo_info_required: { type: 'WorkOrderInformationRequiredEvent', topic: TOPICS.workforce, api: 'TMF697', entity: 'workOrder' },
+  wo_exception: { type: 'WorkOrderAttributeValueChangeEvent', topic: TOPICS.workforce, api: 'TMF697', entity: 'workOrder' },
   appointment_created: { type: 'AppointmentCreateEvent', topic: TOPICS.workforce, api: 'TMF646', entity: 'appointment' },
   // Проверка услуги при подключении (TMF653 ServiceTest) и выезд после автотеста
   service_test_started: { type: 'ServiceTestCreateEvent', topic: TOPICS.service, api: 'TMF653', entity: 'serviceTest' },
@@ -256,6 +300,9 @@ export function createService(db: Db) {
        VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
     ).run(at, e.action, e.order_id ?? null, e.ont_serial ?? null, e.port_id ?? null,
       ctx.channel, ctx.tool ?? null, e.source ?? null, ctx.actor ?? null, e.summary, e.data ? JSON.stringify(e.data) : null);
+    // Оповещение абонентов о массовой аварии / восстановлении — CRM (биллинг) получает его по своей подписке TMF656 (hub).
+    // Событие слоя OSS (techacc OPS_EVENTS): в шину его пишет techacc.publish, здесь — только подписчикам TMF656, до выхода ниже.
+    if (e.action === 'problem_customer_notice' && e.entity?.serviceProblem) queueTmf('serviceProblemManagement', 'ServiceProblemAttributeValueChangeEvent', 'serviceProblem', e.entity.serviceProblem, at);
     const m = EVENT_MAP[e.action] ?? WFM_EVENTS[e.action];   // события WFM (TMF646 визит, угроза срыва, материалы) — в wfm.ts
     if (!m) return;
     // Событие пишется в той же транзакции, что и изменение состояния: либо оба, либо ничего.
@@ -284,18 +331,38 @@ export function createService(db: Db) {
       h.warehouse_id ?? null, h.address_id ?? null, h.box_id ?? null, h.port_id ?? null, ctx.actor ?? null, h.document_ref ?? null, h.note ?? null);
   }
 
+  let netEditRef: ReturnType<typeof createNetEdit> | null = null;   // 15.12: абонентская линия по факту монтажа (конструктор сети создаётся ниже)
   /* ───────────── WFM: наряды, визиты, назначение (TMF697 / TMF713 / TMF646) ───────────── */
   const wfm = createWfm(db, {
     logEvent, tx: <T>(fn: () => T) => tx(db, fn), normalizePortId, serialFromQr,
     confirmInstallation: (c, o, p, s, d) => confirmInstallation(c, o, p, s, d),
     confirmSurvey: (c, i) => confirmSurvey(c, i),
-    onCompleted: (c, id) => assurance.workOrderCompleted(c, id),
+    reservePort: (c, o, a, p) => reservePort(c, o, a, undefined, p),
+    onCompleted: (c, id) => { assurance.workOrderCompleted(c, id); dismantleCompleted(c, id); try { netEditRef?.lineFromWorkOrder(c, id); } catch { /* линия — дополнение, наряд закрывается */ } },
     startServiceTest: (c, orderId) => startServiceTest(c, orderId),
     cantFix: (c, orderId, reason) => onCantFix(c, orderId, reason),
   });
   /* ───────────── Аварии (TMF656/642), ограничения, загрузки и сверка, обзор ───────────── */
   const assurance: Assurance = createAssurance(db, {
     logEvent, tx: <T>(fn: () => T) => tx(db, fn), wfm: () => wfm, affectedByElement, receiveTerminals, normalizePortId,
+    // 15.12: рабочее место диспетчера аварий — роутеры (симулятор ACS / TR-069), аварии на элементах сети, топология линии
+    device: {
+      status: (serial: string) => deviceStatus(serial),
+      markOnline: (serial: string, note: string) => { const at = nowIso(); markOnline(serial, at, note); db.prepare('UPDATE device_mgmt SET rx_override = NULL WHERE serial = ?').run(serial); },
+      markOffline: (serial: string, note: string) => {
+        const at = nowIso();
+        db.prepare(`INSERT INTO device_mgmt(serial, online, last_inform_at, boot_at, note, updated_at) VALUES(?,0,?,NULL,?,?)
+          ON CONFLICT(serial) DO UPDATE SET online = 0, note = excluded.note, updated_at = excluded.updated_at`).run(serial, new Date(Date.now() - 60_000).toISOString(), note, at);
+      },
+      setRx: (serial: string, rx: number | null) => {
+        const at = nowIso();
+        db.prepare(`INSERT INTO device_mgmt(serial, online, last_inform_at, boot_at, note, updated_at, rx_override) VALUES(?,1,?,NULL,?,?,?)
+          ON CONFLICT(serial) DO UPDATE SET online = 1, rx_override = excluded.rx_override, updated_at = excluded.updated_at`).run(serial, at, rx == null ? 'Уровень сигнала в норме' : 'Низкий оптический сигнал', at, rx);
+      },
+    },
+    incident: (c: Ctx, elementId: string, action: 'start' | 'clear', note?: string) => simulateNetworkIncident(c, elementId, action, note),
+    activeIncident: (elementId: string) => db.prepare(`SELECT * FROM incidents WHERE element_id = ? AND status = 'active'`).get(elementId) as { id: string; element_id: string; started_at: string } | undefined,
+    pathOfOnt: (serial: string) => { const port = db.prepare('SELECT box_id FROM box_ports WHERE ont_serial = ?').get(serial) as { box_id: string } | undefined; return port ? networkPath(port.box_id) : null; },
   });
 
   /* ───────────── Резерв со сроком: истечение (TTL) ───────────── */
@@ -324,6 +391,7 @@ export function createService(db: Db) {
     const any = db.prepare(`SELECT 1 FROM box_ports WHERE state = 'reserved' AND reserved_until IS NOT NULL AND reserved_until <= ? LIMIT 1`).get(nowIso());
     const n = any ? tx(db, () => expireDueIn()) : 0;
     // Тот же фоновый тик ведёт повторы автотеста и ожидание ответа системы (бриф OSS, разд. 10)
+    try { const held = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'wfm_slot_holds'").get() && db.prepare("SELECT 1 FROM wfm_slot_holds WHERE status = 'held' AND expires_at <= ? LIMIT 1").get(nowIso()); if (held) tx(db, () => wfm.expireHolds()); } catch (e) { if (!/database is (locked|not open)|not open/i.test(String((e as Error)?.message))) throw e; }
     try { runDueTests(); } catch (e) { if (!/database is (locked|not open)|not open/i.test(String((e as Error)?.message))) throw e; }
     return n;
   }
@@ -449,6 +517,34 @@ export function createService(db: Db) {
     return `${path.olt.name} xpon 0/${path.olt_port.slot}/${path.olt_port.number}:${p.splitter_output}`;
   }
 
+  /** Состояние оборудования перед бронью (OSS, акт. сценарий 17): порт, его ОРК и всё выше по сети — сплиттеры, кросс, порт OLT, OLT.
+   *  Состояния — TMF639 v4: administrativeState locked | shutdown, operationalState disable, resourceStatus standby | suspended
+   *  (принято, но не введено; выводится; отключено; приостановлено). Такое оборудование не бронируется. Записи состояний — слой техучёта (ops_resources). */
+  let opsReady = false;
+  function blockedResource(p: PortRow): { id: string; administrativeState: string | null; operationalState: string | null; resourceStatus: string | null } | null {
+    if (!opsReady) opsReady = !!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ops_resources'`).get();
+    if (!opsReady) return null;
+    const path = networkPath(p.box_id);
+    const ids: string[] = [p.id, p.box_id, ...(path ? [path.parent_splitter?.id, path.splitter.id, path.odf.id, path.olt_port.id, path.olt.id] : [])]
+      .filter((x): x is string => typeof x === 'string' && !!x);
+    const seen = new Set<string>();
+    const queue = [...ids];
+    while (queue.length && seen.size < 64) {
+      const cur = queue.shift()!;
+      if (seen.has(cur)) continue;
+      seen.add(cur);
+      const r = db.prepare('SELECT id, administrative_state, operational_state, resource_status FROM ops_resources WHERE id = ?').get(cur) as
+        { id: string; administrative_state: string | null; operational_state: string | null; resource_status: string | null } | undefined;
+      if (r && (['locked', 'shutdown'].includes(r.administrative_state ?? '') || r.operational_state === 'disable' || ['standby', 'suspended'].includes(r.resource_status ?? '')))
+        return { id: r.id, administrativeState: r.administrative_state, operationalState: r.operational_state, resourceStatus: r.resource_status };
+      for (const u of db.prepare(`SELECT related_id FROM ops_relationships WHERE resource_id = ? AND relationship_type IN ('connectedTo', 'isContainedIn')`).all(cur) as Array<{ related_id: string }>) queue.push(u.related_id);
+    }
+    return null;
+  }
+  const bookable = (p: PortRow) => isAvailable(p) && !blockedResource(p);
+  const blockText = (b: NonNullable<ReturnType<typeof blockedResource>>) =>
+    `${b.id}: ${b.administrativeState === 'shutdown' ? 'выводится из эксплуатации' : b.administrativeState === 'locked' ? 'заблокирован (принят, но не введён)' : b.operationalState === 'disable' ? 'отключён' : 'не в работе'} (${[b.administrativeState, b.operationalState, b.resourceStatus].filter(Boolean).join(', ')})`;
+
   function boxCounts(ports: PortRow[]) {
     const c = { physical: ports.length, lit: 0, available: 0, reserved: 0, occupied: 0, not_lit: 0, faulty: 0 };
     for (const p of ports) {
@@ -458,7 +554,7 @@ export function createService(db: Db) {
       else if (d === 'faulty') c.faulty++;
       else if (d === 'reserved') c.reserved++;
       else if (d === 'occupied') c.occupied++;
-      if (isAvailable(p)) c.available++;
+      if (bookable(p)) c.available++;
     }
     return c;
   }
@@ -488,6 +584,19 @@ export function createService(db: Db) {
     return fail('ADDRESS_NOT_FOUND', `${l!.full_name} есть в справочнике, но точка обслуживания (подъезд/дом) ещё не заведена в техучёт.`, { location_id: l!.id });
   }
 
+  /** заказ, за которым закреплена линия помещения (порт или живая услуга), — то же условие, что UNIT_OCCUPIED в registerOrder */
+  function connectedOrderOf(unitId: string): string | null {
+    const port = q.portOfUnit(unitId), svc = q.serviceOfUnit(unitId);
+    return port?.order_id ?? svc?.order_id ?? null;
+  }
+  /** адреса (точки обслуживания), у которых помещение-дом уже на линии с заказом: для карты биллинга (GET /api/integration/connected-addresses) */
+  function connectedAddresses() {
+    const rows = db.prepare(`SELECT a.id address_id, COALESCE(p.order_id, s.order_id) order_id FROM addresses a
+      LEFT JOIN box_ports p ON p.unit_id = a.location_id AND p.order_id IS NOT NULL
+      LEFT JOIN services s ON s.unit_id = a.location_id AND s.status <> 'terminated' AND s.order_id IS NOT NULL
+      WHERE COALESCE(p.order_id, s.order_id) IS NOT NULL`).all() as { address_id: string; order_id: string }[];
+    return { items: rows, count: rows.length, at: nowIso() };
+  }
   function checkAddress(addressInput: string) {
     expireDue();
     const { a, unit } = resolveAddressInput(addressInput);
@@ -508,6 +617,17 @@ export function createService(db: Db) {
       eligibilityResultReason: f === 'available' ? [] : [{ '@type': 'EligibilityResultReason', code: reason?.code ?? f, label: reason?.label ?? LABEL_RU.feasibility[f] }],
       alternateServiceProposal: f === 'no_free_ports' ? [{ '@type': 'AlternateServiceProposal', alternateServiceAvailabilityDate: null }] : [],
     });
+    // 14.12: помещение (частный дом или квартира) уже на линии с заказом — подключать нечего, и так же ответит registerOrder (UNIT_OCCUPIED);
+    // свободные порты шкафа здесь ни при чём. Дом застройщика отвечает своей веткой ниже (линия квартиры).
+    const dwelling = unit ?? (loc && isDwelling(loc) && loc.level === 'building' ? loc : null);
+    const busyOrder = dwelling && bld?.build_model !== 'preinstalled' ? connectedOrderOf(dwelling.id) : null;
+    if (busyOrder) {
+      return {
+        address, unit: unitInfo, feasibility: 'already_connected' as Feasibility, label: LABEL_RU.feasibility.already_connected,
+        available_ports: 0, reason: `${dwelling!.full_name}: линия уже закреплена за заказом ${busyOrder} — адрес подключён к DALACOM.`, order_id: busyOrder,
+        box: null, path: null, connection_mode: null, tmf: tmf('already_connected', null, { code: 'alreadyConnected', label: 'Адрес уже подключён' }),
+      };
+    }
     if (a.feasibility !== 'confirmed' || !a.serving_box_id) {
       return {
         address, unit: unitInfo, feasibility: 'requires_check' as Feasibility, label: LABEL_RU.feasibility.requires_check,
@@ -518,7 +638,7 @@ export function createService(db: Db) {
     const ports = q.ports(a.serving_box_id);
     const counts = boxCounts(ports);
     const path = networkPath(a.serving_box_id)!;
-    const availableNumbers = ports.filter(isAvailable).map((p) => p.number);
+    const availableNumbers = ports.filter(bookable).map((p) => p.number);
     const incidents = activeIncidentsFor(a.serving_box_id);
     const apartments = loc?.level === 'entrance' ? (db.prepare(`SELECT count(*) n FROM locations WHERE parent_id = ? AND level = 'unit'`).get(loc.id) as { n: number }).n : null;
     const coverage = apartments ? { apartments, lit_ports: counts.lit, physical_ports: counts.physical, ratio: Math.round((counts.lit / apartments) * 100) / 100 } : null;
@@ -527,9 +647,13 @@ export function createService(db: Db) {
     // Модель застройщика: линия в каждую квартиру уже проложена, ONT установлен.
     if (bld?.build_model === 'preinstalled') {
       const lines = ports.filter((p) => p.unit_id);
-      const freeLines = lines.filter((p) => !p.order_id).length;
+      // линии через оборудование не в работе (TMF639) не предлагаются
+      const lineBlk = lines.map((p) => blockedResource(p)).find(Boolean) ?? null;
+      const freeLines = lines.filter((p) => !p.order_id && !blockedResource(p)).length;
       const unitLineInfo = unit ? unitLine(unit.id) : null;
-      const unitFree = unitLineInfo ? !unitLineInfo.order_id : null;
+      const unitPort = unitLineInfo?.port_id ? ports.find((p) => p.id === unitLineInfo.port_id) : undefined;
+      const unitBlk = unitPort ? blockedResource(unitPort) : null;
+      const unitFree = unitLineInfo ? !unitLineInfo.order_id && !unitBlk : null;
       const feasibility: Feasibility = unit ? (unitLineInfo ? (unitFree ? 'available' : 'no_free_ports') : 'requires_check') : (freeLines > 0 ? 'available' : 'no_free_ports');
       // Ветка «ONT есть»: ONT квартиры неисправен или не виден на OLT — qualified с выездом на замену ONT (бриф OSS, разд. 2)
       const fault = unit && unitFree ? ontFault(unitLineInfo!.ont_serial) : null;
@@ -539,27 +663,35 @@ export function createService(db: Db) {
             ? (fault
               ? `${unit.full_name}: ${fault}. Подключение возможно с выездом на замену ONT; в учёте — расхождение.`
               : `${unit.full_name}: ONT ${unitLineInfo.ont_serial} уже установлен (${unitLineInfo.box_name}, порт ${unitLineInfo.port_number}), работает Free 1 Мбит/с. Подключение — регистрацией договора, без выезда инсталлятора.`)
-            : `${unit.full_name}: линия уже закреплена за заказом ${unitLineInfo.order_id}.`)
+            : unitBlk ? `${unit.full_name}: оборудование на линии не в работе — ${blockText(unitBlk)}.` : `${unit.full_name}: линия уже закреплена за заказом ${unitLineInfo.order_id}.`)
           : `${unit.full_name}: линия в квартиру не найдена — требуется обследование.`)
-        : `Дом сдан застройщиком с ONT в каждой квартире. В подъезде ${lines.length} линий (${path.box.name}), без абонента — ${freeLines}: работают на Free 1 Мбит/с.`;
+        : lineBlk && !freeLines ? `Дом сдан застройщиком с ONT в каждой квартире, но оборудование на линии не в работе — ${blockText(lineBlk)}. Подключение после ввода в эксплуатацию.`
+          : `Дом сдан застройщиком с ONT в каждой квартире. В подъезде ${lines.length} линий (${path.box.name}), без абонента — ${freeLines}: работают на Free 1 Мбит/с.`;
+      const blkP = unit ? unitBlk : (!freeLines ? lineBlk : null);
       return {
         address, unit: unitInfo, feasibility, label: LABEL_RU.feasibility[feasibility], available_ports: unit ? (unitFree ? 1 : 0) : freeLines, reason,
         box: { id: path.box.id, name: path.box.name }, path: path.text, counts, available_port_numbers: availableNumbers,
         connection_mode: 'preinstalled_line', lines: { total: lines.length, without_subscriber: freeLines }, coverage, ...warning,
         ...(fault ? { ont_fault: fault } : {}),
-        tmf: tmf(feasibility, feasibility === 'available' ? !!fault : null, feasibility === 'requires_check' ? { code: 'surveyRequired', label: 'Требуется обследование' } : feasibility === 'no_free_ports' ? { code: 'noCapacity', label: 'Нет ёмкости' } : undefined),
+        ...(blkP ? { blocked_by: { resource_id: blkP.id, administrative_state: blkP.administrativeState, operational_state: blkP.operationalState, resource_status: blkP.resourceStatus } } : {}),
+        tmf: tmf(feasibility, feasibility === 'available' ? !!fault : null, feasibility === 'requires_check' ? { code: 'surveyRequired', label: 'Требуется обследование' }
+          : feasibility === 'no_free_ports' ? (blkP ? { code: 'resourceNotAvailable', label: 'Оборудование не в работе' } : { code: 'noCapacity', label: 'Нет ёмкости' }) : undefined),
       };
     }
 
     const feasibility: Feasibility = counts.available > 0 ? 'available' : 'no_free_ports';
+    // свободные порты есть, но оборудование на пути не в работе (TMF639) — это не «нет ёмкости», а «оборудование не введено/выводится»
+    const blk = feasibility === 'no_free_ports' ? ports.filter(isAvailable).map((p) => blockedResource(p)).find(Boolean) ?? null : null;
     const reason = feasibility === 'available'
       ? `Подъезд обслуживается ${path.box.name}. Доступно ${counts.available} из ${counts.lit} портов, заведённых в линию (физически ${counts.physical}). Свободные порты: ${availableNumbers.join(', ')}.`
-      : `Подъезд обслуживается ${path.box.name}, но все ${counts.lit} портов, заведённых в линию, заняты или зарезервированы. Порты, не заведённые в линию (${counts.not_lit}), для подключения не используются.`;
+      : blk ? `Подъезд обслуживается ${path.box.name}, но оборудование на линии не в работе — ${blockText(blk)}. Порты не бронируются до ввода в эксплуатацию.`
+        : `Подъезд обслуживается ${path.box.name}, но все ${counts.lit} портов, заведённых в линию, заняты или зарезервированы. Порты, не заведённые в линию (${counts.not_lit}), для подключения не используются.`;
     return {
       address, unit: unitInfo, feasibility, label: LABEL_RU.feasibility[feasibility], available_ports: counts.available, reason,
       box: { id: path.box.id, name: path.box.name }, path: path.text, counts, available_port_numbers: availableNumbers,
-      connection_mode: 'new_port', coverage, ...warning,
-      tmf: tmf(feasibility, feasibility === 'available' ? true : null, feasibility === 'no_free_ports' ? { code: 'noCapacity', label: 'Нет ёмкости' } : undefined),
+      connection_mode: 'new_port', coverage, ...warning, ...(blk ? { blocked_by: { resource_id: blk.id, administrative_state: blk.administrativeState, operational_state: blk.operationalState, resource_status: blk.resourceStatus } } : {}),
+      // eligibilityUnavailabilityReason (TMF645) — code/label задаёт оператор: resourceNotAvailable — значение DALACOM
+      tmf: tmf(feasibility, feasibility === 'available' ? true : null, feasibility === 'no_free_ports' ? (blk ? { code: 'resourceNotAvailable', label: 'Оборудование не в работе' } : { code: 'noCapacity', label: 'Нет ёмкости' }) : undefined),
     };
   }
 
@@ -628,7 +760,7 @@ export function createService(db: Db) {
 
   /* ───────────── reserve_port: бронь ресурса (TMF716 ResourceReservation; ветка «ONT нет» — reservationPeriod 7 дней) ───────────── */
 
-  function reservePort(ctx: Ctx, orderId: string, addressId: string, ttlMinutes?: number) {
+  function reservePort(ctx: Ctx, orderId: string, addressId: string, ttlMinutes?: number, portId?: string) {
     return tx(db, () => {
       expireDueIn();
       const o = q.order(orderId) ?? fail('ORDER_NOT_FOUND', `Заказ ${orderId} не найден.`, { order_id: orderId });
@@ -660,11 +792,18 @@ export function createService(db: Db) {
       const ttl = ttlMinutes ?? reservationTtlMin();
       if (!Number.isFinite(ttl) || ttl < 1 || ttl > 30 * 24 * 60) fail('VALIDATION_ERROR', 'ttl_minutes: от 1 минуты до 30 суток.', { ttl_minutes: ttlMinutes });
       // Детерминированный выбор: свободный, исправный, заведённый в линию порт с наименьшим номером.
-      const candidate = db.prepare(
-        `SELECT * FROM box_ports WHERE box_id = ? AND state = 'free' AND condition = 'ok' AND splitter_output IS NOT NULL
-         ORDER BY number LIMIT 1`,
-      ).get(a.serving_box_id!) as PortRow | undefined;
+      // Порт, отсканированный инсталлятором на месте (portId), — только он; иначе детерминированный выбор.
+      const free = db.prepare(
+        `SELECT * FROM box_ports WHERE box_id = ? AND state = 'free' AND condition = 'ok' AND splitter_output IS NOT NULL ${portId ? 'AND id = ?' : ''}
+         ORDER BY number`,
+      ).all(...(portId ? [a.serving_box_id!, portId] : [a.serving_box_id!])) as unknown as PortRow[];
       const box = q.box(a.serving_box_id!)!;
+      // оборудование, которое заблокировано, выводится или отключено, не бронируется (OSS, акт. сценарий 17)
+      const blocked = free.map((p) => blockedResource(p)).find(Boolean);
+      const candidate = free.find((p) => !blockedResource(p));
+      if (!candidate && blocked) fail('RESOURCE_NOT_AVAILABLE', `Бронь невозможна: ${blockText(blocked)}. Порт ${box.name} не выдаётся, пока оборудование не введено в эксплуатацию.`,
+        { box_id: box.id, address_id: a.id, resource_id: blocked.id, administrative_state: blocked.administrativeState, operational_state: blocked.operationalState, resource_status: blocked.resourceStatus });
+      if (!candidate && portId) fail('VALIDATION_ERROR', `Порт ${portId} нельзя занять под ${o.id}: нужен свободный исправный порт ${box.name}, заведённый в линию.`, { port_id: portId, box_id: box.id });
       if (!candidate) fail('NO_FREE_PORTS', `В ${box.name} нет свободных портов, заведённых в линию.`, { box_id: box.id, address_id: a.id });
       const at = nowIso();
       const until = addMin(at, ttl);
@@ -738,7 +877,77 @@ export function createService(db: Db) {
     });
   }
 
+  /**
+   * Отмена заказа клиентом из CRM — один каскад (OSS №25; №10 «ONT у инсталлятора при отмене»; BPMN 02 P0_T_rb).
+   * Что будет с ONT, решает модель оборудования, а не кнопка:
+   *  - до монтажа: бронь порта снимается (если была), заказ cancelled, ONT, выданный инсталлятору, — «ожидает возврата на склад»
+   *    (в списке склада, пока не принят), наряд и визит WFM отменяются;
+   *  - линия уже закреплена за заказом — ONT застройщика в квартире или монтаж подтверждён: ONT остаётся по адресу
+   *    (тех. учёт №15, №22; OSS №38), линия возвращается на WELCOME-1M как при отключении, без выезда и без возврата на склад.
+   * Идемпотентно: повтор по отменённому заказу ничего не меняет.
+   */
+  function cancelOrder(ctx: Ctx, orderId: string, reason?: string | null) {
+    const why = String(reason ?? '').trim() || 'Отмена клиентом в CRM';
+    const o0 = q.order(orderId) ?? fail('ORDER_NOT_FOUND', `Заказ ${orderId} не найден.`, { order_id: orderId });
+    if (o0.status === 'cancelled' || o0.status === 'terminated') {
+      return { idempotent: true, order_id: o0.id, order_status: o0.status, message: `Заказ ${o0.id} уже ${o0.status === 'cancelled' ? 'отменён' : 'закрыт'} — повтор ничего не изменил.` };
+    }
+    const svc = q.serviceOfOrder(o0.id);
+    if (o0.status === 'installed' && svc && svc.status !== 'terminated') {
+      return tx(db, () => {
+        // 15.12: сначала снять открытые наряды заказа, потом закрыть линию — иначе отмена снимала и только что созданный
+        // наряд «Демонтаж и возврат оборудования» (ONT DALACOM частного дома), и порт не освобождался никогда
+        wfm.hooks.orderCancelled(ctx, o0.id, why);
+        terminateLine(ctx, svc, { reason: 'CUSTOMER_REQUEST', source: 'crm', ref: `Отмена заказа ${o0.id}` });
+        const t = svc.ont_serial ? q.terminal(svc.ont_serial) : undefined;
+        const dismantle = t?.status === 'awaiting_dismantle';
+        return { idempotent: false, order_id: o0.id, order_status: 'terminated', ont_serial: svc.ont_serial, ont_stays: !dismantle, dismantle,
+          message: dismantle
+            ? `Заказ ${o0.id} отменён: линия возвращена в Welcome 1 Мбит/с, ONT ${svc.ont_serial} DALACOM ожидает демонтажа — наряд создан; порт освободится после снятия ONT.`
+            : `Заказ ${o0.id} отменён: линия возвращена в Welcome 1 Мбит/с, ONT ${svc.ont_serial ?? ''} остаётся по адресу.`.replace(' ,', ',') };
+      });
+    }
+    if (q.portOfOrder(o0.id)) return { ...releaseReservation(ctx, o0.id, why), ont_stays: false };
+    // брони порта нет (истекла или не было), но заказ открыт: закрыть заказ, ONT инсталлятора — на возврат, наряд WFM — отменить
+    return tx(db, () => {
+      const at = nowIso();
+      const ont = q.activeOntOfOrder(o0.id);
+      db.prepare(`UPDATE orders SET status = 'cancelled', cancelled_at = ? WHERE id = ?`).run(at, o0.id);
+      if (ont && ont.status === 'issued') {
+        db.prepare(`UPDATE terminals SET status = 'return_pending', updated_at = ? WHERE serial = ?`).run(at, ont.serial);
+        addHistory(ctx, { serial: ont.serial, action: 'return_pending', from_status: 'issued', to_status: 'return_pending',
+          order_id: o0.id, installer_id: ont.installer_id, note: 'Заказ отменён до монтажа. Ожидается фактический возврат на склад.', at });
+      }
+      logEvent(ctx, { action: 'reservation_released', order_id: o0.id, ont_serial: ont?.serial,
+        summary: `Заказ ${o0.id} отменён до монтажа (брони порта не было).${ont && ont.status === 'issued' ? ` ONT ${ont.serial} ожидает возврата.` : ''}`,
+        data: { ont: ont?.serial ?? null, reason: why },
+        entity: { '@type': 'ResourceReservation', state: 'cancelled', cancellationDate: at, cancellationReason: why } });
+      wfm.hooks.orderCancelled(ctx, o0.id, why);
+      return { idempotent: false, order_id: o0.id, released: false, order_status: 'cancelled', ont_stays: false,
+        ...(ont && ont.status === 'issued' ? { terminal: { serial: ont.serial, status: 'return_pending', status_label: LABEL_RU.terminal.return_pending } } : {}),
+        message: `Заказ ${o0.id} отменён.` };
+    });
+  }
+
   /* ───────────── issue_terminal ───────────── */
+
+  /**
+   * Основание движения ONT — электронный документ системы, без бумаг (заказчик, 12.12): наряд WFM по заказу (TMF697 WorkOrder),
+   * а если наряда нет — сам заказ (TMF641 ServiceOrder). Пишется в историю устройства и в событие TMF639 (note ресурса).
+   */
+  function basisOf(orderId: string | null, specs: string[] = ['WS-INSTALL-ONT', 'WS-MOVE']) {
+    if (!orderId) return { ref: 'Операция склада', note: 'Операция склада' };
+    const wo = db.prepare(`SELECT o.id FROM wfm_work_orders o JOIN wfm_works w ON w.work_order_id = o.id WHERE o.order_id = ? AND w.spec_id IN (${specs.map(() => '?').join(',')}) AND o.state <> 'cancelled' ORDER BY o.order_date DESC LIMIT 1`)
+      .get(orderId, ...specs) as { id: string } | undefined;
+    const ref = wo ? `Наряд ${wo.id} (TMF697)` : `Заказ ${orderId} (TMF641)`;
+    return { ref, note: `Основание: ${ref}` };
+  }
+  /** Номер электронной операции склада (приход, перемещение) — присваивает система: ПРХ-20261212-1, ПМ-20261212-2. */
+  function stockOpId(prefix: string, action: string) {
+    const day = nowIso().slice(0, 10);
+    const n = (db.prepare(`SELECT count(DISTINCT document_ref) n FROM terminal_history WHERE action = ? AND document_ref LIKE ?`).get(action, `${prefix}-${day.replace(/-/g, '')}-%`) as { n: number }).n;
+    return `${prefix}-${day.replace(/-/g, '')}-${n + 1}`;
+  }
 
   function issueTerminal(ctx: Ctx, serial: string, orderId: string, installerId: string, documentRef?: string) {
     return tx(db, () => {
@@ -758,7 +967,12 @@ export function createService(db: Db) {
       }
       if (o.status === 'cancelled') fail('ORDER_CANCELLED', `Заказ ${o.id} отменён — выдача невозможна.`, { order_id: o.id });
       if (o.status === 'installed') fail('INSTALLATION_CONFIRMED', `По заказу ${o.id} монтаж уже подтверждён. Для замены устройства используйте replace_terminal.`, { order_id: o.id });
-      if (t.status !== 'in_stock') {
+      // 13.12: снятый, проверенный ONT («Готов к повторной установке») выдаётся как новый; с рук инсталлятора — только если DALACOM включила правило
+      const reuse = t.status === 'ready_for_reuse';
+      if (reuse && !t.warehouse_id && (!SETTINGS.ontDirectReuse || t.installer_id !== inst.id))
+        fail('TERMINAL_UNAVAILABLE', `ONT ${t.serial} проверен, но на руках у инсталлятора ${t.installer_id ?? '—'}: повторная установка без склада ${SETTINGS.ontDirectReuse ? '— только тем же инсталлятором' : 'выключена правилом DALACOM — сдайте ONT на склад'}.`,
+          { ont_serial: t.serial, status: t.status, installer_id: t.installer_id });
+      if (t.status !== 'in_stock' && !reuse) {
         fail('TERMINAL_UNAVAILABLE',
           `ONT ${t.serial} недоступен для выдачи: статус «${LABEL_RU.terminal[t.status]}»${t.order_id ? `, закреплён за ${t.order_id}` : ''}.`,
           { ont_serial: t.serial, status: t.status, bound_order_id: t.order_id });
@@ -766,16 +980,22 @@ export function createService(db: Db) {
       const other = q.activeOntOfOrder(o.id);
       if (other) fail('ORDER_HAS_OTHER_TERMINAL', `Под заказ ${o.id} уже выдан ONT ${other.serial}.`, { order_id: o.id, ont_serial: other.serial });
 
+      // ONT уезжает под заказ, а порт ещё не закреплён (заказ пришёл из биллинга сразу с нарядом): OSS бронирует порт ОРК
+      // по адресу заказа (TMF716) — инсталлятор сверит его сканом QR. Нет техвозможности или свободных портов — выдача без брони.
+      if (!q.portOfOrder(o.id)) {
+        try { reservePort(ctx, o.id, o.address_id); }
+        catch (e) { if (!(e instanceof DomainError) || !['REQUIRES_CHECK', 'NO_FREE_PORTS', 'RESOURCE_NOT_AVAILABLE', 'LINE_ALREADY_INSTALLED'].includes(e.code)) throw e; }
+      }
       const at = nowIso();
       db.prepare(`UPDATE terminals SET status = 'issued', installer_id = ?, order_id = ?, warehouse_id = NULL, updated_at = ? WHERE serial = ?`)
         .run(inst.id, o.id, at, t.serial);
       // Инсталлятор выехал с устройством — резерв больше не истекает по сроку.
       db.prepare(`UPDATE box_ports SET reserved_until = NULL WHERE order_id = ? AND state = 'reserved'`).run(o.id);
-      addHistory(ctx, { serial: t.serial, action: 'issued', from_status: 'in_stock', to_status: 'issued', order_id: o.id,
-        installer_id: inst.id, warehouse_id: t.warehouse_id, note: `Выдан со склада: ${inst.name}`, at, document_ref: documentRef ?? `Наряд НР-${o.id}` });
+      addHistory(ctx, { serial: t.serial, action: 'issued', from_status: t.status, to_status: 'issued', order_id: o.id,
+        installer_id: inst.id, warehouse_id: t.warehouse_id, note: reuse ? `Повторная установка после демонтажа и диагностики: ${t.warehouse_id ? 'со склада' : 'с рук инсталлятора'} — ${inst.name}` : `Выдан со склада: ${inst.name}`, at, document_ref: documentRef || basisOf(o.id).ref });
       logEvent(ctx, { action: 'terminal_issued', order_id: o.id, ont_serial: t.serial,
         summary: `ONT ${t.serial} выдан инсталлятору ${inst.id} под заказ ${o.id}.`, data: { installer: inst.id, installer_name: inst.name },
-        entity: { resource: { id: t.serial, '@type': 'PhysicalResource', resourceStatus: 'reserved', usageState: 'active' } } });
+        entity: { resource: { id: t.serial, '@type': 'PhysicalResource', resourceStatus: 'reserved', usageState: 'active', note: [{ '@type': 'Note', text: basisOf(o.id).note }] } } });
       return { idempotent: false, ont_serial: t.serial, order_id: o.id, installer_id: inst.id, installer_name: inst.name,
         status: 'issued', status_label: LABEL_RU.terminal.issued, message: `ONT ${t.serial} выдан инсталлятору ${inst.name.replace(/^Инсталлятор\s+/, '')} под ${o.id}.` };
     });
@@ -783,7 +1003,7 @@ export function createService(db: Db) {
 
   /* ───────────── confirm_installation ───────────── */
 
-  function confirmInstallation(ctx: Ctx, orderId: string, portIdRaw: string, serial: string, documentRef?: string) {
+  function confirmInstallation(ctx: Ctx, orderId: string, portIdRaw: string, serial: string, documentRef?: string, opts: { installer_id?: string | null } = {}) {
     return tx(db, () => {
       expireDueIn();
       const o = q.order(orderId) ?? fail('ORDER_NOT_FOUND', `Заказ ${orderId} не найден.`, { order_id: orderId });
@@ -808,11 +1028,18 @@ export function createService(db: Db) {
           { port_id: port.id, port_state: displayState(port), port_order_id: port.order_id, order_port_id: own?.id ?? null });
       }
       const t = q.terminal(sn) ?? fail('TERMINAL_NOT_FOUND', `Серийный номер ${sn} не принадлежит устройству из реестра УТО.`, { ont_serial: sn });
-      if (t.status !== 'issued' || t.order_id !== o.id) {
+      // 14.12: из личного запаса — свободный ONT на руках у инсталлятора (не под другим заказом и не зарезервирован под чужой наряд) привязывается к заказу сейчас
+      const resWo = t.reserved_wo ? db.prepare('SELECT order_id FROM wfm_work_orders WHERE id = ?').get(t.reserved_wo) as { order_id: string | null } | undefined : undefined;
+      const fromStock = t.status === 'issued' && !t.order_id && !!t.installer_id && (!t.reserved_wo || resWo?.order_id === o.id);
+      if (opts.installer_id && t.installer_id !== opts.installer_id) fail('TERMINAL_NOT_OWNED', `ONT ${t.serial} числится не за вами (${t.installer_id ? q.installer(t.installer_id)?.name ?? t.installer_id : LABEL_RU.terminal[t.status]}). Установить можно только своё.`, { ont_serial: t.serial, holder: t.installer_id });
+      if (t.status !== 'issued' || (t.order_id !== o.id && !fromStock)) {
         fail('TERMINAL_ORDER_MISMATCH',
           `ONT ${t.serial} не выдан под ${o.id}: статус «${LABEL_RU.terminal[t.status]}»${t.order_id ? `, заказ ${t.order_id}` : ''}.`,
           { ont_serial: t.serial, status: t.status, terminal_order_id: t.order_id, order_id: o.id });
       }
+      // совместимость: профиль скорости заказа не выше возможностей модели ONT (каталог TMF634)
+      { const sp = t.spec_id ? q.spec(t.spec_id) : undefined; const max = sp ? Number(JSON.parse(sp.attrs).max_speed_mbps ?? 0) : 0; const pr = q.profile(targetProfileOf(o.tariff));
+        if (max && pr && pr.down_mbps > max) fail('PROFILE_EXCEEDS_ONT', `ONT ${t.serial} (${sp!.name}: до ${max} Мбит/с) не подходит к тарифу заказа ${o.id} (${pr.down_mbps} Мбит/с). Возьмите другую модель.`, { ont_serial: t.serial, ont_max_mbps: max, profile_id: pr.id }); }
       if (o.unit_id) {
         const other = q.portOfUnit(o.unit_id);
         if (other && other.id !== port.id) fail('UNIT_HAS_LINE', `В квартиру уже проложена линия ${other.id}.`, { unit_id: o.unit_id, port_id: other.id });
@@ -821,9 +1048,13 @@ export function createService(db: Db) {
       const at = nowIso();
       // Одна транзакция: техучёт + УТО + услуга + журнал + событие в outbox.
       db.prepare(`UPDATE box_ports SET state = 'occupied', ont_serial = ?, unit_id = ?, reserved_until = NULL, updated_at = ? WHERE id = ?`).run(t.serial, o.unit_id, at, port.id);
-      db.prepare(`UPDATE terminals SET status = 'installed', port_id = ?, address_id = ?, unit_id = ?, updated_at = ? WHERE serial = ?`)
-        .run(port.id, o.address_id, o.unit_id, at, t.serial);
+      db.prepare(`UPDATE terminals SET status = 'installed', order_id = ?, reserved_wo = NULL, port_id = ?, address_id = ?, unit_id = ?, updated_at = ? WHERE serial = ?`)
+        .run(o.id, port.id, o.address_id, o.unit_id, at, t.serial);
       db.prepare(`UPDATE orders SET status = 'installed', installed_at = ? WHERE id = ?`).run(at, o.id);
+      if (t.installer_id) {   // 14.12: документ передачи «инсталлятор → абонент», личный остаток уменьшился, минимум — заявка на пополнение
+        recordMove(ctx, { kind: 'installer_subscriber', from_kind: 'installer', from_id: t.installer_id, to_kind: 'subscriber', to_id: o.id, basis: `Установка по заказу ${o.id}${fromStock ? ' из личного запаса' : ''}`, state: 'done', serials: [t.serial], at });
+        checkOntReplenish(ctx, t.installer_id);
+      }
       const svcId = `SVC-${o.id}`;
       db.prepare(`INSERT INTO services(id, order_id, unit_id, port_id, ont_serial, profile_id, status, updated_at, baseline_at)
                   VALUES(?,?,?,?,?,?, 'pending_activation', ?, ?)
@@ -832,12 +1063,14 @@ export function createService(db: Db) {
         .run(svcId, o.id, o.unit_id, port.id, t.serial, profileForTariff(o.tariff), at, at);
       addHistory(ctx, { serial: t.serial, action: 'installed', from_status: 'issued', to_status: 'installed', order_id: o.id,
         installer_id: t.installer_id, address_id: o.address_id, box_id: box.id, port_id: port.id,
-        note: `Установлен: ${box.name}, порт ${port.number}`, at, document_ref: documentRef ?? `Акт монтажа АМ-${o.id}` });
+        note: `Установлен: ${box.name}, порт ${port.number}`, at, document_ref: documentRef || basisOf(o.id).ref });
       logEvent(ctx, { action: 'installation_confirmed', order_id: o.id, ont_serial: t.serial, port_id: port.id,
         summary: `Монтаж подтверждён: ONT ${t.serial} → ${box.name}, порт ${port.number}. Услуга ожидает активации.`,
         data: { box: box.name, port: port.number, line_id: lineIdOf({ ...port, ont_serial: t.serial }) },
         entity: { resource: { id: t.serial, '@type': 'PhysicalResource', resourceStatus: 'installed', usageState: 'active',
           resourceRelationship: [{ relationshipType: 'connectsTo', resource: { id: port.id, '@referredType': 'PhysicalPort' } }] } } });
+      // 15.12: абонентская линия ОРК → дом появляется в учёте по факту монтажа (логическая связь; длина и маршрут — из наряда или вручную)
+      netEditRef?.recordLine(ctx, { port_id: port.id, order_id: o.id, source: 'install' });
       wfm.hooks.installed(ctx, o.id);   // WFM: наряд выполнен, материалы списаны
       return {
         idempotent: false, order_id: o.id, port_id: port.id, port_number: port.number, box_name: box.name, ont_serial: t.serial,
@@ -880,7 +1113,7 @@ export function createService(db: Db) {
         .run(to, wh, at, t.serial);
       addHistory(ctx, { serial: t.serial, action: 'returned', from_status: t.status, to_status: to, order_id: oid, installer_id: t.installer_id,
         warehouse_id: wh, note: condition === 'faulty' ? 'Фактическая приёмка на склад: неисправен, не выдаётся' : 'Фактическая приёмка на склад: исправен, доступен для выдачи', at,
-        document_ref: `Приёмка на склад ПР-${oid}` });
+        document_ref: basisOf(oid).ref });
       logEvent(ctx, { action: 'terminal_returned', order_id: oid, ont_serial: t.serial,
         summary: `Возврат ${t.serial} на склад подтверждён (${condition === 'faulty' ? 'неисправен' : 'доступен для выдачи'}).`, data: { condition, warehouse: wh },
         entity: { resource: { id: t.serial, '@type': 'PhysicalResource', resourceStatus: to === 'faulty' ? 'unknown' : 'available', usageState: 'idle' } } });
@@ -910,8 +1143,8 @@ export function createService(db: Db) {
     const r = db.prepare(`SELECT violation FROM service_tests WHERE service_id = ? AND result = 'failed' AND violation IS NOT NULL ORDER BY completed_at DESC LIMIT 1`).get(serviceId) as { violation: string } | undefined;
     try { return r ? JSON.parse(r.violation) as Diagnosis : null; } catch { return null; }
   };
-  const pauseText = () => {
-    const ms = SETTINGS.testPauseMs;
+  const pauseText = (sim = false) => {
+    const ms = sim ? SETTINGS.simPauseMs : SETTINGS.testPauseMs;
     return ms >= 60_000 ? `${Math.round(ms / 60_000)} мин` : `${Math.max(1, Math.round(ms / 1000))} с (демо; по правилу ${SETTINGS.testPauseMin} мин)`;
   };
   /** Таймер в процессе: повтор или ответ симулятора — не ждать фоновый тик. Фоновый тик (expireDue) подхватит то же после перезапуска. */
@@ -944,7 +1177,7 @@ export function createService(db: Db) {
     return ids.length ? db.prepare(`SELECT id FROM incidents WHERE status = 'active' AND element_id IN (${ids.map(() => '?').join(',')})`).all(...ids) : [];
   }
   /** Запись попытки: текущая открытая попытка закрывается результатом; если открытой нет (прямое событие сети) — создаётся. */
-  function recordAttempt(ctx: Ctx, s: ServiceRow, norm: { event_id: string; status: string; reason: string | null; occurred_at: string }) {
+  function recordAttempt(ctx: Ctx, s: ServiceRow, norm: { event_id: string; status: string; reason: string | null; occurred_at: string; source?: string | null }) {
     const N = SETTINGS.testAttempts;
     let t = lastTest(s.id);
     if (!t || !['inProgress', 'acknowledged'].includes(t.state)) {
@@ -960,19 +1193,23 @@ export function createService(db: Db) {
       .run(ok ? 'completed' : 'failed', ok ? 'passed' : 'failed', diag ? JSON.stringify(diag) : null, norm.event_id, nowIso(), t.id);
     if (!ok && t.attempt < N) {
       // Следующая попытка — через паузу; её запустит сама OSS (runDueTests)
-      const due = new Date(Math.max(Date.parse(norm.occurred_at), Date.now()) + SETTINGS.testPauseMs).toISOString();
+      const pause = norm.source === 'simulator' ? SETTINGS.simPauseMs : SETTINGS.testPauseMs;   // демо-симулятор — секунды, сеть — 2 мин
+      const due = new Date(Math.max(Date.parse(norm.occurred_at), Date.now()) + pause).toISOString();
       db.prepare(`INSERT OR REPLACE INTO service_tests(id, order_id, service_id, cycle, attempt, state, reason, started_at) VALUES(?,?,?,?,?, 'acknowledged', 'приёмка при подключении', ?)`)
         .run(`ST-${s.order_id ?? s.id}-${t.cycle}-${t.attempt + 1}`, s.order_id, s.id, t.cycle, t.attempt + 1, due);
-      kickTests(SETTINGS.testPauseMs);
+      kickTests(pause);
     }
     return { ...t, diag };
   }
+  /** Что именно подтвердила проверка — без выдуманных цифр: профиль на линии (до оплаты аванса — технический WELCOME-1M) и кто отвечал.
+   *  Измерений оптики и скорости у симулятора нет, поэтому их здесь нет; реальная сеть передаст их в результате TMF653. */
+  const measuresOf = (s: ServiceRow) => `${s.source === 'simulator' || !s.source ? 'Симулятор сети (демо): ' : ''}профиль ${s.profile_id ?? '—'} на линии, ONT ${s.ont_serial ?? '—'} на связи`;
   /** Итог цикла: «услуга работает» в наряд; 3 неудачи — диагностика инсталлятору на месте, «проверить сеть» оператору или запрос визита в CRM. */
   function afterTest(ctx: Ctx, s: ServiceRow, t: TestRow & { diag: Diagnosis | null }, ok: boolean, norm: { reason: string | null }) {
     if (!s.order_id) return;
     const N = SETTINGS.testAttempts;
     if (ok) {
-      wfm.hooks.serviceTest(ctx, s.order_id, { state: 'ok', cycle: t.cycle, attempt: t.attempt, test_id: t.id, measures: 'оптика −21,6 дБм, скорость 98 Мбит/с' });
+      wfm.hooks.serviceTest(ctx, s.order_id, { state: 'ok', cycle: t.cycle, attempt: t.attempt, test_id: t.id, measures: measuresOf(s) });
       db.prepare(`UPDATE oss_visit_requests SET state = 'completed', closed_at = ? WHERE order_id = ? AND state IN ('requested','scheduled')`).run(nowIso(), s.order_id);
       return;
     }
@@ -1161,7 +1398,7 @@ export function createService(db: Db) {
       db.prepare(`UPDATE services SET status = 'pending_activation', reason = NULL, updated_at = ? WHERE id = ?`).run(at, s.id);
       wfm.hooks.serviceTest(ctx, orderId, { state: 'checking', cycle, attempt: 1, test_id: `ST-${orderId}-${cycle}-1` });
       logEvent(ctx, { action: 'service_test_started', order_id: orderId, ont_serial: s.ont_serial,
-        summary: `${orderId}: OSS включает и проверяет услугу (TMF702 + TMF653), цикл ${cycle}, до ${SETTINGS.testAttempts} попыток, пауза ${pauseText()}.`, data: { cycle } });
+        summary: `${orderId}: OSS включает и проверяет услугу (TMF702 + TMF653), цикл ${cycle}, до ${SETTINGS.testAttempts} попыток, пауза ${pauseText(s.source !== 'stand')}.`, data: { cycle } });
     });
     if (s.source !== 'stand') kickTests(SETTINGS.simAnswerMs);
     return { ok: true, cycle };
@@ -1228,13 +1465,13 @@ export function createService(db: Db) {
     if (norm.status === 'failed' && t.attempt < N) {
       db.prepare(`UPDATE services SET status = 'pending_activation', source = ?, reason = ?, event_id = ?, updated_at = ? WHERE id = ?`).run(norm.source, norm.reason, norm.event_id, norm.occurred_at, s!.id);
       logEvent(ctx, { action: 'service_test_attempt', order_id: s!.order_id, ont_serial: norm.ont_serial, source: norm.source,
-        summary: `Проверка услуги по ${s!.order_id ?? s!.id}: попытка ${t.attempt} из ${N} не прошла (${norm.reason ?? 'без причины'}). OSS повторит активацию и тест через ${pauseText()}.`,
+        summary: `Проверка услуги по ${s!.order_id ?? s!.id}: попытка ${t.attempt} из ${N} не прошла (${norm.reason ?? 'без причины'}). OSS повторит активацию и тест через ${pauseText(norm.source === 'simulator')}.`,
         data: { test: t.id, cycle: t.cycle, attempt: t.attempt } });
       if (s!.order_id) wfm.hooks.serviceTest(ctx, s!.order_id, { state: 'checking', cycle: t.cycle, attempt: t.attempt + 1, test_id: t.id });
       // Повтор ведёт сама OSS по таймеру (runDueTests): и для симулятора, и для стенда
       return { duplicate: false, applied: true, event_id: norm.event_id, order_id: s!.order_id, service_id: s!.id, ont_serial: norm.ont_serial, attempt: t.attempt, attempts: N,
-        next_attempt_in: pauseText(),
-        service_status: 'pending_activation' as ServiceStatus, service_status_label: `Проверка: попытка ${t.attempt} из ${N} не прошла, повтор через ${pauseText()}`, reason: norm.reason };
+        next_attempt_in: pauseText(norm.source === 'simulator'),
+        service_status: 'pending_activation' as ServiceStatus, service_status_label: `Проверка: попытка ${t.attempt} из ${N} не прошла, повтор через ${pauseText(norm.source === 'simulator')}`, reason: norm.reason };
     }
     const newStatus: ServiceStatus = norm.status === 'active' ? 'active' : 'activation_failed';
     const reason = newStatus === 'activation_failed' ? (norm.reason ?? 'Причина не указана') : null;
@@ -1326,6 +1563,10 @@ export function createService(db: Db) {
         fail('WIFI_RESET_PENDING', `${unit!.full_name}: после отключения прежнего жильца Wi-Fi ONT ${lineSvc.ont_serial} ещё не сброшен — ONT не на связи. Подключение станет доступно, когда ONT выйдет на связь (Inform).`,
           { unit_id: unit!.id, ont_serial: lineSvc.ont_serial });
       }
+      // линия застройщика идёт через оборудование, которое не в работе (TMF639: locked/shutdown/disable) — договор на неё не регистрируется
+      const lineBlk = line ? blockedResource(line) : null;
+      if (lineBlk) fail('RESOURCE_NOT_AVAILABLE', `${unit!.full_name}: подключение невозможно — ${blockText(lineBlk)}. Линия заработает после ввода оборудования в эксплуатацию.`,
+        { unit_id: unit!.id, resource_id: lineBlk.id, administrative_state: lineBlk.administrativeState, operational_state: lineBlk.operationalState, resource_status: lineBlk.resourceStatus });
       db.prepare(`INSERT INTO orders(id, address_id, unit_id, customer, apartment, tariff, status, created_at) VALUES(?,?,?,?,?,?, 'new', ?)`)
         .run(id, a!.id, unit?.id ?? null, input.customer ?? null, apartment, input.tariff ?? null, at);
       logEvent(ctx, { action: 'order_registered', order_id: id, summary: `Заказ ${id} получен от модуля заказов: ${a!.id}${apartment ? `, кв. ${apartment}` : ''}.`, data: { address: a!.id, unit: unit?.id ?? null } });
@@ -1439,6 +1680,17 @@ export function createService(db: Db) {
         const u = q.loc(t.unit_id);
         return { kind: 'port', id: t.port_id, text: `${t.address_id}${u ? `, ${u.name}` : ''}, ${b?.name ?? ''}, порт ${p?.number ?? ''}` };
       }
+      // 13.12–14.12: передача ждёт приёма, демонтаж, диагностика, повторная выдача, списание
+      case 'in_transit': {   // 14.12: возврат на склад из приложения — pending_to = склад
+        const w = t.pending_to ? q.warehouse(t.pending_to) : undefined;
+        return w ? { kind: 'warehouse', id: w.id, text: `Сдан на ${w.name}, ждёт приёма склада` } : { kind: 'installer', id: t.pending_to ?? null, text: `Передан, ждёт приёма: ${t.pending_to ?? '—'}` };
+      }
+      case 'awaiting_dismantle': return { kind: 'port', id: t.port_id, text: `${t.address_id ?? ''}: ждёт демонтажа` };
+      default: {
+        if (t.installer_id) return { kind: 'installer', id: t.installer_id, text: `У инсталлятора ${t.installer_id}` };
+        const w = t.warehouse_id ? q.warehouse(t.warehouse_id) : undefined;
+        return { kind: 'warehouse', id: t.warehouse_id, text: w?.name ?? `Склад ${t.warehouse_id ?? ''}`.trim() };
+      }
     }
   }
 
@@ -1527,7 +1779,7 @@ export function createService(db: Db) {
     }
     if (!port) {
       if (a.feasibility !== 'confirmed' || !a.serving_box_id) return W('attention', 'tech_accounting', 'survey_address', 'address_unverified');
-      const free = q.ports(a.serving_box_id).some(isAvailable);
+      const free = q.ports(a.serving_box_id).some(bookable);
       return free ? W('in_progress', 'tech_accounting', 'reserve_port', null) : W('attention', 'tech_accounting', 'add_capacity', 'no_free_ports');
     }
     if (ont && ont.status === 'issued' && ont.order_id === o.id) return W('in_progress', 'installer', 'install_ont', null);
@@ -1627,14 +1879,14 @@ export function createService(db: Db) {
       const at = nowIso();
       db.prepare(`UPDATE terminals SET status = 'removed', port_id = NULL, address_id = NULL, unit_id = NULL, installer_id = ?, updated_at = ? WHERE serial = ?`).run(inst.id, at, oldT.serial);
       addHistory(ctx, { serial: oldT.serial, action: 'removed', from_status: 'installed', to_status: 'removed', order_id: o.id, installer_id: inst.id,
-        box_id: box.id, port_id: port.id, note: `Снят при замене на ${newT.serial}. Ожидает фактической приёмки на склад.`, at, document_ref: `Акт замены АЗ-${o.id}` });
+        box_id: box.id, port_id: port.id, note: `Снят при замене на ${newT.serial}. Ожидает фактической приёмки на склад.`, at, document_ref: basisOf(o.id, ['WS-REPLACE-ONT']).ref });
       db.prepare(`UPDATE terminals SET status = 'installed', order_id = ?, installer_id = ?, port_id = ?, address_id = ?, unit_id = ?, warehouse_id = NULL, updated_at = ? WHERE serial = ?`)
         .run(o.id, inst.id, port.id, o.address_id, port.unit_id, at, newT.serial);
       addHistory(ctx, { serial: newT.serial, action: 'issued', from_status: 'in_stock', to_status: 'issued', order_id: o.id, installer_id: inst.id,
-        warehouse_id: newT.warehouse_id, note: `Выдан для замены ${oldT.serial}`, at, document_ref: `Акт замены АЗ-${o.id}` });
+        warehouse_id: newT.warehouse_id, note: `Выдан для замены ${oldT.serial}`, at, document_ref: basisOf(o.id, ['WS-REPLACE-ONT']).ref });
       addHistory(ctx, { serial: newT.serial, action: 'replaced_in', from_status: 'issued', to_status: 'installed', order_id: o.id, installer_id: inst.id,
         address_id: o.address_id, box_id: box.id, port_id: port.id, note: `Установлен вместо ${oldT.serial}: ${box.name}, порт ${port.number} (линия сохранена)`, at,
-        document_ref: `Акт замены АЗ-${o.id}` });
+        document_ref: basisOf(o.id, ['WS-REPLACE-ONT']).ref });
       db.prepare(`UPDATE box_ports SET ont_serial = ?, updated_at = ? WHERE id = ?`).run(newT.serial, at, port.id);
       // Новая нижняя граница: события активации, отправленные до замены, к новому ONT не применяются.
       db.prepare(`UPDATE services SET ont_serial = ?, status = 'pending_activation', source = NULL, reason = NULL, event_id = NULL, updated_at = ?, baseline_at = ? WHERE order_id = ?`)
@@ -1706,7 +1958,18 @@ export function createService(db: Db) {
    *    сброс при следующем Inform, новый онбординг на этом ONT до сброса запрещён (FR-T-07).
    * Вызывать внутри tx.
    */
-  function terminateLine(ctx: Ctx, s: ServiceRow, opts: { reason: TerminationReason; source: string; ref: string; event_id?: string | null }) {
+  /** ONT DALACOM, поставленный инсталлятором (не застройщиком, не собственность абонента), после отключения снимается (13.12). */
+  function needsDismantle(serial: string | null) {
+    if (!serial) return false;
+    const t = q.terminal(serial);
+    if (!t || t.ownership !== 'operator' || t.status !== 'installed') return false;
+    const pre = db.prepare(`SELECT 1 FROM terminal_history WHERE serial = ? AND action = 'preinstalled' LIMIT 1`).get(serial);
+    // 15.12: ONT застройщика — в квартире (локация уровня unit); у частного дома unit_id — сам дом (уровень building), такой ONT ставил инсталлятор
+    const flat = t.unit_id ? (db.prepare(`SELECT level FROM locations WHERE id = ?`).get(t.unit_id) as { level: string } | undefined)?.level === 'unit' : false;
+    return !pre && !flat;
+  }
+  function terminateLine(ctx: Ctx, s: ServiceRow, opts: { reason: TerminationReason; source: string; ref: string; event_id?: string | null; customer?: string | null; contact?: string | null; account?: string | null }) {
+    if (needsDismantle(s.ont_serial)) return dismantleLine(ctx, s, opts);
     const at = nowIso();
     const o = s.order_id ? q.order(s.order_id) : undefined;
     const port = s.port_id ? q.port(s.port_id) : undefined;
@@ -1744,6 +2007,111 @@ export function createService(db: Db) {
       wifi_config_state: wifi, wifi_config_state_label: LABEL_RU.wifi[wifi], ready_for_new_onboarding: wifi === 'DEFAULT',
       message: `Договор закрыт. ONT ${s.ont_serial ?? '—'} на Welcome 1 Мбит/с, ${wifi === 'DEFAULT' ? 'Wi-Fi сброшен — можно подключать нового жильца по QR' : 'Wi-Fi сбросится, когда ONT выйдет на связь; до этого новый онбординг на нём недоступен'}.` };
   }
+  /* ───────────── Отключение с демонтажом и повторная установка ONT (13.12, расширения DALACOM поверх TMF639/TMF697) ─────────────
+   * ONT DALACOM частного дома: услуга закрыта, коммерческий доступ снят; ONT — «Ожидает демонтажа», наряд «Демонтаж и возврат
+   * оборудования» с автоназначением. Инсталлятор снимает ONT, сверяет серийный номер, комплект и состояние, подписывает акт →
+   * ONT «Снят инсталлятором» у него в «Материалах», порт освобождается. Склад принимает → «Ожидает диагностики» → проверка
+   * (сброс, Wi-Fi, отвязка, тест, комплект) → «Готов к повторной установке» или «Неисправен». Серийный номер и id ресурса — навсегда,
+   * вся история — в УТО по серийному номеру. Штрафы автоматически не начисляются; исключения (нет дома, отказ, утерян, повреждён,
+   * нет блока питания) — в наряде и истории ONT, решение за сотрудником. */
+  function dismantleLine(ctx: Ctx, s: ServiceRow, opts: { reason: TerminationReason; source: string; ref: string; event_id?: string | null; customer?: string | null; contact?: string | null; account?: string | null }) {
+    const at = nowIso();
+    const o = s.order_id ? q.order(s.order_id) : undefined;
+    const port = s.port_id ? q.port(s.port_id) : undefined;
+    const t = q.terminal(s.ont_serial!)!;
+    db.prepare(`UPDATE services SET status = 'terminated', reason = ?, commercial_block = 0, commercial_block_at = NULL, updated_at = ? WHERE id = ?`)
+      .run(`Отключение: ${LABEL_RU.termination[opts.reason]} (${opts.ref}) — ONT к демонтажу`, at, s.id);
+    if (o) db.prepare(`UPDATE orders SET status = 'terminated', terminated_at = ?, termination_reason = ? WHERE id = ?`).run(at, opts.reason, o.id);
+    db.prepare(`UPDATE terminals SET status = 'awaiting_dismantle', updated_at = ? WHERE serial = ?`).run(at, t.serial);
+    addHistory(ctx, { serial: t.serial, action: 'dismantle_requested', from_status: t.status, to_status: 'awaiting_dismantle', order_id: o?.id ?? null, address_id: t.address_id,
+      box_id: port?.box_id ?? null, port_id: port?.id ?? null, at, document_ref: opts.ref, note: `Абонент отключён (${LABEL_RU.termination[opts.reason]}): ONT DALACOM ждёт демонтажа` });
+    const addr = o ? q.address(o.address_id) : t.address_id ? q.address(t.address_id) : undefined;
+    const spec = t.spec_id ? q.spec(t.spec_id) : undefined;
+    const wo = wfm.createWorkOrder(ctx, { spec_id: 'WS-DISMANTLE', order_id: o?.id ?? null, address_id: (o?.address_id ?? t.address_id)!, customer: opts.customer ?? o?.customer ?? null, contact: opts.contact ?? null,
+      description: `Демонтаж и возврат оборудования: ONT ${t.model}${spec ? ` (${spec.name})` : ''}, s/n ${t.serial}${opts.account ? `, ЛС ${opts.account}` : ''} — ${addr?.name ?? ''}. Комплект: ONT, блок питания, патч-корд.`,
+      related: [{ id: t.serial, '@referredType': 'PhysicalResource', role: 'dismantle' }], at });
+    // 14.12 (решение 6): срок демонтажа — SETTINGS.dismantleSlaDays календарных дней (ПРЕДВАРИТЕЛЬНО 3, решение 14.12) → requestedCompletionDate
+    // наряда (TMF697); просрочку показывает WFM («Просрочен срок по SLA») и УТО (dismantle.overdue). Обычное отключение (книга №15) сюда не попадает.
+    const dueAt = new Date(Date.parse(at) + SETTINGS.dismantleSlaDays * 86_400_000).toISOString();
+    db.prepare('UPDATE wfm_work_orders SET requested_completion_date = ? WHERE id = ?').run(dueAt, wo.id);
+    logEvent(ctx, { action: 'dismantle_requested', order_id: o?.id ?? null, ont_serial: t.serial, port_id: port?.id ?? null, source: opts.source,
+      summary: `${o?.id ?? s.id}: договор закрыт (${LABEL_RU.termination[opts.reason]}). Коммерческий доступ снят. ONT DALACOM ${t.serial} — «Ожидает демонтажа», наряд ${wo.id} «Демонтаж и возврат оборудования».`,
+      data: { reason: opts.reason, ref: opts.ref, work_order: wo.id }, entity: { resource: { id: t.serial, '@type': 'PhysicalResource', resourceStatus: 'reserved', usageState: 'active', resourceCharacteristic: [{ name: 'inventoryStatus', value: 'awaiting_dismantle' }] } } });
+    queueTmf('serviceInventory', 'ServiceStateChangeEvent', 'service', tmfService(s.id), at);
+    return { order_id: o?.id ?? null, service_id: s.id, service_state: 'terminated', termination_reason: opts.reason, termination_reason_label: LABEL_RU.termination[opts.reason],
+      ont_serial: t.serial, ont_action: 'dismantle', terminal_status: 'awaiting_dismantle', terminal_status_label: LABEL_RU.terminal.awaiting_dismantle, dismantle_work_order: wo.id, dismantle_due: dueAt, dismantle_sla_days: SETTINGS.dismantleSlaDays,
+      port_id: port?.id ?? null, port_released: false, ready_for_new_onboarding: false,
+      message: `Договор закрыт. ONT ${t.serial} — собственность DALACOM: создан наряд ${wo.id} на демонтаж, инсталлятор назначен автоматически.` };
+  }
+  /** Наряд «Демонтаж» закрыт: ONT у инсталлятора («Снят инсталлятором»), порт свободен, привязка к адресу закрыта, история сохранена. */
+  function dismantleCompleted(ctx: Ctx, woId: string) {
+    const wo = db.prepare('SELECT * FROM wfm_work_orders WHERE id = ?').get(woId) as { id: string; order_id: string | null; related_entity: string | null } | undefined;
+    const rel = wo?.related_entity ? (JSON.parse(wo.related_entity) as Array<{ id: string; role: string }>).find((x) => x.role === 'dismantle') : undefined;
+    if (!wo || !rel) return;
+    const work = db.prepare(`SELECT characteristic FROM wfm_works WHERE work_order_id = ?`).get(woId) as { characteristic: string } | undefined;
+    const ch = work ? JSON.parse(work.characteristic || '{}') : {};
+    const asg = db.prepare(`SELECT a.installer_id FROM wfm_assignments a JOIN wfm_works w ON w.id = a.work_id WHERE w.work_order_id = ? AND a.state = 'completed' ORDER BY a.rowid DESC LIMIT 1`).get(woId) as { installer_id: string } | undefined;
+    const t = q.terminal(rel.id);
+    if (!t || t.status !== 'awaiting_dismantle') return;
+    const at = nowIso();
+    const port = t.port_id ? q.port(t.port_id) : undefined;
+    if (port) db.prepare(`UPDATE box_ports SET state = 'free', order_id = NULL, ont_serial = NULL, unit_id = NULL, reserved_until = NULL, updated_at = ? WHERE id = ?`).run(at, port.id);
+    db.prepare(`UPDATE terminals SET status = 'removed', installer_id = ?, warehouse_id = NULL, order_id = NULL, port_id = NULL, address_id = NULL, unit_id = NULL, updated_at = ? WHERE serial = ?`)
+      .run(asg?.installer_id ?? null, at, t.serial);
+    const d = ch.dismantle ?? {};
+    addHistory(ctx, { serial: t.serial, action: 'dismantled', from_status: 'awaiting_dismantle', to_status: 'removed', order_id: wo.order_id, installer_id: asg?.installer_id ?? null,
+      address_id: t.address_id, box_id: port?.box_id ?? null, port_id: port?.id ?? null, at, document_ref: `Акт демонтажа ${wo.id}`,
+      note: `Снят инсталлятором: комплект — ${d.kit_label ?? '—'}, состояние — ${d.condition_label ?? '—'}; акт подписан. Порт ${port?.number ?? '—'} освобождён.` });
+    logEvent(ctx, { action: 'terminal_dismantled', order_id: wo.order_id, ont_serial: t.serial, port_id: port?.id ?? null,
+      summary: `ONT ${t.serial} снят по наряду ${wo.id} (${d.kit_label ?? 'комплект не указан'}, ${d.condition_label ?? 'состояние не указано'}): у инсталлятора ${asg?.installer_id ?? '—'}, порт ${port?.id ?? '—'} свободен.`,
+      data: { work_order: wo.id, installer: asg?.installer_id ?? null, kit: d.kit ?? null, condition: d.condition ?? null },
+      entity: { resource: { id: t.serial, '@type': 'PhysicalResource', resourceStatus: 'available', usageState: 'idle', resourceCharacteristic: [{ name: 'inventoryStatus', value: 'removed' }] } } });
+  }
+  /** Склад принял снятый ONT от инсталлятора → «Ожидает диагностики». */
+  function receiveDismantled(ctx: Ctx, input: { ont_serial: string; warehouse_id?: string | null }) {
+    return tx(db, () => {
+      const t = q.terminal(serialFromQr(input.ont_serial)) ?? fail('TERMINAL_NOT_FOUND', `ONT ${input.ont_serial} нет в реестре УТО.`);
+      if (t.status !== 'removed') fail('TERMINAL_UNAVAILABLE', `ONT ${t.serial} — «${LABEL_RU.terminal[t.status]}»: принять как снятый нельзя.`, { status: t.status });
+      const wh = input.warehouse_id ?? (db.prepare('SELECT id FROM warehouses ORDER BY id LIMIT 1').get() as { id: string } | undefined)?.id ?? null;
+      const at = nowIso();
+      db.prepare(`UPDATE terminals SET status = 'awaiting_diagnosis', warehouse_id = ?, installer_id = NULL, updated_at = ? WHERE serial = ?`).run(wh, at, t.serial);
+      addHistory(ctx, { serial: t.serial, action: 'received_back', from_status: 'removed', to_status: 'awaiting_diagnosis', installer_id: t.installer_id, warehouse_id: wh, at, note: `Принят на склад от инсталлятора ${t.installer_id ?? '—'} — ждёт диагностики` });
+      logEvent(ctx, { action: 'terminal_received_back', ont_serial: t.serial, summary: `ONT ${t.serial} принят на склад ${wh ?? '—'} от инсталлятора ${t.installer_id ?? '—'}: ждёт диагностики.`, data: { warehouse: wh, from: t.installer_id },
+        entity: { resource: { id: t.serial, '@type': 'PhysicalResource', resourceCharacteristic: [{ name: 'inventoryStatus', value: 'awaiting_diagnosis' }] } } });
+      return { ont_serial: t.serial, status: 'awaiting_diagnosis', status_label: LABEL_RU.terminal.awaiting_diagnosis, warehouse_id: wh };
+    });
+  }
+  /** Диагностика перед повторной установкой: сброс настроек, сброс Wi-Fi, отвязка от прежнего абонента, тест, комплект → результат. */
+  const DIAG_CHECKS = ['factory_reset', 'wifi_reset', 'unbound', 'test_ok', 'kit_complete'] as const;
+  const DIAG_RU: Record<string, string> = { factory_reset: 'сброс настроек', wifi_reset: 'сброс Wi-Fi', unbound: 'отвязка от прежнего абонента', test_ok: 'тест пройден', kit_complete: 'комплект полный' };
+  function diagnoseTerminal(ctx: Ctx, input: { ont_serial: string; result: 'ok' | 'faulty' | 'repair' | 'write_off'; checks?: Partial<Record<typeof DIAG_CHECKS[number], boolean>>; note?: string | null }) {
+    return tx(db, () => {
+      const t = q.terminal(serialFromQr(input.ont_serial)) ?? fail('TERMINAL_NOT_FOUND', `ONT ${input.ont_serial} нет в реестре УТО.`);
+      const direct = t.status === 'removed' && SETTINGS.ontDirectReuse;   // решение 14.12: снятый ONT проверяется без возврата на склад
+      if (t.status !== 'awaiting_diagnosis' && t.status !== 'in_repair' && !direct)
+        fail('TERMINAL_UNAVAILABLE', `ONT ${t.serial} — «${LABEL_RU.terminal[t.status]}»: диагностика — после приёмки на склад${SETTINGS.ontDirectReuse ? '' : ' (повторная выдача через мобильный склад выключена настройкой DALACOM_ONT_DIRECT_REUSE=0)'}.`, { status: t.status });
+      const checks = input.checks ?? {};
+      const missing = DIAG_CHECKS.filter((k) => !checks[k]);
+      if (input.result === 'ok' && missing.length) fail('VALIDATION_ERROR', `Для «Готов к повторной установке» не пройдено: ${missing.map((k) => DIAG_RU[k]).join(', ')}.`, { missing });
+      // Решение пользователя 14.12: исправный ONT после диагностики выдаётся через мобильный склад инсталлятора — ТОЛЬКО электронным
+      // документом перемещения ДП («Диагностика → повторная выдача», ждёт приёма). Инсталлятор принимает его как обычную выдачу; до приёма —
+      // «Ожидает приёма» (in_transit), в доступный остаток не входит. Отказ — ONT возвращается отправителю в прежнем статусе, запись сверки.
+      const toInstaller = direct && input.result === 'ok' && !!t.installer_id;
+      const to: TerminalStatus = toInstaller ? 'in_transit' : input.result === 'ok' ? 'ready_for_reuse' : input.result === 'repair' ? 'in_repair' : input.result === 'write_off' ? 'written_off' : 'faulty';
+      const at = nowIso();
+      db.prepare(`UPDATE terminals SET status = ?, pending_to = CASE WHEN ? THEN installer_id ELSE pending_to END, order_id = CASE WHEN ? THEN NULL ELSE order_id END,
+        reserved_wo = CASE WHEN ? THEN NULL ELSE reserved_wo END, updated_at = ? WHERE serial = ?`).run(to, toInstaller ? 1 : 0, toInstaller ? 1 : 0, toInstaller ? 1 : 0, at, t.serial);
+      const done = DIAG_CHECKS.filter((k) => checks[k]).map((k) => DIAG_RU[k]);
+      addHistory(ctx, { serial: t.serial, action: 'diagnosed', from_status: t.status, to_status: to, installer_id: t.installer_id, warehouse_id: t.warehouse_id, at,
+        note: `Диагностика: ${toInstaller ? 'исправен, разрешена повторная установка — документ перемещения инсталлятору, ждёт приёма' : LABEL_RU.terminal[to]}${done.length ? ` (${done.join(', ')})` : ''}${input.note ? ` — ${input.note}` : ''}` });
+      const document = toInstaller ? recordMove(ctx, { kind: 'diagnosis_reissue', from_kind: 'installer', from_id: t.installer_id, to_kind: 'installer', to_id: t.installer_id,
+        basis: 'Диагностика: исправен, повторная выдача через мобильный склад', state: 'pending', serials: [t.serial], at, from_status: { [t.serial]: t.status } }) : null;
+      logEvent(ctx, { action: 'terminal_diagnosed', ont_serial: t.serial, summary: `ONT ${t.serial}: диагностика — «${LABEL_RU.terminal[to]}»${done.length ? ` (${done.join(', ')})` : ''}${document ? `, документ ${document}` : ''}.`, data: { result: input.result, checks, to, document },
+        entity: { resource: { id: t.serial, '@type': 'PhysicalResource', ...tmfStatesOf({ ...t, status: to, condition: t.condition }), resourceCharacteristic: [{ name: 'inventoryStatus', value: to }] } } });
+      return { ont_serial: t.serial, status: to, status_label: LABEL_RU.terminal[to], checks: done, ...(document ? { document, message: `ONT ${t.serial} исправен: документ ${document} отправлен инсталлятору — после приёма ONT в его личном запасе.` } : {}) };
+    });
+  }
+
   /** Отложенный сброс Wi-Fi после отключения (FR-T-07): задание ACS выполняется, когда ONT выходит на связь (Inform). */
   function applyPendingWifi(ctx: Ctx, serial: string, at: string) {
     const pending = db.prepare(`SELECT id FROM services WHERE ont_serial = ? AND status <> 'terminated' AND wifi_config_state = 'RESET_PENDING'`).all(serial) as Array<{ id: string }>;
@@ -1759,10 +2127,11 @@ export function createService(db: Db) {
   }
 
   /** Биллинг: блокировка/разблокировка, смена профиля скорости (Free 1 Мбит при окончании предоплаты, Hold) и отключение (service_terminate). */
-  function submitServiceEvent(ctx: Ctx, ev: { event_id: string; order_id: string; type: 'commercial_block' | 'commercial_unblock' | 'profile_change' | 'service_terminate'; profile_id?: string | null;
-    reason?: string | null; source?: string | null; occurred_at?: string | null }) {
+  function submitServiceEvent(ctx: Ctx, ev: { event_id: string; order_id: string; type: 'commercial_block' | 'commercial_unblock' | 'profile_change' | 'service_terminate' | 'wifi_config'; profile_id?: string | null;
+    reason?: string | null; source?: string | null; occurred_at?: string | null; ssid?: string | null; password?: string | null; customer?: string | null; contact?: string | null; account?: string | null }) {
+    if (ev.type === 'wifi_config') return wifiConfig(ctx, ev);
     return tx(db, () => {
-      if (!['commercial_block', 'commercial_unblock', 'profile_change', 'service_terminate'].includes(ev.type)) fail('VALIDATION_ERROR', 'type: commercial_block | commercial_unblock | profile_change | service_terminate.', { type: ev.type });
+      if (!['commercial_block', 'commercial_unblock', 'profile_change', 'service_terminate'].includes(ev.type)) fail('VALIDATION_ERROR', 'type: commercial_block | commercial_unblock | profile_change | service_terminate | wifi_config.', { type: ev.type });
       const terminate = ev.type === 'service_terminate';
       const reason = terminate ? (ev.reason ? String(ev.reason).toUpperCase() : 'CUSTOMER_REQUEST') : null;
       if (reason && !(TERMINATION_REASONS as readonly string[]).includes(reason)) fail('VALIDATION_ERROR', `reason: ${TERMINATION_REASONS.join(' | ')}.`, { reason: ev.reason });
@@ -1787,7 +2156,8 @@ export function createService(db: Db) {
         if (o.status !== 'installed' || !svc || svc.status === 'terminated') fail('NOT_INSTALLED', `По ${o.id} нет подключения — отключать нечего. До монтажа заказ отменяется через release_reservation.`, { order_id: o.id });
         db.prepare(`INSERT INTO service_events(event_id, order_id, type, profile_id, source, occurred_at, received_at, fingerprint, reason) VALUES(?,?,?,?,?,?,?,?,?)`)
           .run(norm.event_id, o.id, norm.type, null, norm.source, norm.occurred_at ?? at0, at0, fp, reason);
-        return { duplicate: false, applied: true, ...terminateLine(ctx, svc!, { reason: reason as TerminationReason, source: norm.source, ref: norm.event_id, event_id: norm.event_id }) };
+        return { duplicate: false, applied: true, ...terminateLine(ctx, svc!, { reason: reason as TerminationReason, source: norm.source, ref: norm.event_id, event_id: norm.event_id,
+          customer: ev.customer ?? null, contact: ev.contact ?? null, account: ev.account ?? null }) };
       }
       if (o.status !== 'installed' || !svc) fail('NOT_INSTALLED', `По ${o.id} нет подтверждённого подключения.`, { order_id: o.id });
       const port = q.portOfOrder(o.id)!;
@@ -1827,6 +2197,40 @@ export function createService(db: Db) {
       queueTmf('serviceInventory', 'ServiceOperatingStatusChangeEvent', 'service', tmfService(svc!.id), at);
       return { duplicate: false, applied: true, order_id: o.id, commercial_block: block, port_id: port.id, port_state_label: LABEL_RU.port.occupied,
         ont_serial: port.ont_serial, terminal_status_label: LABEL_RU.terminal.installed };
+    });
+  }
+
+  /** Абонент задал свою сеть Wi-Fi в приложении: биллинг передаёт имя и пароль, ACS (TR-069 SetParameterValues) применяет их на ONT.
+   *  Пароль не хранится ни в базе, ни в журнале, ни в событиях — только факт и время. ONT не на связи — ошибка, а не «успех». */
+  function wifiConfig(ctx: Ctx, ev: { event_id: string; order_id: string; ssid?: string | null; password?: string | null; source?: string | null }) {
+    return tx(db, () => {
+      const ssid = String(ev.ssid ?? '').trim(), pw = String(ev.password ?? '');
+      if (!ssid || ssid.length > 32) fail('VALIDATION_ERROR', 'Имя сети Wi-Fi: от 1 до 32 символов.', { ssid });
+      if (pw.length < 8 || pw.length > 63) fail('VALIDATION_ERROR', 'Пароль Wi-Fi: от 8 до 63 символов.');
+      const fp = fingerprint({ event_id: ev.event_id, order_id: up(ev.order_id), type: 'wifi_config', ssid, pw: createHash('sha256').update(pw).digest('hex') });
+      const dup = db.prepare('SELECT fingerprint FROM service_events WHERE event_id = ?').get(ev.event_id) as { fingerprint: string } | undefined;
+      if (dup) {
+        if (dup.fingerprint !== fp) fail('EVENT_CONFLICT', `Событие ${ev.event_id} уже получено с другими данными.`);
+        return { duplicate: true, applied: true, event_id: ev.event_id, ssid, wifi_config_state: 'CUSTOMER', message: 'Повтор: настройки Wi-Fi уже применены.' };
+      }
+      const o = q.order(up(ev.order_id)) ?? fail('ORDER_NOT_FOUND', `Заказ ${ev.order_id} не найден.`, { order_id: ev.order_id });
+      const svc0 = q.serviceOfOrder(o.id);
+      if (o.status !== 'installed' || !svc0 || svc0.status === 'terminated' || !svc0.ont_serial) fail('NOT_INSTALLED', `По ${o.id} нет подключённого ONT — Wi-Fi настраивать негде.`, { order_id: o.id });
+      const svc = svc0!;
+      const port = q.portOfOrder(o.id);
+      const incident = port ? activeIncidentsFor(port.box_id)[0] : undefined;
+      const dev = db.prepare('SELECT online, note FROM device_mgmt WHERE serial = ?').get(svc.ont_serial) as { online: number; note: string | null } | undefined;
+      if (incident || (dev && !dev.online)) fail('ONT_OFFLINE', `ONT ${svc.ont_serial} сейчас не на связи с ACS${incident ? ` (авария на ${incident.element_id})` : dev?.note ? ` (${dev.note})` : ''} — настройки не применены. Попробуйте, когда ONT выйдет на связь.`, { ont_serial: svc.ont_serial });
+      const at = nowIso();
+      db.prepare(`INSERT INTO service_events(event_id, order_id, type, profile_id, source, occurred_at, received_at, fingerprint) VALUES(?,?,?,?,?,?,?,?)`)
+        .run(ev.event_id, o.id, 'wifi_config', null, ev.source ?? 'billing', at, at, fp);
+      db.prepare(`UPDATE services SET wifi_config_state = 'CUSTOMER', updated_at = ? WHERE id = ?`).run(at, svc.id);
+      logEvent(ctx, { action: 'wifi_configured', order_id: o.id, ont_serial: svc.ont_serial, port_id: port?.id ?? null, source: 'acs-simulator',
+        summary: `Wi-Fi «${ssid}» применён на ONT ${svc.ont_serial} (TR-069 SetParameterValues, ACS подтвердил). Пароль не хранится.`,
+        data: { rpc: 'SetParameterValues', ssid, event_id: ev.event_id, at },
+        entity: { resource: { id: svc.ont_serial, '@type': 'PhysicalResource', resourceCharacteristic: [{ name: 'wifiConfigState', value: 'CUSTOMER' }, { name: 'wifiSsid', value: ssid }] } } });
+      return { duplicate: false, applied: true, order_id: o.id, ont_serial: svc.ont_serial, ssid, wifi_config_state: 'CUSTOMER', confirmed_at: at, source: 'acs-simulator',
+        message: `Wi-Fi «${ssid}» применён на ONT ${svc.ont_serial}. Устройства нужно подключить заново.` };
     });
   }
 
@@ -1879,7 +2283,7 @@ export function createService(db: Db) {
   }
 
   /** Уведомление всем подписчикам API: в той же транзакции, доставка — ретранслятором (deliverTmf). */
-  function queueTmf(api: 'serviceOrdering' | 'serviceInventory', eventType: string, entityKey: 'serviceOrder' | 'service', entity: unknown, at: string) {
+  function queueTmf(api: 'serviceOrdering' | 'serviceInventory' | 'serviceProblemManagement', eventType: string, entityKey: 'serviceOrder' | 'service' | 'serviceProblem', entity: unknown, at: string) {
     const hubs = db.prepare('SELECT * FROM tmf_hubs WHERE api = ?').all(api) as Array<{ id: string; callback: string; query: string | null }>;
     for (const h of hubs) {
       if (h.query && !new URLSearchParams(h.query).getAll('eventType').every(Boolean)) continue;
@@ -1893,7 +2297,7 @@ export function createService(db: Db) {
     }
   }
 
-  function registerHub(api: 'serviceOrdering' | 'serviceInventory', input: { callback?: unknown; query?: unknown }) {
+  function registerHub(api: 'serviceOrdering' | 'serviceInventory' | 'serviceProblemManagement', input: { callback?: unknown; query?: unknown }) {
     const callback = typeof input?.callback === 'string' ? input.callback.trim() : '';
     if (!/^https?:\/\/\S+$/.test(callback)) fail('VALIDATION_ERROR', 'callback обязателен: URL слушателя (http/https).', { callback: input?.callback ?? null });
     return tx(db, () => {
@@ -2224,14 +2628,13 @@ export function createService(db: Db) {
     const id = up(idRaw);
     const t = q.terminal(id);
     if (t) {
-      const installed = t.status === 'installed';
       return physical(t.serial, t.model, {
         serialNumber: t.serial, resourceSpecification: tmfSpec(t.spec_id),
-        lifecycleState: installed ? 'installed' : undefined,
-        availabilityStatus: t.status === 'faulty' ? 'failed' : installed ? undefined : 'notInstalled',
-        operationalState: t.status === 'faulty' ? 'disabled' : 'enabled',
-        usageState: installed ? 'active' : 'idle',
-        resourceCharacteristic: tmfChars({ kind: t.kind, inventoryStatus: t.status, ownership: t.ownership }),
+        // 14.12: состояния — стандартные поля TMF639 v5 (tmfStatesOf); измерения DALACOM (состояние при поступлении, работоспособность,
+        // использование, местонахождение) — характеристиками ресурса (расширение, docs/Расширения-DALACOM-УТО.md)
+        ...tmfStatesOf(t),
+        resourceCharacteristic: tmfChars({ kind: t.kind, inventoryStatus: t.status, ownership: t.ownership, ...(() => { const d = dimensionsOf(t);
+          return { ...(d.condition.code ? { condition: d.condition.code } : {}), health: d.health.code, usage: d.usage.code, locationKind: d.location.kind }; })() }),
         place: t.unit_id ? tmfPlace('installationAddress', t.unit_id, 'GeographicAddress') : tmfPlace('storage', t.warehouse_id, 'GeographicSite'),
         resourceRelationship: tmfRel('connectsTo', t.port_id),
       });
@@ -2455,16 +2858,167 @@ export function createService(db: Db) {
   const SERIAL_RE = /^[A-Z0-9][A-Z0-9-]{3,39}$/;
   const kindOfSpec = (s: { id: string; category: string }): TerminalRow['kind'] =>
     s.category === 'ont' ? 'ONT' : /MESH/.test(s.id) ? 'MESH' : 'WIFI_ROUTER';
+  /** Состояние при поступлении (14.12). Перечень — предложение DALACOM к согласованию (ТЗ: «Новое/…»), бизнес-правил от него не зависит. */
+  const RECEIPT_CONDITIONS: Record<string, string> = { new: 'Новое', used: 'Б/у, исправное', refurbished: 'Восстановленное' };
+
+  /* ── 14.12 (решение 5): четыре независимых измерения устройства. Учётный статус terminals.status остаётся одним полем —
+   *  измерения выводятся из него и из полей строки, чтобы не было двух источников правды.
+   *  Стандарт TMF639 v5.0.0 (схема Resource): administrativeState locked|unlocked|shuttingDown, operationalState enabled|disabled,
+   *  usageState idle|active|busy, lifecycleState planned|installed|pendingRemoval, availabilityStatus (failed, inTest, notInstalled …),
+   *  alarmStatus (underRepair …), unknownStatus. resourceStatus — поле TMF639 v4, в v5 его нет (API модуля — v5).
+   *  Соответствие статусов этим полям — правило DALACOM (docs/Расширения-DALACOM-УТО.md). */
+  const HEALTH_RU: Record<string, string> = { ok: 'Исправно', faulty: 'Неисправно', diagnosis: 'На диагностике', unchecked: 'Не проверено после снятия' };
+  const USAGE_RU: Record<string, string> = { free: 'Свободно', reserved: 'Зарезервировано', installed: 'Установлено', pending_removal: 'Ожидает демонтажа', returning: 'Возвращается', out_of_use: 'Не используется', written_off: 'Списано' };
+  const LOC_RU: Record<string, string> = { warehouse: 'Склад', installer: 'Инсталлятор', address: 'Адрес абонента', in_transit: 'В пути' };
+  function dimensionsOf(t: TerminalRow) {
+    const s = t.status;
+    const health = s === 'faulty' || s === 'written_off' ? 'faulty' : s === 'awaiting_diagnosis' || s === 'in_repair' ? 'diagnosis' : s === 'removed' || s === 'return_pending' || s === 'awaiting_dismantle' ? 'unchecked' : 'ok';
+    const usage = s === 'written_off' ? 'written_off' : s === 'installed' ? 'installed' : s === 'awaiting_dismantle' ? 'pending_removal' : s === 'removed' || s === 'return_pending' ? 'returning'
+      : s === 'faulty' || s === 'in_repair' || s === 'awaiting_diagnosis' ? 'out_of_use' : (t.order_id || t.reserved_wo) ? 'reserved' : 'free';
+    const loc = s === 'in_transit' ? { kind: 'in_transit', id: t.pending_to ?? null, name: `→ ${t.pending_to ? whoName(q.warehouse(t.pending_to) ? 'warehouse' : 'installer', t.pending_to) : '—'}` }
+      : (s === 'installed' || s === 'awaiting_dismantle') ? { kind: 'address', id: t.address_id ?? null, name: t.address_id ? (q.address(t.address_id)?.name ?? t.address_id) : '—' }
+      : t.installer_id ? { kind: 'installer', id: t.installer_id, name: whoName('installer', t.installer_id) }
+      : { kind: 'warehouse', id: t.warehouse_id ?? null, name: t.warehouse_id ? whoName('warehouse', t.warehouse_id) : '—' };
+    return {
+      condition: { code: t.condition ?? null, label: t.condition ? RECEIPT_CONDITIONS[t.condition] ?? t.condition : 'Не указано' },
+      health: { code: health, label: HEALTH_RU[health] },
+      usage: { code: usage, label: USAGE_RU[usage] },
+      location: { kind: loc.kind, id: loc.id, name: loc.name, label: LOC_RU[loc.kind] },
+    };
+  }
+  /** 14.12: справочник характеристик — определения (resource_spec_char_defs) и значения моделей ONT/CPE только из каталога (resource_specs.attrs). */
+  function specCharacteristics() {
+    seedSpecCharDefs(db);
+    const defs = db.prepare('SELECT * FROM resource_spec_char_defs ORDER BY sort').all() as Array<{ name: string; label: string; label_kk: string; value_type: string; unit: string | null; source: string }>;
+    const specs = db.prepare(`SELECT id, category, name, attrs FROM resource_specs WHERE category IN ('ont','cpe') ORDER BY category, id`).all() as Array<{ id: string; category: string; name: string; attrs: string }>;
+    return { definitions: defs, specs: specs.map((sp) => { const a = JSON.parse(sp.attrs || '{}') as Record<string, unknown>;
+      return { spec_id: sp.id, name: sp.name, category: sp.category,
+        characteristics: defs.filter((d) => d.source === 'catalog' && a[d.name] != null).map((d) => ({ name: d.name, label: d.label, label_kk: d.label_kk, value: a[d.name], unit: d.unit, valueType: d.value_type })) }; }) };
+  }
+  /** Стандартные поля состояния TMF639 v5.0.0 для ONT/роутера (значения — только из перечислений схемы). */
+  function tmfStatesOf(t: Pick<TerminalRow, 'status'> & Partial<TerminalRow>) {
+    const s = t.status;
+    const notInstalled = !['installed', 'awaiting_dismantle'].includes(s);
+    return {
+      administrativeState: (['faulty', 'in_repair', 'awaiting_diagnosis', 'written_off'].includes(s) ? 'locked' : 'unlocked') as 'locked' | 'unlocked',
+      operationalState: (s === 'faulty' || s === 'written_off' ? 'disabled' : 'enabled') as 'enabled' | 'disabled',
+      usageState: (notInstalled ? 'idle' : 'active') as 'idle' | 'active',
+      ...(s === 'installed' ? { lifecycleState: 'installed' } : s === 'awaiting_dismantle' ? { lifecycleState: 'pendingRemoval' } : {}),
+      ...(s === 'faulty' ? { availabilityStatus: 'failed' } : s === 'awaiting_diagnosis' || s === 'in_repair' ? { availabilityStatus: 'inTest' } : notInstalled ? { availabilityStatus: 'notInstalled' } : {}),
+      ...(s === 'in_repair' ? { alarmStatus: ['underRepair'] } : {}),
+      ...(s === 'removed' || s === 'return_pending' ? { unknownStatus: true } : {}),
+    };
+  }
+
+  /** Живая проверка серийного номера при сканировании (форма поступления): есть ли уже в учёте и где. Ничего не меняет. */
+  function checkSerial(raw: string) {
+    const serial = up(serialFromQr(String(raw ?? '')));
+    if (!serial) fail('VALIDATION_ERROR', 'Пустой серийный номер.');
+    const valid = SERIAL_RE.test(serial);
+    const t = q.terminal(serial);
+    return { serial, valid, exists: !!t, status: t?.status ?? null, status_label: t ? LABEL_RU.terminal[t.status] : null,
+      holder: t ? (t.installer_id ? whoName('installer', t.installer_id) : t.pending_to ? `→ ${whoName(t.pending_to.startsWith('WH-') ? 'warehouse' : 'installer', t.pending_to)}` : t.warehouse_id ? whoName('warehouse', t.warehouse_id) : null) : null,
+      message: !valid ? `«${serial}» — латинские буквы, цифры и дефис, 4–40 знаков.` : t ? `${serial} уже есть в учёте: «${LABEL_RU.terminal[t.status]}». Повторное оприходование запрещено.` : `${serial} — новый, можно оприходовать.` };
+  }
+
+  /* ── 14.12: расходники на складе (коннекторы, дроп-кабель, патч-корды, розетки — каталог wfm_materials). Количество — расширение DALACOM:
+   *    в TMF639 v4 количества нет, TMF687 Stock Management (stock level / adjust) — ближайший стандарт; таблицы uto_material_stock / uto_material_moves. ── */
+  const matOf = (id: string) => db.prepare('SELECT * FROM wfm_materials WHERE id = ?').get(String(id ?? '').trim().toUpperCase()) as { id: string; name: string; unit: string } | undefined;
+  const whStock = (wh: string, mat: string) => (db.prepare('SELECT quantity FROM uto_material_stock WHERE warehouse_id = ? AND material_id = ?').get(wh, mat) as { quantity: number } | undefined)?.quantity ?? 0;
+  function addWhStock(ctx: Ctx, wh: string, mat: string, delta: number, document: string | null, note: string, at: string) {
+    db.prepare('INSERT INTO uto_material_stock(warehouse_id, material_id, quantity) VALUES(?,?,0) ON CONFLICT DO NOTHING').run(wh, mat);
+    db.prepare('UPDATE uto_material_stock SET quantity = quantity + ? WHERE warehouse_id = ? AND material_id = ?').run(delta, wh, mat);
+    db.prepare('INSERT INTO uto_material_moves(at, warehouse_id, material_id, delta, document, actor, note) VALUES(?,?,?,?,?,?,?)').run(at, wh, mat, delta, document, ctx.actor ?? null, note);
+  }
+  /** Разбор строк расходников [{material_id|code, qty}] → проверенный список; количество > 0, материал из каталога, без повторов. */
+  function matLines(items: unknown, allowZero = false) {
+    if (items == null) return [] as Array<{ material_id: string; name: string; unit: string; qty: number }>;
+    if (!Array.isArray(items)) fail('VALIDATION_ERROR', 'Расходники: список строк { material_id, qty }.');
+    const out = new Map<string, { material_id: string; name: string; unit: string; qty: number }>();
+    for (const it of items as Array<Record<string, unknown>>) {
+      const m = matOf(String(it?.material_id ?? it?.code ?? '')) ?? fail('VALIDATION_ERROR', `Материала ${String(it?.material_id ?? it?.code ?? '')} нет в каталоге материалов.`, { material_id: it?.material_id ?? it?.code });
+      const qty = Number(it?.qty);
+      if (!Number.isFinite(qty) || qty < 0 || (!allowZero && qty === 0)) fail('VALIDATION_ERROR', `${m.name}: количество — число больше 0.`, { material_id: m.id, qty: it?.qty });
+      if (out.has(m.id)) fail('VALIDATION_ERROR', `${m.name} указан дважды.`, { material_id: m.id });
+      out.set(m.id, { material_id: m.id, name: m.name, unit: m.unit, qty });
+    }
+    return [...out.values()];
+  }
+  /** Поступление расходников на склад по накладной (номер операции ПРМ-… присваивает система, если накладной нет). */
+  function receiveStockMaterials(ctx: Ctx, input: { warehouse_id: string; items: unknown; invoice_no?: string | null; supplier?: string | null }) {
+    return tx(db, () => {
+      const wh = q.warehouse(input.warehouse_id) ?? fail('VALIDATION_ERROR', `Склад ${input.warehouse_id} не найден.`, { warehouse_id: input.warehouse_id });
+      const lines = matLines(input.items);
+      if (!lines.length) fail('VALIDATION_ERROR', 'Укажите материалы и количество.');
+      const day = nowIso().slice(0, 10).replace(/-/g, '');
+      const n = (db.prepare(`SELECT count(DISTINCT document) n FROM uto_material_moves WHERE document LIKE ?`).get(`ПРМ-${day}-%`) as { n: number }).n;
+      const doc = String(input.invoice_no ?? '').trim() || `ПРМ-${day}-${n + 1}`;
+      const at = nowIso();
+      for (const l of lines) addWhStock(ctx, wh.id, l.material_id, l.qty, doc, `Поступление на ${wh.name}${input.supplier ? `, поставщик ${input.supplier}` : ''}`, at);
+      const text = lines.map((l) => `${l.name} ${l.qty} ${l.unit}`).join(', ');
+      logEvent(ctx, { action: 'stock_materials_received', summary: `Поступление расходников на ${wh.name} (${doc}): ${text}.`, data: { warehouse: wh.id, document: doc, items: lines.map((l) => ({ material: l.material_id, qty: l.qty })) } });
+      return { document: doc, warehouse_id: wh.id, items: lines, message: `Оприходовано на ${wh.name}: ${text}.` };
+    });
+  }
+  /** Остатки расходников по складам и последние движения. */
+  function warehouseMaterials(warehouseId?: string | null) {
+    const mats = db.prepare('SELECT id, name, unit FROM wfm_materials ORDER BY id').all() as Array<{ id: string; name: string; unit: string }>;
+    const whs = (warehouseId ? [q.warehouse(warehouseId) ?? fail('VALIDATION_ERROR', `Склад ${warehouseId} не найден.`)] : db.prepare('SELECT id, name FROM warehouses ORDER BY id').all()) as Array<{ id: string; name: string }>;
+    const onHands = db.prepare('SELECT material_id, sum(quantity) q FROM wfm_material_stock GROUP BY material_id').all() as Array<{ material_id: string; q: number }>;
+    const pending = db.prepare(`SELECT l.material_id, sum(l.qty_sent) q FROM uto_move_lines l JOIN uto_moves m ON m.id = l.move_id WHERE m.state = 'pending' GROUP BY l.material_id`).all() as Array<{ material_id: string; q: number }>;
+    return {
+      catalog: mats,
+      warehouses: whs.map((w) => ({ id: w.id, name: w.name, items: mats.map((m) => ({ ...m, qty: whStock(w.id, m.id) })) })),
+      totals: mats.map((m) => ({ ...m, warehouse: whs.reduce((a, w) => a + whStock(w.id, m.id), 0), pending: pending.find((x) => x.material_id === m.id)?.q ?? 0, installers: onHands.find((x) => x.material_id === m.id)?.q ?? 0 })),
+      moves: (db.prepare(`SELECT mm.*, m.name, m.unit FROM uto_material_moves mm JOIN wfm_materials m ON m.id = mm.material_id ${warehouseId ? 'WHERE mm.warehouse_id = ?' : ''} ORDER BY mm.id DESC LIMIT 50`).all(...(warehouseId ? [warehouseId] : [])) as Array<Record<string, unknown>>)
+        .map((r) => ({ ...r, warehouse_name: q.warehouse(String(r.warehouse_id))?.name ?? r.warehouse_id })),
+    };
+  }
+  /** Списание (решение по диагностике): из «Неисправен», «В ремонте», «Ожидает диагностики». Повторное списание — отказ. */
+  function writeOffTerminal(ctx: Ctx, input: { ont_serial: string; reason: string }) {
+    return tx(db, () => {
+      const t = q.terminal(serialFromQr(input.ont_serial)) ?? fail('TERMINAL_NOT_FOUND', `${input.ont_serial} нет в реестре УТО.`);
+      const reason = String(input.reason ?? '').trim();
+      if (!reason) fail('VALIDATION_ERROR', 'Укажите причину списания.');
+      if (t.status === 'written_off') fail('TERMINAL_UNAVAILABLE', `${t.serial} уже списан — повторное списание не выполняется.`, { status: t.status });
+      if (!['faulty', 'in_repair', 'awaiting_diagnosis'].includes(t.status)) fail('TERMINAL_UNAVAILABLE', `${t.serial} — «${LABEL_RU.terminal[t.status]}»: списать можно только после диагностики (неисправен, в ремонте, ожидает диагностики).`, { status: t.status });
+      const at = nowIso();
+      const day = at.slice(0, 10).replace(/-/g, '');
+      const n = (db.prepare(`SELECT count(*) n FROM terminal_history WHERE action = 'written_off' AND document_ref LIKE ?`).get(`АСП-${day}-%`) as { n: number }).n;
+      const doc = `АСП-${day}-${n + 1}`;
+      db.prepare(`UPDATE terminals SET status = 'written_off', updated_at = ? WHERE serial = ?`).run(at, t.serial);
+      addHistory(ctx, { serial: t.serial, action: 'written_off', from_status: t.status, to_status: 'written_off', warehouse_id: t.warehouse_id, installer_id: t.installer_id, at, document_ref: doc, note: `Списан: ${reason}` });
+      logEvent(ctx, { action: 'terminal_written_off', ont_serial: t.serial, summary: `${t.serial} списан (${doc}): ${reason}.`, data: { document: doc, reason, from: t.status },
+        entity: { resource: { id: t.serial, '@type': 'PhysicalResource', administrativeState: 'locked', operationalState: 'disable', usageState: 'idle', resourceCharacteristic: [{ name: 'inventoryStatus', value: 'written_off' }] } } });
+      return { ont_serial: t.serial, status: 'written_off', status_label: LABEL_RU.terminal.written_off, document: doc, message: `${t.serial} списан (${doc}).` };
+    });
+  }
 
   /** Приход партии на склад по накладной: серийные номера списком или count — тогда номера выдаются по порядку. Всё или ничего. */
-  function receiveTerminals(ctx: Ctx, input: { warehouse_id: string; spec_id: string; serials?: string[]; count?: number; document_ref: string }) {
+  function receiveTerminals(ctx: Ctx, input: { warehouse_id: string; spec_id: string; serials?: string[]; count?: number; document_ref?: string;
+    kind?: string | null; vendor?: string | null; mac?: string | null; invoice_no?: string | null; received_on?: string | null; condition?: string | null; responsible?: string | null }) {
     return tx(db, () => {
       const wh = q.warehouse(input.warehouse_id) ?? fail('VALIDATION_ERROR', `Склад ${input.warehouse_id} не найден.`, { warehouse_id: input.warehouse_id });
       const spec = q.spec(input.spec_id);
       if (!spec || !['ont', 'cpe'].includes(spec.category)) fail('VALIDATION_ERROR', `Модель ${input.spec_id} не найдена в каталоге (нужна ONT или CPE).`, { spec_id: input.spec_id });
-      const doc = String(input.document_ref ?? '').trim();
-      if (!doc) fail('VALIDATION_ERROR', 'Укажите номер накладной (document_ref): без документа приход не принимается.');
+      // без бумаг: номер электронной операции прихода присваивает система (номер документа поставщика, если есть, можно передать)
+      const invoice = String(input.invoice_no ?? '').trim() || null;
+      const doc = String(input.document_ref ?? '').trim() || invoice || stockOpId('ПРХ', 'received');
       const kind = kindOfSpec(spec!);
+      // 14.12: поля ручного поступления (форма «+ Оприходовать оборудование»): тип должен совпасть с моделью каталога TMF634, MAC — уникален, дата — не в будущем
+      if (input.kind && KIND_OF[String(input.kind).toUpperCase()] !== kind) fail('VALIDATION_ERROR', `«${spec!.name}» — это не ${input.kind}. Тип оборудования должен совпадать с моделью каталога.`, { kind: input.kind, spec_id: spec!.id });
+      const cond = input.condition ? String(input.condition) : null;
+      if (cond && !RECEIPT_CONDITIONS[cond]) fail('VALIDATION_ERROR', `Состояние «${cond}»: ожидается ${Object.keys(RECEIPT_CONDITIONS).join(' | ')}.`, { condition: cond });
+      let mac: string | null = null;
+      if (input.mac && String(input.mac).trim()) {
+        mac = String(input.mac).trim().toUpperCase().replace(/-/g, ':');
+        if (!/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(mac)) fail('VALIDATION_ERROR', `MAC «${input.mac}» — формат 00:11:22:33:44:55.`, { mac: input.mac });
+        if (db.prepare('SELECT 1 FROM terminals WHERE mac = ?').get(mac)) fail('TERMINAL_EXISTS', `MAC ${mac} уже есть в учёте.`, { mac });
+      }
+      const recOn = input.received_on ? dateOfCell(String(input.received_on)) : null;
+      if (input.received_on && !recOn) fail('VALIDATION_ERROR', `Дата поступления «${input.received_on}» — формат ДД.ММ.ГГГГ или ГГГГ-ММ-ДД.`, { received_on: input.received_on });
+      if (recOn && recOn > new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Almaty' }).format(new Date())) fail('VALIDATION_ERROR', `Дата поступления ${recOn} — в будущем.`, { received_on: recOn });
+      const vendor = String(input.vendor ?? '').trim() || null, responsible = String(input.responsible ?? '').trim() || null;
       let serials = (input.serials ?? []).map((s) => up(s)).filter(Boolean);
       if (!serials.length) {
         const n = input.count ?? 0;
@@ -2481,18 +3035,21 @@ export function createService(db: Db) {
       const exists = serials.filter((s) => q.terminal(s));
       if (exists.length) {
         // Повтор той же накладной — не дубль, а идемпотентный ответ
-        const same = exists.length === serials.length && serials.every((s) => db.prepare(`SELECT 1 FROM terminal_history WHERE serial = ? AND action = 'received' AND document_ref = ?`).get(s, doc));
-        if (same) return { idempotent: true, warehouse_id: wh.id, received: 0, serials, message: `Накладная ${doc} уже оприходована — повтор ничего не изменил.` };
+        // повтор того же прихода (те же серийные номера на этот склад) — не дубль, а идемпотентный ответ
+        const same = exists.length === serials.length && serials.every((s) => db.prepare(`SELECT 1 FROM terminal_history WHERE serial = ? AND action = 'received' AND warehouse_id = ?`).get(s, wh.id));
+        if (same) return { idempotent: true, warehouse_id: wh.id, received: 0, serials, message: `Эти устройства уже оприходованы на ${wh.name} — повтор ничего не изменил.` };
         fail('TERMINAL_EXISTS', `Уже есть в реестре: ${exists.slice(0, 5).join(', ')}${exists.length > 5 ? ` и ещё ${exists.length - 5}` : ''}. Приход не выполнен.`, { exists });
       }
+      if (mac && serials.length !== 1) fail('VALIDATION_ERROR', 'MAC указывается для одного устройства — для партии используйте импорт Excel.', { count: serials.length });
       const at = nowIso();
+      const extra = [vendor && `производитель ${vendor}`, invoice && `накладная ${invoice}`, recOn && `поступление ${recOn}`, cond && `состояние «${RECEIPT_CONDITIONS[cond]}»`, responsible && `ответственный ${responsible}`].filter(Boolean).join(', ');
       for (const s of serials) {
-        db.prepare(`INSERT INTO terminals(serial, kind, model, spec_id, status, warehouse_id, qr_payload, updated_at) VALUES(?,?,?,?, 'in_stock', ?, ?, ?)`)
-          .run(s, kind, spec!.name, spec!.id, wh.id, kind === 'ONT' ? `DALACOM:ONT:${s}` : null, at);
-        addHistory(ctx, { serial: s, action: 'received', from_status: null, to_status: 'in_stock', warehouse_id: wh.id, note: `Приход на склад: ${wh.name}`, at, document_ref: doc });
+        db.prepare(`INSERT INTO terminals(serial, kind, model, spec_id, status, warehouse_id, qr_payload, updated_at, vendor, mac, received_on, condition, responsible, invoice_no) VALUES(?,?,?,?, 'in_stock', ?, ?, ?, ?,?,?,?,?,?)`)
+          .run(s, kind, spec!.name, spec!.id, wh.id, kind === 'ONT' ? `DALACOM:ONT:${s}` : null, at, vendor, mac, recOn ?? at.slice(0, 10), cond, responsible, invoice);
+        addHistory(ctx, { serial: s, action: 'received', from_status: null, to_status: 'in_stock', warehouse_id: wh.id, note: `Приход на склад: ${wh.name}${extra ? ` (${extra})` : ''}`, at, document_ref: doc });
       }
       logEvent(ctx, { action: 'terminals_received', summary: `Приход ${serials.length} шт. «${spec!.name}» на ${wh.name} по накладной ${doc}.`,
-        data: { warehouse: wh.id, spec: spec!.id, count: serials.length, document: doc, first: serials[0], last: serials.at(-1) } });
+        data: { warehouse: wh.id, spec: spec!.id, count: serials.length, document: doc, first: serials[0], last: serials.at(-1), vendor, invoice, received_on: recOn, condition: cond, responsible } });
       return { idempotent: false, warehouse_id: wh.id, warehouse_name: wh.name, spec_id: spec!.id, received: serials.length, serials, document_ref: doc,
         message: `Оприходовано ${serials.length} шт. «${spec!.name}» на ${wh.name}: ${serials[0]}${serials.length > 1 ? ` … ${serials.at(-1)}` : ''}.` };
     });
@@ -2510,7 +3067,7 @@ export function createService(db: Db) {
       const moving = rows.filter((t) => t.warehouse_id !== to.id);
       if (!moving.length) return { idempotent: true, moved: 0, to_warehouse_id: to.id, message: `Все устройства уже на ${to.name}.` };
       const at = nowIso();
-      const doc = input.document_ref ?? `Перемещение ПМ-${at.slice(0, 10)}`;
+      const doc = input.document_ref || stockOpId('ПМ', 'transferred');
       for (const t of moving) {
         db.prepare(`UPDATE terminals SET warehouse_id = ?, updated_at = ? WHERE serial = ?`).run(to.id, at, t.serial);
         const from = q.warehouse(t.warehouse_id ?? '');
@@ -2604,6 +3161,536 @@ export function createService(db: Db) {
     return { warehouses, receipts };
   }
 
+
+  /* ═════════════ УТО 14.12: партии, личный запас инсталлятора, документы передачи (бизнес-расширения DALACOM поверх TMF639/TMF634) ═════════════
+   * Главный принцип: устройство сначала закрепляется за материально ответственным (склад или инсталлятор), к абоненту, адресу,
+   * порту и заказу — только в момент установки. Каждое серийное устройство — отдельный ресурс TMF639 с постоянным id (серийный номер);
+   * склад, ответственность и документы передачи — расширения DALACOM. Количество на руках технически не ограничено (бизнес-правила нет). */
+  const IMPORT_COLS: Array<[string, string, boolean]> = [
+    ['type', 'Тип оборудования', true], ['vendor', 'Производитель', true], ['model', 'Модель', true], ['serial', 'Серийный номер', true],
+    ['mac', 'MAC-адрес', false], ['inventory_no', 'Инвентарный номер', false], ['invoice', 'Номер накладной', true], ['supplier', 'Поставщик', false],
+    ['warehouse', 'Склад', true], ['received', 'Дата поступления', true],
+  ];
+  const IMPORT_EXAMPLE = ['ONT', 'Huawei', 'HG8245H', 'HWTC000001', '00:11:22:33:44:55', 'INV-000001', 'НК-2026-001', 'Поставщик №1', 'Центральный склад', '14.12.2026'];
+  /** «Скачать шаблон Excel»: заголовки и строка-пример (из постановки 14.12); модель должна быть в каталоге TMF634 */
+  function importTemplate() {
+    // пример — модель, которая есть в каталоге (TMF634): строка из шаблона должна проходить проверку как есть
+    const ont = db.prepare(`SELECT id FROM resource_specs WHERE category = 'ont' ORDER BY id LIMIT 1`).get() as { id: string } | undefined;
+    const ex = [...IMPORT_EXAMPLE]; if (ont) ex[2] = ont.id;
+    return writeXlsx([IMPORT_COLS.map((c) => c[1]), ex], 'Поступление');
+  }
+  const KIND_OF: Record<string, TerminalRow['kind']> = { ONT: 'ONT', WIFI_ROUTER: 'WIFI_ROUTER', 'WI-FI РОУТЕР': 'WIFI_ROUTER', 'WIFI РОУТЕР': 'WIFI_ROUTER', 'РОУТЕР': 'WIFI_ROUTER', MESH: 'MESH', 'MESH-МОДУЛЬ': 'MESH' };
+  const normM = (x: string) => x.toUpperCase().replace(/[^A-Z0-9А-ЯЁ]/g, '');
+  function specOfModel(model: string) {
+    const all = db.prepare(`SELECT * FROM resource_specs WHERE category IN ('ont','cpe')`).all() as Array<{ id: string; name: string; category: string; attrs: string }>;
+    const m = normM(model);
+    return all.find((x) => normM(x.id) === m || normM(x.name) === m) ?? null;
+  }
+  function dateOfCell(v: string): string | null {
+    const s0 = String(v ?? '').trim();
+    if (/^\d{5}(\.\d+)?$/.test(s0)) return new Date(Date.UTC(1899, 11, 30) + Math.floor(Number(s0)) * 86_400_000).toISOString().slice(0, 10);   // число Excel
+    let m = /^(\d{1,2})[./](\d{1,2})[./](\d{4})$/.exec(s0);
+    if (m) { const iso = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; const d = new Date(`${iso}T00:00:00Z`); return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== iso ? null : iso; }
+    m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s0);
+    return m && !Number.isNaN(Date.parse(s0)) ? s0 : null;
+  }
+  const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+  type ImpRow = { n: number; type: TerminalRow['kind']; vendor: string; model: string; spec_id: string; serial: string; mac: string | null; inventory_no: string | null;
+    invoice: string; supplier: string | null; warehouse_id: string; received: string };
+  /** Проверка файла (Excel или CSV) → предпросмотр: каждая ошибка — с номером строки и полем; ничего не меняет в учёте. */
+  function importPreview(ctx: Ctx, input: { file_name: string; content_base64?: string; content?: string }) {
+    const name = String(input.file_name ?? '').trim();
+    if (!/\.(xlsx|csv|txt)$/i.test(name)) fail('VALIDATION_ERROR', 'Загрузите файл Excel (.xlsx) или CSV.');
+    const raw = input.content_base64 ? Buffer.from(String(input.content_base64).replace(/^data:[^,]*,/, ''), 'base64') : Buffer.from(String(input.content ?? ''), 'utf8');
+    if (!raw.length) fail('VALIDATION_ERROR', 'Файл пустой.');
+    let grid: string[][];
+    if (/\.xlsx$/i.test(name)) grid = readXlsx(raw);
+    else {
+      const text = raw.toString('utf8').replace(/^﻿/, '');
+      const lines = text.split(/\r?\n/).filter((l) => l.trim());
+      const sep = (lines[0] ?? '').includes(';') ? ';' : ',';
+      grid = lines.map((l) => l.split(sep).map((c) => c.trim().replace(/^"(.*)"$/, '$1')));
+    }
+    if (grid.length < 2) fail('VALIDATION_ERROR', 'В файле нет строк с оборудованием (первая строка — заголовки шаблона).');
+    const head = grid[0].map((h) => String(h).trim().toLowerCase());
+    const idx: Record<string, number> = {};
+    for (const [key, label] of IMPORT_COLS) { const i = head.findIndex((h) => h === label.toLowerCase() || h === key); if (i >= 0) idx[key] = i; }
+    const missingCols = IMPORT_COLS.filter(([k, , req]) => req && idx[k] == null).map(([, l]) => l);
+    if (missingCols.length) fail('VALIDATION_ERROR', `В файле нет колонок шаблона: ${missingCols.join(', ')}. Скачайте шаблон Excel.`, { missing: missingCols });
+    const hash = sha(raw);
+    const posted = db.prepare(`SELECT id FROM uto_batches WHERE file_hash = ? LIMIT 1`).get(hash) as { id: string } | undefined;
+    if (posted) fail('BATCH_ALREADY_POSTED', `Этот файл уже оприходован партией ${posted.id} — повторный приход не выполняется.`, { batch_id: posted.id });
+    const whs = db.prepare('SELECT id, name FROM warehouses').all() as Array<{ id: string; name: string }>;
+    const errors: Array<{ row: number; field: string; message: string }> = [];
+    const ok: ImpRow[] = [];
+    const seen = { serial: new Map<string, number>(), mac: new Map<string, number>(), inv: new Map<string, number>() };
+    const hasSerial = db.prepare('SELECT 1 FROM terminals WHERE serial = ?'), hasMac = db.prepare('SELECT 1 FROM terminals WHERE mac = ?'), hasInv = db.prepare('SELECT 1 FROM terminals WHERE inventory_no = ?');
+    const postedInvoices = new Map<string, string>();
+    for (const b of db.prepare(`SELECT invoice_no, warehouse_id, id FROM uto_batches WHERE invoice_no IS NOT NULL`).all() as Array<{ invoice_no: string; warehouse_id: string | null; id: string }>)
+      for (const inv of b.invoice_no.split(', ')) postedInvoices.set(`${inv}|${b.warehouse_id ?? ''}`, b.id);
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Almaty' }).format(new Date());   // местная дата: поступление не может быть «завтра»
+    for (let i = 1; i < grid.length; i++) {
+      const n = i + 1, cell = (k: string) => (idx[k] != null ? String(grid[i][idx[k]] ?? '').trim() : '');
+      if (IMPORT_COLS.every(([k]) => !cell(k))) continue;
+      const before = errors.length;
+      const err = (field: string, message: string) => { errors.push({ row: n, field, message }); };
+      for (const [k, label, req] of IMPORT_COLS) if (req && !cell(k)) err(label, 'обязательное поле не заполнено');
+      const type = KIND_OF[cell('type').toUpperCase()];
+      if (cell('type') && !type) err('Тип оборудования', `«${cell('type')}» — ожидается ONT, Wi-Fi роутер или Mesh`);
+      const spec = cell('model') ? specOfModel(cell('model')) : null;
+      if (cell('model') && !spec) err('Модель', `«${cell('model')}» нет в каталоге моделей (TMF634) — заведите модель или укажите модель каталога`);
+      if (spec && type && kindOfSpec(spec as any) !== type) err('Модель', `«${spec.name}» — это не ${cell('type')}`);
+      const serial = up(cell('serial'));
+      if (serial && !SERIAL_RE.test(serial)) err('Серийный номер', `«${serial}» — латинские буквы, цифры и дефис, 4–40 знаков`);
+      if (serial && seen.serial.has(serial)) err('Серийный номер', `${serial} повторяется в файле (строка ${seen.serial.get(serial)})`);
+      if (serial && hasSerial.get(serial)) err('Серийный номер', `${serial} уже есть в учёте — повторное оприходование запрещено`);
+      let mac: string | null = null;
+      if (cell('mac')) {
+        const m0 = cell('mac').toUpperCase().replace(/-/g, ':');
+        if (!/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(m0)) err('MAC-адрес', `«${cell('mac')}» — формат 00:11:22:33:44:55`);
+        else { mac = m0; if (seen.mac.has(mac)) err('MAC-адрес', `${mac} повторяется в файле (строка ${seen.mac.get(mac)})`); if (hasMac.get(mac)) err('MAC-адрес', `${mac} уже есть в учёте`); }
+      }
+      const inv = cell('inventory_no') || null;
+      if (inv && seen.inv.has(inv)) err('Инвентарный номер', `${inv} повторяется в файле (строка ${seen.inv.get(inv)})`);
+      if (inv && hasInv.get(inv)) err('Инвентарный номер', `${inv} уже есть в учёте`);
+      const wh = cell('warehouse') ? whs.find((w) => w.id.toUpperCase() === cell('warehouse').toUpperCase() || w.name.toLowerCase() === cell('warehouse').toLowerCase()) : undefined;
+      if (cell('warehouse') && !wh) err('Склад', `склада «${cell('warehouse')}» нет в справочнике складов`);
+      const received = cell('received') ? dateOfCell(cell('received')) : null;
+      if (cell('received') && !received) err('Дата поступления', `«${cell('received')}» — формат ДД.ММ.ГГГГ`);
+      if (received && received > today) err('Дата поступления', `${received} — дата в будущем`);
+      const pk = wh ? `${cell('invoice')}|${wh.id}` : '';
+      if (wh && cell('invoice') && postedInvoices.has(pk)) err('Номер накладной', `накладная ${cell('invoice')} на ${wh.name} уже оприходована партией ${postedInvoices.get(pk)}`);
+      if (serial) seen.serial.set(serial, n);
+      if (mac) seen.mac.set(mac, n);
+      if (inv) seen.inv.set(inv, n);
+      if (errors.length === before) ok.push({ n, type: type!, vendor: cell('vendor'), model: spec!.name, spec_id: spec!.id, serial, mac, inventory_no: inv, invoice: cell('invoice'), supplier: cell('supplier') || null, warehouse_id: wh!.id, received: received! });
+    }
+    const id = `PRV-${hash.slice(0, 10)}-${Date.now().toString(36)}`;
+    const badRows = new Set(errors.map((e) => e.row)).size;
+    db.prepare(`INSERT INTO uto_import_previews(id, file_name, file_hash, rows_json, errors, created_at, actor) VALUES(?,?,?,?,?,?,?)`).run(id, name, hash, JSON.stringify(ok), errors.length, nowIso(), ctx.actor ?? null);
+    const groups = new Map<string, { model: string; warehouse: string; invoice: string; count: number }>();
+    for (const r of ok) { const k = `${r.spec_id}|${r.warehouse_id}|${r.invoice}`; const g = groups.get(k) ?? { model: r.model, warehouse: whs.find((w) => w.id === r.warehouse_id)?.name ?? r.warehouse_id, invoice: r.invoice, count: 0 }; g.count++; groups.set(k, g); }
+    const total = ok.length + badRows;
+    return { preview_id: id, file_name: name, rows_total: total, rows_ok: ok.length, rows_with_errors: badRows, errors, summary: [...groups.values()],
+      sample: ok.slice(0, 20), can_post: ok.length > 0 && errors.length === 0, can_post_valid: ok.length > 0,
+      message: errors.length ? `Проверено ${total} строк: готовы ${ok.length}, с ошибками ${badRows}. Исправьте файл или оприходуйте только готовые строки.` : `Проверено ${total} строк: все готовы к приходу.` };
+  }
+  /** Подтверждение импорта порциями (прогресс): первая порция создаёт партию, последняя — проводит её. Повтор той же порции ничего не дублирует. */
+  function importConfirm(ctx: Ctx, input: { preview_id: string; offset?: number; limit?: number; only_valid?: boolean }) {
+    return tx(db, () => {
+      const pv = db.prepare('SELECT * FROM uto_import_previews WHERE id = ?').get(input.preview_id) as { id: string; file_name: string; file_hash: string; rows_json: string; errors: number; batch_id: string | null } | undefined;
+      if (!pv) fail('VALIDATION_ERROR', `Предпросмотр ${input.preview_id} не найден — загрузите файл заново.`);
+      if (pv!.errors && !input.only_valid) fail('VALIDATION_ERROR', 'В файле есть ошибки: исправьте их или подтвердите приход только готовых строк.');
+      const rows = JSON.parse(pv!.rows_json) as ImpRow[];
+      if (!rows.length) fail('VALIDATION_ERROR', 'Нет строк для прихода.');
+      let batchId = pv!.batch_id;
+      if (!batchId) {
+        const other = db.prepare(`SELECT id FROM uto_batches WHERE file_hash = ?`).get(pv!.file_hash) as { id: string } | undefined;
+        if (other) fail('BATCH_ALREADY_POSTED', `Этот файл уже оприходован партией ${other.id}.`, { batch_id: other.id });
+        const n = (db.prepare('SELECT count(*) n FROM uto_batches').get() as { n: number }).n;
+        batchId = `ПРТ-${String(n + 1).padStart(4, '0')}`;
+        const invs = [...new Set(rows.map((r) => r.invoice))], sup = [...new Set(rows.map((r) => r.supplier).filter(Boolean))], whs = [...new Set(rows.map((r) => r.warehouse_id))];
+        db.prepare(`INSERT INTO uto_batches(id, file_name, file_hash, invoice_no, supplier, warehouse_id, rows_total, rows_posted, state, created_at, actor) VALUES(?,?,?,?,?,?,?,0,'posting',?,?)`)
+          .run(batchId, pv!.file_name, pv!.file_hash, invs.join(', '), sup.join(', ') || null, whs.length === 1 ? whs[0] : null, rows.length, nowIso(), ctx.actor ?? null);
+        db.prepare('UPDATE uto_import_previews SET batch_id = ? WHERE id = ?').run(batchId, pv!.id);
+      }
+      const off = Math.max(0, Math.floor(input.offset ?? 0)), lim = Math.min(5000, Math.max(1, Math.floor(input.limit ?? rows.length)));
+      const part = rows.slice(off, off + lim);
+      const at = nowIso();
+      const insT = db.prepare(`INSERT INTO terminals(serial, kind, model, spec_id, status, warehouse_id, qr_payload, updated_at, vendor, mac, inventory_no, batch_id, received_on) VALUES(?,?,?,?, 'in_stock', ?,?,?,?,?,?,?,?)`);
+      let added = 0;
+      for (const r of part) {
+        const cur = q.terminal(r.serial);
+        if (cur) { if (cur.batch_id === batchId) continue; fail('TERMINAL_EXISTS', `${r.serial} оприходован другой операцией, пока шла загрузка. Партия остановлена на строке ${r.n}.`, { serial: r.serial }); }
+        insT.run(r.serial, r.type, r.model, r.spec_id, r.warehouse_id, r.type === 'ONT' ? `DALACOM:ONT:${r.serial}` : null, at, r.vendor, r.mac, r.inventory_no, batchId, r.received);
+        addHistory(ctx, { serial: r.serial, action: 'received', from_status: null, to_status: 'in_stock', warehouse_id: r.warehouse_id, at, document_ref: `${batchId} · ${r.invoice}`,
+          note: `Партия ${batchId}: ${r.vendor} ${r.model}${r.supplier ? `, поставщик ${r.supplier}` : ''}, поступление ${r.received}` });
+        added++;
+      }
+      const postedN = (db.prepare('SELECT count(*) n FROM terminals WHERE batch_id = ?').get(batchId) as { n: number }).n;
+      const done = postedN >= rows.length;
+      db.prepare(`UPDATE uto_batches SET rows_posted = ?, state = ?, posted_at = ? WHERE id = ?`).run(postedN, done ? 'posted' : 'posting', done ? at : null, batchId);
+      if (done && added) logEvent(ctx, { action: 'batch_posted', summary: `Партия ${batchId} оприходована: ${postedN} устройств из файла ${pv!.file_name}.`, data: { batch: batchId, count: postedN, file: pv!.file_name } });
+      return { batch_id: batchId, added, posted: postedN, total: rows.length, done, progress: Math.round((postedN / rows.length) * 100) };
+    });
+  }
+  function batches() {
+    return (db.prepare('SELECT * FROM uto_batches ORDER BY created_at DESC LIMIT 50').all() as Array<Record<string, unknown>>).map((b) => ({ ...b,
+      warehouse_name: b.warehouse_id ? q.warehouse(String(b.warehouse_id))?.name ?? null : null,
+      by_model: db.prepare('SELECT model, count(*) n FROM terminals WHERE batch_id = ? GROUP BY model').all(String(b.id)) }));
+  }
+
+  /* ── документы передачи ── */
+  type MoveKind = 'warehouse_installer' | 'installer_warehouse' | 'installer_installer' | 'warehouse_warehouse' | 'installer_subscriber' | 'subscriber_installer' | 'installer_diagnosis' | 'diagnosis_reissue';
+  const MOVE_RU: Record<MoveKind, string> = { warehouse_installer: 'Склад → инсталлятор', installer_warehouse: 'Инсталлятор → склад', installer_installer: 'Инсталлятор → инсталлятор',
+    warehouse_warehouse: 'Склад → склад', installer_subscriber: 'Инсталлятор → абонент (установка)', subscriber_installer: 'Абонент → инсталлятор (демонтаж)',
+    installer_diagnosis: 'Инсталлятор → диагностика', diagnosis_reissue: 'Диагностика → повторная выдача' };
+  function recordMove(ctx: Ctx, m: { kind: MoveKind; from_kind: string; from_id: string | null; to_kind: string; to_id: string | null; basis: string; work_order_id?: string | null; state: 'pending' | 'done' | 'accepted'; serials: string[]; at?: string;
+    lines?: Array<{ material_id: string; name: string; unit: string; qty: number }>; from_status?: Record<string, string> }) {
+    const n = (db.prepare('SELECT count(*) n FROM uto_moves').get() as { n: number }).n;
+    const id = `ДП-${String(n + 1).padStart(5, '0')}`;
+    const at = m.at ?? nowIso();
+    db.prepare(`INSERT INTO uto_moves(id, kind, from_kind, from_id, to_kind, to_id, basis, work_order_id, state, items, created_at, actor) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(id, m.kind, m.from_kind, m.from_id, m.to_kind, m.to_id, m.basis, m.work_order_id ?? null, m.state, m.serials.length, at, ctx.actor ?? null);
+    const ins = db.prepare('INSERT INTO uto_move_items(move_id, serial, from_status) VALUES(?,?,?)');
+    for (const s0 of m.serials) ins.run(id, s0, m.from_status?.[s0] ?? null);
+    const lines = m.lines ?? [];
+    for (const l of lines) db.prepare('INSERT INTO uto_move_lines(move_id, material_id, qty_sent, qty_accepted) VALUES(?,?,?,?)').run(id, l.material_id, l.qty, m.state === 'pending' ? null : l.qty);
+    const mt = lines.map((l) => `${l.name} ${l.qty} ${l.unit}`).join(', ');
+    logEvent(ctx, { action: 'stock_moved', summary: `${id} ${MOVE_RU[m.kind]}: ${m.serials.length} шт.${mt ? ` + ${mt}` : ''} (${m.basis})${m.state === 'pending' ? ' — ждёт подтверждения приёма' : ''}.`,
+      data: { document: id, kind: m.kind, from: m.from_id, to: m.to_id, count: m.serials.length, state: m.state, work_order: m.work_order_id ?? null, serials: m.serials.slice(0, 200),
+        materials: lines.map((l) => ({ material: l.material_id, qty: l.qty, unit: l.unit })) } });
+    return id;
+  }
+  const whoName = (kind: string, id: string | null) => !id ? '—' : kind === 'installer' ? (q.installer(id)?.name ?? id) : kind === 'warehouse' ? (q.warehouse(id)?.name ?? id) : id;
+  /** Свободные ONT инсталлятора: на руках, не под заказом и не зарезервированы под наряд */
+  const freeOnt = (inst: string) => (db.prepare(`SELECT count(*) n FROM terminals WHERE installer_id = ? AND status = 'issued' AND kind = 'ONT' AND order_id IS NULL AND reserved_wo IS NULL`).get(inst) as { n: number }).n;
+  /** Остаток ONT ниже минимума («на N подключений», settings.ts) → заявка на пополнение личного склада; пополнили — заявка выполнена */
+  function checkOntReplenish(ctx: Ctx, inst: string) {
+    const have = freeOnt(inst), min = Math.max(0, Math.round(SETTINGS.minStockConnections));
+    const open = db.prepare(`SELECT id FROM uto_replenishments WHERE installer_id = ? AND kind = 'ONT' AND state = 'open'`).get(inst) as { id: string } | undefined;
+    const at = nowIso();
+    if (have < min && !open) {
+      const n = (db.prepare('SELECT count(*) n FROM uto_replenishments').get() as { n: number }).n;
+      const id = `ЗПН-${String(n + 1).padStart(4, '0')}`;
+      db.prepare(`INSERT INTO uto_replenishments(id, installer_id, kind, on_hand, minimum, state, created_at) VALUES(?,?, 'ONT', ?,?, 'open', ?)`).run(id, inst, have, min, at);
+      logEvent(ctx, { action: 'ont_replenishment', summary: `Заявка ${id}: у ${q.installer(inst)?.name ?? inst} свободных ONT ${have} — меньше минимума ${min}. Нужна выдача со склада.`, data: { id, installer: inst, on_hand: have, minimum: min, state: 'open' } });
+    } else if (have >= min && open) {
+      db.prepare(`UPDATE uto_replenishments SET state = 'fulfilled', fulfilled_at = ? WHERE id = ?`).run(at, open.id);
+      logEvent(ctx, { action: 'ont_replenishment', summary: `Заявка ${open.id} выполнена: у ${q.installer(inst)?.name ?? inst} свободных ONT ${have}.`, data: { id: open.id, installer: inst, on_hand: have, state: 'fulfilled' } });
+    }
+  }
+  /** Массовая выдача со склада инсталлятору: свободно в личный запас или под наряд; одним документом, приём подтверждает инсталлятор. */
+  function issueBulk(ctx: Ctx, input: { installer_id: string; warehouse_id: string; spec_id?: string | null; count?: number; serials?: string[]; work_order_id?: string | null; basis?: string | null; materials?: unknown }) {
+    return tx(db, () => {
+      const inst = q.installer(input.installer_id) ?? fail('INSTALLER_NOT_FOUND', `Инсталлятор ${input.installer_id} не найден.`, { installer_id: input.installer_id });
+      const wh = q.warehouse(input.warehouse_id) ?? fail('VALIDATION_ERROR', `Склад ${input.warehouse_id} не найден.`, { warehouse_id: input.warehouse_id });
+      const wo = input.work_order_id ? (db.prepare('SELECT id, state FROM wfm_work_orders WHERE id = ?').get(input.work_order_id) as { id: string; state: string } | undefined) ?? fail('VALIDATION_ERROR', `Наряд ${input.work_order_id} не найден.`) : null;
+      const lines = matLines(input.materials);
+      let rows: TerminalRow[] = [];
+      const avail = (st: string) => st === 'in_stock' || st === 'ready_for_reuse';
+      const n = Math.floor(Number(input.count ?? 0));
+      if (input.serials?.length) {
+        const list = [...new Set(input.serials.map((x) => up(serialFromQr(String(x)))))];
+        rows = list.map((x) => q.terminal(x) ?? fail('TERMINAL_NOT_FOUND', `${x} нет в реестре УТО.`, { serial: x }));
+        const bad = rows.filter((t) => !avail(t.status) || t.warehouse_id !== wh.id || (input.spec_id && t.spec_id !== input.spec_id));
+        if (bad.length) fail('TERMINAL_UNAVAILABLE', `Нельзя выдать с ${wh.name}: ${bad.slice(0, 5).map((t) => `${t.serial} — «${LABEL_RU.terminal[t.status]}»${t.warehouse_id !== wh.id ? ', не на этом складе' : ''}`).join('; ')}${bad.length > 5 ? ` и ещё ${bad.length - 5}` : ''}.`, { serials: bad.map((t) => t.serial) });
+      } else if (n >= 1) {
+        // «выбрать N доступных»: серийные номера подбирает система (по дате поступления) и записывает в документ; без модели — любые ONT склада
+        rows = (input.spec_id
+          ? db.prepare(`SELECT * FROM terminals WHERE warehouse_id = ? AND spec_id = ? AND status IN ('in_stock','ready_for_reuse') ORDER BY received_on, serial LIMIT ?`).all(wh.id, input.spec_id, n)
+          : db.prepare(`SELECT * FROM terminals WHERE warehouse_id = ? AND kind = 'ONT' AND status IN ('in_stock','ready_for_reuse') ORDER BY received_on, serial LIMIT ?`).all(wh.id, n)) as unknown as TerminalRow[];
+        if (rows.length < n) fail('NOT_ENOUGH_STOCK', `На ${wh.name} ${input.spec_id ? `модели ${input.spec_id}` : 'ONT'} доступно ${rows.length} шт., запрошено ${n}.`, { available: rows.length, requested: n });
+      } else if (!lines.length) fail('VALIDATION_ERROR', 'Укажите серийные номера ONT (или количество — система подберёт номера) и/или расходники.');
+      // расходники: только из реального остатка склада; выдача списывает остаток сразу (в пути до подтверждения приёма), отказ/недостача — возврат на склад
+      const short = lines.filter((l) => whStock(wh.id, l.material_id) < l.qty);
+      if (short.length) fail('NOT_ENOUGH_STOCK', `На ${wh.name} не хватает: ${short.map((l) => `${l.name} — есть ${whStock(wh.id, l.material_id)} ${l.unit}, нужно ${l.qty}`).join('; ')}.`, { materials: short.map((l) => ({ material: l.material_id, available: whStock(wh.id, l.material_id), requested: l.qty })) });
+      const at = nowIso();
+      const basis = input.basis?.trim() || (wo ? `Целевая выдача под наряд ${wo.id}` : 'Свободная выдача в личный запас');
+      const kind: MoveKind = rows.length && rows.every((t) => t.status === 'ready_for_reuse') ? 'diagnosis_reissue' : 'warehouse_installer';
+      const upd = db.prepare(`UPDATE terminals SET status = 'in_transit', pending_to = ?, reserved_wo = ?, updated_at = ? WHERE serial = ?`);
+      for (const t of rows) upd.run(inst.id, wo?.id ?? null, at, t.serial);
+      const doc = recordMove(ctx, { kind, from_kind: 'warehouse', from_id: wh.id, to_kind: 'installer', to_id: inst.id, basis, work_order_id: wo?.id ?? null, state: 'pending', serials: rows.map((t) => t.serial), at, lines,
+        from_status: Object.fromEntries(rows.map((t) => [t.serial, t.status])) });
+      for (const l of lines) addWhStock(ctx, wh.id, l.material_id, -l.qty, doc, `Выдача ${inst.name} — ждёт подтверждения приёма`, at);
+      for (const t of rows) addHistory(ctx, { serial: t.serial, action: 'issue_pending', from_status: t.status, to_status: 'in_transit', installer_id: inst.id, warehouse_id: wh.id, at, document_ref: doc,
+        note: `${basis}: передан ${inst.name} — ждёт подтверждения приёма` });
+      const mt = lines.map((l) => `${l.name} ${l.qty} ${l.unit}`).join(', ');
+      return { document: doc, state: 'pending', count: rows.length, installer_id: inst.id, warehouse_id: wh.id, work_order_id: wo?.id ?? null, serials: rows.map((t) => t.serial), materials: lines,
+        message: `${doc}: ${rows.length ? `ONT ${rows.length} шт.` : ''}${rows.length && mt ? ' + ' : ''}${mt} переданы ${inst.name.replace(/^Инсталлятор\s+/, '')} — ждут подтверждения приёма.` };
+    });
+  }
+  /** Получатель подтверждает приём документа: ответственность переходит к нему. Отказ — устройства возвращаются отправителю. */
+  /**
+   * Получатель подтверждает приём документа: ответственность переходит к нему. Отказ — устройства возвращаются отправителю.
+   * 14.12: частичный приём — accept_serials (что принято; остальное — отказ, возврат отправителю), materials — фактически принятое количество
+   * расходников (меньше отправленного — недостача, остаток возвращается на склад до сверки). Любой отказ или недостача → причина обязательна,
+   * запись сверки (wfm_exceptions kind = reconcile) видна кладовщику и руководителю полевой службы. Правило «недостача возвращается на склад
+   * до сверки» — предложение DALACOM (ТЗ: «Отказ и сверка → На складе»).
+   * Возврат инсталлятор → склад (to_kind = warehouse) принимает только склад: снятое при демонтаже → «Ожидает диагностики».
+   */
+  function acceptMove(ctx: Ctx, input: { document: string; accept: boolean; by_installer?: string | null; reason?: string | null; accept_serials?: string[] | null; materials?: unknown }) {
+    return tx(db, () => {
+      const m = db.prepare('SELECT * FROM uto_moves WHERE id = ?').get(String(input.document ?? '').trim()) as { id: string; kind: MoveKind; from_kind: string; from_id: string | null; to_kind: string; to_id: string | null; state: string; basis: string; work_order_id: string | null } | undefined;
+      if (!m) fail('VALIDATION_ERROR', `Документ ${input.document} не найден.`);
+      const mv = m!;
+      if (mv.state !== 'pending') return { document: mv.id, state: mv.state, idempotent: true, count: 0, message: `${mv.id} уже ${mv.state === 'accepted' ? 'принят' : mv.state === 'rejected' ? 'отклонён' : 'проведён'} — повтор ничего не изменил.` };
+      if (input.by_installer && mv.to_kind === 'installer' && input.by_installer !== mv.to_id) fail('FORBIDDEN', `${mv.id} передан не вам — принять может получатель.`);
+      if (input.by_installer && mv.to_kind === 'warehouse') fail('FORBIDDEN', `${mv.id} — возврат на склад: принимает склад.`);
+      const items = db.prepare('SELECT serial, from_status FROM uto_move_items WHERE move_id = ?').all(mv.id) as Array<{ serial: string; from_status: string | null }>;
+      const serials = items.map((x) => x.serial);
+      const lines = db.prepare('SELECT l.material_id, l.qty_sent, m.name, m.unit FROM uto_move_lines l JOIN wfm_materials m ON m.id = l.material_id WHERE l.move_id = ?').all(mv.id) as Array<{ material_id: string; qty_sent: number; name: string; unit: string }>;
+      let okSet: Set<string>;
+      if (!input.accept) okSet = new Set();
+      else if (input.accept_serials) {
+        okSet = new Set(input.accept_serials.map((x) => up(serialFromQr(String(x)))).filter(Boolean));
+        const foreign = [...okSet].filter((x) => !serials.includes(x));
+        if (foreign.length) fail('VALIDATION_ERROR', `Не из документа ${mv.id}: ${foreign.slice(0, 5).join(', ')}.`, { serials: foreign });
+      } else okSet = new Set(serials);
+      const got = new Map<string, number>();
+      const accMats = input.accept && input.materials != null ? matLines(input.materials, true) : null;
+      for (const l of lines) {
+        const a = !input.accept ? 0 : accMats ? (accMats.find((x) => x.material_id === l.material_id)?.qty ?? l.qty_sent) : l.qty_sent;
+        if (a > l.qty_sent) fail('VALIDATION_ERROR', `${l.name}: принято ${a} ${l.unit} — больше отправленного (${l.qty_sent}).`, { material_id: l.material_id });
+        got.set(l.material_id, a);
+      }
+      if (accMats) { const foreign = accMats.filter((x) => !lines.some((l) => l.material_id === x.material_id)); if (foreign.length) fail('VALIDATION_ERROR', `В документе ${mv.id} нет: ${foreign.map((x) => x.name).join(', ')}.`); }
+      const rejected = serials.filter((x) => !okSet.has(x));
+      const shortages = lines.filter((l) => (got.get(l.material_id) ?? 0) < l.qty_sent).map((l) => ({ material: l.material_id, name: l.name, unit: l.unit, sent: l.qty_sent, accepted: got.get(l.material_id) ?? 0 }));
+      const reason = String(input.reason ?? '').trim();
+      const discrepancy = rejected.length > 0 || shortages.length > 0;
+      if (discrepancy && !reason && (input.by_installer || mv.to_kind === 'installer')) fail('VALIDATION_ERROR', 'Укажите причину отказа или расхождения — склад проведёт сверку.');
+      const at = nowIso();
+      const fromSt = new Map(items.map((x) => [x.serial, x.from_status]));
+      for (const s0 of serials) {
+        const t = q.terminal(s0)!;
+        if (t.status !== 'in_transit') continue;
+        const prev = fromSt.get(s0) ?? null;
+        if (okSet.has(s0)) {
+          if (mv.to_kind === 'warehouse') {
+            const to: TerminalStatus = prev === 'removed' ? 'awaiting_diagnosis' : prev === 'ready_for_reuse' ? 'ready_for_reuse' : 'in_stock';
+            // снятый при замене ONT ещё помнит прежний заказ — на складе привязка закрывается (история остаётся), иначе повторная выдача упрётся в заказ
+            db.prepare(`UPDATE terminals SET status = ?, warehouse_id = ?, installer_id = NULL, pending_to = NULL, reserved_wo = NULL, order_id = NULL, updated_at = ? WHERE serial = ?`).run(to, mv.to_id, at, s0);
+            addHistory(ctx, { serial: s0, action: prev === 'removed' ? 'received_back' : 'returned', from_status: 'in_transit', to_status: to, installer_id: mv.from_id, warehouse_id: mv.to_id, at, document_ref: mv.id, note: `Возврат принят на ${whoName('warehouse', mv.to_id)} от ${whoName('installer', mv.from_id)}${to === 'awaiting_diagnosis' ? ' — ждёт диагностики' : ''}` });
+          } else {
+            db.prepare(`UPDATE terminals SET status = 'issued', installer_id = ?, warehouse_id = NULL, pending_to = NULL, updated_at = ? WHERE serial = ?`).run(mv.to_id, at, s0);
+            addHistory(ctx, { serial: s0, action: 'accepted', from_status: 'in_transit', to_status: 'issued', installer_id: mv.to_id, at, document_ref: mv.id, note: `Принят: ${whoName('installer', mv.to_id)} (${mv.basis})` });
+          }
+          db.prepare(`UPDATE uto_move_items SET result = 'accepted' WHERE move_id = ? AND serial = ?`).run(mv.id, s0);
+        } else {
+          const toStock = mv.from_kind === 'warehouse';
+          const back: TerminalStatus = toStock ? (prev === 'ready_for_reuse' ? 'ready_for_reuse' : 'in_stock') : ((prev as TerminalStatus | null) ?? 'issued');
+          db.prepare(`UPDATE terminals SET status = ?, warehouse_id = ?, installer_id = ?, pending_to = NULL, reserved_wo = CASE WHEN ? THEN NULL ELSE reserved_wo END, updated_at = ? WHERE serial = ?`)
+            .run(back, toStock ? mv.from_id : null, toStock ? null : mv.from_id, toStock ? 1 : 0, at, s0);
+          addHistory(ctx, { serial: s0, action: 'rejected', from_status: 'in_transit', to_status: back, installer_id: toStock ? null : mv.from_id, warehouse_id: toStock ? mv.from_id : null, at, document_ref: mv.id,
+            note: `Приём отклонён${reason ? `: ${reason}` : ''} — возвращён отправителю${discrepancy && mv.to_kind === 'installer' ? ', сверка' : ''}` });
+          db.prepare(`UPDATE uto_move_items SET result = 'rejected', reason = ? WHERE move_id = ? AND serial = ?`).run(reason || null, mv.id, s0);
+        }
+      }
+      // расходники: принятое — на руки получателю, недостача / отказ — обратно на склад отправителя (до сверки)
+      const accepted = lines.filter((l) => (got.get(l.material_id) ?? 0) > 0).map((l) => ({ material_id: l.material_id, qty: got.get(l.material_id)! }));
+      for (const l of lines) db.prepare('UPDATE uto_move_lines SET qty_accepted = ? WHERE move_id = ? AND material_id = ?').run(got.get(l.material_id) ?? 0, mv.id, l.material_id);
+      if (accepted.length && mv.to_kind === 'installer' && mv.to_id) wfm.creditMaterials(ctx, mv.to_id, accepted, mv.id);
+      if (mv.from_kind === 'warehouse' && mv.from_id) for (const sh of shortages) addWhStock(ctx, mv.from_id, sh.material, sh.sent - sh.accepted, mv.id, `${input.accept ? 'Недостача' : 'Отказ'} при приёме ${mv.id}: возврат на склад до сверки${reason ? ` (${reason})` : ''}`, at);
+      const allRejected = !input.accept || (okSet.size === 0 && accepted.length === 0);
+      const state = allRejected ? 'rejected' : 'accepted';
+      let exception: string | null = null;
+      if (discrepancy && mv.to_kind === 'installer') {
+        const n = (db.prepare(`SELECT count(*) n FROM wfm_exceptions`).get() as { n: number }).n;
+        exception = `EXC-${String(n + 1).padStart(4, '0')}`;
+        const text = `${mv.id} (${whoName(mv.from_kind, mv.from_id)} → ${whoName('installer', mv.to_id)}): ${[rejected.length ? `не принято ${rejected.length} шт. (${rejected.slice(0, 5).join(', ')}${rejected.length > 5 ? '…' : ''})` : '', ...shortages.map((s) => `${s.name}: отправлено ${s.sent} ${s.unit}, принято ${s.accepted} ${s.unit}`)].filter(Boolean).join('; ')}. Причина: ${reason || '—'}`;
+        db.prepare(`INSERT INTO wfm_exceptions(id, kind, at, installer_id, text, data, state) VALUES(?, 'reconcile', ?, ?, ?, ?, 'open')`)
+          .run(exception, at, mv.to_id, text, JSON.stringify({ source: 'uto_move', document: mv.id, warehouse: mv.from_kind === 'warehouse' ? mv.from_id : null, rejected, shortages, reason }));
+        logEvent(ctx, { action: 'stock_discrepancy', summary: `Расхождение при приёме ${text} — сверка ${exception}.`, data: { document: mv.id, exception, rejected, shortages, reason, installer: mv.to_id } });
+      }
+      db.prepare(`UPDATE uto_moves SET state = ?, accepted_at = ?, accepted_by = ?, reason = ?, exception_id = ?, partial = ? WHERE id = ?`)
+        .run(state, at, input.by_installer ?? ctx.actor ?? null, reason || null, exception, state === 'accepted' && discrepancy ? 1 : 0, mv.id);
+      for (const i of [mv.to_kind === 'installer' ? mv.to_id : null, mv.from_kind === 'installer' ? mv.from_id : null]) if (i) checkOntReplenish(ctx, i);
+      const okN = serials.length - rejected.length;
+      logEvent(ctx, { action: 'stock_moved', summary: `${mv.id}: ${state === 'rejected' ? 'приём отклонён' : discrepancy ? 'принят частично' : 'приём подтверждён'} (${okN} из ${serials.length} шт.${lines.length ? `, расходники ${accepted.length} из ${lines.length} строк` : ''}).`,
+        data: { document: mv.id, state, partial: state === 'accepted' && discrepancy, accepted_serials: [...okSet].slice(0, 200), rejected, shortages, exception, to: mv.to_id, from: mv.from_id } });
+      const mt = accepted.map((a) => { const l = lines.find((x) => x.material_id === a.material_id)!; return `${l.name} ${a.qty} ${l.unit}`; }).join(', ');
+      return { document: mv.id, state, partial: state === 'accepted' && discrepancy, count: okN, rejected, shortages, exception,
+        message: state === 'rejected' ? `${mv.id}: приём отклонён, всё вернулось отправителю${exception ? ` — сверка ${exception}` : ''}.`
+          : `${mv.id}: принято ${okN} шт.${mt ? ` + ${mt}` : ''}${discrepancy ? `; расхождение — сверка ${exception ?? ''}`.trimEnd() : ''}.` };
+    });
+  }
+  /** Инсталлятор сдаёт на склад (из приложения): документ «Инсталлятор → склад» ждёт приёма склада; до приёма — «Ожидает приёма». */
+  function requestReturn(ctx: Ctx, input: { installer_id: string; warehouse_id: string; serials: string[]; basis?: string | null }) {
+    return tx(db, () => {
+      const inst = q.installer(input.installer_id) ?? fail('INSTALLER_NOT_FOUND', `Инсталлятор ${input.installer_id} не найден.`);
+      const wh = q.warehouse(input.warehouse_id) ?? fail('VALIDATION_ERROR', `Склад ${input.warehouse_id} не найден.`);
+      const rows = [...new Set((input.serials ?? []).map((x) => up(serialFromQr(String(x)))).filter(Boolean))].map((x) => q.terminal(x) ?? fail('TERMINAL_NOT_FOUND', `${x} нет в реестре УТО.`));
+      if (!rows.length) fail('VALIDATION_ERROR', 'Отсканируйте возвращаемые устройства.');
+      const bad = rows.filter((t) => t.installer_id !== inst.id || !['issued', 'removed', 'ready_for_reuse'].includes(t.status) || (t.status === 'issued' && t.order_id));
+      if (bad.length) fail('TERMINAL_UNAVAILABLE', `Не возвращаются: ${bad.slice(0, 5).map((t) => `${t.serial} — «${LABEL_RU.terminal[t.status]}»${t.installer_id !== inst.id ? ', не у вас' : t.order_id ? `, под заказом ${t.order_id}` : ''}`).join('; ')}.`, { serials: bad.map((t) => t.serial) });
+      const at = nowIso();
+      for (const t of rows) db.prepare(`UPDATE terminals SET status = 'in_transit', pending_to = ?, updated_at = ? WHERE serial = ?`).run(wh.id, at, t.serial);
+      const doc = recordMove(ctx, { kind: rows.every((t) => t.status === 'removed') ? 'installer_diagnosis' : 'installer_warehouse', from_kind: 'installer', from_id: inst.id, to_kind: 'warehouse', to_id: wh.id,
+        basis: input.basis?.trim() || 'Возврат на склад из приложения инсталлятора', state: 'pending', serials: rows.map((t) => t.serial), at, from_status: Object.fromEntries(rows.map((t) => [t.serial, t.status])) });
+      for (const t of rows) addHistory(ctx, { serial: t.serial, action: 'return_pending', from_status: t.status, to_status: 'in_transit', installer_id: inst.id, warehouse_id: wh.id, at, document_ref: doc, note: `Сдан на ${wh.name} — ждёт приёма склада` });
+      checkOntReplenish(ctx, inst.id);
+      return { document: doc, state: 'pending', count: rows.length, message: `${doc}: ${rows.length} шт. сданы на ${wh.name} — склад подтвердит приём.` };
+    });
+  }
+  /** Инсталлятор → другой инсталлятор: из личного запаса, получатель подтверждает приём. */
+  function transferToInstaller(ctx: Ctx, input: { from_installer: string; to_installer: string; serials: string[]; basis?: string | null }) {
+    return tx(db, () => {
+      const from = q.installer(input.from_installer) ?? fail('INSTALLER_NOT_FOUND', `Инсталлятор ${input.from_installer} не найден.`);
+      const to = q.installer(input.to_installer) ?? fail('INSTALLER_NOT_FOUND', `Инсталлятор ${input.to_installer} не найден.`);
+      if (from.id === to.id) fail('VALIDATION_ERROR', 'Отправитель и получатель — один человек.');
+      const rows = [...new Set((input.serials ?? []).map((x) => up(serialFromQr(String(x)))))].map((x) => q.terminal(x) ?? fail('TERMINAL_NOT_FOUND', `${x} нет в реестре УТО.`));
+      if (!rows.length) fail('VALIDATION_ERROR', 'Укажите устройства.');
+      const bad = rows.filter((t) => t.status !== 'issued' || t.installer_id !== from.id || t.order_id);
+      if (bad.length) fail('TERMINAL_UNAVAILABLE', `Передать можно только свободные устройства из своего запаса: ${bad.slice(0, 5).map((t) => `${t.serial} — «${LABEL_RU.terminal[t.status]}»${t.installer_id !== from.id ? ', не у отправителя' : t.order_id ? `, под заказом ${t.order_id}` : ''}`).join('; ')}.`);
+      const at = nowIso();
+      for (const t of rows) db.prepare(`UPDATE terminals SET status = 'in_transit', pending_to = ?, reserved_wo = NULL, updated_at = ? WHERE serial = ?`).run(to.id, at, t.serial);
+      const doc = recordMove(ctx, { kind: 'installer_installer', from_kind: 'installer', from_id: from.id, to_kind: 'installer', to_id: to.id, basis: input.basis?.trim() || 'Передача между инсталляторами', state: 'pending', serials: rows.map((t) => t.serial), at });
+      for (const t of rows) addHistory(ctx, { serial: t.serial, action: 'transfer_pending', from_status: 'issued', to_status: 'in_transit', installer_id: from.id, at, document_ref: doc, note: `Передан ${to.name} — ждёт подтверждения приёма` });
+      checkOntReplenish(ctx, from.id);
+      return { document: doc, state: 'pending', count: rows.length, message: `${doc}: ${rows.length} шт. переданы ${to.name.replace(/^Инсталлятор\s+/, '')} — ждут подтверждения приёма.` };
+    });
+  }
+  /** Инсталлятор → склад: свободные устройства принимает склад по скану (сразу), снятые при демонтаже — на диагностику. */
+  function returnToWarehouse(ctx: Ctx, input: { installer_id: string; warehouse_id: string; serials: string[]; basis?: string | null }) {
+    return tx(db, () => {
+      const inst = q.installer(input.installer_id) ?? fail('INSTALLER_NOT_FOUND', `Инсталлятор ${input.installer_id} не найден.`);
+      const wh = q.warehouse(input.warehouse_id) ?? fail('VALIDATION_ERROR', `Склад ${input.warehouse_id} не найден.`);
+      const rows = [...new Set((input.serials ?? []).map((x) => up(serialFromQr(String(x)))))].map((x) => q.terminal(x) ?? fail('TERMINAL_NOT_FOUND', `${x} нет в реестре УТО.`));
+      if (!rows.length) fail('VALIDATION_ERROR', 'Отсканируйте возвращаемые устройства.');
+      const bad = rows.filter((t) => t.installer_id !== inst.id || !['issued', 'removed', 'ready_for_reuse'].includes(t.status) || (t.status === 'issued' && t.order_id));
+      if (bad.length) fail('TERMINAL_UNAVAILABLE', `Не возвращаются: ${bad.slice(0, 5).map((t) => `${t.serial} — «${LABEL_RU.terminal[t.status]}»${t.installer_id !== inst.id ? ', не у этого инсталлятора' : t.order_id ? `, под заказом ${t.order_id}` : ''}`).join('; ')}.`);
+      const at = nowIso();
+      const free = rows.filter((t) => t.status !== 'removed'), dismantled = rows.filter((t) => t.status === 'removed');
+      for (const t of free) db.prepare(`UPDATE terminals SET status = ?, warehouse_id = ?, installer_id = NULL, reserved_wo = NULL, updated_at = ? WHERE serial = ?`).run(t.status === 'ready_for_reuse' ? 'ready_for_reuse' : 'in_stock', wh.id, at, t.serial);
+      for (const t of dismantled) db.prepare(`UPDATE terminals SET status = 'awaiting_diagnosis', warehouse_id = ?, installer_id = NULL, order_id = NULL, updated_at = ? WHERE serial = ?`).run(wh.id, at, t.serial);
+      const docs: string[] = [];
+      if (free.length) docs.push(recordMove(ctx, { kind: 'installer_warehouse', from_kind: 'installer', from_id: inst.id, to_kind: 'warehouse', to_id: wh.id, basis: input.basis?.trim() || 'Возврат на склад', state: 'done', serials: free.map((t) => t.serial), at }));
+      if (dismantled.length) docs.push(recordMove(ctx, { kind: 'installer_diagnosis', from_kind: 'installer', from_id: inst.id, to_kind: 'warehouse', to_id: wh.id, basis: 'Снятое при демонтаже — на диагностику', state: 'done', serials: dismantled.map((t) => t.serial), at }));
+      for (const t of rows) addHistory(ctx, { serial: t.serial, action: t.status === 'removed' ? 'received_back' : 'returned', from_status: t.status, to_status: t.status === 'removed' ? 'awaiting_diagnosis' : t.status === 'ready_for_reuse' ? 'ready_for_reuse' : 'in_stock',
+        installer_id: inst.id, warehouse_id: wh.id, at, document_ref: docs.join(', '), note: `Возвращён на ${wh.name} от ${inst.name}` });
+      checkOntReplenish(ctx, inst.id);
+      return { documents: docs, returned: free.length, to_diagnosis: dismantled.length, message: `Принято на ${wh.name}: ${free.length} шт.${dismantled.length ? `, на диагностику ${dismantled.length} шт.` : ''}.` };
+    });
+  }
+  /** ONT со склада, подходящий к тарифу заказа (максимальная скорость модели TMF634 ≥ целевого профиля) — для выдачи под наряд */
+  function compatibleStockOnt(orderId: string) {
+    const o = q.order(orderId); const pr = q.profile(targetProfileOf(o?.tariff ?? null)); const need = pr?.down_mbps ?? 0;
+    const rows = db.prepare(`SELECT t.serial, s.attrs FROM terminals t LEFT JOIN resource_specs s ON s.id = t.spec_id WHERE t.status = 'in_stock' AND t.kind = 'ONT' ORDER BY t.serial`).all() as Array<{ serial: string; attrs: string | null }>;
+    return rows.find((r) => !need || Number(JSON.parse(r.attrs ?? '{}').max_speed_mbps ?? 0) >= need)?.serial ?? null;
+  }
+  /** Склад → склад одним документом (поверх готового перемещения) */
+  function moveWarehouse(ctx: Ctx, input: { serials: string[]; to_warehouse_id: string; basis?: string | null }) {
+    const from = q.terminal(up(String(input.serials?.[0] ?? '')))?.warehouse_id ?? null;
+    const r = transferTerminals(ctx, { serials: input.serials, to_warehouse_id: input.to_warehouse_id }) as { idempotent: boolean; moved: number; serials?: string[] };
+    if (!r.idempotent && r.moved) tx(db, () => recordMove(ctx, { kind: 'warehouse_warehouse', from_kind: 'warehouse', from_id: from, to_kind: 'warehouse', to_id: input.to_warehouse_id, basis: input.basis?.trim() || 'Перемещение между складами', state: 'done', serials: r.serials ?? [] }));
+    return r;
+  }
+  /** Журнал документов передачи. 14.12: фильтры — серийный номер, инсталлятор, склад, вид операции, состояние; строки расходников и результат по каждому номеру. */
+  function movesList(filter: { installer_id?: string; warehouse_id?: string; serial?: string; kind?: string; state?: string; direction?: 'to_warehouse' | 'to_installer'; limit?: number } = {}) {
+    const where: string[] = [], args: Array<string | number> = [];
+    if (filter.installer_id) { where.push(`((from_kind = 'installer' AND from_id = ?) OR (to_kind = 'installer' AND to_id = ?))`); args.push(filter.installer_id, filter.installer_id); }
+    if (filter.warehouse_id) { where.push(`((from_kind = 'warehouse' AND from_id = ?) OR (to_kind = 'warehouse' AND to_id = ?))`); args.push(filter.warehouse_id, filter.warehouse_id); }
+    if (filter.serial) { where.push(`id IN (SELECT move_id FROM uto_move_items WHERE serial LIKE ?)`); args.push(`%${up(serialFromQr(filter.serial))}%`); }
+    if (filter.kind) { if (!MOVE_RU[filter.kind as MoveKind]) fail('VALIDATION_ERROR', `Нет вида операции ${filter.kind}.`); where.push('kind = ?'); args.push(filter.kind); }
+    if (filter.state) { where.push('state = ?'); args.push(filter.state); }
+    if (filter.direction === 'to_warehouse') where.push(`to_kind = 'warehouse'`);
+    if (filter.direction === 'to_installer') where.push(`to_kind = 'installer'`);
+    const rows = db.prepare(`SELECT * FROM uto_moves ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC, id DESC LIMIT ?`).all(...args, Math.min(500, filter.limit ?? (filter.installer_id ? 50 : 100))) as Array<{ id: string; kind: MoveKind; from_kind: string; from_id: string | null; to_kind: string; to_id: string | null } & Record<string, unknown>>;
+    return rows.map((m) => moveView(m));
+  }
+  const moveView = (m: { id: string; kind: MoveKind; from_kind: string; from_id: string | null; to_kind: string; to_id: string | null } & Record<string, unknown>) => {
+    const items = db.prepare('SELECT serial, result, reason FROM uto_move_items WHERE move_id = ? ORDER BY serial').all(m.id) as Array<{ serial: string; result: string | null; reason: string | null }>;
+    return { ...m, kind_label: MOVE_RU[m.kind], from_name: whoName(m.from_kind, m.from_id), to_name: whoName(m.to_kind, m.to_id),
+      serials: items.map((x) => x.serial), rejected: items.filter((x) => x.result === 'rejected').map((x) => x.serial),
+      lines: db.prepare('SELECT l.material_id, m.name, m.unit, l.qty_sent, l.qty_accepted FROM uto_move_lines l JOIN wfm_materials m ON m.id = l.material_id WHERE l.move_id = ? ORDER BY l.material_id').all(m.id) as Array<{ material_id: string; name: string; unit: string; qty_sent: number; qty_accepted: number | null }>,
+      ont_count: (db.prepare(`SELECT count(*) n FROM uto_move_items i JOIN terminals t ON t.serial = i.serial WHERE i.move_id = ? AND t.kind = 'ONT'`).get(m.id) as { n: number }).n };
+  };
+  /** Записи сверки по документам склада (отказ, частичный приём, недостача) — для кладовщика; разбирает склад или руководитель полевой службы. */
+  function discrepancies(filter: { state?: 'open' | 'resolved' | 'all' } = {}) {
+    const st = filter.state ?? 'open';
+    return (db.prepare(`SELECT * FROM wfm_exceptions WHERE kind = 'reconcile' ${st === 'all' ? '' : 'AND state = ?'} ORDER BY at DESC LIMIT 200`).all(...(st === 'all' ? [] : [st])) as Array<{ id: string; at: string; installer_id: string | null; text: string; data: string; state: string; resolved_by: string | null; resolved_at: string | null }>)
+      .map((r) => { const d = JSON.parse(r.data || '{}'); return { ...r, data: d, source: d.source === 'uto_move' ? 'uto_move' : 'materials_return', installer_name: r.installer_id ? whoName('installer', r.installer_id) : null }; });
+  }
+  /** Личный склад инсталлятора: на руках по моделям (раскрывается в серийные номера), ожидает приёма, к возврату, история. */
+  function personalStock(installerId: string) {
+    const inst = q.installer(installerId) ?? fail('INSTALLER_NOT_FOUND', `Инсталлятор ${installerId} не найден.`);
+    type G = { spec_id: string | null; model: string; vendor: string | null; kind: string; count: number; items: Array<{ serial: string; mac: string | null; order_id: string | null; reserved_wo: string | null; status: string; status_label: string }> };
+    const group = (rows: TerminalRow[]) => {
+      const by = new Map<string, G>();
+      for (const t of rows) { const k = t.spec_id ?? t.model; const g = by.get(k) ?? { spec_id: t.spec_id, model: t.model, vendor: t.vendor ?? null, kind: t.kind, count: 0, items: [] }; g.count++; g.items.push({ serial: t.serial, mac: t.mac ?? null, order_id: t.order_id, reserved_wo: t.reserved_wo ?? null, status: t.status, status_label: LABEL_RU.terminal[t.status] }); by.set(k, g); }
+      return [...by.values()].sort((a, b) => b.count - a.count);
+    };
+    const onHand = db.prepare(`SELECT * FROM terminals WHERE installer_id = ? AND status = 'issued' ORDER BY serial`).all(inst.id) as unknown as TerminalRow[];
+    const pendingDocs = db.prepare(`SELECT * FROM uto_moves WHERE state = 'pending' AND to_kind = 'installer' AND to_id = ? ORDER BY created_at`).all(inst.id) as Array<{ id: string; kind: MoveKind; from_kind: string; from_id: string | null; to_kind: string; to_id: string | null; basis: string; items: number; created_at: string }>;
+    const outgoing = db.prepare(`SELECT * FROM uto_moves WHERE state = 'pending' AND from_kind = 'installer' AND from_id = ? ORDER BY created_at`).all(inst.id) as Array<{ id: string; kind: MoveKind; from_kind: string; from_id: string | null; to_kind: string; to_id: string | null }>;
+    const toReturn = db.prepare(`SELECT * FROM terminals WHERE installer_id = ? AND status IN ('removed','return_pending','faulty','ready_for_reuse') ORDER BY serial`).all(inst.id) as unknown as TerminalRow[];
+    return {
+      installer: { id: inst.id, name: inst.name },
+      on_hand: { total: onHand.length, free_ont: freeOnt(inst.id), ont: onHand.filter((t) => t.kind === 'ONT').length, reserved: onHand.filter((t) => t.order_id || t.reserved_wo).length, by_model: group(onHand) },
+      // 14.12: карточка документа выдачи — склад, дата, ONT N шт., расходники с единицами, серийные номера
+      pending: pendingDocs.map((d) => moveView(d)),
+      outgoing: outgoing.map((d) => moveView(d)),
+      warehouses: db.prepare('SELECT id, name FROM warehouses ORDER BY id').all(),
+      to_return: { total: toReturn.length, by_model: group(toReturn) },
+      history: movesList({ installer_id: inst.id, limit: 30 }),
+      replenishment: db.prepare(`SELECT * FROM uto_replenishments WHERE installer_id = ? AND state = 'open'`).get(inst.id) ?? null, minimum: Math.round(SETTINGS.minStockConnections),
+    };
+  }
+  /** Панель УТО: каждое устройство — ровно в одной корзине (сумма = всего); по корзине открывается список. */
+  const BUCKET_SQL = `CASE
+    WHEN status = 'written_off' THEN 'written_off'
+    WHEN status = 'faulty' THEN 'faulty'
+    WHEN status IN ('awaiting_diagnosis','in_repair') THEN 'diagnosis'
+    WHEN status IN ('return_pending','removed','awaiting_dismantle') THEN 'return'
+    WHEN status = 'installed' THEN 'installed'
+    WHEN status = 'in_transit' THEN 'transit'
+    WHEN status = 'issued' AND (order_id IS NOT NULL OR reserved_wo IS NOT NULL) THEN 'reserved'
+    WHEN status = 'issued' OR (status = 'ready_for_reuse' AND installer_id IS NOT NULL) THEN 'installers'
+    ELSE 'warehouses' END`;
+  // 14.12: «Ожидают подтверждения выдачи» (in_transit) — отдельная корзина, не «на руках» и не «доступно на складе»
+  const BUCKET_RU: Record<string, string> = { warehouses: 'Доступно на складах', transit: 'Ожидают подтверждения', installers: 'На руках у инсталляторов', reserved: 'Закреплено за заказами', installed: 'Установлено у абонентов', return: 'Ожидает возврата', diagnosis: 'На диагностике', faulty: 'Неисправно', written_off: 'Списано' };
+  /** то же правило, что BUCKET_SQL, — для одной строки (цвет бейджа в списке) */
+  const bucketOf = (t: TerminalRow) => t.status === 'written_off' ? 'written_off' : t.status === 'faulty' ? 'faulty' : ['awaiting_diagnosis', 'in_repair'].includes(t.status) ? 'diagnosis'
+    : ['return_pending', 'removed', 'awaiting_dismantle'].includes(t.status) ? 'return' : t.status === 'installed' ? 'installed' : t.status === 'in_transit' ? 'transit'
+      : t.status === 'issued' && (t.order_id || t.reserved_wo) ? 'reserved' : t.status === 'issued' || (t.status === 'ready_for_reuse' && t.installer_id) ? 'installers' : 'warehouses';
+  /** 14.12 (решение 6): срок отдельного демонтажа — наряд WS-DISMANTLE по этому ONT, requestedCompletionDate (TMF697) и признак просрочки. */
+  function dismantleDue(serial: string) {
+    const wo = db.prepare(`SELECT w.id, w.state, w.requested_completion_date due FROM wfm_work_orders w JOIN wfm_works k ON k.work_order_id = w.id
+      WHERE k.spec_id = 'WS-DISMANTLE' AND w.related_entity LIKE ? ORDER BY w.order_date DESC LIMIT 1`).get(`%"${serial}"%`) as { id: string; state: string; due: string | null } | undefined;
+    if (!wo) return null;
+    const open = !['completed', 'cancelled', 'failed'].includes(wo.state);
+    return { work_order: wo.id, state: wo.state, due: wo.due, overdue: !!(open && wo.due && Date.parse(wo.due) < Date.now()), sla_days: SETTINGS.dismantleSlaDays };
+  }
+  function utoDashboard() {
+    const rows = db.prepare(`SELECT ${BUCKET_SQL} b, count(*) n FROM terminals GROUP BY b`).all() as Array<{ b: string; n: number }>;
+    const total = (db.prepare('SELECT count(*) n FROM terminals').get() as { n: number }).n;
+    const buckets = Object.keys(BUCKET_RU).map((k) => ({ key: k, label: BUCKET_RU[k], count: rows.find((r) => r.b === k)?.n ?? 0 }));
+    // показатели «ONT» считаются только по ONT (kind = 'ONT'); корзины выше — по всему оборудованию
+    const ontRows = db.prepare(`SELECT ${BUCKET_SQL} b, count(*) n FROM terminals WHERE kind = 'ONT' GROUP BY b`).all() as Array<{ b: string; n: number }>;
+    const on = (k: string) => ontRows.find((r) => r.b === k)?.n ?? 0;
+    const ont = { total: ontRows.reduce((a, r) => a + r.n, 0), available: on('warehouses'), pending: on('transit'), installers: on('installers') + on('reserved'), reserved: on('reserved'),
+      installed: on('installed'), diagnosis: on('diagnosis'), returns: on('return'), faulty: on('faulty'), written_off: on('written_off') };
+    const pendingDocs = (db.prepare(`SELECT count(*) n FROM uto_moves WHERE state = 'pending' AND to_kind = 'installer'`).get() as { n: number }).n;
+    const pendingReturns = (db.prepare(`SELECT count(*) n FROM uto_moves WHERE state = 'pending' AND to_kind = 'warehouse'`).get() as { n: number }).n;
+    const openDisc = (db.prepare(`SELECT count(*) n FROM wfm_exceptions WHERE kind = 'reconcile' AND state = 'open'`).get() as { n: number }).n;
+    const byInstaller = (db.prepare(`SELECT i.id, i.name,
+        (SELECT count(*) FROM terminals t WHERE t.installer_id = i.id AND t.status = 'issued') on_hand,
+        (SELECT count(*) FROM terminals t WHERE t.installer_id = i.id AND t.status = 'issued' AND t.kind = 'ONT' AND t.order_id IS NULL AND t.reserved_wo IS NULL) free_ont,
+        (SELECT count(*) FROM terminals t WHERE t.installer_id = i.id AND t.status = 'issued' AND (t.order_id IS NOT NULL OR t.reserved_wo IS NOT NULL)) reserved,
+        (SELECT count(*) FROM terminals t WHERE t.status = 'in_transit' AND t.pending_to = i.id) pending
+      FROM installers i ORDER BY i.id`).all() as Array<{ id: string; name: string; on_hand: number; free_ont: number; reserved: number; pending: number }>)
+      .map((r) => ({ ...r, can_install: r.free_ont > 0, note: r.free_ont > 0 ? 'Может выполнять подключения' : 'Требуется пополнение для монтажа ONT' }));
+    const byWarehouse = db.prepare(`SELECT w.id, w.name, (SELECT count(*) FROM terminals t WHERE t.warehouse_id = w.id AND t.status IN ('in_stock','ready_for_reuse')) n,
+      (SELECT count(*) FROM terminals t WHERE t.warehouse_id = w.id AND t.kind = 'ONT' AND t.status IN ('in_stock','ready_for_reuse')) ont FROM warehouses w ORDER BY w.id`).all();
+    return { total, buckets, check_sum: buckets.reduce((a, b) => a + b.count, 0) === total, by_installer: byInstaller, by_warehouse: byWarehouse,
+      ont, ont_check_sum: Object.entries(ont).filter(([k]) => !['total', 'reserved'].includes(k)).reduce((a, [, v]) => a + v, 0) === ont.total,
+      pending_documents: pendingDocs, pending_returns: pendingReturns, open_discrepancies: openDisc,
+      materials: warehouseMaterials().totals,
+      replenishments: db.prepare(`SELECT * FROM uto_replenishments WHERE state = 'open' ORDER BY created_at`).all() };
+  }
+  function utoList(input: { bucket?: string; warehouse_id?: string; installer_id?: string; q?: string; kind?: string; status?: string; limit?: number; offset?: number }) {
+    const where: string[] = [], args: Array<string | number> = [];
+    if (input.bucket) { if (!BUCKET_RU[input.bucket]) fail('VALIDATION_ERROR', `Нет показателя ${input.bucket}.`); where.push(`${BUCKET_SQL} = ?`); args.push(input.bucket); }
+    if (input.kind) { where.push('kind = ?'); args.push(input.kind); }
+    if (input.status) { const st = input.status.split(',').filter((x) => x in LABEL_RU.terminal); if (st.length) { where.push(`status IN (${st.map(() => '?').join(',')})`); args.push(...st); } }
+    if (input.warehouse_id) { where.push('warehouse_id = ?'); args.push(input.warehouse_id); }
+    if (input.installer_id) { where.push('(installer_id = ? OR pending_to = ?)'); args.push(input.installer_id, input.installer_id); }
+    if (input.q) { where.push('(serial LIKE ? OR mac LIKE ? OR inventory_no LIKE ? OR model LIKE ?)'); const v = `%${String(input.q).toUpperCase()}%`; args.push(v, v, v, `%${input.q}%`); }
+    const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const total = (db.prepare(`SELECT count(*) n FROM terminals ${w}`).get(...args) as { n: number }).n;
+    const items = (db.prepare(`SELECT * FROM terminals ${w} ORDER BY serial LIMIT ? OFFSET ?`).all(...args, Math.min(500, input.limit ?? 100), input.offset ?? 0) as unknown as TerminalRow[])
+      .map((t) => ({ serial: t.serial, kind: t.kind, vendor: t.vendor ?? null, model: t.model, mac: t.mac ?? null, inventory_no: t.inventory_no ?? null, status: t.status, status_label: LABEL_RU.terminal[t.status],
+        holder: t.installer_id ? whoName('installer', t.installer_id) : t.warehouse_id ? whoName('warehouse', t.warehouse_id) : null,
+        pending_to: t.pending_to ? whoName(q.warehouse(t.pending_to) ? 'warehouse' : 'installer', t.pending_to) : null,
+        order_id: t.order_id, reserved_wo: t.reserved_wo ?? null, batch_id: t.batch_id ?? null, received_on: t.received_on ?? null, invoice_no: t.invoice_no ?? null,
+        condition: t.condition ? RECEIPT_CONDITIONS[t.condition] ?? t.condition : null, responsible: t.responsible ?? null,
+        // 14.12: корзина панели (цвет бейджа), четыре измерения, стандартные состояния TMF639 v5, срок демонтажа (WS-DISMANTLE), время изменения
+        bucket: bucketOf(t), dimensions: dimensionsOf(t), tmf: tmfStatesOf(t), updated_at: t.updated_at ?? null,
+        ...(t.status === 'awaiting_dismantle' ? { dismantle: dismantleDue(t.serial) } : {}) }));
+    return { bucket: input.bucket ?? null, label: input.bucket ? BUCKET_RU[input.bucket] : 'Всё оборудование', total, items };
+  }
+
   /* ───────────── TR-069 (CWMP): удалённое управление роутером. Демо — симулятор ACS ───────────── */
 
   const ACS_URL = 'https://acs.dalacom.demo/cwmp';
@@ -2612,7 +3699,7 @@ export function createService(db: Db) {
   /** Детерминированные «показания» устройства по серийному номеру: одинаковые при каждом показе. */
   const hashOf = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
   const FIRMWARE: Record<string, string> = { 'ONT-AX3000': 'V5.2.1.SPC120', 'ONT-HG8145': 'V5R020C00S115', 'ONT-HG8245': 'V3R017C10S128' };
-  type DeviceRow = { serial: string; online: number; last_inform_at: string | null; boot_at: string | null; note: string | null; updated_at: string };
+  type DeviceRow = { serial: string; online: number; last_inform_at: string | null; boot_at: string | null; note: string | null; updated_at: string; rx_override?: number | null };
   const fmtAgo = (min: number) => (min < 60 ? `${min} мин назад` : min < 48 * 60 ? `${Math.round(min / 60)} ч назад` : `${Math.round(min / 1440)} дн назад`);
 
   function deviceStatus(serial: string) {
@@ -2647,7 +3734,8 @@ export function createService(db: Db) {
       online = true; last = fresh(); why = 'Роутер регулярно присылает Inform.';
     }
     const bootAt = row?.boot_at ?? new Date(now - ((h % 28) + 2) * 86_400_000 - (h % 23) * 3_600_000).toISOString();
-    const rx = t.serial === 'DAL-ONT-013' ? -27.6 : -(17 + (h % 70) / 10);
+    // 15.12: демо-сценарий «низкий сигнал» задаёт уровень явно (device_mgmt.rx_override), устранение его снимает
+    const rx = row?.rx_override != null ? Number(row.rx_override) : t.serial === 'DAL-ONT-013' ? -27.6 : -(17 + (h % 70) / 10);
     const ago = last ? Math.max(0, Math.round((now - Date.parse(last)) / 60_000)) : null;
     const signal = !online ? null : rx <= RX_WARN_DBM ? 'weak' : 'ok';
     return {
@@ -2674,7 +3762,7 @@ export function createService(db: Db) {
     return st;
   };
   const markOnline = (serial: string, at: string, note: string) =>
-    db.prepare(`INSERT INTO device_mgmt VALUES(?,1,?,?,?,?) ON CONFLICT(serial) DO UPDATE SET online = 1, last_inform_at = excluded.last_inform_at, boot_at = excluded.boot_at, note = excluded.note, updated_at = excluded.updated_at`)
+    db.prepare(`INSERT INTO device_mgmt(serial, online, last_inform_at, boot_at, note, updated_at) VALUES(?,1,?,?,?,?) ON CONFLICT(serial) DO UPDATE SET online = 1, last_inform_at = excluded.last_inform_at, boot_at = excluded.boot_at, note = excluded.note, updated_at = excluded.updated_at`)
       .run(serial, at, at, note, at);
 
   /** IP Ping Diagnostics: пинг отправляет сам роутер абонента, результат возвращается в ACS. */
@@ -2875,7 +3963,7 @@ export function createService(db: Db) {
           const unit = q.loc(p.unit_id);
           return { id: p.id, number: p.number, splitter_output: p.splitter_output, condition: p.condition,
             apartment: unit?.number ?? (p.order_id ? (q.order(p.order_id)?.apartment ?? null) : null), unit_id: p.unit_id,
-            state: displayState(p), available: isAvailable(p), order_id: p.order_id, ont_serial: p.ont_serial, reserved_until: p.reserved_until,
+            state: displayState(p), available: bookable(p), blocked_by: (() => { const b = blockedResource(p); return b ? blockText(b) : null; })(), order_id: p.order_id, ont_serial: p.ont_serial, reserved_until: p.reserved_until,
             line_id: lineIdOf(p), updated_at: p.updated_at };
         }),
         incidents: activeIncidentsFor(id),
@@ -2884,8 +3972,14 @@ export function createService(db: Db) {
     const addresses = (db.prepare('SELECT id FROM addresses ORDER BY id').all() as Array<{ id: string }>).map(({ id }) => ({
       ...checkAddress(id), serving_box_id: q.address(id)!.serving_box_id,
     }));
-    const orders = (db.prepare('SELECT id FROM orders ORDER BY created_at, id').all() as Array<{ id: string }>).map(({ id }) => getOrderStatus(id));
-    const terminals = (db.prepare('SELECT serial FROM terminals ORDER BY kind, serial').all() as Array<{ serial: string }>).map(({ serial }) => getTerminal(serial));
+    // 14.12: demo — сохранённый демонстрационный сценарий (фильтр «Все / Рабочие / Демонстрационные»); рабочие — то, что создано на демонстрации
+    const orders = (db.prepare('SELECT id FROM orders ORDER BY created_at, id').all() as Array<{ id: string }>).map(({ id }) => ({ ...getOrderStatus(id), demo: isDemoOrder(id) }));
+    // 14.12: партии из импорта на складе — облегчённо (без истории): 5 000+ устройств не утяжеляют каждое обновление дашборда
+    const terminals = (db.prepare('SELECT * FROM terminals ORDER BY kind, serial').all() as unknown as TerminalRow[]).map((t) => (t.batch_id && ['in_stock', 'ready_for_reuse'].includes(t.status)
+      ? { serial: t.serial, kind: t.kind, model: t.model, status: t.status, status_label: LABEL_RU.terminal[t.status], spec: t.spec_id ? { id: t.spec_id, name: t.model, attrs: {} } : null,
+          qr_payload: t.qr_payload, ownership: t.ownership, ownership_label: LABEL_RU.ownership[t.ownership], location: locationOf(t), order_id: null, installer: null, address: null, unit: null,
+          apartment: null, box: null, port: null, line_id: null, updated_at: t.updated_at, history: [], batch_id: t.batch_id, light: true }
+      : getTerminal(t.serial)));
     const events = (db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 80').all() as Array<Record<string, unknown>>)
       .map((e) => ({ ...e, data: e.data ? JSON.parse(String(e.data)) : null }));
     const incidents = db.prepare(`SELECT * FROM incidents ORDER BY started_at DESC`).all();
@@ -2897,25 +3991,40 @@ export function createService(db: Db) {
     return {
       version: stateVersion(db), generated_at: nowIso(), mode: 'simulator' as const, addresses, boxes, orders, terminals, events, incidents, installers,
       oss_counts: {
-        faults_open: (db.prepare(`SELECT count(*) n FROM service_problems WHERE status IN ('acknowledged','inProgress','held','pending')`).get() as { n: number }).n,
+        faults_open: (db.prepare(`SELECT count(*) n FROM service_problems WHERE status IN ('acknowledged','inProgress','held','pending','resolved')`).get() as { n: number }).n, // как KPI «Активные аварии»: ожидающие подтверждения — тоже в работе диспетчера
         dsc_open: (db.prepare(`SELECT count(*) n FROM discrepancies WHERE state = 'open'`).get() as { n: number }).n,
         limited: (db.prepare(`SELECT count(*) n FROM services WHERE commercial_block = 1 AND status = 'active'`).get() as { n: number }).n,
       },
-      work_orders: wfm.listWorkOrders().map((v) => ({ id: v.id, order_id: v.order_id, category: v.category, state: v.state, state_label: v.state_label,
+      work_orders: wfm.listWorkOrders().map((v) => ({ demo: isDemoWorkOrder(v.id) || isDemoOrder(v.order_id), id: v.id, order_id: v.order_id, category: v.category, state: v.state, state_label: v.state_label,
         installer_id: v.assignment?.installer_id ?? null, installer_name: v.assignment?.installer_name ?? null, start: v.assignment?.start ?? null,
         jeopardy: v.jeopardy?.text ?? null, needs_pickup: !!v.characteristic.needs_pickup })),
       locations, units, catalog: getCatalog(), bus: busStats(), map: mapObjects(), stock: { ...stockOverview(), ...installerStock() }, devices: Object.fromEntries((db.prepare("SELECT serial FROM terminals WHERE status = 'installed'").all() as Array<{ serial: string }>).map(({ serial }) => [serial, deviceStatus(serial)])), reservation_ttl_min: reservationTtlMin(),
     };
   }
 
+  // 15.12: «Сеть → Обзор» — агрегатор поверх техучёта, аварий, ACS и УТО (своих данных не хранит)
+  const netOverview = createNetOverview(db, {
+    blockedResource: (p) => blockedResource(p as unknown as PortRow), networkPath: (b) => networkPath(b) as never, ontFault, deviceStatus: (s) => deviceStatus(s) as never,
+    checkAddress: (id) => checkAddress(id) as never, faults: () => assurance.faults() as never, workOrders: () => wfm.listWorkOrders() as never, expireDue,
+  });
+
+  // 15.12: конструктор сети — заведение и правка сети через интерфейс техучёта
+  const netEdit = createNetEdit(db, { logEvent, tx: <T>(fn: () => T) => tx(db, fn) });
+  netEditRef = netEdit;
+  // 15.12: «Атлас сети» — карта, карточки, трассировка; те же расчёты, что обзор и техвозможность
+  const atlas = createAtlas(db, { ta: assurance.ta as never, net: netOverview as never, checkAddress: (id) => checkAddress(id), deviceStatus: (s) => deviceStatus(s), faults: () => assurance.faults() as never,
+    logEvent: (c, e) => logEvent(c, e), tx: <T>(fn: () => T) => tx(db, fn), fibers: (c) => netEdit.fibers(c) });
+
   return {
-    checkAddress, findLocation, resolveQr, reservePort, releaseReservation, issueTerminal, confirmInstallation, confirmTerminalReturn,
+    netOverview, atlas, netEdit, checkAddress, connectedAddresses, findLocation, resolveQr, reservePort, releaseReservation, cancelOrder, issueTerminal, confirmInstallation, confirmTerminalReturn,
     submitActivationResult, simulateActivation, registerOrder, getTerminal, getOrderStatus, listTerminals,
     replaceTerminal, simulateNetworkIncident, submitServiceEvent, getCatalog, getEventFeed, busStats, publishOutbox, expireDue,
     tmfGeographicAddress, tmfGeographicLocation, tmfResource, mapObjects,
     tmfService, listTmfServices, createServiceOrder, getServiceOrder, listServiceOrders, processServiceOrders, registerHub, deleteHub, deliverTmf, tmfDeliveryStats, setGeoLocation, confirmSurvey,
     receiveTerminals, transferTerminals, installerStock, inventoryCount, addOlt, stockOverview,
-    deviceStatus, runPing, rebootDevice, simulateDeviceInform, snapshot, wfm, assurance,
+    deviceStatus, runPing, rebootDevice, simulateDeviceInform, snapshot, wfm, assurance, receiveDismantled, diagnoseTerminal,
+    compatibleStockOnt, importTemplate, importPreview, importConfirm, batches, issueBulk, acceptMove, transferToInstaller, returnToWarehouse, moveWarehouse, movesList, personalStock, utoDashboard, utoList, checkOntReplenish,
+    checkSerial, receiveStockMaterials, warehouseMaterials, writeOffTerminal, requestReturn, discrepancies, receiptConditions: () => RECEIPT_CONDITIONS, specCharacteristics, dimensionsOf, tmfStatesOf,
     qualify, demandWithoutCoverage, receiveVisitAppointment, visitRequests, runDueTests,
   };
 }

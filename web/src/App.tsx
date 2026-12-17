@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { DeviceMgmt, deviceLine } from './tr069.tsx';
 import { DICT, PORT_STATE, TERMINAL_STATUS, SERVICE_STATUS, FEASIBILITY, SOURCE, HISTORY_ACTION, eventText, fmt, type Lang } from './i18n.ts';
-import { useLiveSnapshot, useRoute, toHash, type Snap, type Route, type Page } from './useLive.ts';
-import { Emblem, Icon, Wordmark } from './icons.tsx';
+import { useLiveSnapshot, useRoute, toHash, useDemoFilter, setDemoFilter, type DemoFilter, type Snap, type Route, type Page } from './useLive.ts';
+import { Emblem, Icon, Pic3d, Wordmark } from './icons.tsx';
 import qrcode from 'qrcode-generator';
 import { createPortal } from 'react-dom';
 import { LoginScreen, Profile, setPerms, canDo, type User } from './handbook.tsx';
 import { DemoPult, openPultFor } from './pult.tsx';
 import { MapView } from './mapview.tsx';
-import { UtoFlow, UtoActions, PassportActions, ActorChip } from './uto.tsx';
+import { NetOverviewPage } from './netoverview.tsx';
+import { AtlasPage } from './atlasmap.tsx';
+import { NetEditPage } from './netedit.tsx';
+import { PassportActions, ActorChip, UtoPanel } from './uto.tsx';
 import { WorkPage } from './wfm.tsx';
 import { FaultsPage, LimitsPage, UploadsPage, OverviewPage, NoAccess, SchemePage } from './oss.tsx';
 import { canSee, homeOf, navOf, navLabel, MORE_LABEL, NO_ACCESS } from './screens.ts';
@@ -43,7 +46,8 @@ const stamp = (iso?: string | null) => (!iso ? '—' : isToday(iso) ? hm(iso) : 
 const full = (iso?: string | null) => (!iso ? '—' : `${dmy(iso)} ${hm(iso)}`);
 const addrShort = (name?: string) => (name ?? '').replace(/^Демо-ауыл,\s*/, '');
 /** Компактный адрес для таблиц: «Тестовая 25, под. 1». */
-const addrTiny = (name?: string) => addrShort(name).replace(/,\s*ул\.[^,]*,\s*\d+/, '').replace(/^ул\.\s*/, '').replace(', дом ', ' ').replace('подъезд', 'под.');
+// 17.12: адреса начинаются с населённого пункта («с. Маншук, ул. Целинная, 2, подъезд 2») — убираем пункт, улица и дом остаются: «Целинная, 2, под. 2»
+const addrTiny = (name?: string) => addrShort(name).replace(/^(с\.|г\.|пос\.)\s*[^,]+,\s*/, '').replace(/^(ЖК[^,]*),\s*ул\.[^,]*,\s*\d+/, '$1').replace(/^ул\.\s*/, '').replace(', дом ', ' ').replace('подъезд', 'под.');
 export const aptLabel = (lang: Lang, apt?: string | null) => (apt ? (lang === 'kk' ? `${apt}-пәтер` : `кв. ${apt}`) : '');
 const pad2 = (n: number | string) => String(n).padStart(2, '0');
 /** 1 порт, 2 порта, 5 портов */
@@ -92,7 +96,7 @@ function siteHouses(lang: Lang, snap: Snap): SiteHouse[] {
   const groups = new Map<string, SiteHouse>();
   for (const a of snap.addresses) {
     const name = String(a.address.name).replace(/,\s*подъезд\s*\d+$/, '').replace(/^Демо-ауыл,\s*/, '');
-    if (!groups.has(name)) groups.set(name, { key: `H:${name}`, name, short: name.split(',')[0], checked: !!a.address.entrance, sites: [] });
+    if (!groups.has(name)) groups.set(name, { key: `H:${name}`, name, short: name.replace(/^(с\.|г\.|пос\.)\s*[^,]+,\s*/, '') || name, checked: !!a.address.entrance, sites: [] });
     groups.get(name)!.sites.push({
       id: a.address.id,
       label: a.address.entrance ? (lang === 'kk' ? `${a.address.entrance}-кіреберіс` : `Подъезд ${a.address.entrance}`) : (lang === 'kk' ? 'Тексеру қажет' : 'Требует проверки'),
@@ -297,6 +301,18 @@ const Crumbs = ({ items }: { items: Array<{ label: string; to?: Route }> }) => (
 
 /** Встроен в портал DALACOM (биллинг :8787 → /oss/?embed=1): без своей шапки и меню — их даёт портал. */
 const EMBED = typeof window !== 'undefined' && (/[?&]embed=1/.test(location.search) || window.top !== window);
+/** embedded in the portal console and the session is gone (the module restarted, the session expired): the console signs in again and
+ *  reloads this frame; no login form here — the employee is already signed in to the portal */
+function EmbedReauth({ kk }: { kk: boolean }) {
+  useEffect(() => {
+    const ask = () => { try { window.parent.postMessage({ type: 'dalacom-tech-reauth' }, location.origin); } catch { /* not in the portal */ } };
+    ask(); const t = setInterval(ask, 4000);
+    return () => clearInterval(t);
+  }, []);
+  return <div className="a-empty" style={{ padding: 48, textAlign: 'center' }}>{kk ? 'Техникалық есепке қайта қосылып жатырмыз…' : 'Подключаемся к техучёту заново…'}</div>;
+}
+// окна (createPortal в body) тоже получают стиль консоли — иначе они вне .is-embed и остаются в старом виде (14.12)
+if (EMBED) document.body.classList.add('is-embed', 'is-embed-body');
 
 export function App() {
   const { lang, setLang, t } = useLang();
@@ -363,6 +379,8 @@ export function App() {
   const hdr = (title: string, sub: ReactNode, right?: ReactNode) => <Hero title={title} sub={sub} right={right} compact />;
   if (!authReady) return <div className="lg-boot" aria-busy="true"><Emblem className="lg-boot__globe" /></div>;
   setPerms(user);
+  // 15.12: inside the portal console the module never asks for a password — it asks the console to sign in again (single sign-on)
+  if (!user && EMBED && window.top !== window) return <EmbedReauth kk={lang === 'kk'} />;
   if (!user) return <LoginScreen kk={lang === 'kk'} setLang={setLang} onLogin={(u) => { setUser(u); if (route.page === 'login' || !canSee(u.role_id, route.page)) go({ page: homeOf(u.role_id) }); }} />;
 
   return (
@@ -380,7 +398,9 @@ export function App() {
               {route.page === 'faults' && <FaultsPage lang={lang} snap={snap} id={route.id} go={go} header={hdr} />}
               {route.page === 'limits' && <LimitsPage lang={lang} snap={snap} go={go} header={hdr} />}
               {route.page === 'uploads' && <UploadsPage lang={lang} snap={snap} user={user} tab={route.id} go={go} header={hdr} />}
-              {route.page === 'overview' && <OverviewPage lang={lang} snap={snap} header={hdr} />}
+              {route.page === 'overview' && <NetOverviewPage lang={lang} snap={snap} header={hdr} go={go} />}
+              {route.page === 'atlas' && <AtlasPage lang={lang} snap={snap} header={hdr} go={go} id={route.id} />}
+              {route.page === 'netedit' && <NetEditPage lang={lang} snap={snap} header={hdr} go={go} id={route.id} />}
               {route.page === 'main' && <Dispatch t={t} lang={lang} snap={snap} go={go} />}
               {route.page === 'network' && <Atlas t={t} lang={lang} snap={snap} portId={route.id} site={site} setSite={setSite} go={go} flash={flash} />}
               {route.page === 'equipment' && (route.id
@@ -388,7 +408,7 @@ export function App() {
                 : <Registry t={t} lang={lang} snap={snap} go={go} />)}
               {route.page === 'orders' && <Orders t={t} lang={lang} snap={snap} orderId={route.id} go={go} />}
               {route.page === 'log' && <Journal t={t} lang={lang} snap={snap} go={go} />}
-              {route.page === 'map' && <SchemePage lang={lang} header={hdr} live={<MapView snap={snap} />} />}
+              {route.page === 'map' && <SchemePage lang={lang} header={hdr} focus={route.id} live={<MapView snap={snap} focus={route.id} />} />}
               {route.page === 'integration' && <Integration t={t} lang={lang} snap={snap} tab={route.id} go={go} />}
               {route.page === 'profile' && user && <Profile snap={snap} user={user} onLogout={logout} section={route.id}
                 header={<Hero title={lang === 'kk' ? 'Профиль және анықтамалық' : 'Профиль и справочник'} sub={<span>GPON · MVP · TM Forum · {lang === 'kk' ? 'жоба терминдері' : 'термины проекта'}</span>} />} />}
@@ -460,6 +480,7 @@ function Header({ t, lang, setLang, live, snap, onPick }: { t: T; lang: Lang; se
         <div className="header__status">
           <span className={`live ${live ? 'is-on' : ''}`} title={live ? 'MCP → SSE /api/stream' : ''}><i />{live ? t('live_on') : t('live_off')}</span>
           <span className="mode" title={t('mode_hint')}>{t('mode_sim')}</span>
+          <DemoSwitch lang={lang} />
         </div>
         <div className="lang-switch" role="group" aria-label={t('lang_label')}>
           <button type="button" className={`lang-btn ${lang === 'kk' ? 'is-active' : ''}`} aria-pressed={lang === 'kk'} onClick={() => setLang('kk')}>ҚАЗ</button>
@@ -570,7 +591,7 @@ function AttentionList({ t, lang, orders, go }: { t: T; lang: Lang; orders: any[
   const detail = (o: any) => {
     switch (o.work.reason) {
       case 'activation_failed': case 'line_offline': case 'discrepancy': return o.service.reason ?? '';
-      case 'return_pending': return kk ? `${o.terminal.serial} монтажшыда, қоймаға қайтарылмаған` : `Роутер ${o.terminal.serial} у инсталлятора, на склад не вернули`;
+      case 'return_pending': return kk ? `${o.terminal.serial} инсталляторда, қоймаға қайтарылмаған` : `Роутер ${o.terminal.serial} у инсталлятора, на склад не вернули`;
       case 'address_unverified': return kk ? 'Мекенжай РКА-да жоқ, зерттелмеген — порт брондауға болмайды' : 'Адреса нет в РКА, не обследован — порт зарезервировать нельзя';
       case 'network_incident': return o.service.overlays?.find((x: any) => x.type === 'network_incident')?.note ?? '';
       case 'no_free_ports': return kk ? 'ОРК-да бос порт жоқ' : 'В ОРК подъезда нет свободных портов';
@@ -817,6 +838,31 @@ function WhyRed({ t, order, line, devices }: { t: T; order: any; line: any; devi
   );
 }
 
+/** 15.12: шкаф адреса известен по исполнительной схеме — обследование подтверждается из консоли (MCP confirm_survey), ожидающим заказам бронируется порт */
+function SurveyConfirm({ addressId, kk }: { addressId: string; kk: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [res, setRes] = useState<{ ok: boolean; text: string } | null>(null);
+  const run = async () => {
+    setBusy(true); setRes(null);
+    try {
+      const r = await fetch('/api/survey/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ address_id: addressId }) });
+      const j = await r.json();
+      if (!r.ok) { setRes({ ok: false, text: j?.error?.message ?? (kk ? 'Орындалмады' : 'Не получилось') }); return; }
+      const got = (j.reserved ?? []).filter((x: any) => x.ok), bad = (j.reserved ?? []).filter((x: any) => !x.ok);
+      const parts = [kk ? 'Зерттеу расталды.' : 'Обследование подтверждено.'];
+      if (got.length) parts.push((kk ? 'Порт брондалды: ' : 'Порт забронирован: ') + got.map((x: any) => `${x.order_id}${x.port ? ` — порт ${x.port}` : ''}`).join(', ') + '.');
+      if (bad.length) parts.push((kk ? 'Брондалмады: ' : 'Не забронирован: ') + bad.map((x: any) => `${x.order_id} — ${x.error?.message ?? x.error?.code ?? ''}`).join('; '));
+      setRes({ ok: !bad.length, text: parts.join(' ') });
+    } catch { setRes({ ok: false, text: kk ? 'Сервер жауап бермеді' : 'Сервер не ответил' }); }
+    finally { setBusy(false); }
+  };
+  return (<>
+    <button type="button" className="a-btn a-btn--primary a-btn--sm" disabled={busy} onClick={run} data-testid="survey-confirm">
+      <Icon name="check" />{busy ? (kk ? 'Растап жатырмыз…' : 'Подтверждаем…') : (kk ? 'Зерттеуді растау және порт брондау' : 'Подтвердить обследование и забронировать порт')}</button>
+    {res && <p className={res.ok ? 'a-ok' : 'a-warn'} role="status">{res.text}</p>}
+  </>);
+}
+
 function Atlas({ t, lang, snap, portId, site, setSite, go, flash }: { t: T; lang: Lang; snap: Snap; portId?: string; site: string; setSite: (s: string) => void; go: (r: Route) => void; flash: Set<string> }) {
   const kk = lang === 'kk';
   const houses = useHouses(snap);
@@ -905,6 +951,7 @@ function Atlas({ t, lang, snap, portId, site, setSite, go, flash }: { t: T; lang
           </>)}
           <div className="a-survey">
             <div><b>Как снять «Требуется проверка»</b><span>Техник выезжает на адрес, ставит точку GPS и подтверждает обследование: какая ОРК и сколько портов. После этого заказ подключается обычным путём.</span></div>
+            {a.serving_box_id && canDo('confirm_survey') && <SurveyConfirm addressId={a.address.id} kk={kk} />}
             {a.address.id === 'ADDR-MNS-001' && canDo('demoConsole') && <button type="button" className="a-btn a-btn--primary a-btn--sm a-pultbtn" onClick={() => openPultFor('survey')} data-testid="survey-pult"><Icon name="mcp" />Провести обследование через пульт</button>}
           </div>
         </section>
@@ -1129,52 +1176,11 @@ function locationOf(t: T, lang: Lang, tt: any, snap: Snap): { main: string; note
   return { main: `${addrShort(tt.address?.name)}${tt.apartment ? `, ${aptLabel(lang, tt.apartment)}` : ''}`, note: `${tt.box?.name ?? ''} · ${t('port')} ${pad2(tt.port?.number ?? '')}` };
 }
 
-const STATUS_GROUP: Record<string, string> = { in_stock: 'stock', faulty: 'stock', issued: 'field', return_pending: 'field', removed: 'field', installed: 'installed' };
 
-function Registry({ t, lang, snap, go }: { t: T; lang: Lang; snap: Snap; go: (r: Route) => void }) {
-  const [q, setQ] = useState('');
-  const [kind, setKind] = useState('');
-  const [grp, setGrp] = useState('');
-  const base = snap.terminals.filter((x: any) => (!q || x.serial.toLowerCase().includes(q.trim().toLowerCase())) && (!kind || x.kind === kind));
-  const list = base.filter((x: any) => !grp || STATUS_GROUP[x.status] === grp);
-  const cnt = (g: string) => base.filter((x: any) => !g || STATUS_GROUP[x.status] === g).length;
-  return (
-    <>
-      <Hero title={t('ph_equipment')} right={<UtoActions lang={lang} snap={snap} />}
-        stats={<HeroStats label={t('col_status')} value={grp} onChange={setGrp} items={[
-          { v: 'field', n: cnt('field'), label: t('grp_field'), tone: cnt('field') ? 'warn' : undefined },
-          { v: 'stock', n: cnt('stock'), label: t('grp_stock') },
-          { v: 'installed', n: cnt('installed'), label: t('grp_installed') },
-          { v: '', n: cnt(''), label: t('q_all') },
-        ]} />} />
-      <UtoFlow lang={lang} snap={snap} onPick={setGrp} />
-      <div className="a-card a-card--table a-rise">
-        <div className="a-card__bar">
-          <label className="a-search"><Icon name="search" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('search_serial')} aria-label={t('search_serial')} data-testid="serial-search" /></label>
-          <Seg<string> label={t('kind_l')} value={kind} onChange={setKind} items={[{ v: '', label: t('all_kinds') }, { v: 'ONT', label: 'ONT' }, { v: 'WIFI_ROUTER', label: t('kind_WIFI_ROUTER') }, { v: 'MESH', label: t('kind_MESH') }]} />
-        </div>
-        <table className="w-table a-table" data-testid="registry">
-          <thead><tr><th>{t('col_serial')}</th><th>{t('kind_l')}</th><th>{t('col_status')}</th><th>{t('location_now')}</th><th>{t('order')}</th><th className="w-num">{t('changed')}</th></tr></thead>
-          <tbody>
-            {list.map((x: any) => {
-              const loc = locationOf(t, lang, x, snap);
-              return (
-                <tr key={x.serial} onClick={() => go({ page: 'equipment', id: x.serial })} data-serial={x.serial}>
-                  <td><a className="w-mono a-idlink" href={toHash({ page: 'equipment', id: x.serial })} onClick={(e) => e.stopPropagation()}>{x.serial}</a></td>
-                  <td>{t(`kind_${x.kind}`)}</td>
-                  <td><Tag tone={termTone(x.status)}>{TERMINAL_STATUS[lang][x.status]}</Tag></td>
-                  <td>{loc.main}{loc.note && <small className="w-sub">{loc.note}</small>}</td>
-                  <td>{x.order_id ? <span className="w-mono">{x.order_id}</span> : <span className="w-muted">—</span>}</td>
-                  <td className="w-num w-mono w-muted">{stamp(x.updated_at)}</td>
-                </tr>
-              );
-            })}
-            {!list.length && <tr><td colSpan={6} className="w-empty">{t('search_empty')}</td></tr>}
-          </tbody>
-        </table>
-      </div>
-    </>
-  );
+/** 14.12: «Склад и оборудование» — экран по макету: заголовок, склады, показатели, вкладки, плашки неподтверждённых документов, таблица
+ *  с поиском, фильтрами и страницами (web/src/uto.tsx UtoPanel). Прежние баннер, схема «по рукам» и реестр свёрнуты в него. */
+function Registry({ lang, snap }: { t: T; lang: Lang; snap: Snap; go: (r: Route) => void }) {
+  return <UtoPanel lang={lang} snap={snap} />;
 }
 
 function Passport({ t, lang, snap, serial }: { t: T; lang: Lang; snap: Snap; serial: string; go: (r: Route) => void }) {
@@ -1363,7 +1369,7 @@ function OrderDetail({ t, lang, o, snap }: { t: T; lang: Lang; o: any; snap: Sna
 
       <div className="a-res3">
         <section className={`a-card a-res tone-${n.port_state ? portTone(n.port_state) : 'mute'} a-rise`} data-row="port">
-          <div className="a-res__h"><span className="a-res__ico"><Icon name="box" /></span><h3>{t('res_port')}</h3><Tag tone={n.port_state ? portTone(n.port_state) : 'mute'}>{n.port_state ? PORT_STATE[lang][n.port_state] : (o.order_status === 'cancelled' ? t('cancelled_l') : t('not_reserved'))}</Tag></div>
+          <div className="a-res__h"><span className="a-res__ico a-res__ico--pic"><Pic3d name="connector" /></span><h3>{t('res_port')}</h3><Tag tone={n.port_state ? portTone(n.port_state) : 'mute'}>{n.port_state ? PORT_STATE[lang][n.port_state] : (o.order_status === 'cancelled' ? t('cancelled_l') : t('not_reserved'))}</Tag></div>
           {n.port_id ? <>
             <a className="a-res__big w-mono" href={toHash({ page: 'network', id: n.port_id })}>{n.box_name} · {pad2(n.port_number)}</a>
             <div className="a-facts">
@@ -1375,14 +1381,14 @@ function OrderDetail({ t, lang, o, snap }: { t: T; lang: Lang; o: any; snap: Sna
           </> : <p className="a-res__empty">—</p>}
         </section>
         <section className={`a-card a-res tone-${te.status ? termTone(te.status) : 'mute'} a-rise`} data-row="ont">
-          <div className="a-res__h"><span className="a-res__ico"><Icon name="ont" /></span><h3>{t('res_equipment')}</h3><Tag tone={te.status ? termTone(te.status) : 'mute'}>{te.status ? TERMINAL_STATUS[lang][te.status] : t('no_ont')}</Tag></div>
+          <div className="a-res__h"><span className="a-res__ico a-res__ico--pic"><Pic3d name="ont" /></span><h3>{t('res_equipment')}</h3><Tag tone={te.status ? termTone(te.status) : 'mute'}>{te.status ? TERMINAL_STATUS[lang][te.status] : t('no_ont')}</Tag></div>
           {te.serial ? <>
             <span className="a-res__big"><Id v={te.serial} t={t} href={toHash({ page: 'equipment', id: te.serial })} /></span>
             <div className="a-facts"><div><span>{t('installer')}</span><b>{o.no_truck_roll ? t('no_truck_roll') : (installer || '—')}</b></div><div><span>{t('model_l')}</span><b>{term?.model ?? '—'}</b></div>{te.ownership && <div><span>{t('ownership_l')}</span><b>{t(`own_${te.ownership}`)}</b></div>}</div>
           </> : <p className="a-res__empty">—</p>}
         </section>
         <section className={`a-card a-res tone-${svcTone(s.status)} a-rise`} data-row="service">
-          <div className="a-res__h"><span className="a-res__ico"><Icon name="signal" /></span><h3>{t('res_service')}</h3><Tag tone={svcTone(s.status)}>{s.status ? SERVICE_STATUS[lang][s.status] : SERVICE_STATUS[lang].none}</Tag></div>
+          <div className="a-res__h"><span className="a-res__ico a-res__ico--pic"><Pic3d name="drop" /></span><h3>{t('res_service')}</h3><Tag tone={svcTone(s.status)}>{s.status ? SERVICE_STATUS[lang][s.status] : SERVICE_STATUS[lang].none}</Tag></div>
           {s.status ? <>
             <span className="a-res__big">{s.source ? <span data-testid="service-source">{SOURCE[lang][s.source]}</span> : '—'}</span>
             <div className="a-facts">
@@ -1425,7 +1431,7 @@ function QrCode({ value, size = 132 }: { value: string; size?: number }) {
   return (
     <svg className="a-qr" width={size} height={size} viewBox={`-2 -2 ${path.n + 4} ${path.n + 4}`} role="img" aria-label={value} shapeRendering="crispEdges">
       <rect x="-2" y="-2" width={path.n + 4} height={path.n + 4} fill="#fff" />
-      <path d={path.d} fill="#0B1F3A" />
+      <path d={path.d} fill="#0A1F44" />
     </svg>
   );
 }
@@ -1636,4 +1642,12 @@ function Toast({ t, lang, ev, onClose }: { t: T; lang: Lang; ev: any; onClose: (
       </div>
     </div>
   );
+}
+
+/** 14.12: «Все / Рабочие / Демонстрационные» — заявки и наряды; оборудование, сеть и склад не фильтруются */
+function DemoSwitch({ lang }: { lang: Lang }) {
+  const v = useDemoFilter();
+  const kk = lang === 'kk';
+  const items: Array<[DemoFilter, string, string]> = [['all', kk ? 'Барлығы' : 'Все', kk ? 'Барлық өтінімдер мен нарядтар' : 'Все заявки и наряды'], ['work', kk ? 'Жұмыс' : 'Рабочие', kk ? 'Демонстрацияда жасалған өтінімдер ғана' : 'Только заявки, созданные на демонстрации'], ['demo', kk ? 'Демо' : 'Демонстрационные', kk ? 'Сақталған демо-сценарийлер' : 'Сохранённые демонстрационные сценарии']];
+  return <span className="demo-sw" role="group" aria-label={kk ? 'Өтінімдер сүзгісі' : 'Фильтр заявок'}>{items.map(([k, label, hint]) => <button key={k} type="button" className={v === k ? 'is-active' : ''} aria-pressed={v === k} title={hint} onClick={() => setDemoFilter(k)}>{label}</button>)}</span>;
 }

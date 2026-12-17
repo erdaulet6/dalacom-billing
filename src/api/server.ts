@@ -24,11 +24,11 @@ import { registerOss } from './oss-routes.ts';
 import { registerOps } from './ops-routes.ts';
 
 const db = openDb();
-if (isEmpty(db)) resetDemo(db);
+if (isEmpty(db)) resetDemo(db, { prune: true });
 const svc = createService(db);
 const app = express();
 const jsonSmall = express.json({ limit: '100kb' }), jsonPhoto = express.json({ limit: '9mb' });   // фото наряда — data URL до 6 МБ
-app.use((req, res, next) => (req.path === '/api/wfm/upload' || req.path === '/api/oss/uploads' ? jsonPhoto : jsonSmall)(req, res, next));
+app.use((req, res, next) => (req.path === '/api/wfm/upload' || req.path === '/api/oss/uploads' || req.path.startsWith('/api/uto/') ? jsonPhoto : jsonSmall)(req, res, next));   // УТО: файл партии до 5 000+ строк и массовые операции
 
 /* ── Аутентификация интеграций: токен определяет систему, а не тело запроса ── */
 type System = 'network' | 'orders' | 'billing';
@@ -46,7 +46,7 @@ function systemOf(req: Request, allowed: System): System {
 }
 
 const STATUS: Record<string, number> = {
-  VALIDATION_ERROR: 422, ADDRESS_NOT_FOUND: 404, ORDER_NOT_FOUND: 404, INSTALLER_NOT_FOUND: 404, TERMINAL_NOT_FOUND: 404,
+  VALIDATION_ERROR: 422, NOT_ENOUGH_STOCK: 409, BATCH_ALREADY_POSTED: 409, TERMINAL_NOT_OWNED: 403, ADDRESS_NOT_FOUND: 404, ORDER_NOT_FOUND: 404, INSTALLER_NOT_FOUND: 404, TERMINAL_NOT_FOUND: 404,
   PORT_NOT_FOUND: 404, ELEMENT_NOT_FOUND: 404, UNAUTHORIZED: 401, FORBIDDEN: 403, PROFILE_EXCEEDS_ONT: 409, EVENT_CONFLICT: 409,
 };
 const wrap = (fn: (req: Request) => unknown) => (req: Request, res: Response, next: NextFunction) => {
@@ -143,6 +143,19 @@ app.use('/api', (req, res, next) => {
   const path = `/api${req.path}`;
   if (OPEN_API.some((r) => r.test(path)) || sessionOf(req)) { next(); return; }
   res.status(401).json({ ok: false, error: { code: 'UNAUTHORIZED', message: 'Нужно войти в систему.' } });
+});
+
+/* TM Forum REST — только для аутентифицированного потребителя (TMF630 REST Design Guidelines: API защищены, анонимного доступа нет).
+ * Пускаем: токен соседней системы (биллинг, сеть, заказы) или вход сотрудника. Инсталлятор работает через /api/wfm со своими нарядами —
+ * общий реестр нарядов и визитов TMF697/TMF646 с данными абонентов ему не отдаётся (аудит 13.12, приёмочный тест 19). */
+app.use('/tmf-api', (req, res, next) => {
+  const t = tokenOf(req);
+  if (t && TOKENS[t]) { next(); return; }
+  const s = sessionOf(req); const e = s && employeeOf(s);
+  if (e && e.role !== 'installer') { next(); return; }
+  const status = e ? 403 : 401;
+  res.status(status).json({ code: e ? 'FORBIDDEN' : 'UNAUTHORIZED', reason: e ? 'Forbidden' : 'Unauthorized', status: String(status), '@type': 'Error',
+    message: e ? 'Инсталлятору реестр TM Forum недоступен: свои наряды — в приложении инсталлятора.' : 'Нужен токен системы (Authorization: Bearer …) или вход сотрудника.' });
 });
 
 /* ── Пульт демо (только admin): шаги сценария выполняются настоящим MCP-клиентом, как ИИ-агент ── */
@@ -278,7 +291,7 @@ app.post('/api/demo/next', async (req, res, next) => {
 app.post('/api/demo/reset', wrap((req) => {
   requireAdmin(req);
   if (demoBusy) fail('VALIDATION_ERROR', 'Дождитесь окончания шага.');
-  resetDemo(db);
+  resetDemo(db, { prune: true });
   for (const k of Object.keys(demoRuns)) delete demoRuns[k];
   demoLog.length = 0;
   return demoState();
@@ -297,10 +310,37 @@ app.post('/api/geo', async (req, res, next) => {
 });
 
 /* ── УТО: приход, перемещение, выдача, установка, возврат — от имени вошедшего сотрудника (src/api/uto-routes.ts) ── */
-registerUto(app, svc, (req) => { const s = sessionOf(req); return (s && employeeOf(s)) || fail('UNAUTHORIZED', 'Нужно войти в систему.'); });
+registerUto(app, svc, (req) => { const s = sessionOf(req); return (s && employeeOf(s)) || fail('UNAUTHORIZED', 'Нужно войти в систему.'); }, (req) => systemOf(req, 'billing'));
 registerWfm(app, svc, (req) => { const s = sessionOf(req); return (s && employeeOf(s)) || fail('UNAUTHORIZED', 'Нужно войти в систему.'); }, (req) => systemOf(req, 'billing'));
 registerOss(app, svc, (req) => { const s = sessionOf(req); return (s && employeeOf(s)) || fail('UNAUTHORIZED', 'Нужно войти в систему.'); });
 registerOps(app, svc, (req) => { const s = sessionOf(req); return (s && employeeOf(s)) || fail('UNAUTHORIZED', 'Нужно войти в систему.'); }, systemOf);   // техучёт: каталог, TMF652/655, тикеты CRM
+
+/* ── 15.12: «Требуется проверка», а шкаф адреса известен по исполнительной схеме — сотрудник подтверждает обследование из консоли
+   (тот же MCP confirm_survey: новая сеть не создаётся) и, если роль может, бронирует порт ожидающим заказам (reserve_port, наименьший свободный) ── */
+app.post('/api/survey/confirm', async (req, res, next) => {
+  try {
+    const role = roleOf(req);
+    acc.requireFunction(role, 'confirm_survey');
+    const address_id = String(req.body?.address_id ?? '');
+    if (!address_id) fail('VALIDATION_ERROR', 'Укажите address_id.');
+    const a = db.prepare('SELECT id, serving_box_id FROM addresses WHERE id = ?').get(address_id) as { id: string; serving_box_id: string | null } | undefined;
+    if (!a) fail('ADDRESS_NOT_FOUND', `Адрес ${address_id} не найден.`, { address_id });
+    if (!a!.serving_box_id) fail('VALIDATION_ERROR', 'Шкафа этого адреса нет на исполнительной схеме — обследование проводит инсталлятор на месте (число квартир, ОРК, порты).', { address_id });
+    const mcp = await getMcp(role);
+    const s = await mcp.call('confirm_survey', { address_id, note: 'Подтверждено в консоли: шкаф по исполнительной схеме' });
+    if (!s.ok) { res.status(409).json(s.data); return; }
+    const reserved: any[] = [];
+    if (acc.can(role, 'reserve_port')) {
+      const waiting = db.prepare(`SELECT o.id FROM orders o WHERE o.address_id = ? AND o.status = 'new'
+        AND NOT EXISTS (SELECT 1 FROM box_ports p WHERE p.order_id = o.id) ORDER BY o.created_at`).all(address_id) as { id: string }[];
+      for (const o of waiting) {
+        const r = await mcp.call('reserve_port', { order_id: o.id, address_id });
+        reserved.push({ order_id: o.id, ok: r.ok, ...(r.ok ? { port: r.data?.port_number ?? r.data?.number ?? null, port_id: r.data?.port_id ?? null } : { error: r.data?.error }) });
+      }
+    }
+    res.json({ survey: s.data, reserved });
+  } catch (e) { next(e); }
+});
 
 /* ── «Проверить ещё раз» для красной квартиры: повторная активация через MCP (в демо — симулятор) ── */
 app.post('/api/recheck', async (req, res, next) => {
@@ -433,7 +473,7 @@ app.post(`${SO}/serviceOrder`, (req, res, next) => {
 });
 app.get(`${SO}/serviceOrder`, raw((req) => svc.listServiceOrders({ externalId: qs(req.query.externalId), state: qs(req.query.state) })));
 app.get(`${SO}/serviceOrder/:id`, raw((req) => svc.getServiceOrder(String(req.params.id))));
-for (const [base, api] of [[SO, 'serviceOrdering'], [SI, 'serviceInventory']] as const) {
+for (const [base, api] of [[SO, 'serviceOrdering'], [SI, 'serviceInventory'], [`${TMF}/serviceProblemManagement/v5`, 'serviceProblemManagement']] as const) {
   app.post(`${base}/hub`, (req, res, next) => { try { systemOf(req, 'billing'); res.status(201).json(svc.registerHub(api, req.body ?? {})); } catch (e) { next(e); } });
   app.delete(`${base}/hub/:id`, (req, res, next) => { try { systemOf(req, 'billing'); svc.deleteHub(api, String(req.params.id)); res.status(204).end(); } catch (e) { next(e); } });
 }
@@ -460,6 +500,8 @@ app.get(`${acc.TMF_PERM}/permissionSet/:id`, directory((req) => acc.getPermissio
 app.post(`${acc.TMF_PERM}/checkPermission`, (req, res, next) => { try { requireDirectory(req); res.status(201).json(acc.checkPermission(req.body)); } catch (e) { next(e); } });
 app.get(`${acc.TMF_PERM}/checkPermission/:id`, directory((req) => acc.getCheckPermission(String(req.params.id))));
 
+/** 14.12: адреса, где помещение уже на линии с заказом, — биллинг держит у себя этот список, чтобы карта сразу говорила «уже подключён» */
+app.get('/api/integration/connected-addresses', wrap((req) => { systemOf(req, 'billing'); return svc.connectedAddresses(); }));
 app.get('/api/integration/tmf-deliveries', wrap(() => svc.tmfDeliveryStats()));
 
 /* Обработчик заказов и доставка уведомлений слушателям. Токен слушателя — по адресу (DALACOM_LISTENER_TOKENS, JSON {origin: token}). */
@@ -480,6 +522,9 @@ app.post('/api/integration/activation-events', wrap((req) => {
   return svc.submitActivationResult(integ('POST /activation-events', sys), { ...req.body, source: 'stand' });
 }));
 app.post('/api/integration/orders', wrap((req) => svc.registerOrder(integ('POST /orders', systemOf(req, 'orders')), req.body)));
+/** Отмена заказа клиентом (CRM → модуль заказов): каскад по модели оборудования — снять бронь и вернуть ONT на склад либо оставить ONT по адресу.
+ *  Канал DALACOM, тот же, что и регистрация заказа (POST /orders); в TMF641 аналог — задача CancelServiceOrder (целевой контракт). */
+app.post('/api/integration/orders/:id/cancel', wrap((req) => svc.cancelOrder(integ('POST /orders/{id}/cancel', systemOf(req, 'orders')), String(req.params.id), (req.body ?? {}).reason)));
 /* CRM согласовала визит после автотеста без выезда (TMF646 Appointment) → OSS заказывает наряд в WFM (бриф OSS, разд. 10) */
 app.post('/api/integration/visit-appointments', wrap((req) => svc.receiveVisitAppointment(integ('POST /visit-appointments', systemOf(req, 'billing')), req.body ?? {})));
 app.post('/api/integration/service-events', wrap((req) => {

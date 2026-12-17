@@ -23,6 +23,9 @@ const SPECS: Array<[string, string, string, number, number, string, number, numb
     ['geo', 'note', 'photo_after', 'service_ok'], { 'MAT-CONN': 2, 'MAT-PATCH': 1 }],
   ['WS-SURVEY', 'Обследование адреса', 'Найти ОРК и свободный порт, подтвердить техвозможность', 0, 60, 'survey', 4, 72, ['geo', 'photo_after', 'note'], {}],
   ['WS-PLANNED', 'Плановые работы', 'Профилактика, ревизия ОРК', 0, 240, 'fiber_splice', 5, null, ['note'], {}],
+  // 13.12: после отключения ONT DALACOM, поставленный инсталлятором, снимается. Норматив — как у «Замены ONT», SLA не задан (предложение, ждёт решения DALACOM)
+  ['WS-DISMANTLE', 'Демонтаж и возврат оборудования', 'Снять ONT DALACOM после отключения, сверить серийный номер, комплект и состояние, подписать электронный акт', 1, 30, 'ftth_install', 4, null,
+    ['geo', 'scan_ont', 'dismantle', 'signature'], {}],
 ];
 const MATERIALS: Array<[string, string, string, number]> = [
   // id, название, ед., минимальный остаток на руках = на 3 подключения
@@ -61,9 +64,9 @@ export function seedWfm(db: Db, ins: Ins, actor: string) {
   ];
   for (const [i, c, l] of skills) ins('INSERT INTO wfm_skills VALUES(?,?,?,?)', i, c, SK[c], l);
 
-  // Смены 09:00–18:00; сегодняшняя растянута вокруг текущего часа, чтобы демо работало в любое время.
+  // Смены 09:00–18:00 на два месяца вперёд (абонент может записаться и на следующий месяц); сегодняшняя растянута вокруг текущего часа, чтобы демо работало в любое время.
   for (const inst of ['INST-01', 'INST-02', 'INST-03', 'INST-05', 'INST-06']) {
-    for (let d = -1; d <= 4; d++) {
+    for (let d = -1; d <= 62; d++) {
       const s = d === 0 ? Math.min(at(0, 9), T0 - 4 * H) : at(d, 9);
       const e = d === 0 ? Math.max(at(0, 18), T0 + 7 * H) : at(d, 18);
       ins('INSERT INTO wfm_shifts(installer_id, start_at, end_at, type) VALUES(?,?,?,?)', inst, iso(s), iso(e), 'shift');

@@ -150,11 +150,32 @@
       "up_mbps": 300
     },
     {
+      "id": "BB-400",
+      "name": "Интернет 400 Мбит/с",
+      "kind": "tariff",
+      "down_mbps": 400,
+      "up_mbps": 400
+    },
+    {
       "id": "BB-500",
       "name": "Интернет 500 Мбит/с",
       "kind": "tariff",
       "down_mbps": 500,
       "up_mbps": 500
+    },
+    {
+      "id": "BB-600",
+      "name": "Интернет 600 Мбит/с",
+      "kind": "tariff",
+      "down_mbps": 600,
+      "up_mbps": 600
+    },
+    {
+      "id": "BB-700",
+      "name": "Интернет 700 Мбит/с",
+      "kind": "tariff",
+      "down_mbps": 700,
+      "up_mbps": 700
     },
     {
       "id": "BB-1000",
@@ -177,6 +198,10 @@
     }
   ],
   "warehouses": [
+    {
+      "id": "WH-CENTRAL",
+      "name": "Центральный склад"
+    },
     {
       "id": "WH-TEST",
       "name": "Тестовый склад"

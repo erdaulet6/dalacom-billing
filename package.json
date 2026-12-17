@@ -9,6 +9,7 @@
   },
   "scripts": {
     "reset": "tsx src/scripts/reset.ts",
+    "clean-demo": "tsx src/scripts/clean-demo.ts",
     "mcp": "tsx src/mcp/server.ts",
     "api": "tsx src/api/server.ts",
     "build": "vite build",
@@ -21,6 +22,7 @@
     "demo:developer": "tsx src/scripts/demo.ts --scenario developer",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "check": "tsx src/scripts/check.ts",
+    "migrate": "tsx src/scripts/migrate.ts",
     "check:ui": "tsx src/scripts/ui-check.ts",
     "verify": "npm run typecheck && npm run build && npm run check && npm run check:ui"
   },

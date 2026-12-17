@@ -8,12 +8,14 @@
  */
 import { useEffect, useRef, useState, type ReactNode, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Icon } from './icons.tsx';
+import { Icon, Pic3d } from './icons.tsx';
 import { canDo, type User } from './handbook.tsx';
 import { toHash, type Route, type Snap } from './useLive.ts';
 import type { Lang } from './i18n.ts';
 import { useJson, post, ReasonDialog } from './wfm.tsx';
 import { CatalogPanel, ResourceOrdersPanel, ChangeRequestsPanel } from './techacc.tsx';
+import { FaultsDesk } from './faults.tsx';
+import './faults.css';
 
 type H = (title: string, sub: ReactNode, right?: ReactNode) => ReactNode;
 const MONTHS = { ru: ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'],
@@ -79,7 +81,7 @@ const T = {
     connMonth: '{m} қосылды', noVisitShare: 'шығусыз', withVisit: 'монтажбен', ontIdle: 'Қызметсіз ONT', ontIdleSub: 'шығусыз қосуға дайын', limitedN: 'Шектеуде',
     openFaults: 'Ашық апаттар', openFaultsSub: '{n} жаппай · {s} қызмет', inTime: 'Апаттар мерзімінде шешілді', connWeeks: 'Апта бойынша қосылулар', avgConn: 'Қосылудың орташа уақыты',
     coverage: 'Мекенжайларды қамту', portsLoad: 'ОРК шығыстарының бос еместігі', of: '/', outs: 'шығыс', boxes: 'ОРК', olts: 'OLT', poles: 'тірек', ontWhere: 'ONT орналасуы',
-    flatBusy: 'Пәтерлерде қызметпен', flatIdle: 'Пәтерлерде қызметсіз', stock: 'Қоймада', holders: 'Монтажшыларда', broken: 'Ақаулы', probTypes: 'Ай бойынша апаттар түрі', wk: 'а', noData: 'дерек жоқ',
+    flatBusy: 'Пәтерлерде қызметпен', flatIdle: 'Пәтерлерде қызметсіз', stock: 'Қоймада', holders: 'Инсталляторларда', broken: 'Ақаулы', probTypes: 'Ай бойынша апаттар түрі', wk: 'а', noData: 'дерек жоқ',
     catTab: 'Каталог', roTab: 'Ресурсқа тапсырыстар', crTab: 'Жоспарлы жұмыстар', fileX: 'Excel немесе CSV файлы',
     ticketList: 'Абонент өтініштері (CRM)', dup: 'қайталама, байланыстырылды', closeTest: 'Жабу: оператор тест бойынша растады', closeHint: 'Немесе абонент CRM-де растайды — сонда мәселе өзі жабылады',
     falseAlarm: 'Бас тарту: жалған аларм', outOfService: 'жоспарлы жұмыс кезінде', ful: 'Тапсырыстарды орындау', inProg: 'Жұмыстағы тапсырыстар', failHeld: 'Іркіліс немесе тоқтатылған',
@@ -106,7 +108,11 @@ const link = (go: (r: Route) => void, r: Route) => ({ href: toHash(r), onClick: 
 const PST_TONE: Record<string, string> = { acknowledged: 'warn', inProgress: 'info', resolved: 'ok', closed: 'mute', held: 'warn', pending: 'warn', rejected: 'mute', cancelled: 'mute' };
 const SEV_TONE: Record<string, string> = { critical: 'bad', major: 'warn', minor: 'info', warning: 'info', indeterminate: 'mute', cleared: 'ok' };
 
+/** 15.12: «Аварии» — рабочее место диспетчера (faults.tsx): список и карточка на одном экране; прежний список и карточка ниже — для справки и отката */
 export function FaultsPage({ lang, snap, id, go, header }: { lang: Lang; snap: Snap; id?: string; go: (r: Route) => void; header: H }) {
+  return <FaultsDesk lang={lang} snap={snap} id={id} go={go} header={header} />;
+}
+export function FaultsPageLegacy({ lang, snap, id, go, header }: { lang: Lang; snap: Snap; id?: string; go: (r: Route) => void; header: H }) {
   if (id) return <ProblemPage lang={lang} snap={snap} id={id} go={go} header={header} />;
   return <FaultsList lang={lang} snap={snap} go={go} header={header} />;
 }
@@ -244,7 +250,7 @@ function ProblemPage({ lang, snap, id, go, header }: { lang: Lang; snap: Snap; i
               <h3 className="a-h3">{d.zone}</h3>
               <ul>
                 {p.root_cause_resource && <li><a className="os-row" {...link(go, /^DAL-ONT/.test(p.root_cause_resource) ? { page: 'equipment', id: p.root_cause_resource } : { page: 'network' })}>
-                  <span className="os-ico is-bad"><Icon name={/^DAL-ONT/.test(p.root_cause_resource) ? 'ont' : 'odf'} /></span>
+                  {/^DAL-ONT/.test(p.root_cause_resource) ? <span className="os-ico os-ico--pic"><Pic3d name="ont" size={30} /></span> : <span className="os-ico is-bad"><Icon name="odf" /></span>}
                   <span className="os-row__m"><b className="os-row__t w-mono">{p.root_cause_resource}</b><small>{p.affected.map((s: any) => s.order_id ?? s.id).filter(Boolean).join(', ')}</small></span><Icon name="arrow" /></a></li>}
                 <li><a className="os-row" {...link(go, { page: 'map' })}><span className="os-ico"><Icon name="route" /></span><span className="os-row__m"><b className="os-row__t">{d.scheme}</b><small>{d.schemeSub}</small></span><Icon name="arrow" /></a></li>
               </ul>
@@ -483,7 +489,7 @@ export function OverviewPage({ lang, snap, header }: { lang: Lang; snap: Snap; h
   const max = Math.max(1, ...data.weeks.map((w: any) => w.no_visit + w.visit));
   const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
   const avg = (m: number | null) => (m == null ? d.noData : m < 120 ? `${Math.round(m)} ${d.min}` : m < 2880 ? `${(m / 60).toFixed(1).replace('.', ',')} ${d.h}` : `${(m / 1440).toFixed(1).replace('.', ',')} ${lang === 'kk' ? 'күн' : 'дн.'}`);
-  const onts: Array<[string, number, string]> = [[d.flatBusy, o.busy, 'var(--a-brand)'], [d.flatIdle, o.idle, 'var(--a-light)'], [d.stock, o.stock, '#7FB7A0'], [d.holders, o.holders, '#E0A042'], [d.broken, o.broken, '#C02626']];
+  const onts: Array<[string, number, string]> = [[d.flatBusy, o.busy, 'var(--a-brand)'], [d.flatIdle, o.idle, 'var(--a-light)'], [d.stock, o.stock, '#5BAFF9'], [d.holders, o.holders, '#E0A042'], [d.broken, o.broken, '#C02626']];
   const ontMax = Math.max(1, ...onts.map((x) => x[1]));
   const probMax = Math.max(1, data.problem_types.optics + data.problem_types.equipment);
   return (
@@ -524,13 +530,13 @@ export function OverviewPage({ lang, snap, header }: { lang: Lang; snap: Snap; h
               <div key={w.week} className="os-bars__c">
                 <b>{w.no_visit + w.visit}</b>
                 <div className="os-bars__s" style={{ height: `${((w.no_visit + w.visit) / max) * 100}%` }}>
-                  <i style={{ flexGrow: w.visit, background: 'var(--a-brand)' }} /><i style={{ flexGrow: w.no_visit, background: '#7FB7A0' }} />
+                  <i style={{ flexGrow: w.visit, background: 'var(--a-brand)' }} /><i style={{ flexGrow: w.no_visit, background: '#5BAFF9' }} />
                 </div>
                 <small>{d.wk}{w.week}</small>
               </div>
             ))}
           </div>
-          <div className="os-legend"><span><i style={{ background: '#7FB7A0' }} />{d.noVisitShare}</span><span><i style={{ background: 'var(--a-brand)' }} />{d.withVisit}</span></div>
+          <div className="os-legend"><span><i style={{ background: '#5BAFF9' }} />{d.noVisitShare}</span><span><i style={{ background: 'var(--a-brand)' }} />{d.withVisit}</span></div>
           <dl className="os-kv">
             <div><dt>{d.avgConn} · {d.noVisitShare}</dt><dd><b>{avg(data.avg_min.no_visit)}</b></dd></div>
             <div><dt>{d.avgConn} · {d.withVisit}</dt><dd><b>{avg(data.avg_min.visit)}</b></dd></div>
@@ -540,7 +546,7 @@ export function OverviewPage({ lang, snap, header }: { lang: Lang; snap: Snap; h
           <section className="a-card">
             <h3 className="a-h3">{d.coverage}</h3>
             <Hbar l={d.coverage} v={`${pct(c.covered, c.addresses)}%`} w={pct(c.covered, c.addresses)} color="var(--a-brand)" />
-            <Hbar l={d.portsLoad} v={`${pct(c.busy, c.ports)}%`} w={pct(c.busy, c.ports)} color="#1F9E8F" />
+            <Hbar l={d.portsLoad} v={`${pct(c.busy, c.ports)}%`} w={pct(c.busy, c.ports)} color="#1579E6" />
             <small className="w-muted">{c.covered} {d.of} {c.addresses} {d.addresses} · {c.busy} {d.of} {c.ports} {d.outs} · {d.olts} {c.olts} · {d.boxes} {c.boxes} · {d.poles} {c.poles}</small>
           </section>
           <section className="a-card">
@@ -568,9 +574,11 @@ export function NoAccess({ title, text }: { title: string; text: string }) {
 }
 
 /* ═══════════════ 3а. Схема села: 3D-макет Маншук (исполнительная схема ВОЛС) и живая схема из учёта ═══════════════ */
-export function SchemePage({ lang, header, live }: { lang: Lang; header: H; live: ReactNode }) {
+export function SchemePage({ lang, header, live, focus }: { lang: Lang; header: H; live: ReactNode; focus?: string }) {
   const kk = lang === 'kk';
-  const [tab, setTab] = useState<'3d' | 'live'>(() => (localStorage.getItem('dalacom-scheme-tab') === 'live' ? 'live' : '3d'));
+  // переход с фокусом (из «Обзора сети»: ОРК или территория) — сразу живая карта из учёта
+  const [tab, setTab] = useState<'3d' | 'live'>(() => (focus || localStorage.getItem('dalacom-scheme-tab') === 'live' ? 'live' : '3d'));
+  useEffect(() => { if (focus) setTab('live'); }, [focus]);
   const pick = (t: '3d' | 'live') => { setTab(t); localStorage.setItem('dalacom-scheme-tab', t); };
   const seg = (
     <div className="w-seg os-seg--hero" role="group" aria-label={kk ? 'Ауыл сызбасы' : 'Схема села'}>

@@ -25,13 +25,19 @@ export const SETTINGS = {
    */
   get testPauseMs() { return process.env.DALACOM_TEST_STEP_MS ? num('DALACOM_TEST_STEP_MS', 0) : this.testPauseMin * 60_000; },
   /** Через сколько симулятор сети отвечает на активацию (демо-режим): не дольше паузы между попытками. */
-  get simAnswerMs() { return Math.min(num('DALACOM_SIM_ANSWER_MS', 2500), this.testPauseMs); },
+  get simAnswerMs() { return Math.min(num('DALACOM_SIM_ANSWER_MS', 700), this.simPauseMs); },
+  /** Демо: пауза между попытками, когда отвечает симулятор сети (не реальная сеть) — 1,5 с, ответ симулятора 0,7 с (по просьбе 14.12: демо-проверка быстрее).
+   *  Реальная сеть и стенд ждут testPauseMs (2 мин). Переопределяет DALACOM_SIM_PAUSE_MS или общий DALACOM_TEST_STEP_MS. */
+  get simPauseMs() { return process.env.DALACOM_TEST_STEP_MS ? this.testPauseMs : num('DALACOM_SIM_PAUSE_MS', 1500, 0); },
   /** Нет ответа системы дольше 10 минут (предложение) — исключение руководителю полевой службы и оператору. */
   get testAnswerMin() { return num('DALACOM_TEST_ANSWER_MIN', 10); },
 
   /* ── Бронь ресурсов (TMF716; правила OSS 7 и 8) ── */
   /** Ветка «ONT нет» (монтаж): reservationPeriod — 7 дней. Ветка «ONT есть» — на время выполнения заказа (без срока). */
   get reservationDaysInstall() { return num('DALACOM_RESERVATION_DAYS', 7, 0.0007); },
+  /** Бронь времени визита (TMF646 Appointment initialized) от выбора времени в CRM до оформления заказа. ТЕХНИЧЕСКОЕ значение по умолчанию —
+   *  30 минут; утверждённого правила нет (вопрос руководству). После срока время снова свободно, заказ назначается обычным автоназначением. */
+  get slotHoldMin() { return num('DALACOM_SLOT_HOLD_MIN', 30, 1); },
 
   /* ── Автоназначение инсталлятора (бриф WFM, разд. 8.2; README пакета «Что изменилось 08.12» п. 1) ── */
   /** Веса баллов: сложная работа 50/30/20, обычная 60/40 (навык не учитывается). */
@@ -58,6 +64,31 @@ export const SETTINGS = {
   get overusePct() { return num('DALACOM_OVERUSE_PCT', 20); },
   /** Минимальный остаток на руках — на 3 подключения; ниже — заявка на пополнение. */
   get minStockConnections() { return num('DALACOM_MIN_STOCK_CONNECTIONS', 3); },
+  /** Повторная выдача исправного ONT после диагностики через мобильный склад инсталлятора (решение пользователя 14.12): штатный путь,
+   *  только с электронным документом перемещения ДП (инсталлятор принимает его как обычную выдачу). DALACOM_ONT_DIRECT_REUSE=0 — только через склад. */
+  get ontDirectReuse() { return num('DALACOM_ONT_DIRECT_REUSE', 1) === 1; },
+  /** Срок отдельного демонтажа ONT DALACOM (наряд WS-DISMANTLE) — 3 календарных дня от создания наряда: ПРЕДВАРИТЕЛЬНО, решение 14.12.
+   *  Обычное отключение (книга №15) не трогает ONT — срок к нему не относится. */
+  get dismantleSlaDays() { return num('DALACOM_DISMANTLE_SLA_DAYS', 3, 0.0007); },
+
+  /* ── Распределитель по зоне на день (заказчик, 12.12: «привязка инсталлятора к территории на конкретный день»; «предлагаю начать с таких настроек») ── */
+  /** Приоритетный радиус поиска соседних заявок: многоэтажные дома (адрес с подъездом) — 300 м. */
+  get zoneRadiusMkdM() { return num('DALACOM_ZONE_MKD_M', 300, 1); },
+  /** Частный сектор — 700 м. */
+  get zoneRadiusPrivateM() { return num('DALACOM_ZONE_PRIVATE_M', 700, 1); },
+  /** Сельская местность — 2 км (режим rural). */
+  get zoneRadiusRuralM() { return num('DALACOM_ZONE_RURAL_M', 2000, 1); },
+  /** Режим зоны: building — по типу дома (МКД / частный сектор); rural — 2 км; village — небольшое село, всё село одна зона. */
+  /** Соседство в теневом распределителе (решение руководства 13.12): «соседний дом» — до 300 м, «близко» — до 1 км по прямой.
+   *  Значения по умолчанию; для каждого населённого пункта свои — таблица wfm_zone_radius (PUT /api/wfm/zone-radius). */
+  get neighbourRadiusM() { return num('DALACOM_NEIGHBOUR_M', 300, 1); },
+  get nearRadiusM() { return num('DALACOM_NEAR_M', 1000, 1); },
+  get zoneMode(): 'building' | 'rural' | 'village' { const v = process.env.DALACOM_ZONE_MODE; return v === 'rural' || v === 'village' ? v : 'building'; },
+  /** Накануне выезда, например в 20:00, — оптимизация всех маршрутов на завтра (ЧЧ:ММ, местное время). */
+  /** Shadow Mode распределителя (ТЗ 13.12): оптимизация маршрутов только считает рекомендации руководителю, назначения не меняет.
+   *  Выключение (DALACOM_DISPATCH_SHADOW=0) разрешает руководителю вручную применить рекомендации; автоматического применения нет. */
+  get dispatchShadow() { return process.env.DALACOM_DISPATCH_SHADOW !== '0'; },
+  get routesOptimizeAt() { const v = process.env.DALACOM_ROUTES_OPTIMIZE_AT ?? '20:00'; return /^\d{2}:\d{2}$/.test(v) ? v : '20:00'; },
 
   /** Группа для WFM (wfm.ts): срез тех же значений одним объектом. */
   get wfm() {

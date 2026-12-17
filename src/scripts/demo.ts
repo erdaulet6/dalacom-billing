@@ -34,7 +34,7 @@ async function step(title: string) {
 }
 
 const mcp = await (async () => {
-  if (!args.includes('--no-reset')) { const db = openDb(); resetDemo(db); db.close(); }
+  if (!args.includes('--no-reset')) { const db = openDb(); resetDemo(db, { prune: true }); db.close(); }
   return connectMcp({ name: 'dalacom-demo-agent' });
 })();
 

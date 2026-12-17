@@ -1,3 +1,4 @@
+import { DEMO_DUPLICATES, purgeOrders } from './demo-clean.ts';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { type Db, ROOT, tx } from './db.ts';
@@ -35,6 +36,7 @@ interface Seed {
 }
 
 export const TABLES_IN_DELETE_ORDER = [
+  'uto_move_items', 'uto_moves', 'uto_replenishments', 'uto_import_previews', 'uto_batches',
   'oss_visit_requests', 'oss_demand',
   'alarms', 'service_problems', 'whitelist_versions', 'discrepancies', 'doc_uploads',
   'service_tests', 'wfm_exceptions', 'wfm_replenishments', 'wfm_reassignments', 'wfm_absence_requests', 'wfm_shift_marks', 'wfm_profiles', 'wfm_geo_marks', 'wfm_material_moves', 'wfm_material_stock', 'wfm_materials', 'wfm_appointments', 'wfm_assignments', 'wfm_works', 'wfm_work_orders', 'wfm_shifts', 'wfm_skills', 'wfm_work_specs',
@@ -49,17 +51,17 @@ export const unitIdOf = (buildingCode: string, apt: number | string) => `LOC-U-$
 export const entranceIdOf = (buildingCode: string, n: number | string) => `LOC-E-${buildingCode}-${n}`;
 export const qrPayloadOf = (serial: string) => `DALACOM:ONT:${serial}`;
 /** Профиль скорости по названию тарифа (в общей сборке его задаёт продуктовый каталог). */
-export const profileForTariff = (tariff?: string | null) => {
-  const m = String(tariff ?? '').match(/(1000|500|300|200|100)/);
-  return m ? `BB-${m[1]}` : null;
-};
+import { profileForTariff, targetProfileOf } from './profiles.ts';
+export { profileForTariff, targetProfileOf };
 
 type Ins = (sql: string, ...args: Array<string | number | null>) => unknown;
 type Loc = (l: { id: string; parent: string | null; level: string; name: string; full_name: string; rka_id: string | null; origin: string; floor?: number | null;
   number?: string | null; b?: Building | null }) => unknown;
 
 /** Полный сброс к начальному состоянию демо. Выполняется одной транзакцией — дашборд обновится сам. */
-export function resetDemo(db: Db) {
+/** Сброс демо. prune: true — для живого стенда (сервер, npm run reset, пульт, MCP): сидовые дубли сценариев удаляются (14.12),
+ *  без него — полный набор сида для автотестов (check.ts опирается на ORD-0801, ORD-0902, DAL-ONT-002). */
+export function resetDemo(db: Db, opts: { prune?: boolean } = {}) {
   const seed = JSON.parse(readFileSync(resolve(ROOT, 'db/seed.json'), 'utf8')) as Seed;
   const RECEIVED_AT = '2026-11-01T06:00:00.000Z';
   const STOCK_AT = '2026-11-25T06:00:00.000Z';
@@ -251,9 +253,9 @@ export function resetDemo(db: Db) {
     const DAY = 86_400_000;
     const offlineAt = new Date(Date.now() - 5 * DAY - 3 * 3_600_000).toISOString();
     // ORD-0802: ONT не зарегистрирован на OLT — до ACS не доходит ни одного Inform
-    ins('INSERT INTO device_mgmt VALUES(?,?,?,?,?,?)', 'DAL-ONT-007', 0, null, null, 'Ни разу не выходил на связь: ONT не зарегистрирован на OLT', NOW);
+    ins('INSERT INTO device_mgmt(serial, online, last_inform_at, boot_at, note, updated_at) VALUES(?,?,?,?,?,?)', 'DAL-ONT-007', 0, null, null, 'Ни разу не выходил на связь: ONT не зарегистрирован на OLT', NOW);
     // кв. 10 ЖК ул. Целинная, 2: был на связи, потом пропал — в квартире отключили питание (симуляция)
-    ins('INSERT INTO device_mgmt VALUES(?,?,?,?,?,?)', `${piMdu.ont_prefix}10`, 0, offlineAt, shift(offlineAt, -12 * 24 * 60), 'Был на связи и пропал — чаще всего в квартире отключили питание.', NOW);
+    ins('INSERT INTO device_mgmt(serial, online, last_inform_at, boot_at, note, updated_at) VALUES(?,?,?,?,?,?)', `${piMdu.ont_prefix}10`, 0, offlineAt, shift(offlineAt, -12 * 24 * 60), 'Был на связи и пропал — чаще всего в квартире отключили питание.', NOW);
 
     /* ── Подписчики шины (consumer groups соседних команд) ── */
     for (const c of seed.bus_consumers) for (const t of c.topics) ins('INSERT INTO bus_consumers VALUES(?,?,0,?)', c.group, t, NOW);
@@ -266,6 +268,7 @@ export function resetDemo(db: Db) {
     ins(`INSERT INTO events(at, action, channel, actor, summary) VALUES(?, 'demo_reset', 'seed', ?, ?)`, NOW, SEED_ACTOR,
       `Демо-данные загружены: сеть с. Маншук по исполнительной схеме, ЖК ${mdus.map((m) => `${m.street}, д. ${m.number}`).join(' и ')} с ONT в каждой квартире, тестовые заказы на частных домах. ORD-1001 ждёт резерва, ORD-1004 — обследования, DAL-ONT-003 на складе.`);
   });
+  if (opts.prune) tx(db, () => { purgeOrders(db, DEMO_DUPLICATES.orders, DEMO_DUPLICATES.workOrders, 'Демо-стенд без дублей сценариев'); });
 }
 
 /* ───────────── Сеть с. Маншук: db/seed-manshuk.json ───────────── */

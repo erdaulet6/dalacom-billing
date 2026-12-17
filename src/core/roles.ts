@@ -7,8 +7,8 @@ export type RoleId = 'orders' | 'storekeeper' | 'installer' | 'field_lead' | 'en
 
 export const ROLES: Record<RoleId, { name: string; kind: string; does: string; tools: string[] }> = {
   orders: { name: 'Модуль заказов', kind: 'система (CRM)', does: 'принимает заявку, резервирует порт под заказ, отменяет резерв',
-    tools: ['register_order', 'reserve_port', 'release_reservation'] },
-  // Бриф 03 «Кто работает»: склад подтверждает сканом приход партии ONT, выдачу монтажнику и возврат невыданного ONT; только движение оборудования на складе.
+    tools: ['register_order', 'reserve_port', 'release_reservation', 'cancel_order'] },
+  // Бриф 03 «Кто работает»: склад подтверждает сканом приход партии ONT, выдачу инсталлятору и возврат невыданного ONT; только движение оборудования на складе.
   // Перемещение между складами — место хранения (файл 12, разд. 7.4); выдача материалов и сверка остатка — бриф 14 WFM (выдача со склада, сверка остатка).
   storekeeper: { name: 'Склад УТО', kind: 'сотрудник склада', does: 'подтверждает сканом приход партии ONT, выдачу инсталлятору и возврат невыданного ONT на склад; перемещение между складами, выдача материалов, сверка остатка',
     tools: ['issue_terminal', 'confirm_terminal_return', 'receive_terminals', 'transfer_terminals', 'inventory_count', 'issue_materials'] },

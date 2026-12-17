@@ -17,7 +17,7 @@ import { ROLES, isRole, canUse, ownersOf, type RoleId } from '../core/roles.ts';
 const ROLE: RoleId = (() => { const r = process.env.DALACOM_MCP_ROLE ?? 'admin'; return isRole(r) ? r : 'admin'; })();
 
 const db = openDb();
-if (isEmpty(db)) resetDemo(db);
+if (isEmpty(db)) resetDemo(db, { prune: true });
 const svc = createService(db);
 // Фоновые задачи: истечение резервов (TTL) и публикация outbox в шину. Безопасно при нескольких процессах (BEGIN IMMEDIATE).
 const bg = setInterval(() => { try { svc.expireDue(); svc.publishOutbox(); } catch { /* повторим на следующем тике */ } }, 2000);
@@ -85,7 +85,7 @@ server.registerTool('reserve_port', {
   description: 'Атомарно закрепляет за заказом один свободный порт обслуживающей ОРК — с наименьшим номером. Возвращает port_id и номер. '
     + 'Повтор по тому же заказу возвращает тот же порт (idempotent=true). При гонке за последний порт резерв получает только один заказ. '
     + 'Резерв со сроком (reserved_until); выдача ONT снимает срок. '
-    + 'Отказы: ORDER_NOT_FOUND, ADDRESS_NOT_FOUND, ORDER_ADDRESS_MISMATCH, ORDER_CANCELLED, REQUIRES_CHECK, NO_FREE_PORTS, LINE_ALREADY_INSTALLED.',
+    + 'Отказы: ORDER_NOT_FOUND, ADDRESS_NOT_FOUND, ORDER_ADDRESS_MISMATCH, ORDER_CANCELLED, REQUIRES_CHECK, NO_FREE_PORTS, RESOURCE_NOT_AVAILABLE (оборудование заблокировано, выводится или отключено — TMF639), LINE_ALREADY_INSTALLED.',
   inputSchema: { order_id: orderId, address_id: z.string().min(1).describe('ID точки обслуживания, например ADDR-MNS-029'),
     ttl_minutes: z.number().int().min(1).max(43200).optional().describe('Срок брони в минутах, по умолчанию 10080 (7 дней, TMF716 reservationPeriod). По истечении порт освобождается, если ONT не выдан.') },
   annotations: RW,
@@ -104,7 +104,7 @@ server.registerTool('issue_terminal', {
   description: 'Выдаёт ONT со склада инсталлятору под заказ (статус «Выдан инсталлятору»). ONT должен быть в реестре и на складе; '
     + 'один ONT — только один действующий заказ. Повтор с теми же данными не создаёт вторую выдачу. '
     + 'Отказы: TERMINAL_NOT_FOUND, ORDER_NOT_FOUND, INSTALLER_NOT_FOUND, TERMINAL_UNAVAILABLE, ORDER_HAS_OTHER_TERMINAL, ORDER_CANCELLED, INSTALLATION_CONFIRMED, TERMINAL_KIND_NOT_SUPPORTED.',
-  inputSchema: { ont_serial: ontSerial, order_id: orderId, installer_id: installerId, document_ref: z.string().optional().describe('Основание: номер наряда/накладной') },
+  inputSchema: { ont_serial: ontSerial, order_id: orderId, installer_id: installerId, document_ref: z.string().optional().describe('Не нужно: основание — наряд WFM (TMF697) по заказу, подставляется само') },
   annotations: RW,
 }, ({ ont_serial, order_id, installer_id, document_ref }) => run('issue_terminal', (ctx) => svc.issueTerminal(ctx, ont_serial, order_id, installer_id, document_ref)));
 
@@ -115,7 +115,7 @@ server.registerTool('confirm_installation', {
     + 'port_id: ORKSPN-MNS-1-3-P03 (также принимается «ORKSPN-MNS-1-3:3»). Повтор не создаёт вторую запись монтажа. '
     + 'Отказы: PORT_NOT_FOUND, PORT_NOT_RESERVED_FOR_ORDER, TERMINAL_NOT_FOUND, TERMINAL_ORDER_MISMATCH, INSTALLATION_CONFLICT, ORDER_CANCELLED.',
   inputSchema: { order_id: orderId, port_id: z.string().min(1).describe('ID порта шкафа, например ORKSPN-MNS-1-3-P03'), ont_serial: ontSerial,
-    document_ref: z.string().optional().describe('Основание: номер акта монтажа') },
+    document_ref: z.string().optional().describe('Не нужно: основание — наряд WFM (TMF697) по заказу, подставляется само') },
   annotations: RW,
 }, ({ order_id, port_id, ont_serial, document_ref }) => run('confirm_installation', (ctx) => svc.confirmInstallation(ctx, order_id, port_id, ont_serial, document_ref)));
 
@@ -127,6 +127,15 @@ server.registerTool('release_reservation', {
   inputSchema: { order_id: orderId, reason: z.string().optional().describe('Причина отмены (необязательно)') },
   annotations: { ...RW, destructiveHint: true },
 }, ({ order_id, reason }) => run('release_reservation', (ctx) => svc.releaseReservation(ctx, order_id, reason)));
+
+server.registerTool('cancel_order', {
+  title: 'Отменить заказ (каскад по модели оборудования)',
+  description: 'Отмена заказа клиентом из CRM одним каскадом. До монтажа: бронь порта снимается, выданный инсталлятору ONT — «Ожидает возврата на склад», '
+    + 'наряд и визит WFM отменяются. Линия уже закреплена (ONT застройщика в квартире или монтаж подтверждён): ONT остаётся по адресу, линия — в WELCOME-1M. '
+    + 'Повтор по отменённому заказу идемпотентен. Отказ: ORDER_NOT_FOUND.',
+  inputSchema: { order_id: orderId, reason: z.string().optional().describe('Причина отмены (необязательно)') },
+  annotations: { ...RW, destructiveHint: true },
+}, ({ order_id, reason }) => run('cancel_order', (ctx) => svc.cancelOrder(ctx, order_id, reason)));
 
 server.registerTool('confirm_terminal_return', {
   title: 'Подтвердить возврат ONT на склад',
@@ -218,8 +227,12 @@ server.registerTool('submit_service_event', {
     + 'service_terminate + reason (CUSTOMER_REQUEST | NON_PAYMENT | TENANT_CHANGE | HOLD_EXPIRED | RELOCATION) — отключение без выезда: услуга абонента terminated, '
     + 'линия возвращается в Welcome 1 Мбит/с для следующего жильца (порт не освобождается, ONT остаётся в помещении), Wi-Fi сбрасывается на наклейку через ACS; '
     + 'ONT не на связи → сброс при следующем Inform, до этого новый онбординг на нём отклоняется (WIFI_RESET_PENDING). '
+    + 'wifi_config + ssid + password — имя и пароль Wi-Fi абонента на ONT через ACS (TR-069 SetParameterValues): пароль не хранится (только отпечаток для идемпотентности); '
+    + 'ONT не на связи или авария на ветке → ONT_OFFLINE, ничего не применено. '
     + 'Правила задолженности принадлежат биллингу; техучёт применяет профиль и показывает наложение. Идемпотентно по event_id.',
-  inputSchema: { event_id: z.string().min(1), order_id: orderId, type: z.enum(['commercial_block', 'commercial_unblock', 'profile_change', 'service_terminate']),
+  inputSchema: { event_id: z.string().min(1), order_id: orderId, type: z.enum(['commercial_block', 'commercial_unblock', 'profile_change', 'service_terminate', 'wifi_config']),
+    ssid: z.string().max(32).optional().describe('Для wifi_config: имя сети, 1–32 символа'),
+    password: z.string().max(63).optional().describe('Для wifi_config: пароль 8–63 символа; не сохраняется'),
     profile_id: z.string().optional().describe('Для profile_change: ID профиля из каталога'),
     reason: z.enum(['CUSTOMER_REQUEST', 'NON_PAYMENT', 'TENANT_CHANGE', 'HOLD_EXPIRED', 'RELOCATION']).optional().describe('Для service_terminate: причина отключения (по умолчанию CUSTOMER_REQUEST)'),
     source: z.string().nullish(), occurred_at: z.string().nullish() },

@@ -32,7 +32,7 @@ const keyOf = (o: { type: string; id: string }) => `${o.type}:${o.id}`;
  * Карта сети (Leaflet + OpenStreetMap). Точку объекта можно поставить кликом по карте или GPS телефона/ноутбука —
  * сохраняет MCP-инструмент set_geo_location (через API), с источником, точностью и историей.
  */
-export function MapView({ snap }: { snap: Snap }) {
+export function MapView({ snap, focus }: { snap: Snap; focus?: string }) {
   const objects: Obj[] = snap.map?.objects ?? [];
   const history: Array<Record<string, any>> = snap.map?.history ?? [];
   const structures: Structure[] = snap.map?.plant?.structures ?? [];
@@ -138,7 +138,7 @@ export function MapView({ snap }: { snap: Snap }) {
     const g = pendingLayer.current; if (!g) return;
     g.clearLayers();
     if (!pending) return;
-    if (pending.accuracy_m) g.addLayer(L.circle([pending.lat, pending.lon], { radius: pending.accuracy_m, color: '#0A5C3D', weight: 1, fillOpacity: 0.08 }));
+    if (pending.accuracy_m) g.addLayer(L.circle([pending.lat, pending.lon], { radius: pending.accuracy_m, color: '#6C44D9', weight: 1, fillOpacity: 0.08 }));
     g.addLayer(L.marker([pending.lat, pending.lon], { icon: L.divIcon({ className: '', iconSize: [36, 36], iconAnchor: [18, 18], html: '<span class="mk mk--pending">+</span>' }) }));
     map.current?.panTo([pending.lat, pending.lon]);
   }, [pending]);
@@ -149,7 +149,25 @@ export function MapView({ snap }: { snap: Snap }) {
     const pts = objects.filter((o) => o.geo && types.includes(o.type) && (!filter || filter(o))).map((o) => [o.geo!.lat, o.geo!.lon] as [number, number]);
     if (pts.length) map.current?.flyToBounds(L.latLngBounds(pts), { padding: [60, 60], maxZoom: 17, duration: 0.6 });
   };
-  const focus = (o: Obj) => { setSel(keyOf(o)); setPending(null); setMsg(null); if (o.geo) map.current?.flyTo([o.geo.lat, o.geo.lon], 17, { duration: 0.6 }); };
+  const focusOn = (o: Obj) => { setSel(keyOf(o)); setPending(null); setMsg(null); if (o.geo) map.current?.flyTo([o.geo.lat, o.geo.lon], 17, { duration: 0.6 }); };
+  // 15.12: переход из «Обзора сети»: box:<ОРК> — выделить и приблизить; t:<территория> — показать ОРК этой территории
+  const focused = useRef<string | null>(null);
+  useEffect(() => {
+    if (!focus || focused.current === focus || !map.current || !objects.length) return;
+    const [kind, key] = [focus.slice(0, focus.indexOf(':')), focus.slice(focus.indexOf(':') + 1)];
+    if (kind === 'box' || kind === 'building' || kind === 'olt') {
+      const o = objects.find((x) => x.type === kind && x.id === key);
+      if (o) { focused.current = focus; fitted.current = true; setTimeout(() => focusOn(o), 50); }
+      return;
+    }
+    if (kind === 't') {
+      focused.current = focus;
+      fetch(`/api/oss/net-overview?territory=${encodeURIComponent(key)}`).then((r) => r.json()).then((j) => {
+        const pts = (j?.map?.boxes ?? []).map((b: { lat: number; lon: number }) => [b.lat, b.lon] as [number, number]);
+        if (pts.length) { fitted.current = true; map.current?.flyToBounds(L.latLngBounds(pts), { padding: [60, 60], maxZoom: 17, duration: 0.6 }); }
+      }).catch(() => { /* карта остаётся на всей сети */ });
+    }
+  }, [focus, objects]);
 
   const useGps = () => {
     setMsg(null);
@@ -215,7 +233,7 @@ export function MapView({ snap }: { snap: Snap }) {
             <p className="w-muted">Дом, ОРК, OLT или коммутатор — откроется карточка с координатами, источником и историей. Точку можно поставить кликом по карте или GPS.</p>
             <ul className="mp-list">
               {objects.map((o) => (
-                <li key={keyOf(o)}><button type="button" onClick={() => focus(o)} data-pick={keyOf(o)}>
+                <li key={keyOf(o)}><button type="button" onClick={() => focusOn(o)} data-pick={keyOf(o)}>
                   <span className={`mk mk--${o.type} mk--${o.status} mk--sm`}>{GLYPH[o.type]}</span>
                   <span><b>{o.name}</b><small>{TYPE_RU[o.type]}{o.geo ? '' : ' · нет координат'}</small></span>
                 </button></li>

@@ -1,0 +1,100 @@
+/* ═══════════════════════════════════════════════════════════════════════════════════════════════════════
+   Техучёт внутри веб-консоли DALACOM (?embed=1), редизайн 14.12 по референсам заказчика — тот же язык, что у
+   консоли биллинга (web/crm.css там): фон #F7F8FA, белые поверхности, линии #E5E7EB, один фиолетовый #6941C6
+   для главного действия, один StatusBadge (мягкий прямоугольник без точки и рамки, цвет — по смыслу).
+   Подключается последним и действует только в консоли; отдельное приложение модуля (:4000) не меняется.
+   ═══════════════════════════════════════════════════════════════════════════════════════════════════════ */
+.is-embed {
+  --c-paper: #F7F8FA; --c-line: #E5E7EB; --c-line-soft: #F0F1F4; --c-hover: #F4F5F7; --c-ink: #171923; --c-text: #2B2F3A; --c-muted: #5F6675; --c-muted-2: #8A909D;
+  --c-emerald: #6941C6; --c-emerald-hi: #5B34B5; --c-emerald-soft: #F2EFFE; --c-select: #F2EFFE;
+  --c-display: 'Golos Text', system-ui, sans-serif;
+  --brand: #6941C6; --a-dark: #5B34B5; --ink: #171923; --line: #E5E7EB;
+}
+html:has(.is-embed), body:has(.is-embed) { background: #F7F8FA; }
+.is-embed .w-page { font-size: 14px; }
+
+/* заголовки страниц 26–30 px, без тяжёлого начертания */
+.is-embed .a-hero__title, .is-embed .a-hero--compact .a-hero__title, .is-embed .uto-pg__title { font: 600 28px/1.2 var(--c-display) !important; letter-spacing: -.02em; color: var(--c-ink); }
+.is-embed h2, .is-embed .w-card__h, .is-embed .a-card__title { font-family: var(--c-display); font-weight: 600; letter-spacing: -.01em; }
+
+/* поверхности: белые, тонкая линия, без теней и «карточек в карточках» */
+.is-embed .a-card, .is-embed .w-card, .is-embed .uto-pg__kpi, .is-embed .uto-pg__card { border-radius: 12px; border-color: var(--c-line) !important; box-shadow: none !important; }
+.is-embed .a-card .a-card, .is-embed .w-card .w-card { border: 0 !important; padding-left: 0; padding-right: 0; }
+.is-embed .uto-pg__kpi b, .is-embed .a-stats b, .is-embed .wf-stat b { font-weight: 600 !important; font-family: var(--c-display) !important; }
+
+/* вкладки: 15 px, тонкая линия под активной */
+.is-embed .uto-pg__tabs { gap: 4px; }
+.is-embed .uto-pg__tabs button { padding: 10px 12px 11px; border-bottom-width: 2px; font: 500 15px var(--c-display); color: var(--c-muted); }
+.is-embed .uto-pg__tabs button.on { color: var(--c-emerald); border-bottom-color: var(--c-emerald); font-weight: 500; }
+.is-embed .uto-pg__banner { padding: 10px 16px; border-radius: 10px; border-color: #FDE7A9; background: #FFFBEB; font: 500 14px var(--c-display); }
+
+/* кнопки: главная — сплошной фиолетовый, остальные — белые с тонкой рамкой; радиус 8 px, без градиентов и свечения */
+.is-embed .a-btn { border-radius: 8px !important; font-weight: 500 !important; box-shadow: none !important; filter: none !important; }
+.is-embed .a-btn--primary:not(:disabled) { background: var(--c-emerald) !important; border-color: var(--c-emerald) !important; color: #fff !important; }
+.is-embed .a-btn--primary:disabled { background: #E9EAEE !important; border-color: #E9EAEE !important; color: #8A909D !important; cursor: not-allowed; }
+.is-embed .a-btn--primary:hover:not(:disabled) { background: var(--c-emerald-hi) !important; border-color: var(--c-emerald-hi) !important; }
+.is-embed .a-btn--ghost, .is-embed .w-btn { background: #fff !important; border: 1px solid #D9DCE3 !important; color: var(--c-ink) !important; border-radius: 8px; }
+.is-embed .a-btn--ghost:hover, .is-embed .w-btn:hover { background: #F7F7F9 !important; border-color: #C9CDD6 !important; }
+.is-embed .a-btn--ghost .ico, .is-embed .w-btn .ico { color: var(--c-muted); }
+.is-embed .btn-ghost { border-radius: 8px; border: 1px solid #D9DCE3; color: var(--c-ink); font-weight: 500; }
+
+/* таблицы: компактные строки 44–52 px */
+.is-embed .w-table thead th, .is-embed .a-table thead th { height: 40px; background: #FAFAFB !important; color: var(--c-muted); font: 500 12.5px var(--font) !important; }
+.is-embed .w-table tbody td, .is-embed .a-table tbody td { height: 48px; padding-top: 6px; padding-bottom: 6px; border-bottom-color: var(--c-line-soft); }
+.is-embed .uto-pg__sn { font-weight: 500; }
+
+/* поля */
+.is-embed input:not([type=checkbox]):not([type=radio]):not([type=range]), .is-embed select, .is-embed textarea { border-color: #D9DCE3; border-radius: 8px; background-color: #fff; }
+
+/* ═════ StatusBadge ═════ */
+.is-embed .w-tag, .is-embed .w-tag--big, .is-embed .uto-st, .is-embed .pill, .is-embed .pill--big {
+  display: inline-flex !important; align-items: center; gap: 0; height: 23px; padding: 0 9px !important; border: 0 !important; border-radius: 6px !important; box-shadow: none !important;
+  font: 500 12.5px/1 var(--font) !important; letter-spacing: 0; white-space: nowrap; background: #F1F5F9 !important; color: #475569 !important;
+}
+.is-embed .uto-st i, .is-embed .pill i { display: none !important; }
+/* выполнено / установлен / активен / свободен */
+.is-embed .w-tag--ok, .is-embed .uto-st--ok, .is-embed .pill--free { background: #DCFCE7 !important; color: #166534 !important; }
+/* на складе */
+.is-embed .uto-st--brand, .is-embed .uto-st--stock { background: #EDE9FE !important; color: #5B21B6 !important; }
+/* у инсталлятора / занят абонентом */
+.is-embed .uto-st--inst, .is-embed .pill--occupied { background: #DBEAFE !important; color: #1E40AF !important; }
+/* в работе */
+.is-embed .w-tag--info, .is-embed .uto-st--info { background: #E0F2FE !important; color: #075985 !important; }
+/* ожидает подтверждения */
+.is-embed .w-tag--warn, .is-embed .uto-st--warn { background: #FEF3C7 !important; color: #92400E !important; }
+/* зарезервирован */
+.is-embed .uto-st--resv, .is-embed .pill--reserved { background: #E0E7FF !important; color: #3730A3 !important; }
+/* неисправен / ошибка */
+.is-embed .w-tag--bad, .is-embed .uto-st--bad, .is-embed .pill--faulty { background: #FEE2E2 !important; color: #991B1B !important; }
+/* отменён / закрыт / не разварен */
+.is-embed .w-tag--mute, .is-embed .uto-st--mute, .is-embed .pill--notlit, .is-embed .pill--muted { background: #F1F5F9 !important; color: #475569 !important; }
+/* на диагностике */
+.is-embed .uto-st--diag { background: #FFEDD5 !important; color: #9A3412 !important; }
+
+/* поиск: белое поле с тонкой рамкой, без пилюли */
+.is-embed .a-search { height: 40px; border: 1px solid #D9DCE3 !important; border-radius: 8px !important; background: #fff !important; box-shadow: none !important; }
+.is-embed .a-search:focus-within { border-color: #B9A6F0 !important; box-shadow: 0 0 0 3px #EEE9FD !important; }
+.is-embed .a-search input { border: 0 !important; background: transparent !important; box-shadow: none !important; outline: 0; }
+
+/* решение по заказу: без градиентов и теней — плоская мягкая плашка, цвет по смыслу */
+.is-embed .a-card.a-decide .a-decide__reason.is-warn { background: #FFFBEB !important; border-color: #FDE7A9 !important; box-shadow: none !important; }
+.is-embed .a-card.a-decide .a-decide__reason.is-bad { background: #FEF2F2 !important; border-color: #FBD0D0 !important; box-shadow: none !important; }
+.is-embed .a-card.a-decide .a-decide__reason::before { display: none !important; }
+.is-embed .a-card.a-decide .is-warn .a-decide__ico { background: #FEF3C7 !important; color: #92400E; box-shadow: none !important; }
+.is-embed .a-card.a-decide .is-bad .a-decide__ico { background: #FEE2E2 !important; color: #991B1B; box-shadow: none !important; }
+.is-embed .a-h3::before { display: none; }
+.is-embed .a-hero__accent { background: none !important; -webkit-text-fill-color: currentColor; color: inherit; }
+/* без градиентного текста */
+.is-embed .a-shine-text, .is-embed .a-hero__plate-word b { background: none !important; -webkit-text-fill-color: currentColor !important; color: var(--c-ink) !important; animation: none !important; }
+
+/* окна (портал в body): отступы, без дубля заголовка, поля как в консоли */
+body.is-embed-body { padding: 0; }
+.is-embed .u-dlg__box { border-radius: 14px; box-shadow: 0 24px 64px -24px rgba(23, 25, 35, .35); }
+.is-embed .u-dlg__head { padding: 20px 28px 8px; }
+.is-embed .u-dlg__head h2 { font: 600 20px/1.3 var(--c-display); letter-spacing: -.01em; color: var(--c-ink); }
+.is-embed .uto-pg__dlgbody { padding: 8px 28px 24px; gap: 16px; }
+.is-embed .uto-pg__dlgbody > .a-card > .a-h3:first-child { display: none; }   /* то же, что заголовок окна */
+.is-embed .uto-pg__dlgbody textarea { width: 100%; min-height: 72px; padding: 10px 12px; border: 1px solid #D9DCE3; border-radius: 8px; font: 400 14px var(--font); resize: vertical; }
+.is-embed .u-dlg__x { border-radius: 8px; }
+
+.is-embed .uto-pg__dlgbody .a-card { border: 0 !important; padding: 0 !important; background: none; }   /* форма в окне — без второй рамки */
