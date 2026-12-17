@@ -1,12 +1,10 @@
-// Helper — помощник (сетка Dalacom 100 / 300 / 500, решения PO R3, R6, D1 — docs/PRODUCT_CATALOG.md):
-// тариф → срок договора (фиксирует цену, скорость не меняет) → SIM-карты (0–9) → ТВ+ (30 дней бесплатно) → «Ваш выбор».
+// Helper — помощник (решения PO R3, R6, D1 — docs/PRODUCT_CATALOG.md; 17.12 — тарифы из каталога, без зашитой сетки):
+// тариф (любой интернет-тариф в продаже, в т.ч. новый после согласования) → срок договора (фиксирует цену, скорость не меняет) → SIM-карты (0–9) → ТВ+ (30 дней бесплатно) → «Ваш выбор».
 // Всё берётся из каталога TMF620: цены, скорость, сроки предложения (productOfferingTerm[]), лимит SIM, пробный период. Сервер пересчитывает сумму при заказе.
 import { useEffect, useRef, useState } from "react";
-import { api, D, planName, priceOf, tgm as tgc, tgp as tgm } from "./shared.tsx";
+import { api, D, defaultPlan, internetPlans, planName, priceOf, tgm as tgc, tgp as tgm } from "./shared.tsx";
 
-const PLANS = ["100", "300", "500"] as const;
 const TERMS = [0, 12, 24, 36];
-const HIT = "300";
 export const yearsLabel = (y: number) => (y === 0 ? "без договора" : y === 1 ? "1 год" : `${y} года`);
 const YEAR_CARD: Record<number, string> = { 0: "Без договора", 1: "1 год", 2: "2 года", 3: "3 года" };
 export const SIM_ID = "PO-MOB-SIM", TV_ID = "PO-TV-PLUS", BUNDLE_ID = "PO-BNDL-CONV";
@@ -45,20 +43,21 @@ function Money({ minor }: { minor: number }) {
 }
 
 /** onConnect — a standalone Helper with its own «Подключить» button; onChange — inside the checkout (the choice is reported up).
- *  free — the free 1 Mbit/s card is selectable (a preinstalled ONT); initial — the internet offering to start from (PO-DAL300) */
+ *  free — the free 1 Mbit/s card is selectable (a preinstalled ONT); initial — the internet offering to start from (default: the middle plan by speed) */
 export function Builder({ all, onConnect, onChange, free, initial, initialSims, initialTv, initialMonths, initialExtras }: { all: any[]; onConnect?: (s: Sel) => void;
   onChange?: (s: Sel) => void; free?: boolean; initial?: string; initialSims?: number; initialTv?: boolean; initialMonths?: number; initialExtras?: Record<string, number> }) {
   const by = (id: string) => all.find((t) => t.id === id && t.isSellable);
   const bundle = all.find((t) => t.id === BUNDLE_ID);
   const simLim = bundle?.bundle?.find((b: any) => b.id === SIM_ID) ?? { min: 0, max: 0, default: 0 };
   const tvLim = bundle?.bundle?.find((b: any) => b.id === TV_ID);
-  const m = initial?.match(/^PO-DAL(\d+)$/);
-  const [plan, setPlan] = useState<string>(m?.[1] ?? HIT);
+  const plans = internetPlans(all);
+  const m = plans.find((t) => t.id === initial);
+  const [plan, setPlan] = useState<string>(m?.id ?? defaultPlan(all)?.id ?? "");
   const [years, setYears] = useState<number>(initialMonths != null && TERMS.includes(initialMonths) ? TERMS.indexOf(initialMonths) : m ? 0 : 3);
   const [sims, setSims] = useState<number>(initialSims ?? simLim.default ?? 0);
   const [tv, setTv] = useState<boolean>(initialTv ?? !!tvLim?.default);
   const [isFree, setFree] = useState(!!free && initial === "NET-1");
-  const offOf = (p: string) => by(`PO-DAL${p}`);
+  const offOf = (id: string) => by(id);
   /** the terms the offering allows (TMF620 productOfferingTerm[]) */
   const termsOf = (o: any): number[] => o?.termList?.length ? o.termList : [0];
   const base = by("NET-1"), simOpt = by(SIM_ID), tvOpt = by(TV_ID);
@@ -106,6 +105,7 @@ export function Builder({ all, onConnect, onChange, free, initial, initialSims, 
   if (!paid || !offering) return null;
   const pick = <T,>(set: (v: T) => void) => (v: T) => { setFree(false); set(v); };
   const speed = paid.speed ?? 0;
+  const speeds = [...new Set(plans.map((t) => t.speed as number))];
 
   return (
     <section className={`bld card ${isFree ? "bld--off" : ""}`} aria-label="Helper — помощник">
@@ -116,11 +116,11 @@ export function Builder({ all, onConnect, onChange, free, initial, initialSims, 
         <div className={`spd ${free && base ? "spd--4" : ""}`}>
           {free && base && <button type="button" role="radio" aria-checked={isFree} className={`spd__c spd__c--free ${isFree ? "on" : ""}`} onClick={() => setFree(true)}>
             <span className="spd__k">Бесплатно</span><span className="spd__v"><b>1</b><small>Мбит/с</small></span><Meter n={1} of={4} /><span className="spd__s">{planName(base)} · 0 ₸</span></button>}
-          {PLANS.map((p, i) => { const on = !isFree && p === plan; const o = offOf(p); if (!o) return null; return (
-            <button key={p} type="button" role="radio" aria-checked={on} className={`spd__c ${on ? "on" : ""}`} onClick={() => pick(setPlan)(p)}>
-              <span className="spd__k">{p === HIT ? `${planName(o)} · хит` : planName(o)}</span>
+          {plans.map((o) => { const on = !isFree && o.id === plan; return (
+            <button key={o.id} type="button" role="radio" aria-checked={on} className={`spd__c ${on ? "on" : ""}`} onClick={() => pick(setPlan)(o.id)}>
+              <span className="spd__k">{planName(o)}</span>
               <span className="spd__v"><b>{o.speed}</b><small>Мбит/с</small></span>
-              <Meter n={i + 2} of={4} />
+              <Meter n={Math.min(4, speeds.indexOf(o.speed) + 2)} of={4} />
             </button>); })}
         </div>
       </div>

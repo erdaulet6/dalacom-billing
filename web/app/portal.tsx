@@ -8,7 +8,7 @@
  */
 import { useEffect, useState } from "react";
 import { Emblem, Icon } from "../icons.tsx";
-import { api, D, TA, TMF, gridTariffs, priceOf, speedOf, store, TariffPicker, tgm, uid } from "./shared.tsx";
+import { api, D, TA, TMF, gridTariffs, defaultPlan, priceOf, speedOf, store, TariffPicker, tgm, uid } from "./shared.tsx";
 import { ApplePay, OfferText, PasswordInput, PhoneConfirm } from "./connect.tsx";
 import { LoadError, SkeletonBlock, SkeletonCard, SkeletonList } from "./skeleton.tsx";
 
@@ -214,7 +214,7 @@ function Speed({ a, me, ont, onOrdered, onDone, onBack }: { a?: any; me?: { id: 
   const [pay, setPay] = useState(false);
   const [done, setDone] = useState(false);
   const [key] = useState(uid);
-  useEffect(() => { api("GET", `${D}/tariffs`).then((x: any[]) => { const g = gridTariffs(x).filter((y) => y.category === "Интернет"); setTariffs(g); setT(g.find((y) => y.id === "PO-DAL300") ?? g[0]); }); }, []);
+  useEffect(() => { api("GET", `${D}/tariffs`).then((x: any[]) => { const g = gridTariffs(x).filter((y) => y.category === "Интернет"); setTariffs(g); setT(defaultPlan(x) ?? g[0]); }); }, []);
   const free = !a || !a.products?.[0]?.price;
   const payNow = async () => {
     if (!a) {   // R2: no free tariff — TMF622 selfInstall order on the chosen tariff (prepaid: switched on by the payment below)

@@ -18,7 +18,7 @@ import { houseLabel, toLatLon, toXY, useVpts } from "./vmap.tsx";
 import { Map3D, type Map3DApi } from "./map3d.tsx";
 import { freeOnt } from "./portal.tsx";
 import { deviceToken, QuickLoginOffer, StepUp } from "./identity.tsx";
-import { api, ApiError, appToken, goHome, D, TA, TMF, addDays, DayMon, dd, gridTariffs, initials, MGEN, MONTHS, MONTHS_FULL, planName, priceOf, QrSvg, slotLabel, speedOf, tg, tgm, tgp, toTop, uid, wdOf } from "./shared.tsx";
+import { api, ApiError, appToken, goHome, D, TA, TMF, addDays, DayMon, dd, gridTariffs, defaultPlan, initials, MGEN, MONTHS, MONTHS_FULL, planName, priceOf, QrSvg, slotLabel, speedOf, tg, tgm, tgp, toTop, uid, wdOf } from "./shared.tsx";
 import { OFFER_PDF, OfferScreen } from "./offer.tsx";
 import { ConnectionCard } from "./connection.tsx";
 import { Appear, LoadError, Skeleton, SkeletonAvatar, SkeletonBlock, SkeletonCalendar, SkeletonCard, SkeletonSlots, SkeletonText } from "./skeleton.tsx";
@@ -141,7 +141,7 @@ export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOn
     api("GET", `${D}/tariffs`).then((t: any[]) => {
       const g = gridTariffs(t);
       setAllT(t);
-      setTariff(g.find((x) => x.id === preTariff) ?? g.find((x) => x.id === "PO-DAL300") ?? g[0]);
+      setTariff(g.find((x) => x.id === preTariff) ?? defaultPlan(t) ?? g[0]);
     });
     if (preOnt) scanned(preOnt);
     else if (preAddr) api("GET", `${TA.address}/${encodeURIComponent(preAddr)}`).then((a) => pick(a, true), () => undefined);

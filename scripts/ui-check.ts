@@ -180,9 +180,10 @@ async function smsConfirm(p: any, phone: string) {
   await p.locator(".cx__more").click();
   const cards = (await p.locator(".spd__c").allInnerTexts()).join(" ").replace(/\s/g, "");
   ok(/100Мбит\/с/.test(cards) && /300Мбит\/с/.test(cards) && /500Мбит\/с/.test(cards) && !/₸/.test(cards), "приложение: карточки Dalacom 100 / 300 / 500 — только скорость, без цен");
-  const plan = (i: number) => p.locator(".spd__c:not(.spd__c--free)").nth(i).click();
+  // 17.12: the cards come from the catalog (every internet tariff on sale), so a card is picked by its name, not by its place
+  const plan = (name: string) => p.locator(".spd__c:not(.spd__c--free)", { hasText: name }).first().click();
   const simsTo = async (n: number) => { for (let k = 0; k < 10; k++) { const cur = Number(/(\d+)/.exec(await p.locator(".simst__v").innerText())?.[1] ?? 0); if (cur === n) return; await p.locator(".simst__b").nth(cur < n ? 1 : 0).click(); } };
-  await plan(2);
+  await plan("Dalacom 500");
   await p.locator(".seg4--cards button", { hasText: "3 года" }).click();
   ok((await p.locator(".seg4--cards button.on").innerText()).includes("цена фиксирована") && (await p.locator(".bld__sum").innerText()).includes("500 Мбит/с"), "приложение: Dalacom 500 на 3 года — цена фиксирована, скорость та же 500 Мбит/с (R6)");
   if (!(await p.locator(".tvopt.on").count())) await p.locator(".tvopt").click();
@@ -192,7 +193,7 @@ async function smsConfirm(p: any, phone: string) {
   ok((await p.locator(".bld__p").innerText()).replace(/\s/g, "").includes("9389₸"), "приложение: помощник по акции — 4 999 + SIM 2 890 + ТВ+ 1 500 = 9 389 ₸ первые 3 мес");
   ok((await p.locator(".bld__sum").innerText()).replace(/\s/g, "").includes("С4-гомесяца—14389₸"), "приложение: с 4-го месяца — 14 389 ₸");
   ok((await p.locator(".bld__sum").innerText()).replace(/\s/g, "").includes("Первыймесяц—7889₸"), "приложение: первый месяц без ТВ+ и по акции — 7 889 ₸");
-  await plan(1);
+  await plan("Dalacom 300");
   await p.locator(".tvopt").click();
   await simsTo(3);
   ok((await p.locator(".bld__sum").innerText()).replace(/\s/g, "").includes("SIM-карты3"), "приложение: помощник — мобильная связь, SIM-карт до 9");
@@ -312,7 +313,7 @@ async function smsConfirm(p: any, phone: string) {
   await p.getByRole("button", { name: "Подключить квартиру 1" }).click();
   ok(await p.locator("#w-pw").count() === 0, "приложение: при подключении по QR пароль Wi-Fi не спрашивается — он с наклейки ONT");
   ok(await p.locator(".spd__c--free").count() === 0 && await p.getByRole("button", { name: /Подключить бесплатно/ }).count() === 0, "приложение: бесплатного тарифа 1 Мбит/с нет (R2) — сразу платный тариф");
-  await p.locator(".spd__c:not(.spd__c--free)").nth(1).click();
+  await p.locator(".spd__c:not(.spd__c--free)", { hasText: "Dalacom 300" }).first().click();
   await p.locator("#c-name").fill("Аружан Тестова");
   ok(await smsConfirm(p, "+7 701 555 66 77"), "приложение: SMS-код при подключении по QR");
   await p.locator(".chk2").last().click();

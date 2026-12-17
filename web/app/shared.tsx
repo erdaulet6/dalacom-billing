@@ -79,12 +79,18 @@ export function QrSvg({ text, size = 168 }: { text: string; size?: number }) {
   );
 }
 
-/** the tariff line (TMF620 category) — what the app sells: Dalacom 100 / 200 / 500; TV+ and SIM are options in the same order */
+/** the tariff line (TMF620 category) — what the app sells: every internet offering on sale in the catalog; TV+ and SIM are options in the same order */
 export const GRID = ["Интернет"] as const;
 export const GRID_SHORT: Record<string, string> = { "Интернет": "Интернет" };
 /** paid, sellable offerings of the grid (Welcome is free and switches on by itself — it is not ordered) */
 /** the storefront: sellable offerings of the grid, without those already withdrawn from sale on a date (TMF620 validFor.endDateTime) */
 export const gridTariffs = (list: any[]) => list.filter((t) => t.isSellable && !t.saleEnds && (GRID as readonly string[]).includes(t.category) && (priceOf(t) ?? 0) > 0);
+/** the internet plans of the Helper, straight from the catalog (17.12, решение PO: без зашитой сетки): every paid internet offering
+ *  on sale with a speed — Dalacom 100/300/500 and any tariff that passed the approval route — slowest first, then cheapest */
+export const internetPlans = (list: any[]) => gridTariffs(list).filter((t) => t.speed && !t.isBundle)
+  .sort((a, b) => a.speed - b.speed || (priceOf(a) ?? 0) - (priceOf(b) ?? 0));
+/** the plan the Helper opens on when nothing was chosen yet: the middle one by speed (no hard-coded id) */
+export const defaultPlan = (list: any[]) => { const p = internetPlans(list); return p[Math.floor((p.length - 1) / 2)]; };
 /** what a bundle adds to the internet: TV, SIM (TMF620 bundledProductOffering without the base offering) */
 export const extrasOf = (t: any): string[] => (t.bundle ?? []).slice(1).map((b: any) => (/SIM/.test(b.name) ? "SIM 30 ГБ" : b.name));
 /** the fixed-term contract of the grid (TMF620 productOfferingTerm) */
