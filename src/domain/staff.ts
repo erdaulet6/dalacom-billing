@@ -153,7 +153,11 @@ function upsertCredential(login: string, principalId: string, kind: "staff" | "s
 
 /** TMF672 documents of the billing roles, the demo staff (TMF632 + TMF669) and the system users; idempotent */
 export function seedStaff() {
-  if (repo.get(...R.psp, pspId("techWork", "read")) && repo.get(...R.ps, "PS-demo") && one("SELECT 1 FROM credential WHERE login='montazh6'") && repo.get(...P.individual, "IND-admin")?.givenName === "Admin") return false;
+  // a working database seeded before new staff or rights were added (e.g. the catalog approvers product, fin, lawyer, boss-comm) gets them on start
+  const hasLogin = (login: string) => !!one("SELECT 1 FROM credential WHERE login=?", login);
+  const complete = STAFF.every((s) => hasLogin(s.login)) && Object.keys(FUNCTIONS).every((fn) => repo.get(...R.psp, pspId(fn)))
+    && Object.keys(READS).every((fn) => repo.get(...R.psp, pspId(fn, "read")));
+  if (complete && repo.get(...R.ps, "PS-demo") && repo.get(...P.individual, "IND-admin")?.givenName === "Admin") return false;
   const now = clock.nowUtc();
   const since = { startDateTime: "2026-01-01T00:00:00.000Z" };   // fixed: the simulated business date may go back to the demo months
   const opts = { silent: true };
@@ -184,7 +188,7 @@ export function seedStaff() {
       user: { role: JOBS[s.job].name, securityPrincipal: { id: `PR-${s.login}`, href: ref(P.partyRole, `PR-${s.login}`).href, name: JOBS[s.job].name, partyId: party.id, partyName: name, "@type": "PartyRoleRef", "@referredType": "PartyRole" }, "@type": "RelatedSecurityPrincipal" },
       granter, permissionSetSpecification: setRef(s.job), permission: permissions(s.job), "@type": "PermissionSet",
     }, opts);
-    upsertCredential(s.login, `PR-${s.login}`, "staff", s.password);
+    if (!hasLogin(s.login)) upsertCredential(s.login, `PR-${s.login}`, "staff", s.password);   // an existing employee keeps the password
   }
   for (const s of SYSTEMS) {
     repo.upsert(...R.ps, {
