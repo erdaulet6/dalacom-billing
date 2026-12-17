@@ -194,6 +194,9 @@ const SPEC_CHARS: [string, string, string][] = [
   ["accessMode", "string", "Режим доступа (спецификация 1.2.1, №1, №16): full — полный | minimal — 1 Мбит/с ко всему интернету, белый список без ограничения скорости; меняется заказом TMF622 modify, продукт остаётся active"],
 ];
 
+/** 17.12: каталог по решениям PO 15.12 для переноса на работающий биллинг (src/domain/catalogMigration.ts): определения и сам посев */
+export const catalogDefinition = () => TARIFFS.map((t) => ({ id: t.id, status: t.status ?? "Launched", retireOn: t.retireOn ?? null }));
+export { seedCatalog };
 function seedCatalog() {
   // TMF651: the template of the contract every connection is signed by — the DALACOM public offer (its text is approved by the lawyer)
   repo.upsert("TMF651", "/agreementSpecification", {

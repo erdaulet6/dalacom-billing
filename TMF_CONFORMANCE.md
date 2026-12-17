@@ -1,6 +1,6 @@
 # TMF_CONFORMANCE — DALACOM BSS/OSS Billing
 
-Матрица соответствия TM Forum Open API. Документ сгенерирован командой `npm run conformance` 2026-12-11 05:44 UTC по фактическим результатам; разделы проверки схем, официального CTK и сертификации описаны отдельно.
+Матрица соответствия TM Forum Open API. Документ сгенерирован командой `npm run conformance` 2026-12-17 08:01 UTC по фактическим результатам; разделы проверки схем, официального CTK и сертификации описаны отдельно.
 
 **Итог:** 438/438 операций дали ожидаемый ответ на проверочном прогоне; автотесты: 85 пройдено, 0 не пройдено; официальный CTK: TMF666 1363/1363, TMF678 552/552, TMF676 91/91, TMF654 509/509, TMF620 2051/2051, TMF637 237/237, TMF622 81/81, TMF681 749/749, TMF632 616/616, TMF669 298/298, TMF629 150/150. Сертификация TM Forum не проводилась.
 
@@ -75,9 +75,9 @@ ODA-компоненты (архитектура): TMFC024 BillingAccountManagem
 | listener | POST | `/listener/productSpecificationAttributeValueChangeEvent` | listenToProductSpecificationAttributeValueChangeEvent | Реализовано: хранение по спецификации | 201 | ✔ 201 | — | conformance: probe |
 | listener | POST | `/listener/productSpecificationStateChangeEvent` | listenToProductSpecificationStateChangeEvent | Реализовано: хранение по спецификации | 201 | ✔ 201 | — | conformance: probe |
 | listener | POST | `/listener/productSpecificationDeleteEvent` | listenToProductSpecificationDeleteEvent | Реализовано: хранение по спецификации | 201 | ✔ 201 | — | conformance: probe |
-| catalog | GET | `/catalog` | listCatalog | Реализовано: хранение по спецификации | 200 | ✔ 200 | ✔ Catalog ×1 | conformance: probe |
-| category | GET | `/category` | listCategory | Реализовано: хранение по спецификации | 200 | ✔ 200 | ✔ Category ×1 | conformance: probe |
-| productOffering | GET | `/productOffering` | listProductOffering | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ ProductOffering ×46 | tmf-schema: TMF620 /productOffering; tmf-schema: архивный тариф не подключается |
+| catalog | GET | `/catalog` | listCatalog | Реализовано: хранение по спецификации | 200 | ✔ 200 | ✔ Catalog ×2 | conformance: probe |
+| category | GET | `/category` | listCategory | Реализовано: хранение по спецификации | 200 | ✔ 200 | ✔ Category ×5 | conformance: probe |
+| productOffering | GET | `/productOffering` | listProductOffering | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ ProductOffering ×37 | tmf-schema: TMF620 /productOffering; tmf-schema: архивный тариф не подключается |
 | productOfferingPrice | GET | `/productOfferingPrice` | listProductOfferingPrice | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ ProductOfferingPrice ×44 | proration: новая версия цены не меняет счёт; tmf-schema: TMF620 /productOfferingPrice |
 | productSpecification | GET | `/productSpecification` | listProductSpecification | Реализовано: хранение по спецификации | 200 | ✔ 200 | ✔ ProductSpecification ×13 | conformance: probe |
 | importJob | GET | `/importJob` | listImportJob | Реализовано: хранение по спецификации | 200 | ✔ 200 | ✔ ImportJob ×1 | conformance: probe |
@@ -157,7 +157,7 @@ ODA-компоненты (архитектура): TMFC024 BillingAccountManagem
 | listener | POST | `/listener/individualAttributeValueChangeEvent` | listenToIndividualAttributeValueChangeEvent | Реализовано: хранение по спецификации | 201 | ✔ 201 | — | conformance: probe |
 | listener | POST | `/listener/individualStateChangeEvent` | listenToIndividualStateChangeEvent | Реализовано: хранение по спецификации | 201 | ✔ 201 | — | conformance: probe |
 | listener | POST | `/listener/individualDeleteEvent` | listenToIndividualDeleteEvent | Реализовано: хранение по спецификации | 201 | ✔ 201 | — | conformance: probe |
-| individual | GET | `/individual` | listIndividual | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ Individual ×30 | order-to-cash: TM Forum поток приложения; CTK TMF632 |
+| individual | GET | `/individual` | listIndividual | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ Individual ×34 | order-to-cash: TM Forum поток приложения; CTK TMF632 |
 | organization | GET | `/organization` | listOrganization | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ Organization ×4 | CTK TMF632 |
 | individual | GET | `/individual/{id}` | retrieveIndividual | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ Individual | order-to-cash: TM Forum поток приложения; CTK TMF632 |
 | organization | GET | `/organization/{id}` | retrieveOrganization | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ Organization | CTK TMF632 |
@@ -341,7 +341,7 @@ ODA-компоненты (архитектура): TMFC024 BillingAccountManagem
 | listener | POST | `/listener/partyRoleAttributeValueChangeEvent` | listenToPartyRoleAttributeValueChangeEvent | Реализовано: хранение по спецификации | 201 | ✔ 201 | — | conformance: probe |
 | listener | POST | `/listener/partyRoleStateChangeEvent` | listenToPartyRoleStateChangeEvent | Реализовано: хранение по спецификации | 201 | ✔ 201 | — | conformance: probe |
 | listener | POST | `/listener/partyRoleDeleteEvent` | listenToPartyRoleDeleteEvent | Реализовано: хранение по спецификации | 201 | ✔ 201 | — | conformance: probe |
-| partyRole | GET | `/partyRole` | listPartyRole | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ PartyRole ×24 | order-to-cash: наряд TMF697 с инсталлятором-PartyRole; CTK TMF669 |
+| partyRole | GET | `/partyRole` | listPartyRole | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ PartyRole ×28 | order-to-cash: наряд TMF697 с инсталлятором-PartyRole; CTK TMF669 |
 | partyRole | GET | `/partyRole/{id}` | retrievePartyRole | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ PartyRole | order-to-cash: наряд TMF697 с инсталлятором-PartyRole; CTK TMF669 |
 | partyRole | PATCH | `/partyRole/{id}` | patchPartyRole | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ PartyRole | order-to-cash: наряд TMF697 с инсталлятором-PartyRole; CTK TMF669 |
 | partyRole | DELETE | `/partyRole/{id}` | deletePartyRole | Реализовано: бизнес-логика | 204 | ✔ 204 | — | order-to-cash: наряд TMF697 с инсталлятором-PartyRole; CTK TMF669 |
@@ -384,9 +384,9 @@ ODA-компоненты (архитектура): TMFC024 BillingAccountManagem
 | permissionSpecification | POST | `/permissionSpecification` | createPermissionSpecification | Реализовано: бизнес-логика | 201 | ✔ 201 | ✔ PermissionSpecification_RES | access: TMF632 → TMF669 → TMF672 |
 | permissionSpecificationSet | POST | `/permissionSpecificationSet` | createPermissionSpecificationSet | Реализовано: бизнес-логика | 201 | ✔ 201 | ✔ PermissionSpecificationSet_RES | access: TMF632 → TMF669 → TMF672 |
 | checkPermission | GET | `/checkPermission` | listCheckPermission | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ CheckPermission_RES ×1 | access: TMF672 CheckPermission |
-| permissionSet | GET | `/permissionSet` | listPermissionSet | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ PermissionSet_RES ×21 | access: права меняются через TMF672 сразу; access: кассир / бухгалтер / руководитель |
-| permissionSpecification | GET | `/permissionSpecification` | listPermissionSpecification | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ PermissionSpecification_RES ×37 | access: TMF632 → TMF669 → TMF672 |
-| permissionSpecificationSet | GET | `/permissionSpecificationSet` | listPermissionSpecificationSet | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ PermissionSpecificationSet_RES ×16 | access: TMF632 → TMF669 → TMF672 |
+| permissionSet | GET | `/permissionSet` | listPermissionSet | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ PermissionSet_RES ×25 | access: права меняются через TMF672 сразу; access: кассир / бухгалтер / руководитель |
+| permissionSpecification | GET | `/permissionSpecification` | listPermissionSpecification | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ PermissionSpecification_RES ×42 | access: TMF632 → TMF669 → TMF672 |
+| permissionSpecificationSet | GET | `/permissionSpecificationSet` | listPermissionSpecificationSet | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ PermissionSpecificationSet_RES ×20 | access: TMF632 → TMF669 → TMF672 |
 | checkPermission | GET | `/checkPermission/{id}` | retrieveCheckPermission | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ CheckPermission_RES | access: TMF672 CheckPermission |
 | hub | GET | `/hub/{id}` | hubGet | Реализовано: хранение по спецификации | 200 | ✔ 200 | — | conformance: probe |
 | permissionSet | GET | `/permissionSet/{id}` | retrievePermissionSet | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ PermissionSet_RES | access: права меняются через TMF672 сразу; access: кассир / бухгалтер / руководитель |
@@ -445,7 +445,7 @@ ODA-компоненты (архитектура): TMFC024 BillingAccountManagem
 | hub | POST | `/hub` | registerListener | Реализовано: хранение по спецификации | 201 | ✔ 201 | — | conformance: probe |
 | customerBillOnDemand | GET | `/customerBillOnDemand` | listCustomerBillOnDemand | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ CustomerBillOnDemand ×1 | tmf-schema: customerBillOnDemand |
 | customerBill | GET | `/customerBill` | listCustomerBill | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ CustomerBill ×5 | postpaid: все шаги; proration: ручная сверка; tmf-schema: TMF678 /customerBill; tmf-schema: TMF630 ошибки |
-| appliedCustomerBillingRate | GET | `/appliedCustomerBillingRate` | listAppliedCustomerBillingRate | Реализовано: проекция журнала (только чтение) | 200 | ✔ 200 | ✔ AppliedCustomerBillingRate ×10 | proration: подключение 17.01; proration: корректировка; tmf-schema: TMF678 /appliedCustomerBillingRate |
+| appliedCustomerBillingRate | GET | `/appliedCustomerBillingRate` | listAppliedCustomerBillingRate | Реализовано: проекция журнала (только чтение) | 200 | ✔ 200 | ✔ AppliedCustomerBillingRate ×20 | proration: подключение 17.01; proration: корректировка; tmf-schema: TMF678 /appliedCustomerBillingRate |
 | customerBillOnDemand | GET | `/customerBillOnDemand/{id}` | retrieveCustomerBillOnDemand | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ CustomerBillOnDemand | tmf-schema: customerBillOnDemand |
 | customerBill | GET | `/customerBill/{id}` | retrieveCustomerBill | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ CustomerBill | postpaid: все шаги; proration: ручная сверка; tmf-schema: TMF678 /customerBill; tmf-schema: TMF630 ошибки |
 | appliedCustomerBillingRate | GET | `/appliedCustomerBillingRate/{id}` | retrieveAppliedCustomerBillingRate | Реализовано: проекция журнала (только чтение) | 200 | ✔ 200 | ✔ AppliedCustomerBillingRate | proration: подключение 17.01; proration: корректировка; tmf-schema: TMF678 /appliedCustomerBillingRate |

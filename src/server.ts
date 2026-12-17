@@ -26,6 +26,7 @@ import { ensureCrew } from "./domain/revshare.ts";
 import { seedPromotions } from "./domain/seed.ts";
 import { migrateAddresses } from "./domain/places.ts";
 import { migrateIdentities } from "./domain/identity.ts";
+import { migrateCatalogPO } from "./domain/catalogMigration.ts";
 import { repo } from "./engine/repo.ts";
 
 /** Text files of the built front end (console, subscriber app, public site) sent gzipped when the browser accepts it;
@@ -108,6 +109,11 @@ app.use((req, _res, next) => next(new TmfError(404, `No route for ${req.method} 
 app.use(tmfErrorHandler);
 
 await tx(() => { seedStaff(); ensureCrew(); });     // TMF632/TMF669 staff, TMF672 rights, system users (once)
+// 17.12: каталог по решениям PO 15.12 на работающем биллинге (один раз; ничего не удаляется, правки консоли сохраняются)
+await tx(() => {
+  const m = migrateCatalogPO();
+  if (m) console.log(`Каталог PO 15.12: заведено ${m.added.length} (${m.added.filter((x) => /^PO-/.test(x)).join(", ")}), снято с продажи ${m.retired.length}`);
+});
 // TMF671 promotions + their TMF620 discount prices (idempotent): a running billing gets a new promotion without a demo reset
 await tx(() => { if (repo.get("TMF620", "/productOffering", "PO-DAL100")) seedPromotions(); });
 // TMF673 follows the ВПТС scheme of Маншук (11.12): new or renamed addresses are upserted without a demo reset, and records made on
