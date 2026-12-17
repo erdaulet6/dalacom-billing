@@ -4,7 +4,11 @@
  * Everything goes through the standard TMF620 PATCH /productOffering/{id} (merge-patch):
  *   - the author sends a draft for approval:        { "approvalStatus": "pendingReview" }
  *   - an approver adds a visa (the full array + one): { "approval": [...current, { "role": "finance", "decision": "approved" }] }
- *   - the head of the commercial unit retires / rejects: { "lifecycleStatus": "Retired" | "Rejected", "statusReason": "…" }
+ *   - the head of the commercial unit rejects a draft:  { "lifecycleStatus": "Rejected", "statusReason": "…" }
+ *   - retirement of a tariff on sale (решение PO 17.12): the product manager or the head asks
+ *       { "approvalStatus": "pendingRetire", "statusReason": "…", "validFor": { "endDateTime": "…" } }
+ *     → visas finance and technical (records with action "retire") → the head approves (his own request already counts)
+ *     → Retired on that day (or the sale ends on the future date). Until then the tariff stays on sale; a rejection keeps it there.
  *
  * lifecycleStatus [TMF620 User Guide practice]: In study → In design → In test → Launched → Retired → Obsolete; Rejected.
  * approvalStatus and approval[] are Dalacom extensions of ProductOffering (TMF620 v4.1.0 has no approval; TMF_CONFORMANCE.md).
@@ -28,10 +32,14 @@ export const APPROVAL_ROLES: Record<string, { fn: string; label: string }> = {
   head: { fn: "catalogApproveHead", label: "Руководитель коммерческого блока" },
 };
 /** the visas each approval stage waits for */
-const STAGE: Record<string, string[]> = { pendingReview: ["finance", "technical", "legal"], testSale: ["testSale"], pendingFinal: ["head"] };
+const STAGE: Record<string, string[]> = { pendingReview: ["finance", "technical", "legal"], testSale: ["testSale"], pendingFinal: ["head"],
+  pendingRetire: ["finance", "technical"], pendingRetireFinal: ["head"] };
+/** the stages of a retirement request (решение PO 17.12): the tariff stays on sale while they run */
+const RETIRE_STAGES = new Set(["pendingRetire", "pendingRetireFinal"]);
 /** what the console shows */
 export const APPROVAL_STATUS_LABEL: Record<string, string> = {
   draft: "Черновик", pendingReview: "На согласовании", testSale: "Тестовая продажа", pendingFinal: "Ждёт руководителя", approved: "Утверждён", rejected: "Отклонён",
+  pendingRetire: "Снятие с продажи: визы", pendingRetireFinal: "Снятие с продажи: ждёт руководителя",
 };
 /** fields the route itself manages: changing them is not an edit of the offering's content */
 const WORKFLOW = new Set(["approval", "approvalStatus", "lifecycleStatus", "statusReason", "version", "isSellable", "lastUpdate", "statusDate"]);
@@ -53,7 +61,14 @@ export const creatorOf = (id: string): string | undefined =>
   all<any>("SELECT actor FROM journal WHERE ref_type='ProductOffering' AND ref_id=? ORDER BY id LIMIT 1", id)[0]?.actor;
 
 const partyOf = (a: Operator) => ({ id: String((a as any).principalId ?? a.id), name: a.name, role: a.roleName ?? "", login: a.id, "@referredType": "PartyRole" });
-const visasOf = (o: any, version = String(o.version ?? "1")) => (o.approval ?? []).filter((x: any) => String(x.version ?? "1") === version);
+/** the visas of the launch route of a version (retirement records are kept apart: action "retire") */
+const visasOf = (o: any, version = String(o.version ?? "1")) => (o.approval ?? []).filter((x: any) => String(x.version ?? "1") === version && x.action !== "retire");
+/** the records of the open (last) retirement request: from its request record on */
+export function retireRecords(o: any): any[] {
+  const all = (o.approval ?? []) as any[];
+  const start = all.map((x) => x.action === "retire" && x.decision === "submitted").lastIndexOf(true);
+  return start < 0 ? [] : all.slice(start).filter((x) => x.action === "retire");
+}
 /** the people who wrote or sent this offering: they do not approve it */
 const authorsOf = (o: any) => new Set([creatorOf(o.id), ...(o.approval ?? []).filter((x: any) => x.role === "author").map((x: any) => x.party?.login)].filter(Boolean));
 
@@ -109,6 +124,7 @@ function beforePatch(next: any, prev: any, patch: any) {
     return visa(next, prev, a, stage);
   }
   // 2. the author sends the offering for approval
+  if ("approvalStatus" in patch && patch.approvalStatus === "pendingRetire") return retireRequest(next, prev, a, stage, content);
   if ("approvalStatus" in patch) {
     if (content.length) throw bad(422, `Отправка на согласование — отдельным запросом, без правки полей (${content.join(", ")})`, "APPROVAL_STAGE");
     if (is(prev.lifecycleStatus, "Rejected")) throw bad(409, `Тариф «${prev.name}» отклонён окончательно (Rejected, решение E4): на согласование не отправляется — заведите новый`, "APPROVAL_STAGE");
@@ -126,10 +142,7 @@ function beforePatch(next: any, prev: any, patch: any) {
     if (other.length) throw bad(409, `Тариф «${prev.name}» в продаже: менять его содержание нельзя (${other.join(", ")}). Исправление — новое предложение или новая версия цены`, "OFFERING_LOCKED");
     if (content.includes("validFor")) {
       if (next.validFor?.startDateTime !== prev.validFor?.startDateTime) throw bad(409, "Начало продаж опубликованного тарифа не меняется", "OFFERING_LOCKED");
-      requirePermission(APPROVAL_ROLES.head.fn, "Дата снятия тарифа с продажи (решение E4)");
-      const end = next.validFor?.endDateTime ? localDate(new Date(next.validFor.endDateTime)) : undefined;
-      if (end && end < today()) throw bad(422, `Дата снятия с продажи ${end} уже прошла`, "INVALID_DATE");
-      journal(null, "CATALOG", `Тариф «${prev.name}»: продажи ${end ? `до ${end}` : "без даты окончания"} — ${a.name}`, { refType: "ProductOffering", refId: prev.id });
+      throw bad(409, `Тариф «${prev.name}»: дата снятия с продажи задаётся заявкой на снятие (approvalStatus pendingRetire) — её согласуют финансы, техника и руководитель`, "RETIRE_ROUTE");
     }
     if (content.includes("productOfferingPrice")) {
       // E3: a price of a tariff on sale is never added or removed by hand — only a version on the approval route may join it
@@ -162,6 +175,7 @@ function visa(next: any, prev: any, a: Operator, stage: string) {
   if (after.length !== before.length + 1 || JSON.stringify(after.slice(0, before.length)) !== JSON.stringify(before))
     throw bad(422, "approval: передайте весь журнал виз и одну новую запись в конце; прежние записи не меняются", "APPROVAL_HISTORY");
   const e = after[after.length - 1] ?? {};
+  if (RETIRE_STAGES.has(stage)) return retireVisa(next, prev, a, stage, e);
   const role = String(e.role ?? ""), decision = String(e.decision ?? "");
   const r = APPROVAL_ROLES[role];
   if (!r) throw bad(422, `Роль визы «${role}»: ${Object.keys(APPROVAL_ROLES).join(", ")}`, "APPROVAL_ROLE");
@@ -216,16 +230,8 @@ function lifecycle(next: any, prev: any, a: Operator, content: string[]) {
     journal(null, "CATALOG", `Тариф «${prev.name}» отклонён окончательно — ${a.name}: ${next.statusReason}`, { refType: "ProductOffering", refId: prev.id });
     return;
   }
-  if (/^(launched|active)$/i.test(from) && is(to, "Retired")) {
-    requirePermission(APPROVAL_ROLES.head.fn, "Снятие тарифа с продажи (решение E4)");
-    const asked = next.validFor?.endDateTime && next.validFor.endDateTime !== prev.validFor?.endDateTime ? localDate(new Date(next.validFor.endDateTime)) : undefined;
-    if (asked && asked > today()) throw bad(422, `Снять с продажи с будущей даты ${asked}: передайте только validFor.endDateTime, статус Retired ставится в этот день`, "INVALID_DATE");
-    const prevEnd = prev.validFor?.endDateTime ? localDate(new Date(prev.validFor.endDateTime)) : undefined;
-    const end = asked ?? (prevEnd && prevEnd <= today() ? prevEnd : today());
-    Object.assign(next, { isSellable: false, validFor: { ...prev.validFor, endDateTime: localDateTime(end) } });
-    journal(null, "CATALOG", `Тариф «${prev.name}» снят с продажи с ${end} — ${a.name}${next.statusReason ? `: ${next.statusReason}` : ""}. Действующие подписки остаются на своём тарифе и цене`, { refType: "ProductOffering", refId: prev.id });
-    return;
-  }
+  if (/^(launched|active)$/i.test(from) && is(to, "Retired"))
+    throw bad(409, `Тариф «${prev.name}» снимается с продажи по заявке (approvalStatus pendingRetire): визы финансов и техники, затем руководитель коммерческого блока (решение PO 17.12)`, "RETIRE_ROUTE");
   if (is(from, "Retired") && is(to, "Obsolete")) {
     requirePermission(APPROVAL_ROLES.head.fn, "Архивация тарифа");
     const live = repo.list(C.product[0], C.product[1], (p) => p.productOffering?.id === prev.id && !["terminated", "cancelled"].includes(p.status));
@@ -235,6 +241,70 @@ function lifecycle(next: any, prev: any, a: Operator, content: string[]) {
   }
   const hint = /^(in test|launched)$/i.test(to) ? "в тестовую продажу и в продажу тариф переводят визы согласования" : "допустимо: In study → In design; In study / In design → Rejected; Launched → Retired; Retired → Obsolete";
   throw bad(409, `Переход ${step} недопустим: ${hint}`, "LIFECYCLE_TRANSITION");
+}
+
+/* ───────────── retirement of a tariff on sale (решение PO 17.12) ───────────── */
+
+/** the product manager or the head asks to retire a tariff on sale: the date (today or later) and the reason; the tariff keeps selling */
+function retireRequest(next: any, prev: any, a: Operator, stage: string, content: string[]) {
+  if (!can("catalog") && !can(APPROVAL_ROLES.head.fn)) requirePermission(APPROVAL_ROLES.head.fn, "Заявка на снятие тарифа с продажи");
+  if (!/^(launched|active)$/i.test(String(prev.lifecycleStatus))) throw bad(409, `Тариф «${prev.name}» (${prev.lifecycleStatus}) не в продаже — снимать нечего`, "APPROVAL_STAGE");
+  if (RETIRE_STAGES.has(stage)) throw bad(409, `По тарифу «${prev.name}» уже есть заявка на снятие — ${APPROVAL_STATUS_LABEL[stage]}`, "APPROVAL_STAGE");
+  if (stage !== "approved") throw bad(409, `Тариф «${prev.name}» — ${APPROVAL_STATUS_LABEL[stage] ?? stage}: снять с продажи можно только утверждённый тариф`, "APPROVAL_STAGE");
+  const extra = content.filter((k) => k !== "validFor");
+  if (extra.length) throw bad(422, `Заявка на снятие — отдельным запросом: дата (validFor.endDateTime) и причина (statusReason), без правки полей (${extra.join(", ")})`, "APPROVAL_STAGE");
+  if (next.validFor?.startDateTime !== prev.validFor?.startDateTime) throw bad(409, "Начало продаж опубликованного тарифа не меняется", "OFFERING_LOCKED");
+  const reason = String(next.statusReason ?? "").trim();
+  if (!reason) throw bad(422, "Заявка на снятие — с причиной в statusReason", "COMMENT_REQUIRED");
+  const asked = next.validFor?.endDateTime && next.validFor.endDateTime !== prev.validFor?.endDateTime ? localDate(new Date(next.validFor.endDateTime)) : undefined;
+  if (asked && asked < today()) throw bad(422, `Дата снятия с продажи ${asked} уже прошла`, "INVALID_DATE");
+  const on = asked ?? today();
+  const head = can(APPROVAL_ROLES.head.fn, a);
+  const version = String(prev.version ?? "1");
+  // until the head approves, the sale dates do not change: the requested day lives in the request record
+  Object.assign(next, { approvalStatus: "pendingRetire", validFor: prev.validFor, statusReason: reason,
+    approval: [...(prev.approval ?? []), { role: head ? "head" : "author", decision: "submitted", action: "retire", retireOn: on, party: partyOf(a), date: clock.nowUtc(), version, comment: reason }] });
+  journal(null, "APPROVAL", `Тариф «${prev.name}»: заявка на снятие с продажи с ${on} — ${a.name}: ${reason}. Ждёт визы финансов и техники${head ? "" : ", затем руководителя"}`, { refType: "ProductOffering", refId: prev.id });
+}
+
+function retireVisa(next: any, prev: any, a: Operator, stage: string, e: any) {
+  const role = String(e.role ?? ""), decision = String(e.decision ?? "");
+  const r = APPROVAL_ROLES[role];
+  if (!r) throw bad(422, `Роль визы «${role}»: ${Object.keys(APPROVAL_ROLES).join(", ")}`, "APPROVAL_ROLE");
+  if (!["approved", "rejected"].includes(decision)) throw bad(422, "decision: approved | rejected", "APPROVAL_DECISION");
+  if (!STAGE[stage].includes(role))
+    throw bad(409, `Тариф «${prev.name}» — ${APPROVAL_STATUS_LABEL[stage]}: сейчас ждёт визы: ${STAGE[stage].map((x) => APPROVAL_ROLES[x].label).join(", ")}`, "APPROVAL_STAGE");
+  requirePermission(r.fn, `Виза «${r.label}» на снятие с продажи`);
+  const recs = retireRecords(prev), req = recs[0];
+  if (req?.party?.login === a.id) throw bad(403, `Виза «${r.label}»: заявку на снятие подали вы — согласует другой сотрудник (принцип четырёх глаз)`, "FOUR_EYES");
+  const mine = recs.find((x: any) => x.decision !== "submitted" && x.party?.login === a.id);
+  if (mine) throw bad(403, `${a.name} уже поставил визу «${APPROVAL_ROLES[mine.role]?.label ?? mine.role}» на эту заявку: каждую визу ставит другой человек (решение E2)`, "FOUR_EYES");
+  if (recs.some((x: any) => x.role === role && x.decision === "approved")) throw bad(409, `Виза «${r.label}» на эту заявку уже есть`, "APPROVAL_DONE");
+  const comment = String(e.comment ?? "").trim();
+  if (decision === "rejected" && !comment) throw bad(422, "Отказ — с комментарием: почему тариф остаётся в продаже", "COMMENT_REQUIRED");
+  const version = String(prev.version ?? "1");
+  next.approval = [...(prev.approval ?? []), { role, decision, action: "retire", party: partyOf(a), date: clock.nowUtc(), version, ...(comment ? { comment } : {}) }];
+  if (decision === "rejected") {
+    Object.assign(next, { approvalStatus: "approved", statusReason: `Снятие отклонено — ${r.label}: ${comment}` });
+    journal(null, "APPROVAL", `Тариф «${prev.name}»: снятие с продажи отклонено — ${r.label} (${a.name}): ${comment}. Тариф остаётся в продаже`, { refType: "ProductOffering", refId: prev.id });
+    return;
+  }
+  journal(null, "APPROVAL", `Тариф «${prev.name}»: виза «${r.label}» на снятие с продажи — ${a.name}`, { refType: "ProductOffering", refId: prev.id });
+  const got = new Set(retireRecords(next).filter((x: any) => x.decision === "approved").map((x: any) => x.role));
+  const headAsked = req?.role === "head";
+  if (stage === "pendingRetire" && STAGE.pendingRetire.every((x) => got.has(x))) {
+    if (headAsked) retire(next, prev, req, req.party?.name ?? a.name);
+    else next.approvalStatus = "pendingRetireFinal";
+  } else if (stage === "pendingRetireFinal") retire(next, prev, req, a.name);
+}
+
+/** the approved request takes effect: Retired today, or the sale ends on the requested future day (validFor.endDateTime) */
+function retire(next: any, prev: any, req: any, who: string) {
+  const on = String(req?.retireOn ?? today()), reason = String(req?.comment ?? prev.statusReason ?? "");
+  const end = on < today() ? today() : on;
+  Object.assign(next, { approvalStatus: "approved", statusReason: reason, validFor: { ...prev.validFor, endDateTime: localDateTime(end) } });
+  if (end <= today()) Object.assign(next, { lifecycleStatus: "Retired", isSellable: false });
+  journal(null, "CATALOG", `Тариф «${prev.name}» ${end <= today() ? `снят с продажи с ${end}` : `снимается с продажи с ${end}`} — утвердил ${who}${reason ? `: ${reason}` : ""}. Действующие подписки остаются на своём тарифе и цене`, { refType: "ProductOffering", refId: prev.id });
 }
 
 /** after publication: the offering joins its category and, an internet plan, the convergent bundle (PO-BNDL-CONV) */

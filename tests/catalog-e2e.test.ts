@@ -125,8 +125,12 @@ test("сквозной путь нового тарифа: каталог → с
   const ch = ok(await s.post(`${D}/products/${pid}/tariff-change`, { offeringId: "PO-DAL500", effectiveDate: await today() }, as("abon")));
   t.diagnostic(`смена тарифа: ${ch.effective}`);
 
-  // 10. тариф снимают с продажи: новым не продаётся, второй абонент на нём остаётся
-  const ret = ok(await s.patch(`${PC}/productOffering/${id}`, { lifecycleStatus: "Retired", statusReason: "Сквозная проверка" }, as("boss-comm")));
+  // 10. тариф снимают с продажи (решение PO 17.12): заявка продакта → визы финансов и техники → руководитель; новым не продаётся, второй абонент остаётся
+  ok(await s.patch(`${PC}/productOffering/${id}`, { approvalStatus: "pendingRetire", statusReason: "Сквозная проверка" }, as("product")));
+  assert.equal((ok(await s.get(`${D}/tariffs`)) as any[]).find((x) => x.id === id)?.isSellable, true, "пока заявка согласуется, тариф продаётся");
+  await offeringVisa(id, "fin", "finance");
+  await offeringVisa(id, "engineer", "technical");
+  const ret = await offeringVisa(id, "boss-comm", "head");
   assert.equal(ret.isSellable, false);
   assert.equal((ok(await s.get(`${D}/tariffs`)) as any[]).find((x) => x.id === id)?.isSellable, false);
 

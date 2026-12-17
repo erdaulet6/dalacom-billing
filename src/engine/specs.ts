@@ -47,8 +47,8 @@ export const EXTENSIONS: Record<string, Route[]> = {
 export const ATTRIBUTE_EXTENSIONS: Record<string, { coll: string; attribute: string; why: string }[]> = {
   // Dalacom (docs/PRODUCT_CATALOG.md 5.9, 6.3): in TMF620 v4.1.0 ProductOffering there is no approval and no second language
   TMF620: [
-    { coll: "/productOffering", attribute: "approvalStatus", why: "Статус согласования тарифа (draft → pendingReview → testSale → pendingFinal → approved | rejected), отдельно от lifecycleStatus (PRODUCT_CATALOG.md 6.3, Q1); меняет маршрут согласования" },
-    { coll: "/productOffering", attribute: "approval", why: "Журнал виз тарифа: role, decision, party (TMF669 PartyRole), date, version, comment, productOrder (PRODUCT_CATALOG.md 6.3); в TMF620 v4.1.0 согласования нет" },
+    { coll: "/productOffering", attribute: "approvalStatus", why: "Статус согласования тарифа (draft → pendingReview → testSale → pendingFinal → approved | rejected; снятие с продажи: approved → pendingRetire → pendingRetireFinal → approved), отдельно от lifecycleStatus (PRODUCT_CATALOG.md 6.3, Q1); меняет маршрут согласования" },
+    { coll: "/productOffering", attribute: "approval", why: "Журнал виз тарифа: role, decision, party (TMF669 PartyRole), date, version, comment, productOrder, action и retireOn — заявка на снятие с продажи (PRODUCT_CATALOG.md 6.3); в TMF620 v4.1.0 согласования нет" },
     { coll: "/productOffering", attribute: "nameKk", why: "Название тарифа на казахском (Q14, D4); name остаётся русским" },
     { coll: "/productOffering", attribute: "descriptionKk", why: "Описание тарифа на казахском (Q14, D4); description остаётся русским" },
     { coll: "/productOfferingPrice", attribute: "approvalStatus", why: "Статус согласования новой цены опубликованного тарифа (pendingReview → pendingFinal → approved | rejected), решение E3 (PRODUCT_CATALOG.md 7.3)" },

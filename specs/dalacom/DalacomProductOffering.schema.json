@@ -10,8 +10,8 @@
       "properties": {
         "approvalStatus": {
           "type": "string",
-          "enum": ["draft", "pendingReview", "testSale", "pendingFinal", "approved", "rejected"],
-          "description": "Approval stage of the tariff, separate from lifecycleStatus. Only the approval route changes it: the author sends a draft (draft | rejected → pendingReview), visas move it further."
+          "enum": ["draft", "pendingReview", "testSale", "pendingFinal", "approved", "rejected", "pendingRetire", "pendingRetireFinal"],
+          "description": "Approval stage of the tariff, separate from lifecycleStatus. Only the approval route changes it: the author sends a draft (draft | rejected → pendingReview), visas move it further. A tariff on sale may be asked to retire (approved → pendingRetire → pendingRetireFinal → approved with Retired or a sale end date); it stays on sale meanwhile."
         },
         "approval": {
           "type": "array",
@@ -31,6 +31,8 @@
       "required": ["role", "decision", "party", "date", "version"],
       "properties": {
         "role": { "type": "string", "enum": ["author", "finance", "technical", "legal", "testSale", "head"], "description": "Step of the route: author, finance, technical and legal visas, test sale, head of the commercial unit." },
+        "action": { "type": "string", "enum": ["retire"], "description": "The decision is about retiring the tariff from sale, not about launching a version. Absent for the launch route." },
+        "retireOn": { "type": "string", "format": "date", "description": "Retirement request: the day the sale ends (today or later)." },
         "decision": { "type": "string", "enum": ["submitted", "approved", "rejected"] },
         "party": { "$ref": "#/definitions/ApprovalParty" },
         "date": { "type": "string", "format": "date-time" },

@@ -1,7 +1,8 @@
 /**
  * Жизненный цикл и согласование тарифа (docs/PRODUCT_CATALOG.md раздел 6, решения PO E1–E4; src/domain/offeringLifecycle.ts).
  * Всё через TMF620 PATCH /productOffering/{id}: отправка автором, визы финансов / техники / юриста, тестовая продажа
- * (заказ TMF622 канала TEST), утверждение руководителем коммерческого блока; снятие с продажи и отклонение — он же (E4).
+ * (заказ TMF622 канала TEST), утверждение руководителем коммерческого блока; отклонение — он же (E4); снятие с продажи —
+ * заявка продакта или руководителя → визы финансов и техники → руководитель (решение PO 17.12).
  * Приёмка T01 (сквозной путь) — tests/console-plans.test.ts; здесь T03 (разделение прав), T07 (снятие с продажи) и отказы.
  */
 import { test, before, after } from "node:test";
@@ -119,15 +120,36 @@ test("тестовая продажа (E1, 6.5): тариф In test обычны
   assert.deepEqual([fail.lifecycleStatus, fail.approvalStatus], ["In design", "rejected"]);
 });
 
-test("T07 снятие с продажи и отклонение — руководитель коммерческого блока (E4); архив Obsolete — только без действующих подписок", async () => {
+const retire = (id: string, who: string, body: any = {}) => s.patch(`${PC}/productOffering/${id}`, { approvalStatus: "pendingRetire", ...body }, as(who));
+const sellable = async (id: string) => ok(await s.get(`${D}/tariffs`)).find((t: any) => t.id === id).isSellable;
+
+test("T07 снятие с продажи (решение PO 17.12): заявка продакта → визы финансов и техники → руководитель; пока идёт — тариф продаётся; архив Obsolete — без действующих подписок", async () => {
   const id = await draft();
   const pub = await publish(id);
   assert.deepEqual([pub.lifecycleStatus, pub.isSellable], ["Launched", true]);
-  assert.equal(ok(await s.get(`${D}/tariffs`)).find((t: any) => t.id === id).isSellable, true);
+  assert.equal(await sellable(id), true);
   err(await s.patch(`${PC}/productOffering/${id}`, { description: "новое описание" }, as("product")), 409, "OFFERING_LOCKED");
-  err(await s.patch(`${PC}/productOffering/${id}`, { lifecycleStatus: "Retired" }, as("product")), 403, "FORBIDDEN");
-  const ret = ok(await s.patch(`${PC}/productOffering/${id}`, { lifecycleStatus: "Retired", statusReason: "Заменён сеткой 2027" }, as("boss-comm")));
-  assert.deepEqual([ret.lifecycleStatus, ret.isSellable, ret.validFor.endDateTime.slice(0, 10)], ["Retired", false, await today()]);
+  // напрямую не снимает никто, даже руководитель — только заявкой
+  err(await s.patch(`${PC}/productOffering/${id}`, { lifecycleStatus: "Retired", statusReason: "сразу" }, as("boss-comm")), 409, "RETIRE_ROUTE");
+  err(await s.patch(`${PC}/productOffering/${id}`, { validFor: { ...pub.validFor, endDateTime: `${await today()}T23:59:59+05:00` } }, as("boss-comm")), 409, "RETIRE_ROUTE");
+  err(await retire(id, "fin", { statusReason: "x" }), 403, "FORBIDDEN");                 // финансы визируют, но заявку не подают
+  err(await retire(id, "product"), 422, "COMMENT_REQUIRED");
+  err(await retire(id, "product", { statusReason: "x", validFor: { endDateTime: "2020-01-01T00:00:00+05:00" } }), 422, "INVALID_DATE");
+  const req = ok(await retire(id, "product", { statusReason: "Заменён сеткой 2027" }));
+  assert.deepEqual([req.approvalStatus, req.lifecycleStatus, req.isSellable], ["pendingRetire", "Launched", true]);
+  assert.equal(await sellable(id), true, "пока заявка согласуется, тариф продаётся");
+  err(await retire(id, "boss-comm", { statusReason: "ещё раз" }), 409, "APPROVAL_STAGE");
+  err(await visa(id, "boss-comm", "head"), 409, "APPROVAL_STAGE");                        // руководитель — после финансов и техники
+  err(await visa(id, "fin", "legal"), 409, "APPROVAL_STAGE");                             // юрист в снятии не участвует
+  err(await visa(id, "product", "finance"), 403, "FORBIDDEN");
+  ok(await visa(id, "fin", "finance"));
+  err(await visa(id, "fin", "finance"), 403, "FOUR_EYES");
+  const tech = ok(await visa(id, "engineer", "technical"));
+  assert.deepEqual([tech.approvalStatus, tech.lifecycleStatus, tech.isSellable], ["pendingRetireFinal", "Launched", true]);
+  const ret = ok(await visa(id, "boss-comm", "head"));
+  assert.deepEqual([ret.approvalStatus, ret.lifecycleStatus, ret.isSellable, ret.validFor.endDateTime.slice(0, 10), ret.statusReason],
+    ["approved", "Retired", false, await today(), "Заменён сеткой 2027"]);
+  assert.deepEqual(ret.approval.filter((x: any) => x.action === "retire").map((x: any) => `${x.role}:${x.decision}`), ["author:submitted", "finance:approved", "technical:approved", "head:approved"]);
   const late = await s.post(`${D}/accounts`, { customer: { name: "Поздний абонент", phone: "+7 700 000 00 02" }, paymentType: "prepaid", offeringId: id, startDate: await today() });
   err(late, 422, "OFFERING_NOT_SELLABLE");
   err(await s.patch(`${PC}/productOffering/${id}`, { lifecycleStatus: "Obsolete" }, as("boss-comm")), 409, "OFFERING_IN_USE");   // the test-sale product is on it
@@ -139,6 +161,25 @@ test("T07 снятие с продажи и отклонение — руков�
   const rej = ok(await s.patch(`${PC}/productOffering/${other}`, { lifecycleStatus: "Rejected", statusReason: "Дублирует Dalacom 300" }, as("boss-comm")));
   assert.deepEqual([rej.lifecycleStatus, rej.approvalStatus], ["Rejected", "rejected"]);
   err(await submit(other), 409, "APPROVAL_STAGE");
+});
+
+test("T07b снятие: отказ визы оставляет тариф в продаже; заявка руководителя — после финансов и техники сразу в силу; будущая дата — продажи до неё", async () => {
+  const id = await draft();
+  await publish(id);
+  ok(await retire(id, "product", { statusReason: "Мало продаж" }));
+  err(await visa(id, "engineer", "technical", "rejected"), 422, "COMMENT_REQUIRED");
+  const no = ok(await visa(id, "engineer", "technical", "rejected", { comment: "На нём 40 абонентов в Маншуке, замены нет" }));
+  assert.deepEqual([no.approvalStatus, no.lifecycleStatus, no.isSellable], ["approved", "Launched", true]);
+  assert.equal(await sellable(id), true);
+
+  // руководитель подаёт сам: его заявка — его решение, после виз финансов и техники снятие вступает в силу
+  const day = (await today()).replace(/^(\d{4})/, (y) => String(Number(y) + 1));
+  const req = ok(await retire(id, "admin", { statusReason: "Новая сетка", validFor: { endDateTime: `${day}T00:00:00+05:00` } }));
+  assert.equal(req.validFor.endDateTime ?? null, no.validFor.endDateTime ?? null, "дата продаж не меняется до утверждения");
+  err(await visa(id, "admin", "finance"), 403, "FOUR_EYES");                              // admin (все права, в т.ч. руководителя) подал — сам не визирует
+  ok(await visa(id, "fin", "finance"));
+  const done = ok(await visa(id, "engineer", "technical"));
+  assert.deepEqual([done.approvalStatus, done.lifecycleStatus, done.isSellable, done.validFor.endDateTime.slice(0, 10)], ["approved", "Launched", true, day]);
 });
 
 test("витрина без черновиков (6.6): без входа TMF620 и /tariffs показывают только Launched / Retired; сотрудник с просмотром тарифов видит черновики", async () => {
