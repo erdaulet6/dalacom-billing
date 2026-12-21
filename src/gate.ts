@@ -41,7 +41,8 @@ const INTERNAL: [RegExp, string | null][] = [
   [/^\/(clock|tick|demo\/load|reset)$/, "simulation"],
   [/^\/accounts(\/[^/]+\/products)?$/, "account"],
   [/^\/accounts\/[^/]+\/(payment-model|termination|nonpayment-decision)$/, "account"],
-  [/^\/settings\/postpaid-auto-close$/, "access"],     // automatic termination for debt: administrator only, with basis + approval (13.12.2026)
+  [/^\/settings\/postpaid-auto-close$/, "access"],
+  [/^\/staff(\/.*)?$/, "access"],                     // 21.12.2026: add / remove employees, temporary passwords, rights, Excel import     // automatic termination for debt: administrator only, with basis + approval (13.12.2026)
   [/^\/payments\/[^/]+\/relink$/, "payment"],
   [/^\/installers\/[^/]+\/availability$/, "order"],     // the office: who works (TMF669 PartyRole characteristic "availability")
   [/^\/attention\/[^/]+\/resolve$/, "unidentifiedPayment"],
@@ -235,6 +236,8 @@ export function gate(): express.RequestHandler {
       p = principalByLogin(String(req.header("X-Operator")));
       if (!p) return next(new TmfError(401, `Неизвестный пользователь '${req.header("X-Operator")}'`, "Unauthorized", "UNKNOWN_OPERATOR"));
     }
+    // a temporary password (issued by the administrator) must be changed first: until then only /auth (change it, sign out)
+    if (p?.mustChange && !req.path.startsWith(INTERNAL_BASE + "/auth/")) return next(new TmfError(403, "Смените временный пароль — после этого откроется консоль", "Forbidden", "PASSWORD_CHANGE_REQUIRED"));
     // reading: a signed-in user or a system sees only the sections of its TMF672 PermissionSet; without a user only public reads
     const area = readAreaFor(req.method, req.path, req.query as any);
     if (area) {

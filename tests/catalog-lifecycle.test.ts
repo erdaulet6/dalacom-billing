@@ -14,7 +14,7 @@ const locked = new TestServer({ ACCESS_CONTROL: "on" });
 before(async () => {
   await s.start(); await s.reset();
   await locked.start();
-  const admin = (await locked.post(`/dalacom/v1/auth/login`, { login: "admin", password: "admin" })).body.token;
+  const admin = (await locked.post(`/dalacom/v1/auth/login`, { login: "admin", password: "auyl2026" })).body.token;
   assert.equal((await locked.post(`/dalacom/v1/reset`, {}, { Authorization: `Bearer ${admin}` })).status, 200);
 });
 after(async () => { await s.dispose(); await locked.dispose(); });

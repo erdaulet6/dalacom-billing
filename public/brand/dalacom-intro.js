@@ -61,9 +61,12 @@ window.dalacomIntro=async function(target, manual=false){
  window.__dalacomPlaying=true;
  return new Promise(resolve=>{
  const start=performance.now();
- function done(){target.style.opacity=original;c.remove();window.__dalacomPlaying=false;removeEventListener('keydown',skip);resolve()}
+ function done(){target.style.opacity=original;c.remove();window.__dalacomPlaying=false;removeEventListener('keydown',skip);removeEventListener('pointerdown',tap,true);resolve()}
  function skip(e){if(e.key==='Escape')done()}
  addEventListener('keydown',skip);
+  // a click / tap anywhere skips it too: the logo is at once in its place in the menu
+  function tap(e){e.preventDefault();e.stopPropagation();done()}
+  addEventListener('pointerdown',tap,true);
  function run(now){if(!c.isConnected)return done();if(now-start>=2810)return done();frame(now-start);requestAnimationFrame(run)}
  run(start)
  })

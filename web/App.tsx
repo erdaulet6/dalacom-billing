@@ -1,7 +1,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useState, useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { ApiError, D, T, auth, authChanged, call, can, canSee, d, dt, get, kzt, kztV, month, newKey, onAuth, post, setSession } from "./api.ts";
 import { Emblem, Icon, Wordmark } from "./icons.tsx";
 import { MapPage } from "./app/mappage.tsx";
+import { download, readSheet, writeXlsx } from "./xlsx.ts";
 import { Lines as LightLines } from "./app/dayhero.tsx";
 
 /* ═══════════════════════ routing, data, live updates ═══════════════════════ */
@@ -148,13 +150,15 @@ function Top({ title, sub, back, children }: { title: ReactNode; sub?: ReactNode
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   useEffect(() => { const k = (e: KeyboardEvent) => e.key === "Escape" && onClose(); addEventListener("keydown", k); return () => removeEventListener("keydown", k); }, [onClose]);
-  return (
+  // in <body>: a page container with a transform (the page entrance animation) would otherwise hold the fixed overlay and push the window out of view
+  return createPortal(
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal card" role="dialog" aria-modal="true" aria-label={title}>
         <div className="modal__h"><h3>{splitTmf(title)[0] || title}</h3><button className="icon-btn" onClick={onClose} aria-label="Закрыть"><Icon name="close" /></button></div>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -2127,7 +2131,6 @@ async function playIntro() {
 }
 
 function Login() {
-  const { data: demo } = useData<any[]>(`${D}/auth/demo-accounts`);
   const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
   const [err, setErr] = useState<string>();
@@ -2148,16 +2151,6 @@ function Login() {
           {err && <div className="login__err" role="alert">{err}</div>}
           <button className="btn pri" disabled={busy || !login || !password}>Войти</button>
         </form>
-        {!!demo?.length && (
-          <div className="login__demo">
-            <div className="small muted">Демо-учётки — нажмите, чтобы войти</div>
-            {demo.map((a) => (
-              <button key={a.login} type="button" className="login__card" onClick={() => { setLogin(a.login); setPassword(a.password); void enter(a.login, a.password); }}>
-                <b>{a.role}</b><span>{a.name}</span><span className="muted small">{a.description}</span><code>{a.login} / {a.password}</code>
-              </button>
-            ))}
-          </div>
-        )}
       </div>
     </div>
   );
@@ -2166,11 +2159,13 @@ function Login() {
 function UserMenu() {
   const a = useAuth();
   const [open, setOpen] = useState(false);
+  const [pw, setPw] = useState(false);
   useEffect(() => { const close = () => setOpen(false); window.addEventListener("hashchange", close); return () => window.removeEventListener("hashchange", close); }, []);
   const u = a.user;
   if (!u) return <span className="opsw" title="ACCESS_CONTROL=off: изменения без входа (разработка)"><span className="opsw__ava">С</span>Система · без входа</span>;
   return (
     <div className="umenu">
+      {pw && <Modal title="Сменить пароль" onClose={() => setPw(false)}><PasswordForm onDone={() => { setPw(false); toast("Пароль изменён"); }} /></Modal>}
       <button type="button" className="opsw" onClick={() => setOpen(!open)} aria-expanded={open} aria-label="Профиль">
         <span className="opsw__ava">{u.name.slice(0, 1)}</span><span className="umenu__n"><b>{u.name}</b><span className="muted small">{u.role}</span></span>
       </button>
@@ -2178,7 +2173,7 @@ function UserMenu() {
         <div className="umenu__p card" role="dialog" aria-label="Мои права">
           <div><b>{u.name}</b> · {u.role}</div>
           <div className="small muted">Логин {u.login}</div>
-          <div className="row">{canSee("access") && <a className="btn sm" href="#/staff" onClick={() => setOpen(false)}>Сотрудники и права</a>}<button type="button" className="btn sm" onClick={() => { setOpen(false); void signOut(); }}>Выйти</button></div>
+          <div className="row">{canSee("access") && <a className="btn sm" href="#/staff" onClick={() => setOpen(false)}>Сотрудники и права</a>}<button type="button" className="btn sm" onClick={() => { setOpen(false); setPw(true); }}>Сменить пароль</button><button type="button" className="btn sm" onClick={() => { setOpen(false); void signOut(); }}>Выйти</button></div>
           <h4>Вижу</h4>
           <ul className="umenu__l">
             {u.readPermissions.filter((p) => p.function !== "personalData").map((p) => <li key={p.function}>{p.name}</li>)}
@@ -2192,30 +2187,6 @@ function UserMenu() {
         </div>
       )}
     </div>
-  );
-}
-
-/** demo: switch role in one click (signs in again as another demo employee), like a role switcher of a demo stand */
-function RoleSwitch() {
-  const a = useAuth();
-  const { data: demo } = useData<any[]>(`${D}/auth/demo-accounts`);
-  const [busy, setBusy] = useState(false);
-  if (!a.user || !demo?.length) return null;
-  const change = async (l: string) => {
-    const acc = demo.find((x) => x.login === l);
-    if (!acc || l === a.user!.login) return;
-    setBusy(true);
-    try { await leaveTech(); await post(`${D}/auth/logout`).catch(() => {}); setSession(""); await signIn(acc.login, acc.password); location.hash = "#/"; toast(`Вы вошли как: ${acc.role} — ${acc.name}`, "info"); }
-    catch (e: any) { toast(e.message, "err"); }
-    finally { setBusy(false); }
-  };
-  return (
-    <label className="roles" title="Демо: войти под другой ролью">
-      <Icon name="swap" /><span className="roles__l">Роль</span>
-      <select value={a.user.login} disabled={busy} onChange={(e) => void change(e.target.value)} aria-label="Сменить роль">
-        {demo.map((x) => <option key={x.login} value={x.login}>{x.role} — {x.name}</option>)}
-      </select>
-    </label>
   );
 }
 
@@ -2312,33 +2283,293 @@ function TechHost({ page, id, title }: { page: string | null; id?: string; title
   );
 }
 
+/* ───────── own password: the temporary one (issued by the administrator) is changed at the first sign-in ───────── */
+
+function PasswordForm({ onDone, forced }: { onDone: () => void; forced?: boolean }) {
+  const [cur, setCur] = useState("");
+  const [pw, setPw] = useState("");
+  const [pw2, setPw2] = useState("");
+  const [err, setErr] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    if (pw !== pw2) { setErr("Пароли не совпадают"); return; }
+    setBusy(true); setErr(undefined);
+    try { const r = await post<any>(`${D}/auth/password`, { current: cur, password: pw }); auth.user = r.user; authChanged(); refresh(); onDone(); }
+    catch (e: any) { setErr(e.message); }
+    finally { setBusy(false); }
+  };
+  return (
+    <form className="login__form" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      <label>{forced ? "Временный пароль" : "Текущий пароль"}<input type="password" autoComplete="current-password" value={cur} onChange={(e) => setCur(e.target.value)} autoFocus /></label>
+      <label>Новый пароль<input type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} /></label>
+      <label>Новый пароль ещё раз<input type="password" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} /></label>
+      <div className="small muted">Не короче 8 символов. Пароль знаете только вы — администратор его не видит.</div>
+      {err && <div className="login__err" role="alert">{err}</div>}
+      <button className="btn pri" disabled={busy || !cur || !pw || !pw2}>Сохранить пароль</button>
+    </form>
+  );
+}
+
+function PasswordScreen() {
+  const a = useAuth();
+  return (
+    <div className="login">
+      <div className="login__box">
+        <span className="brand__mark login__brand"><Wordmark className="brand__wm" /></span>
+        <div><b>{a.user?.name}</b>, придумайте свой пароль</div>
+        <div className="small muted">Вы вошли по временному паролю. Консоль откроется после смены пароля.</div>
+        <PasswordForm forced onDone={() => { toast("Пароль сохранён"); void playIntro(); }} />
+        <button type="button" className="btn sm" onClick={() => void signOut()}>Выйти</button>
+      </div>
+    </div>
+  );
+}
+
+/* ───────── «Сотрудники и права»: the administrator adds and removes employees, issues temporary passwords, changes rights, loads Excel ───────── */
+
+type StaffOpts = { jobs: { id: string; name: string; description: string; reads: string[]; functions: string[] }[]; reads: { id: string; name: string }[]; functions: { id: string; name: string }[] };
+type Cred = { login: string; name: string; role: string; tempPassword: string };
+
+const siteUrl = () => `${location.origin}/`;
+/** login, temporary password and the site link — one text to paste into WhatsApp / Telegram / e-mail */
+const credText = (list: Cred[]) => [
+  "DALACOM — вход в консоль сотрудника",
+  `Сайт: ${siteUrl()}`,
+  ...list.map((c) => `\n${c.name} (${c.role})\nЛогин: ${c.login}\nВременный пароль: ${c.tempPassword}`),
+  "\nПри первом входе система попросит придумать свой пароль.",
+].join("\n");
+
+async function copyText(text: string) {
+  try { await navigator.clipboard.writeText(text); }
+  catch {
+    const t = document.createElement("textarea");
+    t.value = text; t.style.position = "fixed"; t.style.opacity = "0";
+    document.body.appendChild(t); t.select(); document.execCommand("copy"); t.remove();
+  }
+  toast("Скопировано: логин, пароль и ссылка на сайт");
+}
+
+function CredsModal({ items, errors = [], onClose }: { items: Cred[]; errors?: { row: number; name: string; error: string }[]; onClose: () => void }) {
+  const text = credText(items);
+  const xlsx = () => download(writeXlsx([{ name: "Доступы", widths: [30, 26, 18, 16, 36], rows: [["Сотрудник", "Должность", "Логин", "Временный пароль", "Сайт"], ...items.map((c) => [c.name, c.role, c.login, c.tempPassword, siteUrl()])] }]), `dalacom-dostupy-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  return (
+    <Modal title={items.length === 1 ? "Доступ сотрудника" : `Доступы: ${items.length}`} onClose={onClose}>
+      <div className="stack">
+        {!!items.length && <>
+          <pre className="staff__creds">{text}</pre>
+          <div className="row">
+            <button type="button" className="btn pri" onClick={() => void copyText(text)} autoFocus><Icon name="docs" />{items.length === 1 ? "Скопировать" : "Скопировать всё"}</button>
+            {items.length > 1 && <button type="button" className="btn" onClick={xlsx}><Icon name="upload" />Скачать Excel</button>}
+          </div>
+          <div className="small muted">Пароль показывается один раз — сохраните или сразу отправьте сотруднику. Забыл — выдайте новый временный пароль.</div>
+        </>}
+        {!!errors.length && <div className="card"><b>Не добавлены: {errors.length}</b>
+          <ul className="small">{errors.map((e) => <li key={e.row}>Строка {e.row + 1}{e.name ? ` · ${e.name}` : ""}: {e.error}</li>)}</ul></div>}
+        <div className="row"><button type="button" className="btn" onClick={onClose}>Готово</button></div>
+      </div>
+    </Modal>
+  );
+}
+
+function AddStaffModal({ opts, onClose, onDone }: { opts: StaffOpts; onClose: () => void; onDone: (c: Cred) => void }) {
+  const [f, setF] = useState({ familyName: "", givenName: "", job: opts.jobs[0]?.id ?? "", login: "", phone: "" });
+  const [err, setErr] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const set = (k: keyof typeof f) => (e: any) => setF({ ...f, [k]: e.target.value });
+  const save = async () => {
+    setBusy(true); setErr(undefined);
+    try { onDone(await post<Cred>(`${D}/staff`, f)); } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  };
+  const job = opts.jobs.find((j) => j.id === f.job);
+  return (
+    <Modal title="Новый сотрудник" onClose={onClose}>
+      <form className="stack" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <div className="grid2">
+          <Field label="Фамилия"><input value={f.familyName} onChange={set("familyName")} autoFocus /></Field>
+          <Field label="Имя"><input value={f.givenName} onChange={set("givenName")} /></Field>
+        </div>
+        <Field label="Должность" hint={job?.description}><select value={f.job} onChange={set("job")}>{opts.jobs.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}</select></Field>
+        <div className="grid2">
+          <Field label="Логин" hint="Пусто — придумаем из фамилии"><input value={f.login} onChange={set("login")} placeholder="esenova.g" autoComplete="off" /></Field>
+          <Field label="Телефон" hint="Необязательно"><input value={f.phone} onChange={set("phone")} placeholder="+7 700 000 00 00" inputMode="tel" /></Field>
+        </div>
+        <FormError err={err} />
+        <div className="row"><button className="btn pri" disabled={busy || !f.familyName.trim() || !f.givenName.trim()}><Icon name="plus" />Добавить и выдать пароль</button><button type="button" className="btn" onClick={onClose}>Отмена</button></div>
+      </form>
+    </Modal>
+  );
+}
+
+function RightsModal({ person, opts, onClose }: { person: any; opts: StaffOpts; onClose: () => void }) {
+  const [job, setJob] = useState<string>(person.job);
+  const [reads, setReads] = useState<string[]>(person.reads);
+  const [fns, setFns] = useState<string[]>(person.can);
+  const [err, setErr] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const def = opts.jobs.find((j) => j.id === job);
+  const pickJob = (id: string) => { setJob(id); const j = opts.jobs.find((x) => x.id === id); if (j) { setReads(j.reads); setFns(j.functions); } };
+  const toggle = (list: string[], set: (x: string[]) => void, id: string) => set(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+  const custom = !!def && (reads.length !== def.reads.length || reads.some((r) => !def.reads.includes(r)) || fns.length !== def.functions.length || fns.some((r) => !def.functions.includes(r)));
+  const save = async () => {
+    setBusy(true); setErr(undefined);
+    try { await call("PATCH", `${D}/staff/${encodeURIComponent(person.login)}`, { job, reads, functions: fns }); toast(`Права сохранены: ${person.name}`); refresh(); onClose(); }
+    catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title={`Права: ${person.name}`} onClose={onClose}>
+      <div className="stack">
+        <Field label="Должность" hint={def?.description}><select value={job} onChange={(e) => pickJob(e.target.value)}>{opts.jobs.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}</select></Field>
+        <div className="row small">{custom ? <Pill tone="warn">Права изменены вручную</Pill> : <span className="muted">Права — как у должности «{def?.name}»</span>}
+          {custom && def && <button type="button" className="btn sm" onClick={() => pickJob(job)}>Вернуть как у должности</button>}</div>
+        <div className="staff__rights">
+          <fieldset><legend>Видит разделы</legend>{opts.reads.map((r) => <label key={r.id}><input type="checkbox" checked={reads.includes(r.id)} onChange={() => toggle(reads, setReads, r.id)} />{r.name}</label>)}</fieldset>
+          <fieldset><legend>Может менять</legend>{opts.functions.map((r) => <label key={r.id}><input type="checkbox" checked={fns.includes(r.id)} onChange={() => toggle(fns, setFns, r.id)} />{r.name}</label>)}</fieldset>
+        </div>
+        <FormError err={err} />
+        <div className="row"><button type="button" className="btn pri" disabled={busy} onClick={save}>Сохранить</button><button type="button" className="btn" onClick={onClose}>Отмена</button></div>
+      </div>
+    </Modal>
+  );
+}
+
+/** columns of the staff sheet: found by the header (any order); without a header — in the template's order */
+const STAFF_COLS: [string, RegExp][] = [["familyName", /фамил/i], ["givenName", /имя|^name/i], ["job", /должн|роль|role|job/i], ["login", /логин|login/i], ["phone", /телеф|phone|номер/i], ["fio", /фио|ф\.и\.о/i]];
+function sheetToStaff(rows: string[][]) {
+  const head = rows[0] ?? [];
+  const map: Record<string, number> = {};
+  head.forEach((h, i) => { const hit = STAFF_COLS.find(([k, re]) => re.test(h) && map[k] === undefined); if (hit) map[hit[0]] = i; });
+  const hasHead = Object.keys(map).length >= 2;
+  const idx = hasHead ? map : { familyName: 0, givenName: 1, job: 2, login: 3, phone: 4 } as Record<string, number>;
+  return (hasHead ? rows.slice(1) : rows).map((r) => {
+    const v = (k: string) => (idx[k] !== undefined ? String(r[idx[k]] ?? "").trim() : "");
+    let familyName = v("familyName"), givenName = v("givenName");
+    if (!familyName && v("fio")) { const p = v("fio").split(/\s+/); familyName = p[0] ?? ""; givenName ||= p[1] ?? ""; }
+    return { familyName, givenName, job: v("job"), login: v("login"), phone: v("phone") };
+  }).filter((x) => x.familyName || x.givenName || x.job);
+}
+
+function ImportStaffModal({ opts, onClose, onDone }: { opts: StaffOpts; onClose: () => void; onDone: (items: Cred[], errors: any[]) => void }) {
+  const [rows, setRows] = useState<ReturnType<typeof sheetToStaff>>();
+  const [file, setFile] = useState("");
+  const [err, setErr] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const jobOf = (s: string) => opts.jobs.find((j) => j.id.toLowerCase() === s.toLowerCase() || j.name.toLowerCase() === s.toLowerCase());
+  const problem = (r: any) => !r.familyName || !r.givenName ? "нет фамилии или имени" : !jobOf(r.job) ? `должность «${r.job}» не найдена` : "";
+  const pick = async (f?: File) => {
+    if (!f) return;
+    setErr(undefined); setFile(f.name);
+    try { const list = sheetToStaff(await readSheet(f)); if (!list.length) throw new Error("В файле нет сотрудников"); setRows(list); }
+    catch (e: any) { setRows(undefined); setErr(e.message); }
+  };
+  const good = (rows ?? []).filter((r) => !problem(r));
+  const send = async () => {
+    setBusy(true); setErr(undefined);
+    try {
+      const res = await post<any[]>(`${D}/staff/import`, { rows: good });
+      refresh();
+      onDone(res.filter((x) => x.ok), [...res.filter((x) => !x.ok).map((x) => ({ ...x, row: (rows ?? []).indexOf(good[x.row - 1]) + 1 })),
+        ...(rows ?? []).map((r, i) => ({ r, i })).filter(({ r }) => problem(r)).map(({ r, i }) => ({ row: i + 1, name: `${r.familyName} ${r.givenName}`.trim(), error: problem(r) }))]);
+    } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+  };
+  const template = () => download(writeXlsx([
+    { name: "Сотрудники", widths: [20, 16, 30, 16, 18], rows: [["Фамилия", "Имя", "Должность", "Логин", "Телефон"]] },
+    { name: "Должности", widths: [34, 90], rows: [["Должность", "Что делает"], ...opts.jobs.map((j) => [j.name, j.description])] },
+  ]), "dalacom-sotrudniki-shablon.xlsx");
+  return (
+    <Modal title="Сотрудники из Excel" onClose={onClose}>
+      <div className="stack">
+        <div className="small muted">Столбцы: <b>Фамилия, Имя, Должность</b>, по желанию Логин и Телефон. Должность — как в листе «Должности» шаблона. Логин пустой — придумаем из фамилии. Каждый получит временный пароль.</div>
+        <div className="row">
+          <button type="button" className="btn" onClick={template}><Icon name="docs" />Скачать шаблон</button>
+          <label className="btn pri"><Icon name="upload" />Выбрать файл<input type="file" accept=".xlsx,.csv" hidden onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ""; }} /></label>
+          {file && <span className="small muted">{file}</span>}
+        </div>
+        <FormError err={err} />
+        {rows && <>
+          <Tw><table><thead><tr><th>#</th><th>Фамилия</th><th>Имя</th><th>Должность</th><th>Логин</th><th>Телефон</th><th></th></tr></thead>
+            <tbody>{rows.map((r, i) => { const p = problem(r); return (
+              <tr key={i}><td className="muted">{i + 1}</td><td>{r.familyName}</td><td>{r.givenName}</td><td>{jobOf(r.job)?.name ?? r.job}</td><td className="mono">{r.login || <span className="muted">авто</span>}</td><td>{r.phone}</td>
+                <td>{p ? <span className="bad-t small">{p}</span> : <Pill tone="ok">ок</Pill>}</td></tr>); })}</tbody></table></Tw>
+          <div className="row"><button type="button" className="btn pri" disabled={busy || !good.length} onClick={send}><Icon name="plus" />Добавить {good.length} {good.length === 1 ? "сотрудника" : "сотрудников"}</button>
+            {good.length < rows.length && <span className="small muted">строки с ошибками пропустим: {rows.length - good.length}</span>}</div>
+        </>}
+      </div>
+    </Modal>
+  );
+}
+
+/** a long list of rights: the first few, the rest by «ещё N» */
+function Short({ items, pills, empty = "—", max = 4 }: { items: string[]; pills?: boolean; empty?: string; max?: number }) {
+  const [all, setAll] = useState(false);
+  if (!items.length) return <span className="muted">{empty}</span>;
+  const shown = all ? items : items.slice(0, max);
+  return <>{pills ? shown.map((x) => <Pill key={x}>{x}</Pill>) : shown.join(" · ")}
+    {items.length > max && <button type="button" className="linkbtn small" onClick={() => setAll(!all)}>{all ? " свернуть" : ` и ещё ${items.length - max}`}</button>}</>;
+}
+
 function Staff({ tick }: { tick: number }) {
   const { data } = useData<any[]>(`${D}/staff`, [tick]);
+  const { data: opts } = useData<StaffOpts>(`${D}/staff/options`);
+  const [modal, setModal] = useState<ReactNode>(null);
+  const [q, setQ] = useState("");
   const [check, setCheck] = useState<{ user: string; fn: string; res?: any }>({ user: "PR-kassir", fn: "PSP-billingRun-write" });
+  const close = () => setModal(null);
+  const manage = can("access");
+  const me = auth.user?.login;
   const run = async () => {
     try { const r = await post<any>("/tmf-api/rolesAndPermissionsManagement/v5/checkPermission", { "@type": "CheckPermission", user: { "@type": "RelatedSecurityPrincipal", role: (data ?? []).find((p) => p.principal === check.user)?.role ?? "", securityPrincipal: { "@type": /^PR-/.test(check.user) ? "PartyRoleRef" : "ResourceRef", id: check.user } }, permissionSpecification: { "@type": "PermissionSpecificationRef", id: check.fn } }); setCheck({ ...check, res: r }); }
     catch (e: any) { toast(e.message, "err"); }
   };
+  const showCreds = (items: Cred[], errors: any[] = []) => setModal(<CredsModal items={items} errors={errors} onClose={close} />);
+  const reset = async (p: any) => {
+    if (!confirm(`Выдать новый временный пароль сотруднику ${p.name}? Старый пароль перестанет работать, открытые сеансы закроются.`)) return;
+    try { showCreds([await post<Cred>(`${D}/staff/${encodeURIComponent(p.login)}/password`)]); } catch (e: any) { toast(e.message, "err"); }
+  };
+  const remove = async (p: any) => {
+    if (!confirm(`Удалить сотрудника ${p.name} (${p.login})? Вход закроется сразу; история действий сохранится.`)) return;
+    try { await call("DELETE", `${D}/staff/${encodeURIComponent(p.login)}`); toast(`Удалён: ${p.name}`); refresh(); } catch (e: any) { toast(e.message, "err"); }
+  };
   const granted = check.res?.characteristic?.find((c: any) => c.name === "permissionGranted")?.value;
   const people = (data ?? []).filter((p) => p.kind === "staff");
   const systems = (data ?? []).filter((p) => p.kind === "system");
+  const ql = q.trim().toLowerCase();
+  const shown = ql ? people.filter((p) => `${p.name} ${p.login} ${p.role} ${p.phone ?? ""}`.toLowerCase().includes(ql)) : people;
   const fns = [...new Set((data ?? []).flatMap((p) => p.permissions.map((x: any) => x.function)))];
   const fnName = (f: string) => (data ?? []).flatMap((p) => p.permissions).find((x: any) => x.function === f)?.name ?? f;
-  const table = (rows: any[], who: string) => (
-    <Tw><table><thead><tr><th>{who}</th><th>Роль</th><th>TM Forum</th><th>Может менять / видит</th></tr></thead>
-      <tbody>{rows.map((p) => (
-        <tr key={p.login}><td><b>{p.name}</b><div className="small muted">{p.kind === "staff" ? `логин ${p.login}` : "токен системы"}</div></td><td>{p.role}</td>
-          <td className="small mono">{p.kind === "staff" ? <>TMF632 {p.individual}<br />TMF669 {p.partyRole}<br /></> : <>ResourceRef {p.principal}<br /></>}TMF672 {p.permissionSet}</td>
-          <td>{p.permissions.length ? p.permissions.map((x: any) => <Pill key={x.function}>{x.name}</Pill>) : <span className="muted">только просмотр</span>}<div className="small muted" style={{ marginTop: 4 }}>видит: {p.readPermissions.map((x: any) => x.name).join(" · ")}</div></td></tr>
-      ))}</tbody></table></Tw>
-  );
   return (
     <>
       <Top title="Сотрудники и права" />
       <div className="page">
+        {modal}
+        <div className="card">
+          <h3><Icon name="users" />Сотрудники{data && <span className="muted"> · {people.length}</span>}<span className="grow" />
+            {manage && opts && <>
+              <button className="btn sm" onClick={() => setModal(<ImportStaffModal opts={opts} onClose={close} onDone={(items, errors) => showCreds(items, errors)} />)}><Icon name="upload" />Загрузить из Excel</button>
+              <button className="btn sm pri" onClick={() => setModal(<AddStaffModal opts={opts} onClose={close} onDone={(c) => { refresh(); showCreds([c]); }} />)}><Icon name="plus" />Сотрудник</button>
+            </>}</h3>
+          <div className="row"><input className="staff__q" type="search" placeholder="Поиск: имя, логин, должность" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Поиск сотрудника" /></div>
+          {!data ? <Empty>Загрузка…</Empty> : (
+            <Tw><table><thead><tr><th>Сотрудник</th><th>Должность</th><th>Может менять / видит</th>{manage && <th></th>}</tr></thead>
+              <tbody>{shown.map((p) => (
+                <tr key={p.login}>
+                  <td className="staff__who"><b>{p.name}</b><div className="small muted">логин <span className="mono">{p.login}</span>{p.phone ? ` · ${p.phone}` : ""}</div><div className="small muted mono" title="TMF669 PartyRole · TMF672 PermissionSet">{p.partyRole} · {p.permissionSet}</div></td>
+                  <td>{p.role}{p.customRights && <div><Pill tone="warn">права изменены</Pill></div>}{p.temporaryCredential && <div><Pill tone="info">временный пароль</Pill></div>}</td>
+                  <td><Short items={p.permissions.map((x: any) => x.name)} pills empty="только просмотр" /><div className="small muted" style={{ marginTop: 4 }}>видит: <Short items={p.readPermissions.map((x: any) => x.name)} /></div></td>
+                  {manage && <td><div className="staff__act">
+                    {opts && <button className="btn sm" onClick={() => setModal(<RightsModal person={p} opts={opts} onClose={close} />)}><Icon name="shieldu" />Права</button>}
+                    <button className="btn sm" onClick={() => void reset(p)}><Icon name="lock" />Временный пароль</button>
+                    {p.login !== me && <button className="btn sm" onClick={() => void remove(p)}><Icon name="close" />Удалить</button>}
+                  </div></td>}
+                </tr>
+              ))}</tbody></table></Tw>
+          )}
+        </div>
         <RightsMatrix />
-        <div className="card"><h3>Сотрудники биллинга</h3>{!data ? <Empty>Загрузка…</Empty> : table(people, "Сотрудник")}</div>
-        <div className="card"><h3>Системы</h3>{!data ? <Empty>Загрузка…</Empty> : table(systems, "Система")}</div>
+        <div className="card"><h3>Системы</h3>{!data ? <Empty>Загрузка…</Empty> : (
+          <Tw><table><thead><tr><th>Система</th><th>Роль</th><th>TM Forum</th><th>Может менять</th></tr></thead>
+            <tbody>{systems.map((p) => (
+              <tr key={p.login}><td><b>{p.name}</b><div className="small muted">токен системы</div></td><td>{p.role}</td><td className="small mono">ResourceRef {p.principal}<br />TMF672 {p.permissionSet}</td>
+                <td>{p.permissions.map((x: any) => <Pill key={x.function}>{x.name}</Pill>)}</td></tr>))}</tbody></table></Tw>)}</div>
         <div className="card">
           <h3>Проверить право</h3>
           <div className="row staff__check">
@@ -3058,6 +3289,7 @@ export default function App() {
   useEffect(() => { void loadMe(); }, []);
   if (!a.ready) return <div className="login"><div className="login__box"><Empty>Загрузка…</Empty></div></div>;
   if (a.enforced && !a.user) return <><Login /><Toasts /></>;
+  if (a.user?.temporaryCredential) return <><PasswordScreen /><Toasts /></>;
   return <Console />;
 }
 
@@ -3089,7 +3321,6 @@ function Console() {
         <header className="header">
           <div className="header__inner">
             <div className="header__title"><h1 id="module-title" tabIndex={-1} className="crumbs">{crumb && crumb !== place?.[1] && <span className="crumbs__s">{crumb}</span>}<span className="crumbs__p">{place?.[1] ?? nav.find((n) => n.id === page)?.label ?? "DALACOM"}</span></h1></div>
-            <RoleSwitch />
             <SimClock tick={live.tick} />
             <div className="header__status">
               <span className={`live ${live.online ? "is-on" : ""}`} title="Поток событий TMF (SSE)"><i />{live.online ? "Онлайн" : "Нет связи"}</span>

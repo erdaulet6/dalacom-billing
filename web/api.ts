@@ -27,7 +27,7 @@ export const getSession = () => session;
 export function setSession(t: string) { session = t; try { if (t) localStorage.setItem(SESSION_KEY, t); else localStorage.removeItem(SESSION_KEY); } catch { /* private mode */ } }
 
 type Perm = { function: string; name: string; permissionSpecification: string };
-export interface Me { login: string; name: string; role: string; kind: string; principal: string; permissionSet: string; can: string[]; reads: string[]; permissions: Perm[]; readPermissions: Perm[]; oss?: string | null }
+export interface Me { login: string; name: string; role: string; kind: string; principal: string; permissionSet: string; can: string[]; reads: string[]; permissions: Perm[]; readPermissions: Perm[]; oss?: string | null; temporaryCredential?: boolean }
 /** user = null and enforced = false: development mode without sign-in (the server acts as the system, everything allowed) */
 export const auth = { user: null as Me | null, enforced: true, ready: false };
 const listeners = new Set<() => void>();

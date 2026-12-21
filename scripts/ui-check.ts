@@ -19,7 +19,7 @@ mkdirSync(OUT, { recursive: true });
 const s = new TestServer({ ACCESS_CONTROL: "on", IDENTITY_STEP_UP: "on" });
 await s.start();
 const signIn = async (login: string, password: string) => { const r = await s.post("/dalacom/v1/auth/login", { login, password }); if (r.status !== 200) throw new Error(JSON.stringify(r.body)); return r.body.token as string; };
-const ADMIN = await signIn("admin", "admin");
+const ADMIN = await signIn("admin", "auyl2026");
 { const r = await s.post("/dalacom/v1/reset", {}, { Authorization: `Bearer ${ADMIN}` }); if (r.status !== 200) throw new Error(JSON.stringify(r.body)); }
 const exe = [process.env.BROWSER, "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Google/Chrome/Application/chrome.exe", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome"].find((p) => p && existsSync(p));
 // WebGL in headless mode runs on the CPU (SwiftShader): the brand intro is WebGL2
@@ -45,26 +45,34 @@ const PAGES: [string, string][] = [
   ["overview", "Дебиторская задолженность"], ["accounts", "Лицевые счета"], ["accounts/LS-100002", "Почему нет доступа?"], ["tariffs", "Dalacom 300"], ["tickets", "Обращения клиентов"],
   ["bills", "Неопознанные платежи"], ["bills/INV-202701-000001", "За что начислено"], ["payments", "Зарегистрировать платёж"], ["prepaid", "Операции по балансам"],
   ["oss", "Проверка отказоустойчивости"], ["tmf", "TMF API и соответствие"],
-  ["orders", "Реестры выплат"], ["notifications", "Уведомления абонентам"], ["staff", "Сотрудники биллинга"],
+  ["orders", "Реестры выплат"], ["notifications", "Уведомления абонентам"], ["staff", "Матрица прав"],
 ];
 
-// brand intro (WebGL, /brand/intro.js): plays once per session, hands over to the console, Esc skips it
+// brand intro (public/brand/dalacom-intro.js, 21.12.2026): after sign-in the logo gathers from fibre lines and flies into the side menu; Esc skips it
 {
-  const p = await page(1440, 900, true);
-  await p.goto(`${s.base}/?intro=1`);
-  const shown = await p.evaluate(() => document.documentElement.classList.contains("dl-intro"));
-  const playing = await p.waitForSelector("#dl-intro.is-on", { timeout: 10000 }).then(() => true, () => false);
-  await p.waitForTimeout(3300);
-  await p.screenshot({ path: join(OUT, "00-intro.png") });
-  const gone = await p.waitForSelector("#dl-intro", { state: "detached", timeout: 15000 }).then(() => true, () => false);
-  const logo = await p.locator("#brand-mark svg").first().isVisible().catch(() => false);
-  ok(shown && playing && gone && logo, "интро DALACOM (видео 60 fps): играет и отдаёт управление консоли с эмблемой");
+  const p = await page(1440, 900, true, null);
+  const playing = () => p.waitForFunction(() => (window as any).__dalacomPlaying === true, null, { timeout: 8000 }).then(() => true, () => false);
+  const stopped = (ms: number) => p.waitForFunction(() => (window as any).__dalacomPlaying === false, null, { timeout: ms }).then(() => true, () => false);
+  const enter = async () => { await p.locator("input[name=login]").fill("admin"); await p.locator("input[name=password]").fill("auyl2026"); await p.getByRole("button", { name: "Войти" }).click(); };
   await p.goto(`${s.base}/`);
-  ok(!(await p.evaluate(() => document.documentElement.classList.contains("dl-intro"))), "интро: один раз за сессию");
-  await p.goto(`${s.base}/?intro=1`);
-  await p.waitForSelector("#dl-intro.is-on", { timeout: 10000 }).catch(() => {});
+  await enter();
+  const on = await playing();
+  await p.waitForTimeout(1400);
+  await p.screenshot({ path: join(OUT, "00-intro.png") });
+  const gone = await stopped(8000) && await p.locator("canvas").count() === 0;
+  ok(on && gone && await p.locator(".sb__brand .brand__wm").first().isVisible(), "интро DALACOM после входа: логотип собирается и уходит в меню, консоль открыта");
+  await p.getByRole("button", { name: "Профиль" }).click();
+  await p.getByRole("button", { name: "Выйти" }).click();
+  await enter();
+  await playing();
   await p.keyboard.press("Escape");
-  ok(await p.waitForSelector("#dl-intro", { state: "detached", timeout: 2000 }).then(() => true, () => false), "интро: Esc пропускает");
+  ok(await stopped(1000), "интро: Esc пропускает");
+  await p.getByRole("button", { name: "Профиль" }).click();
+  await p.getByRole("button", { name: "Выйти" }).click();
+  await enter();
+  await playing();
+  await p.mouse.click(700, 450);
+  ok(await stopped(1000) && await p.locator("canvas").count() === 0 && await p.locator(".sb__brand .brand__wm").first().isVisible(), "интро: клик по экрану пропускает — логотип сразу на месте");
   await p.context().close();
 }
 
@@ -414,9 +422,11 @@ async function smsConfirm(p: any, phone: string) {
 {
   const p = await page(1440, 900, false, null);
   await p.goto(`${s.base}/`, { waitUntil: "networkidle" });
-  ok(await p.locator("form.login__form").waitFor({ timeout: 8000 }).then(() => true, () => false) && await p.locator(".login__card").count() === 20 && /demo \/ demo/.test(await p.locator(".login__card").first().innerText()), "вход: один портал BSS/OSS/УТО, 20 демо-учёток (с согласованием тарифов: product, fin, lawyer, boss-comm), первая — demo / demo");
+  // 21.12.2026: no demo logins on the sign-in screen — only the login and the password
+  const formIn = async (l: string, pw: string) => { await p.locator("input[name=login]").fill(l); await p.locator("input[name=password]").fill(pw); await p.getByRole("button", { name: "Войти" }).click(); };
+  ok(await p.locator("form.login__form").waitFor({ timeout: 8000 }).then(() => true, () => false) && await p.locator(".login__card").count() === 0 && !(await p.getByText(/Демо-учётки/).isVisible()), "вход: только логин и пароль, демо-учёток на экране нет");
   await p.screenshot({ path: join(OUT, "staff-0-login.png") });
-  await p.locator(".login__card", { hasText: "kassir / demo" }).click();
+  await formIn("kassir", "demo");
   await p.getByRole("button", { name: "Профиль" }).waitFor({ timeout: 8000 });
   await p.goto(`${s.base}/#/payments`, { waitUntil: "networkidle" });
   ok(await p.getByRole("button", { name: /Зарегистрировать платёж/ }).isVisible(), "кассир: кнопка «Зарегистрировать платёж» есть");
@@ -434,7 +444,7 @@ async function smsConfirm(p: any, phone: string) {
   ok(!(await p.getByText("Матрица прав").isVisible()), "кассир: раздел «Сотрудники и права» не открывается");
   await p.getByRole("button", { name: "Профиль" }).click();
   await p.getByRole("button", { name: "Выйти" }).click();
-  await p.locator(".login__card", { hasText: "boss-bill / demo" }).click();
+  await formIn("boss-bill", "demo");
   await p.getByRole("button", { name: "Профиль" }).waitFor({ timeout: 8000 });
   const bossMenu = (await p.locator(".w-nav").textContent()) ?? "";
   ok(/Главная/.test(bossMenu) && !/Пользователи и роли/.test(bossMenu) && !/Уведомления/.test(bossMenu), "руководитель: дашборд и отчёты, без сотрудников и уведомлений");
@@ -445,29 +455,49 @@ async function smsConfirm(p: any, phone: string) {
   await p.screenshot({ path: join(OUT, "dashboard-head.png"), fullPage: true });
   await p.getByRole("button", { name: "Профиль" }).click();
   await p.getByRole("button", { name: "Выйти" }).click();
-  await p.locator(".login__card", { hasText: "admin / admin" }).click();
+  await formIn("admin", "auyl2026");
   await p.getByRole("button", { name: "Профиль" }).waitFor({ timeout: 8000 });
   await p.goto(`${s.base}/#/staff`, { waitUntil: "networkidle" });
   ok(await p.getByText("Матрица прав").first().waitFor({ timeout: 8000 }).then(() => true, () => false), "администратор: матрица прав TMF672 по ролям");
-  await p.getByText("Сотрудники биллинга").waitFor({ timeout: 8000 });
   await p.getByRole("button", { name: "Проверить" }).click();
   ok(await p.getByText(/нельзя · /).waitFor({ timeout: 8000 }).then(() => true, () => false), "TMF672 CheckPermission: кассиру расчётный цикл — нельзя");
   await p.screenshot({ path: join(OUT, "staff-2-staff.png"), fullPage: true });
+  // the administrator adds an employee: a temporary password and the text to copy (login + password + site link)
+  await p.getByRole("button", { name: "Сотрудник", exact: true }).click();
+  const add = p.getByRole("dialog", { name: "Новый сотрудник" });
+  await add.getByLabel("Фамилия").fill("Тестова"); await add.getByLabel("Имя").fill("Айым");
+  await add.getByLabel("Должность").selectOption({ label: "Кассир" });
+  await add.getByRole("button", { name: /Добавить и выдать пароль/ }).click();
+  const creds = (await p.locator(".staff__creds").textContent({ timeout: 8000 })) ?? "";
+  const temp = /Временный пароль: (\S+)/.exec(creds)?.[1] ?? "";
+  ok(/Логин: testova\.a/.test(creds) && temp.length === 10 && creds.includes(`Сайт: ${s.base}/`), "администратор: новый сотрудник — логин, временный пароль и ссылка одним текстом");
+  await p.screenshot({ path: join(OUT, "staff-3-new.png") });
+  await p.getByRole("button", { name: "Готово" }).click();
+  await p.getByRole("button", { name: "Профиль" }).click();
+  await p.getByRole("button", { name: "Выйти" }).click();
+  // the first sign-in with the temporary password asks for an own password, then the console opens
+  await formIn("testova.a", temp);
+  ok(await p.getByText(/придумайте свой пароль/).waitFor({ timeout: 8000 }).then(() => true, () => false), "временный пароль: сначала смена пароля");
+  await p.getByLabel("Временный пароль").fill(temp); await p.getByLabel("Новый пароль", { exact: true }).fill("kassa-2027"); await p.getByLabel("Новый пароль ещё раз").fill("kassa-2027");
+  await p.getByRole("button", { name: "Сохранить пароль" }).click();
+  ok(await p.getByRole("button", { name: "Профиль" }).waitFor({ timeout: 8000 }).then(() => true, () => false), "после смены пароля открывается консоль");
   await p.getByRole("button", { name: "Профиль" }).click();
   await p.getByRole("button", { name: "Выйти" }).click();
   ok(await p.locator("form.login__form").waitFor({ timeout: 8000 }).then(() => true, () => false), "выход: снова экран входа");
   // one portal: demo / demo sees billing, OSS tech accounting and УТО in one menu; the role switcher re-signs in
-  await p.locator(".login__card", { hasText: "demo / demo" }).click();
+  await formIn("demo", "demo");
   await p.getByRole("button", { name: "Профиль" }).waitFor({ timeout: 8000 });
   const demoMenu = (await p.locator(".w-nav").textContent()) ?? "";
   ok(/Лицевые счета/.test(demoMenu) && /Диспетчерская/.test(demoMenu) && /Сеть/.test(demoMenu) && !/Мой день/.test(demoMenu) && /Оборудование/.test(demoMenu), "портал demo/demo: биллинг, OSS и УТО в одном меню; «Мой день» инсталлятора — только в его приложении (15.12)");
   await p.goto(`${s.base}/#/uto`, { waitUntil: "networkidle" });
   ok(await p.locator("iframe.tech__f, .tech .empty, .tech").first().waitFor({ timeout: 8000 }).then(() => true, () => false), "портал: раздел УТО открывается внутри сайта (модуль техучёта или честное сообщение)");
   await p.screenshot({ path: join(OUT, "portal-1-uto.png") });
-  await p.getByRole("combobox", { name: "Сменить роль" }).selectOption("sklad");
+  await p.getByRole("button", { name: "Профиль" }).click();
+  await p.getByRole("button", { name: "Выйти" }).click();
+  await formIn("sklad", "demo");
   await p.waitForFunction(() => /Кладовщик/.test(document.querySelector(".umenu")?.textContent ?? ""), null, { timeout: 8000 });
   const skladMenu = (await p.locator(".w-nav").textContent()) ?? "";
-  ok(/Оборудование/.test(skladMenu) && !/Лицевые счета/.test(skladMenu) && !/Диспетчерская/.test(skladMenu) && !/Мой день/.test(skladMenu), "смена роли: кладовщик видит только УТО");
+  ok(/Оборудование/.test(skladMenu) && !/Лицевые счета/.test(skladMenu) && !/Диспетчерская/.test(skladMenu) && !/Мой день/.test(skladMenu), "кладовщик видит только УТО");
   await p.getByRole("button", { name: "Профиль" }).click();
   await p.getByRole("button", { name: "Выйти" }).click();
   await p.context().close();

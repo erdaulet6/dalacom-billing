@@ -12,7 +12,7 @@ const s = new TestServer({ ACCESS_CONTROL: "on" });
 let A: Record<string, string> = {};
 before(async () => {
   await s.start();
-  A = { Authorization: `Bearer ${(await s.post("/dalacom/v1/auth/login", { login: "admin", password: "admin" })).body.token}` };
+  A = { Authorization: `Bearer ${(await s.post("/dalacom/v1/auth/login", { login: "admin", password: "auyl2026" })).body.token}` };
   await s.post("/dalacom/v1/reset", undefined, A);
 });
 after(() => s.dispose());

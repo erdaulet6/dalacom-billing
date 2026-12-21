@@ -39,7 +39,7 @@ const phoneOfAccount = async (acc: string) => {
 
 before(async () => {
   await s.start();
-  admin = (await s.post(`${D}/auth/login`, { login: "admin", password: "admin" })).body.token;
+  admin = (await s.post(`${D}/auth/login`, { login: "admin", password: "auyl2026" })).body.token;
   assert.equal((await s.post(`${D}/reset`, {}, bearer(admin))).status, 200);
 });
 after(() => s.dispose());

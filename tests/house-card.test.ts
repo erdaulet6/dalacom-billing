@@ -8,7 +8,7 @@ import { TestServer } from "./helpers.ts";
 
 const s = new TestServer({ ACCESS_CONTROL: "on" });
 let admin = "";
-before(async () => { await s.start(); admin = (await s.post("/dalacom/v1/auth/login", { login: "admin", password: "admin" })).body.token; await s.post("/dalacom/v1/reset", {}, { Authorization: `Bearer ${admin}` }); });
+before(async () => { await s.start(); admin = (await s.post("/dalacom/v1/auth/login", { login: "admin", password: "auyl2026" })).body.token; await s.post("/dalacom/v1/reset", {}, { Authorization: `Bearer ${admin}` }); });
 after(() => s.dispose());
 const D = "/dalacom/v1";
 const A = () => ({ Authorization: `Bearer ${admin}` });

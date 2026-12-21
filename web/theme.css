@@ -138,7 +138,7 @@ th { white-space: nowrap; }
 
 /* sign-in (TMF672 staff) */
 .login { min-height: 100vh; display: grid; place-items: center; padding: 32px 16px; background: var(--bg); }
-.login__box { width: min(720px, 100%); background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 32px; display: grid; gap: 16px; }
+.login__box { width: min(420px, 100%); background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 32px; display: grid; gap: 16px; }
 .login__brand { --h: 30px; }
 .login__box h1 { margin: 0; font: 600 24px/1.2 var(--font); letter-spacing: -.015em; }
 .login__form { display: grid; gap: 12px; max-width: 360px; }
@@ -241,3 +241,24 @@ th { white-space: nowrap; }
 .vmap__tabs { display: flex; gap: 6px; align-items: center; }
 .vmap__tabs button { border: 1px solid var(--line, #E4E6EE); background: #fff; border-radius: 999px; padding: 7px 14px; font: inherit; font-size: 14px; cursor: pointer; }
 .vmap__tabs button.on { background: var(--brand-grad, #6C44D9); color: #fff; border-color: transparent; }
+
+/* «Сотрудники и права» (21.12.2026): добавление, временный пароль, права, загрузка из Excel */
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 560px) { .grid2 { grid-template-columns: 1fr; } }
+.staff__q { width: min(360px, 100%); height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; }
+.staff__act { white-space: nowrap; text-align: right; }
+.staff__act .btn + .btn { margin-left: 6px; }
+.staff__creds { margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--tint, #f6f4fd); font: 13px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; word-break: break-word; max-height: 50vh; overflow: auto; user-select: all; }
+.staff__rights { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 640px) { .staff__rights { grid-template-columns: 1fr; } }
+.staff__rights fieldset { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; display: grid; gap: 6px; align-content: start; }
+.staff__rights legend { padding: 0 4px; font-weight: 600; }
+.staff__rights label { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.35; cursor: pointer; }
+.staff__rights input { margin-top: 2px; flex: 0 0 auto; }
+.staff__who { min-width: 190px; }
+.staff__act { display: flex; flex-direction: column; align-items: stretch; gap: 6px; white-space: nowrap; }
+.staff__act .btn + .btn { margin-left: 0; }
+.linkbtn { border: 0; background: none; padding: 0 2px; color: var(--brand-dark, #4b2fb0); cursor: pointer; font: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.staff__rights fieldset { gap: 2px; }
+.staff__rights label { padding: 4px 0; margin: 0; min-height: 0; font-weight: 400; }
+.staff__rights input[type=checkbox] { width: 16px; height: 16px; min-height: 0; margin: 1px 0 0; padding: 0; accent-color: var(--brand, #6C44D9); }

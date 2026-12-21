@@ -14,7 +14,7 @@
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { ACCESS, OSS } from "../config.ts";
 import { clock } from "../clock.ts";
-import { one, run } from "../db.ts";
+import { all, one, run } from "../db.ts";
 import { repo, TmfError } from "../engine/repo.ts";
 import type { Operator } from "../actor.ts";
 import { ref } from "./common.ts";
@@ -111,7 +111,7 @@ export const JOBS: Record<string, { name: string; description: string; reads: st
 /** demo staff: login, password, person, job; tech = the employee's login in the tech-accounting module (portal sign-in) */
 export const STAFF: { login: string; password: string; givenName: string; familyName: string; job: string; tech?: string }[] = [
   { login: "demo", password: "demo", givenName: "Демо", familyName: "Портал", job: "demo", tech: "admin" },
-  { login: "admin", password: "admin", givenName: "Admin", familyName: "DALACOM", job: "admin", tech: "admin" },   // TMF632 Individual: familyName is mandatory
+  { login: "admin", password: "auyl2026", givenName: "Admin", familyName: "DALACOM", job: "admin", tech: "admin" },   // TMF632 Individual: familyName is mandatory
   { login: "kassir", password: "demo", givenName: "Гульмира", familyName: "Есенова", job: "cashier" },
   { login: "buh", password: "demo", givenName: "Алия", familyName: "Нурова", job: "accountant" },
   { login: "abon", password: "demo", givenName: "Дана", familyName: "Ибраева", job: "subscriberDesk", tech: "boss" },
@@ -131,8 +131,14 @@ export const STAFF: { login: string; password: string; givenName: string; family
   { login: "montazh5", password: "demo", givenName: "Мади", familyName: "Оспанов", job: "installer", tech: "montazh5" },
   { login: "montazh6", password: "demo", givenName: "Санжар", familyName: "Касенов", job: "installer", tech: "montazh6" },
 ];
+/** an employee added from the console signs in to the tech-accounting module as the module user of the same job */
+const JOB_TECH: Record<string, string> = { demo: "admin", admin: "admin", subscriberDesk: "boss", head: "boss", techEngineer: "engineer", noc: "noc", storekeeper: "sklad", installer: "montazh", fieldLead: "brigadir" };
 /** the tech-accounting login of a billing employee who may see any OSS / УТО section */
-export const techLoginOf = (p: { login: string; reads: string[] }) => (p.reads.some((r) => TECH_READS.includes(r)) ? STAFF.find((s) => s.login === p.login)?.tech : undefined);
+export const techLoginOf = (p: { login: string; reads: string[] }) => {
+  if (!p.reads.some((r) => TECH_READS.includes(r))) return undefined;
+  const m = one<any>("SELECT tech, job FROM staff_member WHERE login=?", p.login);
+  return m?.tech ?? STAFF.find((s) => s.login === p.login)?.tech ?? (m ? JOB_TECH[m.job] : undefined);
+};
 export const SYSTEMS = [
   { id: "SYS-oss", name: "OSS DALACOM (техучёт)", job: "sysOss", token: () => OSS.eventToken },
   { id: "SYS-app", name: "Приложение абонента DALACOM", job: "sysApp", token: () => ACCESS.tokens["SYS-app"] },
@@ -151,16 +157,61 @@ function upsertCredential(login: string, principalId: string, kind: "staff" | "s
     login, principalId, kind, scrypt(secret, salt), salt, kind === "system" ? sha(secret) : null);
 }
 
-/** TMF672 documents of the billing roles, the demo staff (TMF632 + TMF669) and the system users; idempotent */
+const SINCE = { startDateTime: "2026-01-01T00:00:00.000Z" };   // fixed: the simulated business date may go back to the demo months
+const OPTS = { silent: true };
+const permissionsOf = (reads: string[], functions: string[]) => [...reads.map((f) => pspId(f, "read")), ...functions.map((f) => pspId(f))]
+  .map((id) => ({ permissionSpecification: { ...ref(R.psp, id, repo.get(...R.psp, id)?.name), "@type": "PermissionSpecificationRef", "@referredType": "PermissionSpecification" }, "@type": "Permission" }));
+const granterRef = () => ({ role: JOBS.admin.name, partyOrPartyRole: { id: "PR-admin", href: ref(P.partyRole, "PR-admin").href, name: JOBS.admin.name, partyId: "IND-admin", partyName: "Admin", "@type": "PartyRoleRef", "@referredType": "PartyRole" }, "@type": "RelatedPartyRefOrPartyRoleRef" });
+const setRefOf = (key: string) => ({ ...ref(R.pss, `PSS-${key}`, JOBS[key].name), "@type": "PermissionSpecificationSetRef", "@referredType": "PermissionSpecificationSet" });
+
+interface Member { login: string; given_name: string; family_name: string; job: string; phone: string | null; reads: string | null; functions: string | null; tech: string | null; status: string; created: string }
+const member = (login: string) => one<Member>("SELECT * FROM staff_member WHERE login=?", login);
+const activeMembers = () => all<Member>("SELECT * FROM staff_member WHERE status='active' ORDER BY created, rowid");
+/** the rights of an employee: set by hand (the administrator ticked them) or those of the job */
+const rightsOf = (m: Member) => ({
+  reads: m.reads ? (JSON.parse(m.reads) as string[]).filter((f) => f in READS) : JOBS[m.job].reads,
+  functions: m.functions ? (JSON.parse(m.functions) as string[]).filter((f) => f in FUNCTIONS) : JOBS[m.job].functions,
+});
+
+/** TMF632 Individual + TMF669 PartyRole + TMF672 PermissionSet of one employee, from the staff_member row */
+function writeMemberDocs(m: Member, granter = granterRef()) {
+  const name = `${m.given_name} ${m.family_name}`.trim();
+  const job = JOBS[m.job];
+  const { reads, functions } = rightsOf(m);
+  const party = createParty({ name, phone: m.phone }, { ...OPTS, id: `IND-${m.login}` });
+  repo.upsert(...P.individual, { ...repo.get(...P.individual, party.id), givenName: m.given_name, familyName: m.family_name || undefined }, OPTS);
+  repo.upsert(...P.partyRole, {
+    id: `PR-${m.login}`, name: job.name, roleType: { name: "Employee" }, status: "active", engagedParty: partyRef("Individual", party.id, name),
+    characteristic: [{ name: "login", value: m.login, valueType: "string" }], validFor: SINCE, "@type": "PartyRole",
+  }, OPTS);
+  repo.upsert(...R.ps, {
+    id: `PS-${m.login}`, creationDate: repo.get(...R.ps, `PS-${m.login}`)?.creationDate ?? clock.nowUtc(), description: `Права: ${job.name} — ${name}${m.reads || m.functions ? " (права изменены вручную)" : ""}`, validFor: SINCE,
+    user: { role: job.name, securityPrincipal: { id: `PR-${m.login}`, href: ref(P.partyRole, `PR-${m.login}`).href, name: job.name, partyId: party.id, partyName: name, "@type": "PartyRoleRef", "@referredType": "PartyRole" }, "@type": "RelatedSecurityPrincipal" },
+    granter, permissionSetSpecification: setRefOf(m.job), permission: permissionsOf(reads, functions), "@type": "PermissionSet",
+  }, OPTS);
+}
+
+/** default passwords that were replaced (the admin's "admin" became "auyl2026", 21.12.2026): a working database is moved on at start */
+const REPLACED_DEFAULTS: Record<string, [string, string]> = { admin: ["admin", "auyl2026"] };
+const checkSecret = (c: any, secret: string) => !!c && timingSafeEqual(Buffer.from(scrypt(secret, c.salt), "hex"), Buffer.from(c.secret_hash, "hex"));
+
+/** TMF672 documents of the billing roles, the staff (TMF632 + TMF669) and the system users; idempotent */
 export function seedStaff() {
-  // a working database seeded before new staff or rights were added (e.g. the catalog approvers product, fin, lawyer, boss-comm) gets them on start
-  const hasLogin = (login: string) => !!one("SELECT 1 FROM credential WHERE login=?", login);
-  const complete = STAFF.every((s) => hasLogin(s.login)) && Object.keys(FUNCTIONS).every((fn) => repo.get(...R.psp, pspId(fn)))
-    && Object.keys(READS).every((fn) => repo.get(...R.psp, pspId(fn, "read")));
-  if (complete && repo.get(...R.ps, "PS-demo") && repo.get(...P.individual, "IND-admin")?.givenName === "Admin") return false;
+  // a working database seeded before new staff or rights were added (e.g. the catalog approvers product, fin, lawyer, boss-comm) gets them on start;
+  // a default employee the administrator removed stays removed (staff_member.status)
   const now = clock.nowUtc();
-  const since = { startDateTime: "2026-01-01T00:00:00.000Z" };   // fixed: the simulated business date may go back to the demo months
-  const opts = { silent: true };
+  for (const s of STAFF) run("INSERT OR IGNORE INTO staff_member (login, given_name, family_name, job, tech, created) VALUES (?,?,?,?,?,?)", s.login, s.givenName, s.familyName, s.job, s.tech ?? null, now);
+  for (const [l, [old, next]] of Object.entries(REPLACED_DEFAULTS)) {
+    const c = one<any>("SELECT * FROM credential WHERE login=? AND kind='staff'", l);
+    if (checkSecret(c, old)) { upsertCredential(l, `PR-${l}`, "staff", next); run("DELETE FROM session WHERE login=?", l); }
+  }
+  const hasLogin = (login: string) => !!one("SELECT 1 FROM credential WHERE login=?", login);
+  const members = activeMembers();
+  const complete = members.every((m) => hasLogin(m.login) && repo.get(...R.ps, `PS-${m.login}`)) && Object.keys(FUNCTIONS).every((fn) => repo.get(...R.psp, pspId(fn)))
+    && Object.keys(READS).every((fn) => repo.get(...R.psp, pspId(fn, "read")));
+  if (complete && repo.get(...R.pss, "PSS-admin") && repo.get(...P.individual, "IND-admin")?.givenName === "Admin") return false;
+  const since = SINCE;
+  const opts = OPTS;
   for (const [fn, name] of Object.entries(READS))
     repo.upsert(...R.psp, { id: pspId(fn, "read"), name: `Просмотр: ${name}`, description: fn === "personalData" ? `Видеть ${name.toLowerCase()} — без этого права они маскируются` : `Видеть раздел «${name}»`, function: fn, action: "read", "@type": "PermissionSpecification" }, opts);
   for (const [fn, name] of Object.entries(FUNCTIONS))
@@ -171,24 +222,14 @@ export function seedStaff() {
       permissionSpecification: [...j.reads.map((f) => pspId(f, "read")), ...j.functions.map((f) => pspId(f))].map((id) => ({ ...ref(R.psp, id, repo.get(...R.psp, id)?.name), "@type": "PermissionSpecificationRef", "@referredType": "PermissionSpecification" })),
       "@type": "PermissionSpecificationSet",
     }, opts);
-  const permissions = (key: string) => [...JOBS[key].reads.map((f) => pspId(f, "read")), ...JOBS[key].functions.map((f) => pspId(f))]
-    .map((id) => ({ permissionSpecification: { ...ref(R.psp, id, repo.get(...R.psp, id)?.name), "@type": "PermissionSpecificationRef", "@referredType": "PermissionSpecification" }, "@type": "Permission" }));
-  const granter = { role: JOBS.admin.name, partyOrPartyRole: { id: "PR-admin", href: ref(P.partyRole, "PR-admin").href, name: JOBS.admin.name, partyId: "IND-admin", partyName: "Admin", "@type": "PartyRoleRef", "@referredType": "PartyRole" }, "@type": "RelatedPartyRefOrPartyRoleRef" };
-  const setRef = (key: string) => ({ ...ref(R.pss, `PSS-${key}`, JOBS[key].name), "@type": "PermissionSpecificationSetRef", "@referredType": "PermissionSpecificationSet" });
-  for (const s of STAFF) {
-    const name = `${s.givenName} ${s.familyName}`.trim();
-    const party = createParty({ name }, { ...opts, id: `IND-${s.login}` });
-    repo.upsert(...P.individual, { ...repo.get(...P.individual, party.id), givenName: s.givenName, familyName: s.familyName || undefined }, opts);
-    repo.upsert(...P.partyRole, {
-      id: `PR-${s.login}`, name: JOBS[s.job].name, roleType: { name: "Employee" }, status: "active", engagedParty: partyRef("Individual", party.id, name),
-      characteristic: [{ name: "login", value: s.login, valueType: "string" }], validFor: since, "@type": "PartyRole",
-    }, opts);
-    repo.upsert(...R.ps, {
-      id: `PS-${s.login}`, creationDate: now, description: `Права: ${JOBS[s.job].name} — ${name}`, validFor: since,
-      user: { role: JOBS[s.job].name, securityPrincipal: { id: `PR-${s.login}`, href: ref(P.partyRole, `PR-${s.login}`).href, name: JOBS[s.job].name, partyId: party.id, partyName: name, "@type": "PartyRoleRef", "@referredType": "PartyRole" }, "@type": "RelatedSecurityPrincipal" },
-      granter, permissionSetSpecification: setRef(s.job), permission: permissions(s.job), "@type": "PermissionSet",
-    }, opts);
-    if (!hasLogin(s.login)) upsertCredential(s.login, `PR-${s.login}`, "staff", s.password);   // an existing employee keeps the password
+  const permissions = (key: string) => permissionsOf(JOBS[key].reads, JOBS[key].functions);
+  const granter = granterRef();
+  const setRef = setRefOf;
+  for (const m of members) {
+    writeMemberDocs(m, granter);
+    const def = STAFF.find((s) => s.login === m.login);
+    // an existing employee keeps the password; one added from the console without a credential (impossible normally) gets none here
+    if (!hasLogin(m.login) && def) upsertCredential(m.login, `PR-${m.login}`, "staff", def.password);
   }
   for (const s of SYSTEMS) {
     repo.upsert(...R.ps, {
@@ -203,7 +244,7 @@ export function seedStaff() {
 
 /* ───────────── who is it, and what may they do ───────────── */
 
-export interface Principal extends Operator { login: string; kind: "staff" | "system"; roleName: string; principalId: string; permissionSet: string; functions: string[]; reads: string[] }
+export interface Principal extends Operator { login: string; kind: "staff" | "system"; roleName: string; principalId: string; permissionSet: string; functions: string[]; reads: string[]; mustChange?: boolean }
 
 const activeNow = (v: any) => { const now = clock.nowUtc(); return (!v?.startDateTime || v.startDateTime <= now) && (!v?.endDateTime || v.endDateTime > now); };
 
@@ -228,7 +269,7 @@ export function principalByLogin(login: string): Principal | undefined {
   const name = c.kind === "staff" ? (pr?.engagedParty?.name ?? c.login) : (ps?.user?.securityPrincipal?.name ?? c.login);
   return {
     id: c.login, name, role: "operator", login: c.login, kind: c.kind, roleName: ps?.user?.role ?? pr?.name ?? "",
-    principalId: c.principal_id, permissionSet: ps?.id ?? "", functions: functionsOfSet(ps), reads: functionsOfSet(ps, "read"),
+    principalId: c.principal_id, permissionSet: ps?.id ?? "", functions: functionsOfSet(ps), reads: functionsOfSet(ps, "read"), mustChange: !!c.must_change,
   };
 }
 
@@ -261,7 +302,7 @@ export const logout = (token: string) => { run("DELETE FROM session WHERE token_
 export function me(p: Principal) {
   return {
     login: p.login, name: p.name, kind: p.kind, role: p.roleName, principal: p.principalId, permissionSet: p.permissionSet,
-    can: p.functions, reads: p.reads, oss: techLoginOf(p) ?? null,
+    can: p.functions, reads: p.reads, oss: techLoginOf(p) ?? null, temporaryCredential: !!p.mustChange,
     permissions: p.functions.map((f) => ({ function: f, action: "write", name: FUNCTIONS[f] ?? f, permissionSpecification: pspId(f) })),
     readPermissions: p.reads.map((f) => ({ function: f, action: "read", name: READS[f] ?? f, permissionSpecification: pspId(f, "read") })),
   };
@@ -284,11 +325,6 @@ export function rightsMatrix() {
 /** who may do a function (for the 403 hint): the job names whose set holds it */
 export const whoCan = (fn: string, action: "write" | "read" = "write") => Object.values(JOBS).filter((j) => (action === "read" ? j.reads : j.functions).includes(fn) && !/^(OSS|Приложение|Банк|AI|Демо)/.test(j.name)).map((j) => j.name);
 
-export function demoAccounts() {
-  if (!ACCESS.demoLogins) return [];
-  return STAFF.map((s) => ({ login: s.login, password: s.password, name: `${s.givenName} ${s.familyName}`.trim(), role: JOBS[s.job].name, description: JOBS[s.job].description }));
-}
-
 /** TMF672 CheckPermission: the answer goes into characteristic permissionGranted (the schema has no field for it) */
 export function checkPermission(doc: any, current?: Principal) {
   const pid = doc.user?.securityPrincipal?.id;
@@ -308,7 +344,167 @@ export function checkPermission(doc: any, current?: Principal) {
 
 /** the console's staff page: every employee and system user with its job and rights (read from TMF669 / TMF672) */
 export function staffList() {
-  return [...STAFF.map((s) => s.login), ...SYSTEMS.map((s) => s.id)].map((l) => principalByLogin(l)).filter(Boolean).map((p) => ({
-    ...me(p!), partyRole: p!.kind === "staff" ? p!.principalId : null, individual: p!.kind === "staff" ? `IND-${p!.login}` : null,
-  }));
+  const members = new Map(activeMembers().map((m) => [m.login, m]));
+  return [...members.keys(), ...SYSTEMS.map((s) => s.id)].map((l) => principalByLogin(l)).filter(Boolean).map((p) => {
+    const m = members.get(p!.login);
+    return {
+      ...me(p!), partyRole: p!.kind === "staff" ? p!.principalId : null, individual: p!.kind === "staff" ? `IND-${p!.login}` : null,
+      ...(m ? { job: m.job, givenName: m.given_name, familyName: m.family_name, phone: m.phone, customRights: !!(m.reads || m.functions), created: m.created } : {}),
+    };
+  });
+}
+
+/* ───────────── the administrator manages the staff (right «access»): add, remove, temporary password, job and rights, Excel ───────────── */
+
+/** the jobs an employee can be given (no demo, no systems) and every right, for the console forms */
+export function staffOptions() {
+  return {
+    jobs: Object.entries(JOBS).filter(([k]) => !k.startsWith("sys") && k !== "demo").map(([id, j]) => ({ id, name: j.name, description: j.description, reads: j.reads, functions: j.functions })),
+    reads: Object.entries(READS).map(([id, name]) => ({ id, name })),
+    functions: Object.entries(FUNCTIONS).filter(([fn]) => !["ossEvent", "appLogin"].includes(fn)).map(([id, name]) => ({ id, name })),
+  };
+}
+
+const TRANSLIT: Record<string, string> = {
+  а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f",
+  х: "kh", ц: "ts", ч: "ch", ш: "sh", щ: "sch", ъ: "", ы: "y", ь: "", э: "e", ю: "yu", я: "ya", ә: "a", ғ: "g", қ: "k", ң: "n", ө: "o", ұ: "u", ү: "u", һ: "h", і: "i",
+};
+const latin = (s: string) => [...s.toLowerCase()].map((ch) => TRANSLIT[ch] ?? ch).join("").replace(/[^a-z0-9]/g, "");
+const LOGIN_RE = /^[a-z0-9][a-z0-9._-]{1,31}$/;
+const loginTaken = (l: string) => !!one("SELECT 1 FROM credential WHERE login=?", l) || !!one("SELECT 1 FROM staff_member WHERE login=? AND status='active'", l);
+/** a login from the name: esenova.g, then esenova.g2 … */
+function makeLogin(givenName: string, familyName: string) {
+  const base = (latin(familyName) || "user").slice(0, 24) + (latin(givenName).slice(0, 1) ? `.${latin(givenName).slice(0, 1)}` : "");
+  for (let i = 1; ; i++) { const l = i === 1 ? base : `${base}${i}`; if (!loginTaken(l)) return l; }
+}
+/** a temporary password: 10 characters without look-alikes (0/o, 1/l/i) */
+function tempPassword() {
+  const A = "abcdefghjkmnpqrstuvwxyz23456789";
+  for (;;) { const p = [...randomBytes(10)].map((b) => A[b % A.length]).join(""); if (/\d/.test(p) && /[a-z]/.test(p)) return p; }
+}
+const bad = (msg: string, code: string) => new TmfError(422, msg, "Unprocessable Entity", code);
+const jobKey = (v: unknown) => {
+  const s = String(v ?? "").trim().toLowerCase();
+  const hit = Object.entries(JOBS).find(([k, j]) => !k.startsWith("sys") && k !== "demo" && (k.toLowerCase() === s || j.name.toLowerCase() === s));
+  return hit?.[0];
+};
+const normPhone = (v: unknown) => {
+  const d = String(v ?? "").replace(/\D/g, "");
+  if (!d) return null;
+  const n = d.length === 11 && /^[78]/.test(d) ? d.slice(1) : d.length === 10 ? d : "";
+  if (!n) throw bad(`Телефон «${v}»: нужно 10 цифр после +7`, "INVALID_PHONE");
+  return `+7${n}`;
+};
+/** the employees who may manage the staff: at least one must stay */
+const admins = () => activeMembers().filter((m) => rightsOf(m).functions.includes("access")).map((m) => m.login);
+
+export interface NewStaff { givenName?: unknown; familyName?: unknown; job?: unknown; login?: unknown; phone?: unknown }
+/** add an employee: TMF632 + TMF669 + TMF672 and a temporary password (changed at the first sign-in) */
+export function createStaff(input: NewStaff, by?: string) {
+  const givenName = String(input.givenName ?? "").trim(), familyName = String(input.familyName ?? "").trim();
+  if (!givenName || !familyName) throw bad("Укажите фамилию и имя сотрудника", "NAME_REQUIRED");
+  const job = jobKey(input.job);
+  if (!job) throw bad(`Должность «${input.job ?? ""}» не найдена. Есть: ${staffOptions().jobs.map((j) => j.name).join(", ")}`, "UNKNOWN_JOB");
+  const phone = normPhone(input.phone);
+  let login = String(input.login ?? "").trim().toLowerCase();
+  if (login) {
+    if (!LOGIN_RE.test(login)) throw bad(`Логин «${login}»: латинские буквы, цифры, точка, дефис; от 2 до 32 символов`, "INVALID_LOGIN");
+    if (loginTaken(login)) throw new TmfError(409, `Логин «${login}» уже занят`, "Conflict", "LOGIN_TAKEN");
+  } else login = makeLogin(givenName, familyName);
+  const now = clock.nowUtc();
+  run(`INSERT INTO staff_member (login, given_name, family_name, job, phone, created, created_by) VALUES (?,?,?,?,?,?,?)
+       ON CONFLICT(login) DO UPDATE SET given_name=excluded.given_name, family_name=excluded.family_name, job=excluded.job, phone=excluded.phone,
+         reads=NULL, functions=NULL, tech=NULL, status='active', created=excluded.created, created_by=excluded.created_by, removed=NULL, removed_by=NULL`,
+    login, givenName, familyName, job, phone, now, by ?? null);
+  writeMemberDocs(member(login)!);
+  const password = tempPassword();
+  upsertCredential(login, `PR-${login}`, "staff", password);
+  run("UPDATE credential SET must_change=1 WHERE login=?", login);
+  return { login, name: `${givenName} ${familyName}`, role: JOBS[job].name, job, phone, tempPassword: password };
+}
+
+/** many employees at once (rows of an Excel sheet): each row on its own — a bad row does not stop the others */
+export function importStaff(rows: unknown, by?: string) {
+  if (!Array.isArray(rows) || !rows.length) throw bad("Нет строк для загрузки", "NO_ROWS");
+  if (rows.length > 500) throw bad("Не больше 500 сотрудников за раз", "TOO_MANY_ROWS");
+  return rows.map((r: any, i) => {
+    try { return { row: i + 1, ok: true, ...createStaff(r ?? {}, by) }; }
+    catch (e: any) { return { row: i + 1, ok: false, name: `${r?.familyName ?? ""} ${r?.givenName ?? ""}`.trim(), error: e.message }; }
+  });
+}
+
+const activeMember = (login: string) => {
+  const m = member(String(login ?? "").toLowerCase());
+  if (!m || m.status !== "active") throw new TmfError(404, `Сотрудник «${login}» не найден`, "Not Found", "STAFF_NOT_FOUND");
+  return m;
+};
+
+/** a new temporary password (forgotten or first issue): every open session of the employee ends */
+export function resetStaffPassword(login: string) {
+  const m = activeMember(login);
+  const password = tempPassword();
+  run("DELETE FROM session WHERE login=?", m.login);
+  upsertCredential(m.login, `PR-${m.login}`, "staff", password);
+  run("UPDATE credential SET must_change=1 WHERE login=?", m.login);
+  return { login: m.login, name: `${m.given_name} ${m.family_name}`, role: JOBS[m.job].name, tempPassword: password };
+}
+
+/** change the job and/or the rights (reads / functions — a list ticked by hand; null — those of the job) */
+export function updateStaff(login: string, patch: { job?: unknown; reads?: unknown; functions?: unknown; givenName?: unknown; familyName?: unknown; phone?: unknown }, by?: string) {
+  const m = activeMember(login);
+  const next: Member = { ...m };
+  if (patch.job !== undefined) {
+    const job = jobKey(patch.job);
+    if (!job) throw bad(`Должность «${patch.job}» не найдена`, "UNKNOWN_JOB");
+    if (job !== m.job) { next.job = job; next.reads = null; next.functions = null; next.tech = STAFF.find((s) => s.login === m.login && s.job === job)?.tech ?? null; }
+  }
+  const list = (v: unknown, known: Record<string, string>, what: string) => {
+    if (!Array.isArray(v)) throw bad(`${what}: нужен список`, "INVALID_RIGHTS");
+    const unknown = v.filter((x) => !(String(x) in known));
+    if (unknown.length) throw bad(`${what}: неизвестные права ${unknown.join(", ")}`, "INVALID_RIGHTS");
+    return [...new Set(v.map(String))];
+  };
+  const same = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
+  if (patch.reads !== undefined) next.reads = patch.reads === null ? null : (() => { const r = list(patch.reads, READS, "Просмотр"); return same(r, JOBS[next.job].reads) ? null : JSON.stringify(r); })();
+  if (patch.functions !== undefined) next.functions = patch.functions === null ? null : (() => { const f = list(patch.functions, FUNCTIONS, "Изменения"); return same(f, JOBS[next.job].functions) ? null : JSON.stringify(f); })();
+  if (patch.givenName !== undefined) next.given_name = String(patch.givenName).trim() || m.given_name;
+  if (patch.familyName !== undefined) next.family_name = String(patch.familyName).trim() || m.family_name;
+  if (patch.phone !== undefined) next.phone = normPhone(patch.phone);
+  if (admins().includes(m.login) && !rightsOf(next).functions.includes("access") && admins().length <= 1)
+    throw new TmfError(409, "Это последний сотрудник с правом «Сотрудники и права» — без него управлять доступом будет некому", "Conflict", "LAST_ADMIN");
+  if (by === m.login && !rightsOf(next).functions.includes("access"))
+    throw new TmfError(409, "Нельзя снять с себя право «Сотрудники и права» — это сделает другой администратор", "Conflict", "OWN_ACCESS");
+  run("UPDATE staff_member SET job=?, reads=?, functions=?, given_name=?, family_name=?, phone=?, tech=? WHERE login=?", next.job, next.reads, next.functions, next.given_name, next.family_name, next.phone, next.tech, m.login);
+  writeMemberDocs(member(m.login)!);
+  return staffList().find((p) => p.login === m.login);
+}
+
+/** remove an employee: sign-in closed at once, the TMF documents stay for history (PartyRole inactive, PermissionSet ended) */
+export function removeStaff(login: string, by?: string) {
+  const m = activeMember(login);
+  if (by === m.login) throw new TmfError(409, "Нельзя удалить самого себя", "Conflict", "OWN_ACCOUNT");
+  if (admins().includes(m.login) && admins().length <= 1) throw new TmfError(409, "Это последний сотрудник с правом «Сотрудники и права»", "Conflict", "LAST_ADMIN");
+  const now = clock.nowUtc();
+  run("DELETE FROM session WHERE login=?", m.login);
+  run("DELETE FROM credential WHERE login=?", m.login);
+  run("UPDATE staff_member SET status='removed', removed=?, removed_by=? WHERE login=?", now, by ?? null, m.login);
+  const pr = repo.get(...P.partyRole, `PR-${m.login}`);
+  if (pr) repo.upsert(...P.partyRole, { ...pr, status: "inactive", validFor: { ...pr.validFor, endDateTime: now } }, OPTS);
+  const ps = repo.get(...R.ps, `PS-${m.login}`);
+  if (ps) repo.upsert(...R.ps, { ...ps, validFor: { ...ps.validFor, endDateTime: now } }, OPTS);
+  return { login: m.login, removed: true };
+}
+
+/** the employee changes the own password (a temporary one must be changed before anything else) */
+export function changePassword(p: Principal | undefined, current: unknown, next: unknown) {
+  if (!p || p.kind !== "staff") throw new TmfError(401, "Войдите в консоль", "Unauthorized", "AUTH_REQUIRED");
+  const c = one<any>("SELECT * FROM credential WHERE login=? AND kind='staff'", p.login);
+  if (!checkSecret(c, String(current ?? ""))) throw new TmfError(422, "Текущий пароль неверный", "Unprocessable Entity", "BAD_CURRENT_PASSWORD");
+  const n = String(next ?? "");
+  if (n.length < 8) throw bad("Новый пароль — не короче 8 символов", "WEAK_PASSWORD");
+  if (n === String(current)) throw bad("Новый пароль должен отличаться от текущего", "SAME_PASSWORD");
+  if (n.toLowerCase() === p.login.toLowerCase()) throw bad("Пароль не должен совпадать с логином", "WEAK_PASSWORD");
+  upsertCredential(p.login, c.principal_id, "staff", n);
+  run("UPDATE credential SET must_change=0 WHERE login=?", p.login);
+  return { ok: true, user: me(principalByLogin(p.login)!) };
 }

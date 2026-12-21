@@ -22,7 +22,7 @@ import { demoStatement, importStatement, markPosted, relinkPayment, reversePayme
 import { generateLoad } from "../domain/load.ts";
 import { techHealth, techState } from "../domain/tech.ts";
 import { tmfState } from "../domain/tmfoss.ts";
-import { demoAccounts, login, logout, me, staffList, rightsMatrix } from "../domain/staff.ts";
+import { changePassword, createStaff, importStaff, login, logout, me, removeStaff, resetStaffPassword, staffList, staffOptions, rightsMatrix, updateStaff } from "../domain/staff.ts";
 import { appSessionByToken, closeAppSession, openAppSession, phoneDigits } from "../appAuth.ts";
 import { identityRoutes, signInByOtp } from "./identityRoutes.ts";
 import { customersOfIdentity, identityById, identityView } from "../domain/identity.ts";
@@ -455,7 +455,7 @@ export function dalacomRouter() {
   // staff sign-in (TMF672 rights; src/domain/staff.ts). The session token goes back as Authorization: Bearer …
   // one portal: the same sign-in opens the tech-accounting (OSS / УТО) session for employees who see its sections
   const ossFor = async (res: Response, user: any) => {
-    const s = user?.oss ? await ossSignIn(user.oss) : null;
+    const s = user?.oss && !user?.temporaryCredential ? await ossSignIn(user.oss) : null;   // a temporary password: no OSS until it is changed
     // a previous employee's module session must not ride along in the same browser
     res.append("Set-Cookie", s ? s.cookie : "dl_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0");
     if (!s) return { signedIn: false };
@@ -477,9 +477,19 @@ export function dalacomRouter() {
     const t = (req.header("authorization") ?? "").replace(/^Bearer\s+/i, ""); return t ? tx(() => logout(t)) : { ok: true };
   }));
   r.get("/auth/me", h(() => { const a: any = actor(); return { enforced: ACCESS.enforced, user: a.login ? me(a) : null }; }));
-  r.get("/auth/demo-accounts", h(() => demoAccounts()));
+  // 21.12.2026: demo logins are no longer listed on the sign-in screen (public site) — the route answers an empty list for old clients
+  r.get("/auth/demo-accounts", h(() => []));
+  // the own password: a temporary one (issued by the administrator) is changed here before anything else works
+  r.post("/auth/password", h(async (req) => { const a: any = actor(); return tx(() => changePassword(a?.login ? a : undefined, req.body?.current, req.body?.password)); }));
   r.get("/staff", h(() => staffList()));
   r.get("/staff/matrix", h(() => rightsMatrix()));
+  r.get("/staff/options", h(() => staffOptions()));
+  // the administrator (right «access»): add, many from Excel, a temporary password, job and rights, remove
+  r.post("/staff", h(async (req) => { const a: any = actor(); return tx(() => createStaff(req.body ?? {}, a?.login)); }));
+  r.post("/staff/import", h(async (req) => { const a: any = actor(); return tx(() => importStaff(req.body?.rows, a?.login)); }));
+  r.post("/staff/:login/password", h(async (req) => tx(() => resetStaffPassword(req.params.login as string))));
+  r.patch("/staff/:login", h(async (req) => { const a: any = actor(); return tx(() => updateStaff(req.params.login as string, req.body ?? {}, a?.login)); }));
+  r.delete("/staff/:login", h(async (req) => { const a: any = actor(); return tx(() => removeStaff(req.params.login as string, a?.login)); }));
   r.post("/demo/load", h(async (req) => generateLoad(Number(req.body?.count ?? 2000))));
   r.get("/journal", h((req) => all<any>(`SELECT * FROM journal ${req.query.accountId ? "WHERE account_id=?" : ""} ORDER BY id DESC LIMIT ?`, ...(req.query.accountId ? [req.query.accountId] : []), Number(req.query.limit ?? 300))));
   r.get("/events", h((req) => recentEvents(Number(req.query.limit ?? 100), req.query.api ? String(req.query.api) : undefined)));
