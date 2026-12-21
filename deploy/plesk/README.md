@@ -27,6 +27,11 @@
 
 Можно и одной копией: развернуть код один раз и указать обоим приложениям один и тот же корень.
 
+Без Git: загрузить архив кода в «Файлы» Plesk (например, в `/dalacom`) и распаковать там же («Извлечь файлы»).
+
+**Настройки — файлом.** `deploy/plesk/crm.env` и `deploy/plesk/stand.env` (образцы — `*.env.example`) читают файлы запуска,
+вводить переменные в панели не нужно. Переменная, заданная в панели, главнее строки из файла. В git эти файлы не попадают.
+
 ## 4. Установка и сборка (SSH, в корне приложения)
 
 ```bash
@@ -35,17 +40,14 @@ npm run plesk:build      # зависимости биллинга и техуч
 
 ## 5. Базы — один раз
 
-Папку для баз лучше держать вне веб-каталога, например `/var/www/vhosts/<домен>/dalacom-data`.
+Пути к базам — в `crm.env` (`DB_FILE`, `OSS_DB`; по умолчанию `../dalacom-data` рядом с кодом, вне веб-каталога).
 
 ```bash
-export DB_FILE=/var/www/vhosts/<домен>/dalacom-data/billing.db
-export DALACOM_DB=/var/www/vhosts/<домен>/dalacom-data/oss.db
-npm run plesk:init                 # биллинг: каталог Dalacom 100/300/500, адреса Маншука, инсталляторы, без абонентов
-#   или: npm run plesk:init -- demo  — с демо-абонентами и историей
-npm --prefix oss run reset         # техучёт: сеть Маншука по исполнительной схеме
+npm run plesk:setup                # биллинг: каталог Dalacom 100/300/500, адреса Маншука, инсталляторы, без абонентов + техучёт: сеть Маншука
+#   или: npm run plesk:setup -- demo — биллинг с демо-абонентами и историей
 ```
 
-Команда не перезапишет уже существующую базу без `--force`.
+Уже существующие базы команда не трогает.
 
 ## 6. Приложение crm.<домен>
 
@@ -58,7 +60,7 @@ Plesk → `crm.<домен>` → «Node.js»:
 | Document Root | `/dalacom/dist` |
 | Application Mode | `production` |
 | Application Startup File | `deploy/plesk/crm.mjs` |
-| Custom environment variables | из `deploy/plesk/crm.env.example` (подставьте домен, пути к базам, свои токены и пароли) |
+| Custom environment variables | не нужны, если есть `deploy/plesk/crm.env` (иначе — из `crm.env.example`) |
 
 «Enable Node.js» → «Restart App».
 
@@ -68,7 +70,7 @@ Plesk → `crm.<домен>` → «Node.js»:
 
 Plesk → `stand.<домен>` → «Node.js»: тот же Application Root и Node.js. Также:
 - Application Startup File: `deploy/plesk/stand.mjs`;
-- переменные из `deploy/plesk/stand.env.example`: `STAND_TARGET` и `STAND_PHONE2` = `https://crm.<домен>`.
+- настройки — `deploy/plesk/stand.env`: `STAND_TARGET` = `https://crm.<домен>` (второй телефон открывается с этого же адреса).
 
 ## 8. Настройки веб-сервера (обязательно)
 

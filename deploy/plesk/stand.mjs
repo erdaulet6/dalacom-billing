@@ -5,9 +5,11 @@
  */
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { loadSettings } from "./settings.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 process.chdir(ROOT);
+loadSettings("stand.env");   // deploy/plesk/stand.env, if present; variables set in Plesk win
 if (!process.env.STAND_TARGET) throw new Error("Не задан STAND_TARGET — адрес CRM, например https://crm.example.kz");
 process.env.STAND_PHONE2 ??= process.env.STAND_TARGET;
 const { register } = await import("tsx/esm/api");

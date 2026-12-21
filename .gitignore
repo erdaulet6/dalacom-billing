@@ -14,3 +14,7 @@ docs/evidence/
 .env
 .env.*
 .claude/settings.local.json
+
+# Plesk: настройки с токенами и паролями — только на сервере
+deploy/plesk/crm.env
+deploy/plesk/stand.env

@@ -2111,7 +2111,19 @@ async function signIn(l: string, p: string) {
   forgetOss();   // a new sign-in opens a new tech session: the cached answer of the previous one is stale
   const r = await post<any>(`${D}/auth/login`, { login: l, password: p });
   setSession(r.token); auth.user = r.user; authChanged(); refresh();
+  void playIntro();
   return r;
+}
+
+/** the brand intro after sign-in (public/brand/dalacom-intro.js): the logo flies into the side menu's wordmark; never blocks sign-in */
+async function playIntro() {
+  try {
+    const w = window as any;
+    if (!w.dalacomIntro) await new Promise<void>((ok, fail) => { const s = document.createElement("script"); s.src = "/brand/dalacom-intro.js"; s.onload = () => ok(); s.onerror = fail; document.head.appendChild(s); });
+    let el: Element | null = null;
+    for (let i = 0; i < 60 && !(el = document.querySelector(".sb__brand .brand__wm")); i++) await new Promise((r) => requestAnimationFrame(r));
+    if (el) await w.dalacomIntro?.(el);
+  } catch { /* no intro — the console works without it */ }
 }
 
 function Login() {
@@ -2130,9 +2142,7 @@ function Login() {
     <div className="login">
       <div className="login__box">
         <span className="brand__mark login__brand"><Wordmark className="brand__wm" /></span>
-        <h1>Вход в DALACOM · BSS/OSS</h1>
-        <p className="muted small">Один сайт: биллинг (BSS), техучёт сети (OSS) и учёт терминального оборудования (УТО). Каждая роль видит только свои разделы.</p>
-        <form className="login__form" onSubmit={(e) => { e.preventDefault(); void enter(); }}>
+        <form className="login__form" aria-label="Вход в DALACOM" onSubmit={(e) => { e.preventDefault(); void enter(); }}>
           <label>Логин<input name="login" autoComplete="username" value={login} onChange={(e) => setLogin(e.target.value)} autoFocus /></label>
           <label>Пароль<input name="password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
           {err && <div className="login__err" role="alert">{err}</div>}

@@ -485,7 +485,8 @@ export function dalacomRouter() {
   r.get("/events", h((req) => recentEvents(Number(req.query.limit ?? 100), req.query.api ? String(req.query.api) : undefined)));
   r.get("/traffic", h(() => traffic.slice(0, 100)));
   r.get("/stream", (req, res) => {
-    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
+    // X-Accel-Buffering: nginx (Plesk) does not buffer the stream even without extra directives
+    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive", "X-Accel-Buffering": "no" });
     res.write(": connected\n\n");
     const on = (ev: any) => res.write(`data: ${JSON.stringify({ api: ev.api, eventType: ev.eventType, eventTime: ev.eventTime, id: Object.values(ev.event ?? {})[0] && (Object.values(ev.event)[0] as any).id })}\n\n`);
     bus.on("event", on);

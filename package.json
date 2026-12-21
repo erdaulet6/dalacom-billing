@@ -32,12 +32,13 @@
     "verify": "npm run typecheck && npm run specs:verify && npm run build && npm test && npm run conformance",
     "start:all": "vite build && tsx scripts/start-all.ts",
     "stand": "tsx scripts/stand.ts",
-    "plesk:build": "npm ci && npm run build && npm --prefix oss ci && npm --prefix oss run build",
+    "plesk:build": "npm ci --include=dev && npm run build && npm --prefix oss ci --include=dev && npm --prefix oss run build && chmod -R a+rX dist",
     "plesk:init": "tsx deploy/plesk/init-db.ts",
     "plesk:crm": "node deploy/plesk/crm.mjs",
     "plesk:stand": "node deploy/plesk/stand.mjs",
-    "oss:setup": "npm --prefix oss ci && npm --prefix oss run reset && npm --prefix oss run build",
-    "oss:check": "npm --prefix oss run verify"
+    "oss:setup": "npm --prefix oss ci && npm --prefix oss run reset && npm --prefix oss run build && chmod -R a+rX dist",
+    "oss:check": "npm --prefix oss run verify",
+    "plesk:setup": "node deploy/plesk/setup.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

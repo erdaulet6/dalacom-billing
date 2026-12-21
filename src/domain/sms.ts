@@ -34,6 +34,7 @@ const httpGateway = (url: string, token: string): SmsGateway => ({
 export function smsGateway(): SmsGateway {
   const kind = process.env.SMS_PROVIDER ?? "demo";
   if (kind === "http" && process.env.SMS_PROVIDER_URL && process.env.SMS_PROVIDER_TOKEN) return httpGateway(process.env.SMS_PROVIDER_URL, process.env.SMS_PROVIDER_TOKEN);
-  if (PRODUCTION) return { name: "none", external: false, send() { throw new Error("SMS-провайдер не настроен (SMS_PROVIDER=http, SMS_PROVIDER_URL, SMS_PROVIDER_TOKEN)"); } };
+  // SMS_DEMO=on (as in config.ts) keeps the demo adapter even with NODE_ENV=production — a public demo stand (Plesk sets production)
+  if (PRODUCTION && process.env.SMS_DEMO !== "on") return { name: "none", external: false, send() { throw new Error("SMS-провайдер не настроен (SMS_PROVIDER=http, SMS_PROVIDER_URL, SMS_PROVIDER_TOKEN)"); } };
   return demoGateway;
 }
