@@ -217,3 +217,4 @@ pre.json { background: #0A1F44; color: #DDD0FF; padding: 14px; border-radius: 14
 .appr__v li { font-size: 12.5px; }
 .appr__a .row { flex-wrap: wrap; gap: 6px; }
 .appr__in { width: 100%; min-width: 0; padding: 6px 10px; border: 1px solid var(--line, #e6e0d4); border-radius: 10px; font: inherit; font-size: 13px; }
+.pcm__list { max-height: 320px; overflow: auto; border: 1px solid var(--line, #e6e0d4); border-radius: 10px; padding: 4px 8px; }

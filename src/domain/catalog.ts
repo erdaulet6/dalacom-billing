@@ -203,10 +203,20 @@ export function versionsFor(p: any, offeringId: string): PriceVersion[] {
   const vs = priceVersions(offeringId, contractOf(p));
   const start = p?.startDate ? dateOf(p.startDate) : undefined;
   if (!start || offeringId !== p.productOffering?.id) return vs;
-  const linked = p.productPrice?.find((x: any) => x.priceType === "recurring")?.productOfferingPrice?.id;
+  // H2 (priceChange.ts): an approved move to a new price — the product characteristic priceHistory [{ from, productOfferingPrice, previous }]
+  const hist = (p.productCharacteristic ?? []).find((c: any) => c.name === "priceHistory")?.value;
+  const moves: any[] = Array.isArray(hist) ? [...hist].filter((h) => h?.from && h?.productOfferingPrice).sort((a, b) => String(a.from).localeCompare(String(b.from))) : [];
+  const linked = moves.length ? moves[0].previous : p.productPrice?.find((x: any) => x.priceType === "recurring")?.productOfferingPrice?.id;
   const lock = vs.find((v) => v.popId === linked) ?? vs.find((v) => v.from <= start && (!v.to || start <= v.to));
   if (!lock) return vs;
-  return [{ ...lock, from: lock.from < start ? lock.from : start, to: undefined }];
+  if (!moves.length) return [{ ...lock, from: lock.from < start ? lock.from : start, to: undefined }];
+  const any = [...vs, ...priceVersions(offeringId, 0), ...priceVersions(offeringId)];
+  const out: PriceVersion[] = [{ ...lock, from: lock.from < start ? lock.from : start, to: addDays(String(moves[0].from), -1) }];
+  moves.forEach((m, i) => {
+    const v = any.find((x) => x.popId === m.productOfferingPrice);
+    if (v) out.push({ ...v, from: String(m.from), to: moves[i + 1] ? addDays(String(moves[i + 1].from), -1) : undefined });
+  });
+  return out;
 }
 /** the price of a running product: its offering, its contract term and the price fixed for the term */
 export const productPriceOn = (p: any, offeringId: string, date: string) => versionsFor(p, offeringId).find((v) => v.from <= date && (!v.to || date <= v.to));

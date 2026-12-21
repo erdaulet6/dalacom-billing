@@ -54,6 +54,11 @@ export const ATTRIBUTE_EXTENSIONS: Record<string, { coll: string; attribute: str
     { coll: "/productOfferingPrice", attribute: "approvalStatus", why: "Статус согласования новой цены опубликованного тарифа (pendingReview → pendingFinal → approved | rejected), решение E3 (PRODUCT_CATALOG.md 7.3)" },
     { coll: "/productOfferingPrice", attribute: "approval", why: "Журнал виз новой цены: автор, финансы, руководитель коммерческого блока (E3); в TMF620 v4.1.0 согласования нет" },
   ],
+  // Dalacom (PRODUCT_CATALOG.md 9.5а, H2): перевод действующих абонентов на новую цену — заказ TMF622 с маршрутом согласования
+  TMF622: [
+    { coll: "/productOrder", attribute: "approvalStatus", why: "Статус согласования перевода абонентов на новую цену (pendingReview → pendingFinal → approved | rejected), решение H2; в TMF622 v4.0.0 согласования нет" },
+    { coll: "/productOrder", attribute: "approval", why: "Журнал виз перевода на новую цену: автор, финансы, юрист, руководитель коммерческого блока (H2, правила PO 21.12)" },
+  ],
   TMF669: [{ coll: "/partyRole", attribute: "roleType", why: "CTK-TMF669-PartyRole 4.0.0 требует атрибут roleType (объект) в каждом PartyRole и меняет его через PATCH; в TMF669-PartyRole-v4.0.0.swagger.json атрибута нет" }],
 };
 
@@ -67,6 +72,7 @@ export const SUBCLASSES: Record<string, Record<string, { type: string; baseType:
     "/productOffering": { type: "DalacomProductOffering", baseType: "ProductOffering" },
     "/productOfferingPrice": { type: "DalacomProductOfferingPrice", baseType: "ProductOfferingPrice" },
   },
+  TMF622: { "/productOrder": { type: "DalacomProductOrder", baseType: "ProductOrder" } },
   TMF669: { "/partyRole": { type: "DalacomPartyRole", baseType: "PartyRole" } },
 };
 export const SCHEMA_PATH = "/schema/dalacom";

@@ -254,6 +254,7 @@ export function registerOrderHooks() {
   });
 
   repo.on(...C.order, "beforePatch", (next, ctx) => {
+    if (ctx.prev?.category === "priceChange") return;                        // H2: the approval route of priceChange.ts decides
     if (!linkedProducts(ctx.prev).length) return;
     const allowed = ["description", "note", "notificationContact", "priority", "externalId", "@type", "@baseType", "@schemaLocation"];
     const bad = Object.keys(ctx.patch ?? {}).filter((k) => !allowed.includes(k));

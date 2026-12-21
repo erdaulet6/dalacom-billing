@@ -1324,6 +1324,119 @@ function PriceProposals({ t }: { t: any }) {
   })}</>;
 }
 
+/** H2 (решения PO 15.12 и 21.12): перевод действующих абонентов на новую цену — заказ TMF622 category priceChange.
+ *  Продакт выбирает версию цены и абонентов → визы финансов и юриста → руководитель; абонент получает уведомление за срок F2,
+ *  цена меняется с его расчётного дня. Договор 12/24/36 до конца не переводится (F1). src/domain/priceChange.ts */
+const PC_LABEL: Record<string, string> = { pendingReview: "Ждёт финансы и юриста", pendingFinal: "Ждёт руководителя", approved: "Утверждён", rejected: "Отклонён" };
+const PC_STATE: Record<string, string> = { held: "на согласовании", inProgress: "исполняется", completed: "исполнен", partial: "исполнен частично", failed: "не исполнен", rejected: "отклонён", cancelled: "пропущена" };
+const PC_TONE: Record<string, string> = { pendingReview: "warn", pendingFinal: "warn", approved: "ok", rejected: "bad" };
+const PC_VISAS = [{ role: "finance", fn: "catalogApproveFinance", label: "Финансы", stage: "pendingReview" }, { role: "legal", fn: "catalogApproveLegal", label: "Юрист", stage: "pendingReview" },
+  { role: "head", fn: "catalogApproveHead", label: "Руководитель", stage: "pendingFinal" }];
+function PriceChanges({ t }: { t: any }) {
+  const launched = /^(launched|active)$/i.test(t?.lifecycleStatus ?? "");
+  const allowed = can("catalog") || PC_VISAS.some((r) => can(r.fn));
+  const { data, reload } = useData<any[]>(launched && allowed && t?.id ? `${D}/tariffs/${encodeURIComponent(t.id)}/price-changes` : null, [t?.versions?.length]);
+  const [modal, setModal] = useState<ReactNode>(null);
+  if (!launched || !allowed) return null;
+  const list = (data ?? []).filter((x, i) => x.state !== "rejected" || i === 0).slice(0, 2);
+  const open = (data ?? []).some((x) => ["held", "inProgress"].includes(x.state));
+  return (
+    <>
+      {list.map((x) => <PriceChangeItem key={x.id} t={t} x={x} reload={reload} />)}
+      {can("catalog") && (t.versions?.length ?? 0) > 1 && !open && <div className="row">
+        <button className="btn sm" onClick={() => setModal(<PriceChangeModal t={t} onClose={() => setModal(null)} onDone={() => { setModal(null); reload(); }} />)}>Перевести абонентов на новую цену…</button></div>}
+      {modal}
+    </>
+  );
+}
+function PriceChangeItem({ t, x, reload }: { t: any; x: any; reload: () => void }) {
+  const act = useAction();
+  const [comment, setComment] = useState("");
+  const [more, setMore] = useState(false);
+  const me = auth.user?.login;
+  const author = (x.approval ?? []).find((v: any) => v.role === "author")?.party;
+  const visaOf = (role: string) => [...(x.approval ?? [])].reverse().find((v: any) => v.role === role);
+  const mine = PC_VISAS.filter((r) => r.stage === x.approvalStatus && can(r.fn) && visaOf(r.role)?.decision !== "approved");
+  const iAmAuthor = !!me && author?.login === me, iVoted = !!me && (x.approval ?? []).some((v: any) => v.role !== "author" && v.party?.login === me);
+  const decide = (r: { role: string; label: string }, decision: "approved" | "rejected") => {
+    if (decision === "rejected" && !comment.trim()) return act.fail("Отказ — с комментарием: почему переводить нельзя");
+    const entry = { role: r.role, decision, ...(comment.trim() ? { comment: comment.trim() } : {}) };
+    return act.run(() => call("PATCH", `/tmf-api/productOrderingManagement/v4/productOrder/${encodeURIComponent(x.id)}`, { approval: [...(x.approval ?? []), entry] }))
+      .then((res) => { if (res) { toast(`Перевод ${x.id}: ${decision === "approved" ? (r.role === "head" ? "утверждён, абоненты уведомлены" : `виза «${r.label}»`) : "отклонён"}`); setComment(""); reload(); } });
+  };
+  const items: any[] = x.items ?? [];
+  const by = (s: string) => items.filter((i) => i.state === s).length;
+  const dates = [...new Set(items.filter((i) => !["cancelled", "rejected"].includes(i.state)).map((i) => i.date))].sort();
+  return (
+    <div className="appr">
+      <div className="tlink__row"><span>Перевод абонентов на <b>{kzt(x.newMinor)}</b> · <span className="mono">{x.id}</span></span><Pill tone={PC_TONE[x.approvalStatus] ?? ""}>{PC_LABEL[x.approvalStatus] ?? x.approvalStatus}</Pill></div>
+      <div className="small muted">{items.length} подписок · {PC_STATE[x.state] ?? x.state}{dates.length ? ` · с ${d(dates[0])}${dates.length > 1 ? ` по ${d(dates[dates.length - 1])}` : ""} (расчётный день каждого)` : ""}
+        {x.state !== "held" && x.state !== "rejected" ? ` · переведено ${by("completed")}, ждут ${by("inProgress")}${by("cancelled") ? `, пропущено ${by("cancelled")}` : ""}` : ""}</div>
+      <ul className="versions appr__v">
+        {author && <li><span>·</span> Автор <span className="muted">{author.name} · {dt((x.approval ?? [])[0]?.date)}</span></li>}
+        {PC_VISAS.map((r) => { const v = visaOf(r.role); return (
+          <li key={r.role} className={v?.decision === "approved" ? "cur" : ""}><span>{v?.decision === "approved" ? "✓" : v?.decision === "rejected" ? "✗" : "·"}</span> {r.label}
+            {v ? <span className="muted">{v.party?.name} · {dt(v.date)}{v.comment ? ` · «${v.comment}»` : ""}</span> : <span className="muted">ждёт</span>}</li>); })}
+      </ul>
+      <button className="btn sm" onClick={() => setMore(!more)}>{more ? "Скрыть абонентов" : "Абоненты"}</button>
+      {more && <ul className="versions">{items.map((i) => <li key={i.productId}><span className="mono">{i.accountId}</span> {i.productId} <span className="muted">{i.was ?? ""} → {kzt(x.newMinor)} с {d(i.date)} · {PC_STATE[i.state] ?? i.state}</span></li>)}
+        {(x.note ?? []).filter((n: any) => /пропущена|не исполнена/.test(n.text)).map((n: any, k: number) => <li key={`n${k}`} className="small muted">{n.text}</li>)}</ul>}
+      {mine.length > 0 && (iAmAuthor || iVoted
+        ? <div className="small muted">{iAmAuthor ? "Вы автор перевода: согласует другой сотрудник" : "Вы уже поставили визу на этот перевод"}</div>
+        : <div className="stack appr__a">
+            <input className="appr__in" value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Комментарий (при отказе обязателен)" aria-label="Комментарий к переводу на новую цену" />
+            <div className="row">
+              {mine.map((r) => <button key={r.role} className="btn sm pri" disabled={act.busy} onClick={() => decide(r, "approved")}>{r.role === "head" ? "Утвердить перевод" : `Одобрить · ${r.label}`}</button>)}
+              <button className="btn sm" disabled={act.busy} onClick={() => decide(mine[0], "rejected")}>Отклонить</button>
+            </div>
+          </div>)}
+      <FormError err={act.err} />
+    </div>
+  );
+}
+function PriceChangeModal({ t, onClose, onDone }: { t: any; onClose: () => void; onDone: () => void }) {
+  const versions: any[] = t.versions ?? [];
+  const [pop, setPop] = useState<string>(versions[versions.length - 1]?.popId ?? "");
+  const [from, setFrom] = useState("");
+  const [off, setOff] = useState<Set<string>>(new Set());
+  const [reason, setReason] = useState("");
+  const act = useAction();
+  const { data: pv, error } = useData<any>(pop ? `${D}/tariffs/${encodeURIComponent(t.id)}/price-change?pop=${encodeURIComponent(pop)}${from ? `&from=${from}` : ""}` : null);
+  const rows: any[] = pv?.rows ?? [];
+  const picked = rows.filter((r) => r.eligible && !off.has(r.productId));
+  const delta = picked.reduce((a, r) => a + (r.newMinor - (r.currentMinor ?? 0)), 0);
+  const toggle = (id: string) => setOff((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const submit = async (e: any) => {
+    e.preventDefault();
+    if (!picked.length) return act.fail("Некого переводить: выберите хотя бы одного абонента");
+    const r = await act.run((key) => post<any>(`${D}/tariffs/${encodeURIComponent(t.id)}/price-changes`, { popId: pop, notBefore: pv?.notBefore, productIds: picked.map((x) => x.productId), ...(reason.trim() ? { reason: reason.trim() } : {}) }, key));
+    if (r?.id) { toast(`Перевод ${r.id} на ${kzt(pv?.newMinor)}: ${picked.length} подписок отправлен на согласование`); onDone(); }
+  };
+  return (
+    <Modal title={`Перевод на новую цену · ${t.name}`} onClose={onClose}>
+      <form className="stack" onSubmit={submit}>
+        <div className="small muted">Действующие абоненты остаются на своей цене, пока их не перевели (F1). Перевод согласуют финансы и юрист, утверждает руководитель коммерческого блока.
+          Абонент получает уведомление сразу после утверждения; новая цена — с его расчётного дня, не раньше чем через {pv?.noticeDays ?? "…"} дн. (срок задаёт юрист). Договор 12/24/36 мес до конца не переводится.</div>
+        <Field label="Новая цена"><select value={pop} onChange={(e) => { setPop(e.target.value); setOff(new Set()); }}>
+          {versions.map((v: any) => <option key={v.popId} value={v.popId}>v{v.version} · {kzt(v.amountMinor)} с {d(v.from)}{v.current ? " (действует)" : ""}</option>)}</select></Field>
+        <Field label="Не раньше" hint={pv ? `самое раннее ${d(pv.notBefore)}` : undefined}><input type="date" value={from || pv?.notBefore || ""} min={pv?.notBefore} onChange={(e) => setFrom(e.target.value)} /></Field>
+        {error && <div className="small" role="alert">{error}</div>}
+        {pv && <>
+          <div className="small"><b>{picked.length}</b> из {rows.length} подписок · выручка {delta >= 0 ? "+" : "−"}{kzt(Math.abs(delta))}/мес</div>
+          <div className="pcm__list"><ul className="versions">{rows.map((r) => (
+            <li key={r.productId} className={r.eligible ? "" : "muted"}>
+              <label><input type="checkbox" disabled={!r.eligible} checked={r.eligible && !off.has(r.productId)} onChange={() => toggle(r.productId)} /> <span className="mono">{r.accountId}</span> {r.customer ?? ""}</label>
+              <span className="muted"> {r.currentMinor == null ? "—" : kzt(r.currentMinor)} → {kzt(r.newMinor)}{r.contractMonths ? ` · договор ${r.contractMonths} мес` : ""}{r.eligible ? ` · с ${d(r.date)}` : ` · ${r.reason}`}</span>
+            </li>))}</ul></div>
+        </>}
+        <Field label="Основание" hint="для согласующих и журнала"><input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Например: индексация 2027" /></Field>
+        <FormError err={act.err} />
+        <div className="row"><button className="btn pri" disabled={act.busy || !picked.length}>Отправить на согласование</button><button type="button" className="btn" onClick={onClose}>Отмена</button></div>
+      </form>
+    </Modal>
+  );
+}
+
 /** one card per plan: the price, the speed and OSS profile, the contract terms on offer */
 function PlanCard({ plan, all, onPrice }: { plan: string; all: any[]; onPrice: (t: any) => void }) {
   const base = all.find((x) => x.id === `PO-DAL${plan}`);
@@ -1339,7 +1452,7 @@ function PlanCard({ plan, all, onPrice }: { plan: string; all: any[]; onPrice: (
       <div className="tlink__row"><span>Сроки договора</span><span className="small" style={{ textAlign: "right" }}>{(base.termList ?? []).map((m: number) => TERM_LABEL[m] ?? `${m} мес`).join(" · ") || "—"}</span></div>
       <ul className="versions">{base.versions.map((x: any) => <li key={x.popId} className={x.current ? "cur" : ""}><span className="mono">v{x.version}</span> {kzt(x.amountMinor)} <span className="muted">с {d(x.from)}{x.to ? ` по ${d(x.to)}` : ""}</span>{x.current && <Pill tone="info">действует</Pill>}</li>)}</ul>
       <ApprovalPanel t={base} />
-      <PriceProposals t={base} />
+      <PriceProposals t={base} /><PriceChanges t={base} />
       <div className="row"><button hidden={!can("catalog")} className="btn sm" onClick={() => onPrice(base)}><Icon name="edit" />Новая цена с даты</button><span className="small muted mono">{base.id}</span></div>
     </div>
   );
@@ -1361,7 +1474,7 @@ function TariffCard({ t, all, onPrice }: { t: any; all: any[]; onPrice: (t: any)
       </>}
       <ul className="versions">{t.versions.map((x: any) => <li key={x.popId} className={x.current ? "cur" : ""}><span className="mono">v{x.version}</span> {kzt(x.amountMinor)} <span className="muted">с {d(x.from)}{x.to ? ` по ${d(x.to)}` : ""}</span>{x.current && <Pill tone="info">действует</Pill>}</li>)}</ul>
       <ApprovalPanel t={t} />
-      <PriceProposals t={t} />
+      <PriceProposals t={t} /><PriceChanges t={t} />
       <div className="row">{t.id !== "NET-1" && <button hidden={!can("catalog")} className="btn sm" onClick={() => onPrice(t)}><Icon name="edit" />Новая цена с даты</button>}<span className="small muted mono">{t.id}</span></div>
     </div>
   );
@@ -1509,7 +1622,7 @@ function OptionsCard({ tick, tariffs, onModal, onPrice }: { tick: number; tariff
           <div className="small muted">{t.description ?? x.description}</div>
           <div className="small"><span className="muted">Предоставление: </span>{cat?.modes?.[x.mode] ?? (x.mode === "none" ? "без технической активации" : x.mode)}{x.profile ? <span className="mono"> · {x.profile}</span> : null}</div>
           <div className="small"><span className="muted">Доступна на: </span>{t.addOnFor?.length ? tariffSummary(t.addOnFor, offs) : "ни одном тарифе"}</div>
-          {x.blocker && <div className="small optc__warn"><Icon name="alert" />{x.blocker}</div>}<PriceProposals t={t} /></div>
+          {x.blocker && <div className="small optc__warn"><Icon name="alert" />{x.blocker}</div>}<PriceProposals t={t} /><PriceChanges t={t} /></div>
           <div className="tlink__optp"><b>{t.versions ? kzt(cur(t)?.amountMinor) : "—"}</b><span className="small muted">/мес{x.maxQuantity > 1 ? ` · до ${x.maxQuantity} шт.` : ""}{x.trialDays ? ` · ${x.trialDays} дн. бесплатно` : ""}</span>
             {t.versions && <button hidden={!can("catalog")} className="btn sm" onClick={() => onPrice(t)}><Icon name="edit" />Цена</button>}
             <button hidden={!can("catalog")} className="btn sm" onClick={() => onModal(<OptionTariffsModal option={x} onClose={close} />)}><Icon name="layers" />Тарифы</button>
@@ -1658,7 +1771,7 @@ function Tariffs({ tick }: { tick: number }) {
                 <div className="tariff__p">{kzt(cur(t)?.amountMinor)}<span>/мес с НДС 16 %{t.noContract ? ` · без договора ${kzt(t.noContract.amountMinor)}` : ""}{t.bundle?.length ? ` · = ${t.bundle.map((x: any) => x.name?.replace(/^Dala\s+/, "")).join(" + ")}` : ""}</span></div>
                 <ul className="versions">{t.versions.map((v: any) => <li key={v.popId} className={v.current ? "cur" : ""}><span className="mono">v{v.version}</span> {kzt(v.amountMinor)} <span className="muted">с {d(v.from)}{v.to ? ` по ${d(v.to)}` : ""}</span>{v.current && <Pill tone="info">действует</Pill>}</li>)}</ul>
                 {onRoute(t) && <ApprovalPanel t={t} />}
-                <PriceProposals t={t} />
+                <PriceProposals t={t} /><PriceChanges t={t} />
                 <div className="row">{!t.bundle?.length && t.isSellable && <button hidden={!can("catalog")} className="btn sm" onClick={() => setModal(<PriceModal tariff={t} onClose={close} />)}><Icon name="edit" />Новая цена с даты</button>}<span className="small muted mono">{t.id}</span></div>
               </div>
             ))}

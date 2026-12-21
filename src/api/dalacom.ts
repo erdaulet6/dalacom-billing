@@ -4,6 +4,7 @@
  */
 import { internetOfferings, optionTargets } from "../domain/promoAdmin.ts";
 import { offering as offeringOf } from "../domain/catalog.ts";
+import { candidates, createPriceChange, noticeDays, priceChangesOf, setNoticeDays } from "../domain/priceChange.ts";
 const optUse = (id: string, n: string) => (offeringOf(id)?.prodSpecCharValueUse ?? []).find((u: any) => u.name === n)?.productSpecCharacteristicValue?.[0]?.value;
 const optMax = (id: string) => Number(optUse(id, "maxQuantity") ?? 1), optMode = (id: string) => String(optUse(id, "fulfilmentMode") ?? "none");
 const inBundleList = () => internetOfferings().map((o) => o.id).filter((id) => !!offeringOf("PO-BNDL-CONV")?.bundledProductOffering?.some((b: any) => b.id === id));
@@ -303,6 +304,12 @@ export function dalacomRouter() {
   r.get("/tariffs", h(() => { const a: any = actor(); const full = seesDrafts(a.login ? a : undefined); return tariffsView().filter((t) => full || publicOffering(t)).map((t: any) => (t.category === "Опции" ? { ...t, addOnFor: optionTargets(t.id) ?? inBundleList(), maxQuantity: t.id === "PO-MOB-SIM" ? null : optMax(t.id), fulfilment: optMode(t.id) } : t)); }));
   // the Helper price (Speed Boost line): internet + SIM × price + ТВ+, from the catalog; the order recomputes the same
   r.get("/quote", h((req) => helperQuote({ offeringId: String(req.query.offering ?? ""), sims: Number(req.query.sims ?? 0), tv: req.query.tv === "1" || req.query.tv === "true", termMonths: req.query.term == null ? undefined : Number(req.query.term), extras: String(req.query.extras ?? "").split(",").filter(Boolean).map((x) => { const [offeringId, n] = x.split(":"); return { offeringId, quantity: Number(n ?? 1) }; }) })));
+  // H2 (9.5а): перевод действующих абонентов на новую цену — предпросмотр, заказ TMF622 на согласовании; F2 — срок уведомления
+  r.get("/tariffs/:id/price-change", h((req) => candidates(String(req.params.id), String(req.query.pop ?? ""), req.query.from ? String(req.query.from) : undefined)));
+  r.get("/tariffs/:id/price-changes", h((req) => priceChangesOf(String(req.params.id))));
+  r.post("/tariffs/:id/price-changes", write("price-change", (req) => createPriceChange(String(req.params.id), req.body ?? {})));
+  r.get("/price-notice", h(() => ({ noticeDays: noticeDays() })));
+  r.post("/price-notice", write("price-notice", (req) => setNoticeDays(req.body?.noticeDays)));
   r.post("/tariffs/:id/prices", write("price", (req) => addPriceVersion(req.params.id as string, req.body?.amount, String(req.body?.validFrom ?? ""))));
   r.get("/subscriptions", h(() => repo.list(C.product[0], C.product[1]).map((p) => {
     const a = p.billingAccount?.id ? getAccount(p.billingAccount.id) : undefined;
