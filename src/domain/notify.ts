@@ -22,12 +22,12 @@ export const NOTIFY = {
   lowBalanceDays: Number(env.LOW_BALANCE_DAYS ?? 5),
 };
 
-export type NotifyKind = "order_accepted" | "activated" | "bill_issued" | "due_reminder" | "restricted" | "restored" | "payment_received" | "topup" | "low_balance" | "autopay" | "wifi_changed" | "support_reply" | "hold" | "disconnected" | "takeover" | "outage" | "outage_over" | "prepay_request";
+export type NotifyKind = "order_accepted" | "activated" | "bill_issued" | "due_reminder" | "restricted" | "restored" | "payment_received" | "topup" | "low_balance" | "autopay" | "wifi_changed" | "support_reply" | "hold" | "disconnected" | "takeover" | "outage" | "outage_over" | "prepay_request" | "price_change";
 
 export const KIND_RU: Record<NotifyKind, string> = {
   order_accepted: "Заказ принят", wifi_changed: "Пароль Wi-Fi изменён", activated: "Интернет работает!", bill_issued: "Новый счёт", due_reminder: "Напоминание об оплате",
   restricted: "Доступ ограничен", restored: "Доступ восстановлен", payment_received: "Платёж получен", topup: "Баланс пополнен",
-  low_balance: "Пополните баланс", autopay: "Автоплатёж", support_reply: "Ответ поддержки", hold: "Hold", disconnected: "Интернет отключён", takeover: "Смена жильца", outage: "Авария на линии", outage_over: "Связь восстановлена", prepay_request: "Счёт на предоплату",
+  low_balance: "Пополните баланс", autopay: "Автоплатёж", support_reply: "Ответ поддержки", hold: "Hold", disconnected: "Интернет отключён", takeover: "Смена жильца", outage: "Авария на линии", outage_over: "Связь восстановлена", prepay_request: "Счёт на предоплату", price_change: "Изменение абонентской платы",
 };
 
 /** record a message for the account's customer; returns the message id or undefined when it was already sent */

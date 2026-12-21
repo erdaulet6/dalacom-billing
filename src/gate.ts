@@ -48,6 +48,8 @@ const INTERNAL: [RegExp, string | null][] = [
   [/^\/oss\/service-problem$/, "ossCommand"],
   [/^\/products\/[^/]+\/tariff-change$/, "account"],
   [/^\/tariffs\/[^/]+\/prices$/, "catalog"],
+  [/^\/tariffs\/[^/]+\/price-changes$/, "catalog"],    // H2: перевод действующих абонентов на новую цену (заказ TMF622 на согласовании)
+  [/^\/price-notice$/, "catalogApproveLegal"],          // F2: срок уведомления о новой цене задаёт юрист
   [/^\/tariffs$/, "catalog"],                           // a new plan from the console (TMF620 productOffering + price)
   [/^\/promotions(\/[^/]+)?$/, "catalog"],               // 15.12: акции из консоли (TMF671 + скидочные цены TMF620)
   [/^\/options\/[^/]+\/tariffs$/, "catalog"],            // 15.12: на каких тарифах доступна опция
@@ -73,6 +75,8 @@ const API_READ: Record<string, string> = {
 };
 /** internal reads (/dalacom/v1) → section; null = public (health, clock, tariffs, sign-in, the live event stream) */
 const INTERNAL_READ: [RegExp, string | null][] = [
+  [/^\/tariffs\/[^/]+\/price-changes?$/, "catalog"],   // H2: кого и с какой даты переведёт перевод; переводы тарифа
+  [/^\/price-notice$/, "catalog"],
   [/^\/(health|config|clock|tariffs|quote|stream|spec)$/, null],
   [/^\/tariffs\/plan-options$/, null],
   [/^\/promotions\/editor$/, "catalog"],
@@ -190,6 +194,9 @@ export function functionFor(method: string, path: string): string | null {
   // a payout report is prepared and paid by the accountant, approved by the head: the rule inside checks the step (revshare.ts)
   if (spec.id === "TMF737" && method === "PATCH") return "installerPayout|installerPayoutApprove";
   // a tariff goes through the approval route: the author, the approvers and the head each act by their own right (lifecycle.ts)
+  // H2: визы перевода на новую цену (заказ TMF622 category priceChange) — финансы, юрист, руководитель; правило этапа — в priceChange.ts
+  if (spec.id === "TMF622" && method === "PATCH" && /^\/productOrder\/[^/]+\/?$/.test(rest)
+    && repo.get("TMF622", "/productOrder", decodeURIComponent(rest.split("/")[2] ?? ""))?.category === "priceChange") return "catalogApproveFinance|catalogApproveLegal|catalogApproveHead";
   if (spec.id === "TMF620" && method === "PATCH" && /^\/productOfferingPrice\/[^/]+\/?$/.test(rest)) return "catalog|catalogApproveFinance|catalogApproveHead";   // E3: visas on a new price
   if (spec.id === "TMF620" && method === "PATCH" && /^\/productOffering\/[^/]+\/?$/.test(rest)) return "catalog|catalogApproveFinance|catalogApproveTechnical|catalogApproveLegal|catalogTestSale|catalogApproveHead";
   return API_FUNCTION[spec.id] ?? "access";

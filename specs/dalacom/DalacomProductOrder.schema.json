@@ -1,0 +1,37 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "DalacomProductOrder.schema.json",
+  "title": "DalacomProductOrder",
+  "description": "Dalacom extension of TMF622 v4.0.0 ProductOrder (TMF630 sub-classing: @type DalacomProductOrder, @baseType ProductOrder). Adds the approval route of a move of running subscriptions to a new price (category priceChange, items action modify), decision H2. docs/PRODUCT_CATALOG.md 9.5a, section 16.",
+  "allOf": [
+    { "$ref": "https://raw.githubusercontent.com/tmforum-apis/TMF622_ProductOrder/a3825f95248eb04fb1c7e2321305bc99631168a4/TMF622-ProductOrder-v4.0.0.swagger.json#/definitions/ProductOrder" },
+    {
+      "type": "object",
+      "properties": {
+        "approvalStatus": {
+          "type": "string",
+          "enum": ["pendingReview", "pendingFinal", "approved", "rejected"],
+          "description": "Approval stage of the move: finance and legal visas (any order), then the head of the commercial unit. Only the visas change it."
+        },
+        "approval": {
+          "type": "array",
+          "description": "Visa journal of the move, append-only.",
+          "items": {
+            "type": "object",
+            "required": ["role", "decision", "party", "date", "version"],
+            "properties": {
+              "role": { "type": "string", "enum": ["author", "finance", "legal", "head"] },
+              "decision": { "type": "string", "enum": ["submitted", "approved", "rejected"] },
+              "party": { "$ref": "DalacomProductOffering.schema.json#/definitions/ApprovalParty" },
+              "date": { "type": "string", "format": "date-time" },
+              "version": { "type": "string" },
+              "comment": { "type": "string", "description": "Required for a rejection." }
+            }
+          }
+        },
+        "@type": { "type": "string", "const": "DalacomProductOrder" },
+        "@baseType": { "type": "string", "const": "ProductOrder" }
+      }
+    }
+  ]
+}

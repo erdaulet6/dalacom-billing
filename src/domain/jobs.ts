@@ -31,6 +31,7 @@ import { journal } from "./common.ts";
 import { prepaidMidnight, prepaidNeededMode, prepaidRecheck } from "./cycle.ts";
 import { notify } from "./notify.ts";
 import { disconnect, holdMidnight } from "./hold.ts";
+import { applyDuePriceChanges } from "./priceChange.ts";
 
 const MARK = "jobs_mark";
 /** business time at which the simulated network answers the orders of the night (00:00 + 3 min) */
@@ -92,6 +93,7 @@ function postpaidNeededMode(accountId: string): "FULL" | "MIN" {
 function job0000() {
   const today = clock.today();
   let bills = 0, debits = 0, mins = 0, rechecks = 0, closed = 0;
+  applyDuePriceChanges(today);                            // H2: the day of a move to a new price — productPrice of the product follows
   for (const a of openAccounts()) {
     if (!activated(a.id)) continue;
     holdMidnight(a.id);                                   // Hold: ends by itself on its date (and the reminder the day before)
