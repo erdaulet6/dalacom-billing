@@ -2084,6 +2084,17 @@ function OssControls({ tick }: { tick: number }) {
 
 /* ═══════════════════════ staff: sign-in, "my rights", staff page (TMF632 · TMF669 · TMF672) ═══════════════════════ */
 
+/** a password field with the eye: shows what was typed (22.12) */
+function PasswordInput(props: React.InputHTMLAttributes<HTMLInputElement>) {
+  const [shown, setShown] = useState(false);
+  return (
+    <span className="pw">
+      <input {...props} type={shown ? "text" : "password"} />
+      <button type="button" className="pw__eye" onClick={() => setShown((x) => !x)} aria-label={shown ? "Скрыть пароль" : "Показать пароль"} title={shown ? "Скрыть пароль" : "Показать пароль"} aria-pressed={shown}><Icon name={shown ? "eyeoff" : "eye"} /></button>
+    </span>
+  );
+}
+
 function useAuth() {
   const [, set] = useState(0);
   useEffect(() => onAuth(() => set((x) => x + 1)), []);
@@ -2147,7 +2158,7 @@ function Login() {
         <span className="brand__mark login__brand"><Wordmark className="brand__wm" /></span>
         <form className="login__form" aria-label="Вход в DALACOM" onSubmit={(e) => { e.preventDefault(); void enter(); }}>
           <label>Логин<input name="login" autoComplete="username" value={login} onChange={(e) => setLogin(e.target.value)} autoFocus /></label>
-          <label>Пароль<input name="password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+          <label>Пароль<PasswordInput name="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
           {err && <div className="login__err" role="alert">{err}</div>}
           <button className="btn pri" disabled={busy || !login || !password}>Войти</button>
         </form>
@@ -2300,9 +2311,9 @@ function PasswordForm({ onDone, forced }: { onDone: () => void; forced?: boolean
   };
   return (
     <form className="login__form" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-      <label>{forced ? "Временный пароль" : "Текущий пароль"}<input type="password" autoComplete="current-password" value={cur} onChange={(e) => setCur(e.target.value)} autoFocus /></label>
-      <label>Новый пароль<input type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} /></label>
-      <label>Новый пароль ещё раз<input type="password" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} /></label>
+      <label>{forced ? "Временный пароль" : "Текущий пароль"}<PasswordInput autoComplete="current-password" value={cur} onChange={(e) => setCur(e.target.value)} autoFocus /></label>
+      <label>Новый пароль<PasswordInput autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} /></label>
+      <label>Новый пароль ещё раз<PasswordInput autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} /></label>
       <div className="small muted">Не короче 8 символов. Пароль знаете только вы — администратор его не видит.</div>
       {err && <div className="login__err" role="alert">{err}</div>}
       <button className="btn pri" disabled={busy || !cur || !pw || !pw2}>Сохранить пароль</button>

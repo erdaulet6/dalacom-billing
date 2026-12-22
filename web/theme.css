@@ -145,6 +145,13 @@ th { white-space: nowrap; }
 .login__form label { display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
 .login__form input { width: 100%; }
 .login__err { color: var(--bad); font-size: 13px; }
+/* 22.12: the eye in a password field — brand violet */
+.pw { position: relative; display: block; }
+.pw input { width: 100%; padding-right: 44px; }
+.pw__eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; display: grid; place-items: center; border: 0; border-radius: 8px; background: none; color: var(--brand); cursor: pointer; }
+.pw__eye:hover { background: var(--tint); }
+.pw__eye:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.pw__eye .ico { width: 20px; height: 20px; }
 .login__demo { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
 .login__demo > .small { grid-column: 1 / -1; }
 .login__card { display: grid; gap: 4px; text-align: left; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: #fff; cursor: pointer; font: inherit; color: var(--ink); transition: border-color .15s, background .15s; }
