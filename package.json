@@ -38,7 +38,8 @@
     "plesk:stand": "node deploy/plesk/stand.mjs",
     "oss:setup": "npm --prefix oss ci && npm --prefix oss run reset && npm --prefix oss run build && chmod -R a+rX dist",
     "oss:check": "npm --prefix oss run verify",
-    "plesk:setup": "node deploy/plesk/setup.mjs"
+    "plesk:setup": "node deploy/plesk/setup.mjs",
+    "remove-accounts": "tsx scripts/remove-accounts.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

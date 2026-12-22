@@ -2,17 +2,23 @@
  * Удаление выбранных демо-абонентов (решение PO 22.12.2026). Удаляются только перечисленные лицевые счета; все остальные остаются:
  *   npx tsx scripts/remove-accounts.ts LS-100001 LS-100002 …          — пробный прогон (откат)
  *   npx tsx scripts/remove-accounts.ts LS-100001 LS-100002 … --apply  — применить; копия базы создаётся рядом автоматически
+ *   Plesk → Node.js → «Запустить скрипт»: remove-accounts LS-100001 LS-100002 …  (пробный), то же с apply в конце — применить
  * Запускать при остановленном биллинге. Очистка всех абонентов сразу — scripts/clean-demo.ts.
  * Со счётом уходит всё, что на него ссылается: клиент, персона, кабинет, подписки, заказы, наряды, счета, платежи, уведомления.
  * Каталог, акции, адреса, сотрудники, инсталляторы и настройки не меняются. Отмена, если запись относится и к остающемуся абоненту.
  */
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { parseEnv } from "node:util";
 import { DatabaseSync } from "node:sqlite";
 
-const args = process.argv.slice(2), apply = args.includes("--apply");
-const targets = [...new Set(args.filter((a) => !a.startsWith("--")))];
-const file = process.env.DB_FILE ?? join(process.cwd(), "data", "dalacom.db");
+// Plesk: «Node.js → Запустить скрипт» → `remove-accounts LS-… [apply]` (npm забирает себе флаги вида --apply, поэтому есть слово apply);
+// путь к базе — как у работающего биллинга: переменная панели Plesk, иначе DB_FILE из deploy/plesk/crm.env (относительно папки приложения)
+const plesk = join(process.cwd(), "deploy", "plesk", "crm.env");
+if (!process.env.DB_FILE && existsSync(plesk)) { const v = parseEnv(readFileSync(plesk, "utf8")).DB_FILE; if (v) process.env.DB_FILE = v; }
+const args = process.argv.slice(2), apply = args.includes("--apply") || args.includes("apply");
+const targets = [...new Set(args.filter((a) => !a.startsWith("--") && a !== "apply"))];
+const file = resolve(process.env.DB_FILE ?? join(process.cwd(), "data", "dalacom.db"));
 const stop = (m: string): never => { console.error(m); process.exit(1); };
 if (!targets.length) stop("Укажите лицевые счета, например: npx tsx scripts/remove-accounts.ts LS-100001 LS-100002");
 if (!existsSync(file)) stop(`База ${file} не найдена`);

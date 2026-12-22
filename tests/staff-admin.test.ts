@@ -133,3 +133,9 @@ test("пароль администратора не в коде: без ADMIN_P
     assert.equal(r.body.user?.temporaryCredential, true, "временный пароль меняется при первом входе");
   } finally { t.dispose(); }
 });
+
+test("свой пароль: опубликованные (auyl2026, admin) не принимаются", async () => {
+  const r = await s.post(`${D}/auth/password`, { current: ADMIN_PW, password: "auyl2026" }, bearer(admin));
+  assert.equal(r.status, 422);
+  assert.equal(r.body.code, "WEAK_PASSWORD");
+});

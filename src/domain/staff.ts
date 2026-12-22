@@ -522,6 +522,8 @@ export function changePassword(p: Principal | undefined, current: unknown, next:
   if (n.length < 8) throw bad("Новый пароль — не короче 8 символов", "WEAK_PASSWORD");
   if (n === String(current)) throw bad("Новый пароль должен отличаться от текущего", "SAME_PASSWORD");
   if (n.toLowerCase() === p.login.toLowerCase()) throw bad("Пароль не должен совпадать с логином", "WEAK_PASSWORD");
+  // passwords that were published in the open repository (admin, auyl2026, demo): anyone can read them
+  if ([...PUBLIC_ADMIN_SECRETS, "demo"].includes(n.toLowerCase())) throw bad("Этот пароль опубликован — придумайте другой", "WEAK_PASSWORD");
   upsertCredential(p.login, c.principal_id, "staff", n);
   run("UPDATE credential SET must_change=0 WHERE login=?", p.login);
   return { ok: true, user: me(principalByLogin(p.login)!) };
