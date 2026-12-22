@@ -80,17 +80,15 @@ test("TMF620: 3 предложения Dalacom 100 / 300 / 500 со срокам
   assert.deepEqual(b.bundledProductOffering.find((x: any) => x.id === "PO-MOB-SIM").bundledProductOfferingOption, { numberRelOfferLowerLimit: 0, numberRelOfferUpperLimit: 9, numberRelOfferDefault: 2 });
   // R1, R2: с запуском сетки 09.12.2026 сняты с продажи (Retired) сетка «2026 BSS v1», PO-HOME-*, PO-MOBILE-20, PO-BIZ-1000 и NET-1;
   // статус совпадает с датой окончания продаж, действующие подписки остаются на своём тарифе (Q8)
-  for (const id of ["NET-1", "NET-100", "TV-200", "ALL-500", "OPT-SIM", "PO-HOME-100", "PO-HOME-300", "PO-HOME-500TV", "PO-MOBILE-20", "PO-BIZ-1000"]) {
-    const t = list.find((x) => x.id === id);
-    assert.deepEqual([t.isSellable, t.lifecycleStatus, t.saleEnds], [false, "Retired", "2026-12-09"], id);
-  }
+  const t1 = list.find((x) => x.id === "NET-1");
+  assert.deepEqual([t1.isSellable, t1.lifecycleStatus, t1.saleEnds], [false, "Retired", "2026-12-09"], "NET-1");
+  // 22.12.2026: прежние сетки удалены из каталога совсем
+  for (const id of ["NET-100", "TV-200", "ALL-500", "OPT-SIM", "PO-HOME-100", "PO-HOME-300", "PO-HOME-500TV", "PO-MOBILE-20", "PO-BIZ-1000"]) assert.ok(!list.some((x) => x.id === id), id);
   // в продаже — только сетка, опции, пакет и пилот (R1 + R4)
   assert.deepEqual(list.filter((x) => x.isSellable).map((x) => x.id).sort(), ["PO-BNDL-CONV", "PO-DAL100", "PO-DAL300", "PO-DAL500", "PO-MOB-SIM", "PO-PILOT-TEST", "PO-TV-PLUS"]);
   // R4, D2: пилот 3 568,97 ₸ без НДС → 4 140,01 ₸ к оплате, 100 Мбит/с (BB-100), без срока договора
   const pilot = list.find((x) => x.id === "PO-PILOT-TEST");
   assert.deepEqual([pilot.versions.at(-1).netMinor, pilot.versions.at(-1).amountMinor, pilot.profile, pilot.speed, pilot.termList], [356897, 414001, "BB-100", 100, []]);
-  // D3: PO-BIZ-1000 остаётся на BB-500 — профиль записан явно
-  assert.equal(list.find((x) => x.id === "PO-BIZ-1000").profile, "BB-500");
 });
 
 test("единый расчёт: контроль из «Dalacom_Тарифы_TMForum с учетам акции» (Dalacom 100, 36 мес, 1 SIM, ТВ+, PROMO-001) — 10 189 ₸/мес, 1-й месяц 5 789 ₸, 2–3-й 7 289 ₸, за срок 356 605,50 ₸", async () => {
@@ -122,7 +120,7 @@ test("единый расчёт: контроль из «Dalacom_Тарифы_TM
   assert.equal((await quote("PO-DAL100", 10, false, 12)).body.code, "SIM_LIMIT");
   assert.equal((await quote("PO-DAL100", 0, false, 7)).body.code, "CONTRACT_TERM", "срок не из списка предложения");
   assert.equal((await quote("NET-1")).body.code, "OFFERING_NOT_SELLABLE", "бесплатного тарифа нет (R2): 1 Мбит/с — профиль сети");
-  assert.equal((await quote("NET-200")).body.code, "OFFERING_NOT_SELLABLE");
+  assert.equal((await quote("NET-200")).body.code, "OFFERING_NOT_FOUND", "прежней сетки в каталоге нет (22.12)");
 });
 
 test("TMF622: интернет + ТВ+ + 2 SIM — отдельные подписки TMF637 (reliesOn); сумма проверяется сервером; срок — выбор абонента из списка предложения", async () => {

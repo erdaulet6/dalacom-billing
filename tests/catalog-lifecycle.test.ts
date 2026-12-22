@@ -183,13 +183,17 @@ test("T07b снятие: отказ визы оставляет тариф в п
 });
 
 test("витрина без черновиков (6.6): без входа TMF620 и /tariffs показывают только Launched / Retired; сотрудник с просмотром тарифов видит черновики", async () => {
-  const list = ok(await locked.get(`${PC}/productOffering?fields=id,lifecycleStatus`));
-  assert.ok(list.length > 0 && list.every((o: any) => /^(Launched|Retired|Obsolete)$/.test(o.lifecycleStatus)), JSON.stringify(list.filter((o: any) => !/^(Launched|Retired)$/.test(o.lifecycleStatus))));
-  assert.ok(!(await locked.get(`${PC}/productOffering?fields=id`)).body.some((o: any) => o.id === "MOB-START"), "fields=id: черновик скрыт и без lifecycleStatus в ответе");
-  err(await locked.get(`${PC}/productOffering/MOB-START`), 404, "NOT_FOUND");
-  assert.ok(!ok(await locked.get(`${D}/tariffs`)).some((t: any) => t.id === "MOB-START"));
+  // черновик заводит продакт (22.12: черновика MOB-START в каталоге больше нет — прежние предложения удалены)
   const token = ok(await locked.post(`${D}/auth/login`, { login: "product", password: "demo" })).token;
   const auth = { Authorization: `Bearer ${token}` };
-  assert.equal(ok(await locked.get(`${PC}/productOffering/MOB-START`, auth)).lifecycleStatus, "In design");
-  assert.ok(ok(await locked.get(`${D}/tariffs`, auth)).some((t: any) => t.id === "MOB-START"));
+  const clk = ok(await locked.get(`${D}/clock`)).today;
+  ok(await locked.post(`${D}/tariffs`, { code: "DRAFT1", name: "Dalacom Черновик", priceWithVat: 7000, validFrom: clk, speed: 300, terms: [{ months: 0 }] }, auth), 201);
+  const DRAFT = "PO-DALDRAFT1";
+  const list = ok(await locked.get(`${PC}/productOffering?fields=id,lifecycleStatus`));
+  assert.ok(list.length > 0 && list.every((o: any) => /^(Launched|Retired|Obsolete)$/.test(o.lifecycleStatus)), JSON.stringify(list.filter((o: any) => !/^(Launched|Retired)$/.test(o.lifecycleStatus))));
+  assert.ok(!(await locked.get(`${PC}/productOffering?fields=id`)).body.some((o: any) => o.id === DRAFT), "fields=id: черновик скрыт и без lifecycleStatus в ответе");
+  err(await locked.get(`${PC}/productOffering/${DRAFT}`), 404, "NOT_FOUND");
+  assert.ok(!ok(await locked.get(`${D}/tariffs`)).some((t: any) => t.id === DRAFT));
+  assert.equal(ok(await locked.get(`${PC}/productOffering/${DRAFT}`, auth)).lifecycleStatus, "In design");
+  assert.ok(ok(await locked.get(`${D}/tariffs`, auth)).some((t: any) => t.id === DRAFT));
 });

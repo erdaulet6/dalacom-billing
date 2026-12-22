@@ -87,53 +87,12 @@ const TARIFFS: Tariff[] = [
   // сетка «2026 BSS v1» → лист «Тарифы DALACOM», блок 1: интернет (solo). Цены с НДС 16 %; в каталоге хранятся без НДС
   { id: "NET-1", name: "Welcome", category: "Интернет", desc: "1 Мбит/с, 0 ₸, без срока — пока ONT установлен дома: приложение Dalacom, оплата, мессенджеры, госуслуги", prices: [[0, PILOT_GRID]], retireOn: SB_LAUNCH, terms: ["permanent"],
     usp: "Связь не пропадает никогда: пока ONT дома, работают 1 Мбит/с. Переход на любой тариф — в один клик" },
-  { id: "NET-WIFI100", name: "Dala Wi-Fi 100 (архив)", category: "Интернет", desc: "Снят с продажи: тот же 100 Мбит/с, что Dala Старт 100 — сетка из четырёх тарифов (Welcome, 100, 200, 500) + опции ТВ и SIM", prices: [[3990, PILOT_GRID]], status: "Retired", terms: ["contract", "testDrive"],
-    usp: "Чистый Wi-Fi-интернет без допов" },
-  { id: "NET-100", name: "Dala Старт 100", category: "Интернет", desc: "100 Мбит/с, роутер Wi-Fi (ONT) в комплекте", prices: [[3990, PILOT_GRID]], retireOn: SB_LAUNCH, listPrice: 7999, terms: ["contract", "testDrive"],
-    usp: "Ниже нижней границы цен конкурента и без аренды роутера" },
-  { id: "NET-200", name: "Dala Оптима 200", category: "Интернет", desc: "200 Мбит/с, роутер Wi-Fi (ONT) в комплекте", prices: [[5990, PILOT_GRID]], retireOn: SB_LAUNCH, listPrice: 10990, terms: ["contract", "testDrive"],
-    usp: "Вдвое больше скорости по цене базового тарифа конкурента; роутер включён" },
-  { id: "NET-500", name: "Dala Турбо 500", category: "Интернет", desc: "500 Мбит/с, роутер Wi-Fi (ONT) в комплекте", prices: [[7990, PILOT_GRID]], retireOn: SB_LAUNCH, listPrice: 14990, terms: ["contract", "testDrive"],
-    usp: "500 Мбит/с дешевле 8 000 ₸; цена фиксирована на срок контракта" },
-  // блок 2: интернет + ТВ (bundle TMF620: интернет + опция ТВ)
-  { id: "TV-100", name: "Dala Старт 100 + ТВ", category: "Интернет + ТВ", desc: "100 Мбит/с + ТВ Базовый: 150+ каналов, ТВ-приставка 4K", prices: [[5490, PILOT_GRID]], retireOn: SB_LAUNCH, listPrice: 9499, bundle: ["NET-100", "OPT-TV"], terms: ["contract", "testDrive"],
-    usp: "ТВ-приставка включена — у конкурента аренда оплачивается отдельно" },
-  { id: "TV-200", name: "Dala Оптима 200 + ТВ", category: "Интернет + ТВ", desc: "200 Мбит/с + ТВ Базовый: 150+ каналов, ТВ-приставка 4K", prices: [[7490, PILOT_GRID]], retireOn: SB_LAUNCH, listPrice: 12490, bundle: ["NET-200", "OPT-TV"], terms: ["contract", "testDrive"],
-    usp: "ТВ-приставка включена — у конкурента аренда оплачивается отдельно" },
-  { id: "TV-500", name: "Dala Турбо 500 + ТВ", category: "Интернет + ТВ", desc: "500 Мбит/с + ТВ Расширенный: 200+ каналов и онлайн-кинотеатр, ТВ-приставка 4K", prices: [[9990, PILOT_GRID]], retireOn: SB_LAUNCH, listPrice: 16990, bundle: ["NET-500", "OPT-TV500"], terms: ["contract", "testDrive"],
-    usp: "ТВ-приставка включена — у конкурента аренда оплачивается отдельно" },
-  // блок 3: всё в одном — интернет + ТВ + SIM
-  { id: "ALL-100", name: "Dala Старт 100 · Всё в одном", category: "Всё в одном", desc: "100 Мбит/с + ТВ Базовый 150+ каналов + 1 SIM: 30 ГБ, 500 мин", prices: [[8380, PILOT_GRID]], retireOn: SB_LAUNCH, listPrice: 12389, bundle: ["NET-100", "OPT-TV", "OPT-SIM"], terms: ["contract", "testDrive"],
-    usp: "Интернет, ТВ и SIM одним счётом; всё оборудование включено" },
-  { id: "ALL-200", name: "Dala Оптима 200 · Всё в одном", category: "Всё в одном", desc: "200 Мбит/с + ТВ Базовый 150+ каналов + 1 SIM: 30 ГБ, 500 мин", prices: [[10380, PILOT_GRID]], retireOn: SB_LAUNCH, listPrice: 15380, bundle: ["NET-200", "OPT-TV", "OPT-SIM"], terms: ["contract", "testDrive"],
-    usp: "Интернет, ТВ и SIM одним счётом; всё оборудование включено" },
-  { id: "ALL-500", name: "Dala Турбо 500 · Всё в одном", category: "Всё в одном", desc: "500 Мбит/с + ТВ Расширенный 200+ каналов и онлайн-кинотеатр + 1 SIM: 30 ГБ, 500 мин", prices: [[12880, PILOT_GRID]], retireOn: SB_LAUNCH, listPrice: 19880, bundle: ["NET-500", "OPT-TV500", "OPT-SIM"], terms: ["contract", "testDrive"],
-    usp: "Интернет, ТВ и SIM одним счётом; всё оборудование включено" },
-  // блок 4: опции вне пакета — добавляются к действующему тарифу (отдельно не заказываются)
-  { id: "OPT-TV", name: "ТВ Базовый", category: "Опции", desc: "150+ каналов, ТВ-приставка 4K в комплекте · к скорости 100 / 200 Мбит/с", prices: [[1500, PILOT_GRID]], retireOn: SB_LAUNCH },
-  { id: "OPT-TV500", name: "ТВ Расширенный", category: "Опции", desc: "200+ каналов + онлайн-кинотеатр, ТВ-приставка 4K · к скорости 500 Мбит/с", prices: [[2000, PILOT_GRID]], retireOn: SB_LAUNCH },
-  { id: "OPT-SIM", name: "SIM-карта 30 ГБ", category: "Опции", desc: "30 ГБ, 500 мин, eSIM или пластик · к любому платному подключению; до 8 SIM на договор", prices: [[2890, PILOT_GRID]], retireOn: SB_LAUNCH },
-  { id: "OPT-KINO", name: "Онлайн-кинотеатр", category: "Опции", desc: "Фильмы и сериалы на ТВ и в приложении · уже входит в ТВ на 500 Мбит/с", prices: [[990, PILOT_GRID]], retireOn: SB_LAUNCH },
-  { id: "OPT-IP", name: "Статический IP", category: "Опции", desc: "1 белый IP-адрес · к любому платному подключению", prices: [[990, PILOT_GRID]], retireOn: SB_LAUNCH },
-  // блок 5: мобильная связь отдельно — концепт из прототипа, в продажу не выводится (TMF620 lifecycleStatus «In design»)
-  { id: "MOB-START", name: "DALA Start", category: "Мобильная связь", desc: "20 ГБ, 300 минут по РК, 50 SMS, 1 SIM · концепт", prices: [[4990, PILOT_GRID]], status: "In design" },
-  { id: "MOB-SMART", name: "DALA Smart", category: "Мобильная связь", desc: "40 ГБ, 600 минут по РК, 100 SMS, 1 SIM · концепт", prices: [[7490, PILOT_GRID]], status: "In design" },
-  { id: "MOB-PRO", name: "DALA Pro", category: "Мобильная связь", desc: "80 ГБ, 1500 минут по РК, 300 SMS, 1 SIM · концепт", prices: [[9990, PILOT_GRID]], status: "In design" },
-  { id: "MOB-FAMILY", name: "DALA Family+", category: "Мобильная связь", desc: "60 ГБ, 900 минут по РК, 300 SMS, 3 SIM · концепт", prices: [[11990, PILOT_GRID]], status: "In design" },
-  // первая линейка приложения (ноябрь 2026): с вводом сетки снята с продажи, действующие абоненты остаются на ней (TMF620 Retired)
-  { id: "PO-GPON-100", name: "DALACOM GPON 100", category: "Интернет GPON", desc: "100 Мбит/с, безлимитный интернет", prices: [[4990, "2026-11-01"]], retireOn: PILOT_GRID },
-  { id: "PO-GPON-300", name: "DALACOM GPON 300", category: "Интернет GPON", desc: "300 Мбит/с, безлимитный интернет", prices: [[5990, "2026-11-01"]], retireOn: PILOT_GRID },
-  { id: "PO-GPON-500", name: "DALACOM GPON 500", category: "Интернет GPON", desc: "500 Мбит/с, безлимитный интернет", prices: [[6990, "2026-11-01"]], retireOn: PILOT_GRID },
-  { id: "PO-HOME-100", name: "DALACOM Дом 100", category: "Домашний интернет", desc: "Интернет 100 Мбит/с", prices: [[6000, "2026-01-01"]], retireOn: SB_LAUNCH },
-  { id: "PO-HOME-300", name: "DALACOM Дом 300", category: "Домашний интернет", desc: "Интернет 300 Мбит/с", prices: [[7990, "2026-01-01", "2026-11-30"], [8990, "2026-12-01"]], retireOn: SB_LAUNCH },
-  { id: "PO-HOME-500TV", name: "DALACOM Дом 500 + ТВ", category: "Пакеты", desc: "Интернет 500 Мбит/с и 180 ТВ-каналов", prices: [[12490, "2026-01-01"]], retireOn: SB_LAUNCH },
+  // 22.12.2026 (решение пользователя): старые сетки (Dala Старт/Оптима/Турбо, + ТВ, Всё в одном, опции OPT-*, DALA Start…,
+  // GPON, Дом, Мобильный 20, Бизнес 1000, Домашний 50) удалены из каталога совсем — подписок на них нет; в рабочей базе их
+  // удаляет purgeRetiredOfferings() при запуске (только снятые с продажи и без подписок)
   // тестовая цена пилота для приёмочных тестов спецификации 1.2.1 (blueprint «Параметры»: 3 000 ₸ без НДС → 3 480 ₸ с НДС)
   // R4, D2 (PO 15.12.2026): 3 568,97 ₸ без НДС → 4 140,01 ₸ к оплате; остаётся в продаже, без срока договора, 100 Мбит/с (BB-100), спецификация PS-INET-GPON
   { id: "PO-PILOT-TEST", name: "DALACOM Пилот (тестовая цена)", category: "Интернет", catId: "CAT-INTERNET", spec: "PS-INET-GPON", desc: "Интернет GPON 100 Мбит/с · пилотный тариф", prices: [[4140.01, "2026-01-01"]], speed: 100, profile: "BB-100" },
-  { id: "PO-MOBILE-20", name: "DALACOM Мобильный 20", category: "Мобильная связь", desc: "20 ГБ, 300 минут", prices: [[3490, "2026-01-01"]], retireOn: SB_LAUNCH },
-  // D3: остаётся BB-500 до перевода абонента на другой тариф — профиль записан явно, чтобы fallback BB-<скорость> не дал BB-1000
-  { id: "PO-BIZ-1000", name: "DALACOM Бизнес 1000", category: "Для бизнеса", desc: "1 Гбит/с, статический IP, SLA 99,9 %", prices: [[29900, "2026-01-01"]], retireOn: SB_LAUNCH, profile: "BB-500" },
-  { id: "PO-HOME-50", name: "Домашний 50 (архив)", category: "Домашний интернет", desc: "Тариф закрыт для подключения", prices: [[4500, "2024-01-01"]], status: "Retired" },
   // сетка Dalacom 100 / 300 / 500 (решения PO R3, R6, D1 — docs/PRODUCT_CATALOG.md): одно предложение на скорость; срок договора
   // (без договора / 12 / 24 / 36 мес) выбирает абонент в заказе (contractTermMonths), срок фиксирует цену и не меняет скорость
   ...SB_PLANS.map(([code, price]): Tariff => ({

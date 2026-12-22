@@ -61,7 +61,8 @@ test("линейка Dalacom в TMF620: цены с НДС, конвергент
   const bndl = ok(await s.get(`${PO}/productOffering/PO-BNDL-CONV`), 200);
   assert.equal(bndl.isBundle, true);
   assert.ok(["PO-DAL100", "PO-MOB-SIM", "PO-TV-PLUS"].every((id) => bndl.bundledProductOffering.some((b: any) => b.id === id)));
-  for (const id of ["NET-100", "TV-200", "ALL-500", "OPT-TV", "MOB-PRO", "PO-GPON-100", "PO-GPON-500", "PO-HOME-100", "PO-HOME-300", "PO-HOME-500TV", "PO-MOBILE-20", "PO-BIZ-1000"]) assert.equal(ok(await s.get(`${PO}/productOffering/${id}`), 200).isSellable, false, `${id}: старые предложения не продаются (R1: Retired, подписки на них остаются)`);
+  // 22.12.2026: прежние сетки удалены из каталога совсем (подписок на них не было)
+  for (const id of ["NET-100", "TV-200", "ALL-500", "OPT-TV", "MOB-PRO", "PO-GPON-100", "PO-GPON-500", "PO-HOME-100", "PO-HOME-300", "PO-HOME-500TV", "PO-MOBILE-20", "PO-BIZ-1000"]) assert.equal((await s.get(`${PO}/productOffering/${id}`)).status, 404, `${id}: прежнего предложения в каталоге нет`);
   const opt = await app("Тест Опция", "+7 700 111 22 99", "PO-TV-PLUS", "ADDR-MNS-050", { slot: 6 });
   assert.equal(opt.order.status, 422);
   assert.equal(opt.order.body.code, "OPTION_NEEDS_TARIFF");

@@ -26,7 +26,7 @@ import { ensureCrew } from "./domain/revshare.ts";
 import { seedPromotions } from "./domain/seed.ts";
 import { migrateAddresses } from "./domain/places.ts";
 import { migrateIdentities } from "./domain/identity.ts";
-import { migrateCatalogPO } from "./domain/catalogMigration.ts";
+import { migrateCatalogPO, purgeRetiredOfferings } from "./domain/catalogMigration.ts";
 import { repo } from "./engine/repo.ts";
 
 /** Text files of the built front end (console, subscriber app, public site) sent gzipped when the browser accepts it;
@@ -113,6 +113,11 @@ await tx(() => { seedStaff(); ensureCrew(); });     // TMF632/TMF669 staff, TMF6
 await tx(() => {
   const m = migrateCatalogPO();
   if (m) console.log(`Каталог PO 15.12: заведено ${m.added.length} (${m.added.filter((x) => /^PO-/.test(x)).join(", ")}), снято с продажи ${m.retired.length}`);
+});
+// 22.12: прежние сетки удалены из каталога — снятые с продажи предложения без подписок и заказов уходят из рабочей базы
+await tx(() => {
+  const p = purgeRetiredOfferings();
+  if (p) console.log(`Каталог: удалены снятые с продажи без подписок — ${p.offerings.length} (${p.offerings.join(", ")}), цен ${p.prices}, спецификаций ${p.specs.length}`);
 });
 // TMF671 promotions + their TMF620 discount prices (idempotent): a running billing gets a new promotion without a demo reset
 await tx(() => { if (repo.get("TMF620", "/productOffering", "PO-DAL100")) seedPromotions(); });

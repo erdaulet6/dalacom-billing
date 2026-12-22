@@ -1,6 +1,6 @@
 # TMF_CONFORMANCE — DALACOM BSS/OSS Billing
 
-Матрица соответствия TM Forum Open API. Документ сгенерирован командой `npm run conformance` 2026-12-17 08:01 UTC по фактическим результатам; разделы проверки схем, официального CTK и сертификации описаны отдельно.
+Матрица соответствия TM Forum Open API. Документ сгенерирован командой `npm run conformance` 2026-12-22 05:55 UTC по фактическим результатам; разделы проверки схем, официального CTK и сертификации описаны отдельно.
 
 **Итог:** 438/438 операций дали ожидаемый ответ на проверочном прогоне; автотесты: 85 пройдено, 0 не пройдено; официальный CTK: TMF666 1363/1363, TMF678 552/552, TMF676 91/91, TMF654 509/509, TMF620 2051/2051, TMF637 237/237, TMF622 81/81, TMF681 749/749, TMF632 616/616, TMF669 298/298, TMF629 150/150. Сертификация TM Forum не проводилась.
 
@@ -77,8 +77,8 @@ ODA-компоненты (архитектура): TMFC024 BillingAccountManagem
 | listener | POST | `/listener/productSpecificationDeleteEvent` | listenToProductSpecificationDeleteEvent | Реализовано: хранение по спецификации | 201 | ✔ 201 | — | conformance: probe |
 | catalog | GET | `/catalog` | listCatalog | Реализовано: хранение по спецификации | 200 | ✔ 200 | ✔ Catalog ×2 | conformance: probe |
 | category | GET | `/category` | listCategory | Реализовано: хранение по спецификации | 200 | ✔ 200 | ✔ Category ×5 | conformance: probe |
-| productOffering | GET | `/productOffering` | listProductOffering | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ ProductOffering ×37 | tmf-schema: TMF620 /productOffering; tmf-schema: архивный тариф не подключается |
-| productOfferingPrice | GET | `/productOfferingPrice` | listProductOfferingPrice | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ ProductOfferingPrice ×44 | proration: новая версия цены не меняет счёт; tmf-schema: TMF620 /productOfferingPrice |
+| productOffering | GET | `/productOffering` | listProductOffering | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ ProductOffering ×9 | tmf-schema: TMF620 /productOffering; tmf-schema: архивный тариф не подключается |
+| productOfferingPrice | GET | `/productOfferingPrice` | listProductOfferingPrice | Реализовано: бизнес-логика | 200 | ✔ 200 | ✔ ProductOfferingPrice ×15 | proration: новая версия цены не меняет счёт; tmf-schema: TMF620 /productOfferingPrice |
 | productSpecification | GET | `/productSpecification` | listProductSpecification | Реализовано: хранение по спецификации | 200 | ✔ 200 | ✔ ProductSpecification ×13 | conformance: probe |
 | importJob | GET | `/importJob` | listImportJob | Реализовано: хранение по спецификации | 200 | ✔ 200 | ✔ ImportJob ×1 | conformance: probe |
 | exportJob | GET | `/exportJob` | listExportJob | Реализовано: хранение по спецификации | 200 | ✔ 200 | ✔ ExportJob ×1 | conformance: probe |
