@@ -4,11 +4,11 @@
  */
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { TestServer } from "./helpers.ts";
+import { TestServer, ADMIN_PW } from "./helpers.ts";
 
 const s = new TestServer({ ACCESS_CONTROL: "on" });
 let admin = "";
-before(async () => { await s.start(); admin = (await s.post("/dalacom/v1/auth/login", { login: "admin", password: "auyl2026" })).body.token; await s.post("/dalacom/v1/reset", {}, { Authorization: `Bearer ${admin}` }); });
+before(async () => { await s.start(); admin = (await s.post("/dalacom/v1/auth/login", { login: "admin", password: ADMIN_PW })).body.token; await s.post("/dalacom/v1/reset", {}, { Authorization: `Bearer ${admin}` }); });
 after(() => s.dispose());
 const D = "/dalacom/v1";
 const A = () => ({ Authorization: `Bearer ${admin}` });

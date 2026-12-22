@@ -6,7 +6,7 @@
  */
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { TestServer } from "./helpers.ts";
+import { TestServer, ADMIN_PW } from "./helpers.ts";
 
 const s = new TestServer({ ACCESS_CONTROL: "on", IDENTITY_STEP_UP: "on" });
 const D = "/dalacom/v1";
@@ -39,7 +39,7 @@ const phoneOfAccount = async (acc: string) => {
 
 before(async () => {
   await s.start();
-  admin = (await s.post(`${D}/auth/login`, { login: "admin", password: "auyl2026" })).body.token;
+  admin = (await s.post(`${D}/auth/login`, { login: "admin", password: ADMIN_PW })).body.token;
   assert.equal((await s.post(`${D}/reset`, {}, bearer(admin))).status, 200);
 });
 after(() => s.dispose());

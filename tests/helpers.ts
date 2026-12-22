@@ -14,6 +14,9 @@ async function freePort(): Promise<number> {
 
 export interface Res { status: number; body: any; headers: Headers }
 
+/** the administrator's password on a test server (the real one comes from ADMIN_PASSWORD on the server, never from the code) */
+export const ADMIN_PW = "test-admin-pass";
+
 export class TestServer {
   proc?: ChildProcess;
   port = 0;
@@ -26,7 +29,7 @@ export class TestServer {
   async start() {
     if (!this.port) this.port = await freePort();
     this.proc = spawn(process.execPath, ["--import", "tsx", join(ROOT, "src", "server.ts")], {
-      cwd: ROOT, env: { ...process.env, PORT: String(this.port), PUBLIC_URL: `http://127.0.0.1:${this.port}`, DB_FILE: this.db, TICK_MS: "0", OSS_SIM_DELAY_MS: "30", ACCESS_CONTROL: "off", OSS_RETRY_BASE_MS: "200", NODE_NO_WARNINGS: "1", IDENTITY_STEP_UP: "off", OTP_RESEND_SEC: "0", OTP_PER_PHONE_HOUR: "1000", OTP_PER_CLIENT_HOUR: "100000", ...this.extraEnv },
+      cwd: ROOT, env: { ...process.env, PORT: String(this.port), PUBLIC_URL: `http://127.0.0.1:${this.port}`, DB_FILE: this.db, TICK_MS: "0", OSS_SIM_DELAY_MS: "30", ACCESS_CONTROL: "off", OSS_RETRY_BASE_MS: "200", NODE_NO_WARNINGS: "1", ADMIN_PASSWORD: ADMIN_PW, IDENTITY_STEP_UP: "off", OTP_RESEND_SEC: "0", OTP_PER_PHONE_HOUR: "1000", OTP_PER_CLIENT_HOUR: "100000", ...this.extraEnv },
       stdio: ["ignore", "pipe", "pipe"],
     });
     this.proc.stdout!.on("data", (d) => (this.log += d));

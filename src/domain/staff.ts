@@ -12,7 +12,9 @@
  * Call the seed inside tx().
  */
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { ACCESS, OSS } from "../config.ts";
+import { writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { ACCESS, DB_FILE, OSS } from "../config.ts";
 import { clock } from "../clock.ts";
 import { all, one, run } from "../db.ts";
 import { repo, TmfError } from "../engine/repo.ts";
@@ -111,7 +113,7 @@ export const JOBS: Record<string, { name: string; description: string; reads: st
 /** demo staff: login, password, person, job; tech = the employee's login in the tech-accounting module (portal sign-in) */
 export const STAFF: { login: string; password: string; givenName: string; familyName: string; job: string; tech?: string }[] = [
   { login: "demo", password: "demo", givenName: "Демо", familyName: "Портал", job: "demo", tech: "admin" },
-  { login: "admin", password: "auyl2026", givenName: "Admin", familyName: "DALACOM", job: "admin", tech: "admin" },   // TMF632 Individual: familyName is mandatory
+  { login: "admin", password: "", givenName: "Admin", familyName: "DALACOM", job: "admin", tech: "admin" },   // TMF632 Individual: familyName is mandatory
   { login: "kassir", password: "demo", givenName: "Гульмира", familyName: "Есенова", job: "cashier" },
   { login: "buh", password: "demo", givenName: "Алия", familyName: "Нурова", job: "accountant" },
   { login: "abon", password: "demo", givenName: "Дана", familyName: "Ибраева", job: "subscriberDesk", tech: "boss" },
@@ -191,8 +193,26 @@ function writeMemberDocs(m: Member, granter = granterRef()) {
   }, OPTS);
 }
 
-/** default passwords that were replaced (the admin's "admin" became "auyl2026", 21.12.2026): a working database is moved on at start */
-const REPLACED_DEFAULTS: Record<string, [string, string]> = { admin: ["admin", "auyl2026"] };
+/** passwords of the administrator that were ever written in the (public) repository: a database still holding one is moved on at start */
+const PUBLIC_ADMIN_SECRETS = ["admin", "auyl2026"];
+/**
+ * The administrator's first password is never in the code: ADMIN_PASSWORD from the server's environment (at least 8 characters,
+ * not a published one), otherwise a generated temporary one (changed at the first sign-in) written next to the database
+ * in admin-password.txt and to the server log.
+ */
+function setAdminSecret() {
+  const fromEnv = process.env.ADMIN_PASSWORD ?? "";
+  const ok = fromEnv.length >= 8 && !PUBLIC_ADMIN_SECRETS.includes(fromEnv);
+  const secret = ok ? fromEnv : tempPassword();
+  upsertCredential("admin", "PR-admin", "staff", secret);
+  run("UPDATE credential SET must_change=? WHERE login='admin'", ok ? 0 : 1);
+  run("DELETE FROM session WHERE login='admin'");
+  if (!ok) {
+    const file = join(dirname(DB_FILE), "admin-password.txt");
+    try { writeFileSync(file, `DALACOM: вход администратора\nЛогин: admin\nВременный пароль: ${secret}\nПри первом входе система попросит придумать свой пароль. После этого файл можно удалить.\n`, "utf8"); } catch { /* read-only disk: the log line below is enough */ }
+    console.log(`[staff] временный пароль администратора: ${secret} (записан в ${file}; ADMIN_PASSWORD не задан)`);
+  }
+}
 const checkSecret = (c: any, secret: string) => !!c && timingSafeEqual(Buffer.from(scrypt(secret, c.salt), "hex"), Buffer.from(c.secret_hash, "hex"));
 
 /** TMF672 documents of the billing roles, the staff (TMF632 + TMF669) and the system users; idempotent */
@@ -201,10 +221,8 @@ export function seedStaff() {
   // a default employee the administrator removed stays removed (staff_member.status)
   const now = clock.nowUtc();
   for (const s of STAFF) run("INSERT OR IGNORE INTO staff_member (login, given_name, family_name, job, tech, created) VALUES (?,?,?,?,?,?)", s.login, s.givenName, s.familyName, s.job, s.tech ?? null, now);
-  for (const [l, [old, next]] of Object.entries(REPLACED_DEFAULTS)) {
-    const c = one<any>("SELECT * FROM credential WHERE login=? AND kind='staff'", l);
-    if (checkSecret(c, old)) { upsertCredential(l, `PR-${l}`, "staff", next); run("DELETE FROM session WHERE login=?", l); }
-  }
+  const adminCred = one<any>("SELECT * FROM credential WHERE login='admin' AND kind='staff'");
+  if (adminCred && PUBLIC_ADMIN_SECRETS.some((x) => checkSecret(adminCred, x))) setAdminSecret();
   const hasLogin = (login: string) => !!one("SELECT 1 FROM credential WHERE login=?", login);
   const members = activeMembers();
   const complete = members.every((m) => hasLogin(m.login) && repo.get(...R.ps, `PS-${m.login}`)) && Object.keys(FUNCTIONS).every((fn) => repo.get(...R.psp, pspId(fn)))
@@ -229,7 +247,7 @@ export function seedStaff() {
     writeMemberDocs(m, granter);
     const def = STAFF.find((s) => s.login === m.login);
     // an existing employee keeps the password; one added from the console without a credential (impossible normally) gets none here
-    if (!hasLogin(m.login) && def) upsertCredential(m.login, `PR-${m.login}`, "staff", def.password);
+    if (!hasLogin(m.login) && def) { if (m.login === "admin") setAdminSecret(); else upsertCredential(m.login, `PR-${m.login}`, "staff", def.password); }
   }
   for (const s of SYSTEMS) {
     repo.upsert(...R.ps, {

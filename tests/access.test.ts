@@ -4,14 +4,14 @@
  */
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { TestServer } from "./helpers.ts";
+import { TestServer, ADMIN_PW } from "./helpers.ts";
 
 const s = new TestServer({ ACCESS_CONTROL: "on" });
 const D = "/dalacom/v1";
 const R672 = "/tmf-api/rolesAndPermissionsManagement/v5";
 const bearer = (t: string) => ({ Authorization: `Bearer ${t}` });
 const tokens: Record<string, string> = {};
-async function signIn(login: string, password = login === "admin" ? "auyl2026" : "demo") {
+async function signIn(login: string, password = login === "admin" ? ADMIN_PW : "demo") {
   const r = await s.post(`${D}/auth/login`, { login, password });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   return (tokens[login] = r.body.token as string);

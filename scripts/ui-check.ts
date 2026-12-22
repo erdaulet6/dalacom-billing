@@ -8,7 +8,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright-core";
-import { TestServer } from "../tests/helpers.ts";
+import { TestServer, ADMIN_PW } from "../tests/helpers.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 if (!existsSync(join(ROOT, "dist", "index.html"))) { console.error("Сначала соберите интерфейс: npm run build"); process.exit(1); }
@@ -19,7 +19,7 @@ mkdirSync(OUT, { recursive: true });
 const s = new TestServer({ ACCESS_CONTROL: "on", IDENTITY_STEP_UP: "on" });
 await s.start();
 const signIn = async (login: string, password: string) => { const r = await s.post("/dalacom/v1/auth/login", { login, password }); if (r.status !== 200) throw new Error(JSON.stringify(r.body)); return r.body.token as string; };
-const ADMIN = await signIn("admin", "auyl2026");
+const ADMIN = await signIn("admin", ADMIN_PW);
 { const r = await s.post("/dalacom/v1/reset", {}, { Authorization: `Bearer ${ADMIN}` }); if (r.status !== 200) throw new Error(JSON.stringify(r.body)); }
 const exe = [process.env.BROWSER, "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Google/Chrome/Application/chrome.exe", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome"].find((p) => p && existsSync(p));
 // WebGL in headless mode runs on the CPU (SwiftShader): the brand intro is WebGL2
@@ -53,7 +53,7 @@ const PAGES: [string, string][] = [
   const p = await page(1440, 900, true, null);
   const playing = () => p.waitForFunction(() => (window as any).__dalacomPlaying === true, null, { timeout: 8000 }).then(() => true, () => false);
   const stopped = (ms: number) => p.waitForFunction(() => (window as any).__dalacomPlaying === false, null, { timeout: ms }).then(() => true, () => false);
-  const enter = async () => { await p.locator("input[name=login]").fill("admin"); await p.locator("input[name=password]").fill("auyl2026"); await p.getByRole("button", { name: "Войти" }).click(); };
+  const enter = async () => { await p.locator("input[name=login]").fill("admin"); await p.locator("input[name=password]").fill(ADMIN_PW); await p.getByRole("button", { name: "Войти" }).click(); };
   await p.goto(`${s.base}/`);
   await enter();
   const on = await playing();
@@ -455,7 +455,7 @@ async function smsConfirm(p: any, phone: string) {
   await p.screenshot({ path: join(OUT, "dashboard-head.png"), fullPage: true });
   await p.getByRole("button", { name: "Профиль" }).click();
   await p.getByRole("button", { name: "Выйти" }).click();
-  await formIn("admin", "auyl2026");
+  await formIn("admin", ADMIN_PW);
   await p.getByRole("button", { name: "Профиль" }).waitFor({ timeout: 8000 });
   await p.goto(`${s.base}/#/staff`, { waitUntil: "networkidle" });
   ok(await p.getByText("Матрица прав").first().waitFor({ timeout: 8000 }).then(() => true, () => false), "администратор: матрица прав TMF672 по ролям");

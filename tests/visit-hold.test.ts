@@ -6,13 +6,13 @@
  */
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { TestServer } from "./helpers.ts";
+import { TestServer, ADMIN_PW } from "./helpers.ts";
 
 const s = new TestServer({ ACCESS_CONTROL: "on" });
 let A: Record<string, string> = {};
 before(async () => {
   await s.start();
-  A = { Authorization: `Bearer ${(await s.post("/dalacom/v1/auth/login", { login: "admin", password: "auyl2026" })).body.token}` };
+  A = { Authorization: `Bearer ${(await s.post("/dalacom/v1/auth/login", { login: "admin", password: ADMIN_PW })).body.token}` };
   await s.post("/dalacom/v1/reset", undefined, A);
 });
 after(() => s.dispose());

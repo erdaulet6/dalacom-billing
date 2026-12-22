@@ -1,11 +1,11 @@
 /**
  * «Сотрудники и права» (21.12.2026): the administrator adds and removes employees, issues a temporary password (changed at the
  * first sign-in), changes the job and the rights, loads many employees at once (rows of an Excel sheet). The sign-in screen
- * lists no demo logins; the administrator's password is auyl2026.
+ * lists no demo logins; the administrator's password comes from ADMIN_PASSWORD.
  */
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { TestServer } from "./helpers.ts";
+import { TestServer, ADMIN_PW } from "./helpers.ts";
 
 const s = new TestServer({ ACCESS_CONTROL: "on" });
 const D = "/dalacom/v1";
@@ -15,11 +15,11 @@ const signIn = async (login: string, password: string) => s.post(`${D}/auth/logi
 
 before(async () => {
   await s.start();
-  const r = await signIn("admin", "auyl2026");
+  const r = await signIn("admin", ADMIN_PW);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   admin = r.body.token;
   assert.equal((await s.post(`${D}/reset`, {}, bearer(admin))).status, 200);
-  admin = (await signIn("admin", "auyl2026")).body.token;
+  admin = (await signIn("admin", ADMIN_PW)).body.token;
 });
 after(() => s.dispose());
 
@@ -97,7 +97,7 @@ test("удаление: вход закрыт сразу, после сброс�
   assert.equal((await s.get(`/tmf-api/partyRoleManagement/v4/partyRole/PR-kassir`, bearer(admin))).body.status, "inactive", "TMF669 остаётся для истории");
   // a demo reset rebuilds the TMF documents: the removed one stays removed, the added ones stay
   await s.post(`${D}/reset`, {}, bearer(admin));
-  admin = (await signIn("admin", "auyl2026")).body.token;
+  admin = (await signIn("admin", ADMIN_PW)).body.token;
   const list = (await s.get(`${D}/staff`, bearer(admin))).body;
   assert.ok(!list.some((p: any) => p.login === "kassir"), "удалённый не вернулся");
   assert.ok(list.some((p: any) => p.login === "sarsenova.a"), "добавленный сохранился");
@@ -116,4 +116,20 @@ test("загрузка из Excel: каждая строка отдельно, �
   assert.ok(r.body.filter((x: any) => x.ok).every((x: any) => x.tempPassword.length === 10));
   const inst = await signIn("zhumabaev.e", r.body[0].tempPassword);
   assert.equal(inst.body.user.role, "Инсталлятор");
+});
+
+test("пароль администратора не в коде: без ADMIN_PASSWORD — временный из файла рядом с базой", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { dirname, join } = await import("node:path");
+  const t = new TestServer({ ACCESS_CONTROL: "on", ADMIN_PASSWORD: "" });
+  await t.start();
+  try {
+    const txt = readFileSync(join(dirname(t.db), "admin-password.txt"), "utf8");
+    const pw = /Временный пароль: (\S+)/.exec(txt)?.[1] ?? "";
+    assert.match(pw, /^[a-z0-9]{10}$/);
+    for (const old of ["admin", "auyl2026"]) assert.equal((await t.post(`${D}/auth/login`, { login: "admin", password: old })).status, 401, old);
+    const r = await t.post(`${D}/auth/login`, { login: "admin", password: pw });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.user?.temporaryCredential, true, "временный пароль меняется при первом входе");
+  } finally { t.dispose(); }
 });
