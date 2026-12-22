@@ -117,7 +117,7 @@ await tx(() => {
 // 22.12: прежние сетки удалены из каталога — снятые с продажи предложения без подписок и заказов уходят из рабочей базы
 await tx(() => {
   const p = purgeRetiredOfferings();
-  if (p) console.log(`Каталог: удалены снятые с продажи без подписок — ${p.offerings.length} (${p.offerings.join(", ")}), цен ${p.prices}, спецификаций ${p.specs.length}`);
+  if (p) console.log(`Каталог: удалены прежние предложения без подписок — ${p.offerings.length} (${p.offerings.join(", ")}), цен ${p.prices}, спецификаций ${p.specs.length}`);
 });
 // TMF671 promotions + their TMF620 discount prices (idempotent): a running billing gets a new promotion without a demo reset
 await tx(() => { if (repo.get("TMF620", "/productOffering", "PO-DAL100")) seedPromotions(); });

@@ -65,16 +65,21 @@ export function migrateCatalogPO() {
   return { added, retired };
 }
 
+/** concepts that were never on sale: removed from the definitions, «In design» in a working database */
+const OLD_DRAFTS = new Set(["MOB-START", "MOB-SMART", "MOB-PRO", "MOB-FAMILY"]);
+
 /**
  * 22.12.2026 (решение пользователя): прежние сетки удалены из каталога совсем. В рабочей базе при запуске удаляются снятые с продажи
  * предложения TMF620, которых нет в определениях каталога и на которые не ссылается ни один документ вне каталога (подписка TMF637,
  * заказ TMF622, счёт, договор…), вместе с их ценами (productOfferingPrice) и спецификациями, на которые больше никто не ссылается;
  * ссылки на них убираются из категорий, витринного каталога и пакетов. Предложение с подпиской остаётся (F1, Q8). Повтор ничего не меняет.
+ * Концепты мобильной связи DALA Start / Smart / Pro / Family+ в продажу не выходили и стоят «In design», а не Retired — они удаляются
+ * по списку кодов; остальные черновики (их заводит продакт в консоли) не трогаются.
  */
 export function purgeRetiredOfferings() {
   const keep = new Set(catalogDefinition().map((t) => t.id));
   const offers = repo.list(C.offering[0], C.offering[1]);
-  const candidates = offers.filter((o: any) => o.lifecycleStatus === "Retired" && !keep.has(o.id));
+  const candidates = offers.filter((o: any) => !keep.has(o.id) && (o.lifecycleStatus === "Retired" || (o.lifecycleStatus === "In design" && OLD_DRAFTS.has(o.id))));
   if (!candidates.length) return null;
   const CATALOG = new Set(["TMF620/productOffering", "TMF620/productOfferingPrice", "TMF620/productSpecification", "TMF620/category", "TMF620/catalog", "TMF651/agreementSpecification", "TMF671/promotion", "TMF738/partyRevSharingModel"]);
   // every document outside the catalogue, as text: a reference anywhere keeps the offering (and its prices)
