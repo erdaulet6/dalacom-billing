@@ -5,9 +5,9 @@
  * Настройки — переменные окружения приложения в Plesk (см. crm.env.example).
  */
 import { spawn } from "node:child_process";
-import { createConnection } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { watchOss } from "./oss-watch.mjs";
 import { loadSettings } from "./settings.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -19,28 +19,17 @@ process.env.TECH_URL ??= `http://127.0.0.1:${OSS_PORT}`;
 process.env.OSS_MODE ??= "tech";
 process.env.WFM_MODE ??= "tech";
 
-const busy = (port) => new Promise((res) => { const s = createConnection({ port: Number(port), host: "127.0.0.1" }, () => { s.end(); res(true); }); s.on("error", () => res(false)); });
-let child = null, stopping = false, restarts = 0;
-async function startOss() {
-  if (await busy(OSS_PORT)) { console.log(`[oss] 127.0.0.1:${OSS_PORT} уже отвечает — используется запущенный техучёт`); return; }
-  child = spawn(process.execPath, ["--import", "tsx", "src/api/server.ts"], {
-    cwd: OSS, stdio: ["ignore", "inherit", "inherit"],
-    env: { ...process.env, PORT: OSS_PORT, DALACOM_DB: process.env.OSS_DB ? resolve(ROOT, process.env.OSS_DB) : join(OSS, "data", "dalacom.db"), BILLING_URL: process.env.PUBLIC_URL ?? process.env.BILLING_URL ?? "" },
-  });
-  child.on("exit", (code) => {
-    child = null;
-    if (stopping) return;
-    const wait = Math.min(30_000, 1000 * 2 ** Math.min(restarts++, 5));
-    console.log(`[oss] остановился (${code}) — перезапуск через ${Math.round(wait / 1000)} с`);
-    setTimeout(() => { void startOss(); }, wait);
-  });
-}
-const stop = () => { stopping = true; child?.kill(); };
+const startOss = () => spawn(process.execPath, ["--import", "tsx", "src/api/server.ts"], {
+  cwd: OSS, stdio: ["ignore", "inherit", "inherit"],
+  env: { ...process.env, PORT: OSS_PORT, DALACOM_DB: process.env.OSS_DB ? resolve(ROOT, process.env.OSS_DB) : join(OSS, "data", "dalacom.db"), BILLING_URL: process.env.PUBLIC_URL ?? process.env.BILLING_URL ?? "" },
+});
+let oss = null;
+const stop = () => oss?.stop();
 process.on("exit", stop);
 process.on("SIGTERM", () => { stop(); process.exit(0); });
 process.on("SIGINT", () => { stop(); process.exit(0); });
 
-await startOss();
+oss = await watchOss({ port: OSS_PORT, start: startOss });
 const { register } = await import("tsx/esm/api");
 register();
 await import(pathToFileURL(join(ROOT, "src", "server.ts")).href);
