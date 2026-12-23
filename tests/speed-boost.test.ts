@@ -207,3 +207,16 @@ test("T04 (F1, E3): новая цена не меняет начисления �
   assert.equal(await price(), 999900, "действующий абонент без договора платит прежнюю цену (F1)");
   assert.equal(ok(await quote("PO-DAL500", 0, false, 0), 200).totalMinor, 1100000, "новое подключение — по новой цене 11 000 ₸");
 });
+
+test("заказ «интернет + 2 SIM + ТВ+» закрывается после подключения: завершены все позиции, а не только интернет (репетиция 23.12.2026)", async () => {
+  const o = ok(await order("Проверка Заказа", "+7 700 777 00 23", "PO-DAL100", "ADDR-MNS-021", { sims: 2, tv: true }));
+  assert.equal(o.state, "inProgress");
+  ok(await s.topup(o.billingAccount.id, 50000));
+  const wo = (ok(await s.get(`${T.wo}/workOrder?limit=500`), 200) as any[]).find((x) => x.order?.[0]?.id === o.id);
+  ok(await s.patch(`${T.wo}/workOrder/${wo.id}`, { state: "completed" }), 200);
+  await s.settle(800);
+  const done = ok(await s.get(`${T.order}/productOrder/${o.id}`), 200);
+  assert.deepEqual(done.productOrderItem.map((i: any) => [i.id, i.state]), [["1", "completed"], ["tv", "completed"], ["sim1", "completed"], ["sim2", "completed"]]);
+  assert.equal(done.state, "completed");
+  assert.ok(done.completionDate, "дата исполнения заказа записана");
+});

@@ -120,7 +120,7 @@ export interface WfmDeps {
   confirmInstallation: (ctx: Ctx, orderId: string, portId: string, serial: string, documentRef?: string) => unknown;
   confirmSurvey: (ctx: Ctx, input: { address_id: string; note?: string | null; lat?: number; lon?: number; accuracy_m?: number }) => unknown;
   /** Бронь отсканированного порта под заказ (TMF716), когда заказ пришёл без брони. */
-  reservePort?: (ctx: Ctx, orderId: string, addressId: string, portId: string) => unknown;
+  reservePort?: (ctx: Ctx, orderId: string, addressId: string, portId?: string) => unknown;
   /** Наряд выполнен: связанная проблема услуги (TMF656) получает результат теста. */
   onCompleted?: (ctx: Ctx, woId: string) => void;
   /** «Монтаж готов» / «Исправил — повторить тест»: OSS запускает активацию и тест (до 3 попыток). Вызывается вне транзакции. */
@@ -1058,7 +1058,21 @@ export function createWfm(db: Db, deps: WfmDeps) {
           if (tt.status !== 'issued' || !own || !fits) {
             fail(own || tt.status !== 'issued' ? 'TERMINAL_ORDER_MISMATCH' : 'TERMINAL_NOT_OWNED', !own && tt.status === 'issued' ? `${sn} числится не за вами — установить можно только ONT из своего запаса.` : `${sn} не подходит к заказу ${wo.order_id}: ${tt.status !== 'issued' ? 'его нет на руках' : tt.order_id ? `выдан под заказ ${tt.order_id}` : `зарезервирован под наряд ${tt.reserved_wo}`}.`, { ont_serial: sn });
           }
-          ch.scan_ont = { value: sn, at }; msg = `ONT ${sn} подходит.`; break;
+          // ONT из личного запаса: склад выдал его без заказа, поэтому порт ещё не забронирован — OSS бронирует порт ОРК дома сейчас
+          // (как при выдаче под заказ), иначе проверка услуги в конце монтажа не запустится
+          let note = '';
+          if (spec.id === 'WS-INSTALL-ONT' && wo.order_id && deps.reservePort && !q.portOfOrder(wo.order_id)) {
+            try {
+              deps.reservePort(ctx, wo.order_id, q.order(wo.order_id)!.address_id);
+              db.prepare(`UPDATE box_ports SET reserved_until = NULL WHERE order_id = ? AND state = 'reserved'`).run(wo.order_id);   // инсталлятор уже на месте с ONT
+              const p = q.portOfOrder(wo.order_id);
+              if (p) note = ` Порт ${p.number} забронирован.`;
+            } catch (e: any) {
+              if (!['REQUIRES_CHECK', 'NO_FREE_PORTS', 'RESOURCE_NOT_AVAILABLE', 'LINE_ALREADY_INSTALLED'].includes(e?.code)) throw e;
+              note = ` Порт не забронирован: ${e.message} Сообщите диспетчеру.`;
+            }
+          }
+          ch.scan_ont = { value: sn, at }; msg = `ONT ${sn} подходит.${note}`; break;
         }
         case 'photo_before': case 'photo_after': {
           const urls = a.urls ?? (a.url ? [a.url] : []);

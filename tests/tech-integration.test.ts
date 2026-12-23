@@ -130,3 +130,15 @@ test("OSS спрашивает лицевой счёт по заказу тех�
   const miss = await s.call("GET", "/dalacom/v1/accounts/by-tech-order/ORD-NOPE", undefined, { authorization: "Bearer demo-oss-token" });
   assert.equal(miss.status, 404);
 });
+
+test("дата биллинга сдвинута вперёд, а техучёт живёт по настоящей: подключение — сегодняшним днём биллинга, а не прошлым числом (репетиция 23.12.2026)", async () => {
+  await s.setDate("2029-04-10");
+  const r = await s.post("/dalacom/v1/accounts", { customer: { name: "Абонент со сдвигом даты" }, paymentType: "postpaid", offeringId: "PO-DAL100", startDate: "2029-04-10", techOrderId: "ORD-7003" });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  bus.push({ eventId: "EVT-7003", eventTime: new Date().toISOString(), eventType: "ServiceStateChangeEvent", title: "activation_succeeded",
+    description: "Услуга по ORD-7003 активирована", event: { service: { order_id: "ORD-7003", state: "active" } } });
+  assert.ok(await waitFor(async () => !!(await s.acc360(r.body.id)).products[0].startDate));
+  const p = (await s.acc360(r.body.id)).products[0];
+  assert.match(p.startDate, /^2029-04-10T/, "день подключения — по часам биллинга");
+  assert.equal(p.productCharacteristic.find((c: any) => c.name === "activationDate").value, "2029-04-10");
+});

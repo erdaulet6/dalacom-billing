@@ -200,6 +200,8 @@ export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOn
 
   const contactsOk = me ? agree : name.trim().length >= 2 && !!otp && agree;
   const free = !!tariff && priceNow === 0;
+  /** the SMS confirmation lives 5 minutes: when the server no longer accepts it, «подтверждён» goes away and «Получить код» is back */
+  const codeGone = (e: any) => { if (e instanceof ApiError && e.code === "PHONE_NOT_CONFIRMED") setOtp(undefined); };
   const party = async () => {
     if (me) return { id: me.customerId, name: me.name };
     // the confirmed phone may already be a TMF629 Customer (registered in the app): order as that customer, never a second one
@@ -297,7 +299,7 @@ export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOn
         hold.current = null; setSlot(undefined); setConflict((c) => ({ msg: e.message, alt: e.details?.availableTimeSlot ?? [], n: (c?.n ?? 0) + 1 }));
         tell("order", `Заявка не прошла: ${e.message}`, "bad"); tellWfm("conflict", visitWords(slot)); setDir("back"); setStep("date");
       } else {
-        setErr(e.message); tell("order", `Заявка не прошла: ${e.message}`, "bad");
+        codeGone(e); setErr(e.message); tell("order", `Заявка не прошла: ${e.message}`, "bad");
         // the order was refused after a new hold: free the installer's time (TMF646 status cancelled)
         if (fresh) release();
       }
@@ -307,7 +309,7 @@ export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOn
   /** Welcome — no payment: the ONT goes live at 1 Mbit/s right away */
   const connectFree = async () => {
     setBusy(true); setErr(undefined);
-    try { await paySelf(); setStep("activating"); } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+    try { await paySelf(); setStep("activating"); } catch (e: any) { codeGone(e); setErr(e.message); } finally { setBusy(false); }
   };
 
   if (step === "activating" && account) return <Activating account={account} wifi={ssid.trim() ? { ssid: ssid.trim(), own: false } : undefined} onDone={() => onDone(account)} />;

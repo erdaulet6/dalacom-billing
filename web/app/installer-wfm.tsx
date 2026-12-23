@@ -216,7 +216,7 @@ function WfmJob({ j, busy, post, onBack }: { j: any; busy: boolean; post: (p: st
         <div><dt>Абонент</dt><dd className="jd__who"><b translate="no">{j.customer?.name ?? "—"}</b>{phone && <a className="b-out" href={`tel:${phone}`}><Icon name="phone" />Позвонить</a>}</dd></div>
         {j.tariff && <div><dt>Тариф</dt><dd>{j.tariff}{speedOf(j.profile) ? ` · ${speedOf(j.profile)} Мбит/с` : ""}</dd></div>}
         {/* 14.12: порт — из брони заказа в техучёте (скан QR порта не нужен); расхождение на месте — «Сообщить о несоответствии» */}
-        <div><dt>ОРК и порт</dt><dd>{v.port ? <span translate="no">{v.port.box} · порт {v.port.number}</span> : <span className="muted">нет брони — порт определит обследование</span>}
+        <div><dt>ОРК и порт</dt><dd>{j.port ? <span translate="no">{j.port.box} · порт {j.port.number}</span> : !open ? "—" : <span className="muted">нет брони — порт определит обследование</span>}
           {open && st.started && <PortMismatch busy={busy} act={act} sent={(ch.port_mismatch ?? []).length} />}</dd></div>
         {v.ont && <div><dt>ONT</dt><dd translate="no">{v.ont.serial}</dd></div>}
         {v.jeopardy && <div><dt>Срок</dt><dd className="bad">{v.jeopardy.text ?? "угроза срыва"}</dd></div>}
@@ -311,7 +311,7 @@ function Req({ r, j, busy, act, post, req }: { r: any; j: any; busy: boolean; ac
     {(r.key === "photo_before" || r.key === "photo_after") && <>
       <input ref={file} type="file" accept="image/*" capture="environment" hidden onChange={async (e) => { const f = e.target.files?.[0]; if (f) await upload(r.key, await shrink(f)); }} />
       <button className="b b--soft b--photo" disabled={busy} onClick={() => file.current?.click()}><Icon name="camera" />{r.key === "photo_before" ? "Сфотографировать до работ" : "Сфотографировать после работ"}</button></>}
-    {r.key === "materials" && <div>{Object.keys(qty).map((m) => <label key={m} style={{ display: "flex", gap: 8, alignItems: "center", margin: "4px 0" }}><span className="grow" translate="no">{m}</span>
+    {r.key === "materials" && <div>{Object.keys(qty).map((m) => <label key={m} style={{ display: "flex", gap: 8, alignItems: "center", margin: "4px 0" }}><span className="grow">{MAT_NAME[m] ?? m}</span>
       <input className="in" type="number" min={0} style={{ width: 90 }} value={qty[m]} onChange={(e) => setQty({ ...qty, [m]: Number(e.target.value) })} /></label>)}
       <button className="b b--ghost2" disabled={busy} onClick={() => act({ action: "materials", items: qty })}>Списать материалы</button></div>}
     {r.key === "note" && <div style={{ display: "flex", gap: 6 }}><input className="in" value={val} onChange={(e) => setVal(e.target.value)} placeholder="Что найдено и что сделано" />
@@ -370,6 +370,8 @@ function PortMismatch({ busy, act, sent }: { busy: boolean; act: (b: any) => Pro
 /** «Материалы»: on hands by the books of WFM (TMF639), ONT issued for orders, received / returned by scanning */
 /** the 3D pictures of the materials (the user, 12.12: public/app/mat); anything without its own picture gets the box */
 const MAT_PIC: Record<string, string> = { "MAT-CLAMP": "clamp", "MAT-CONN": "connector", "MAT-DROP": "drop", "MAT-PATCH": "patch", "MAT-ROSETTE": "rosette", ONT: "ont" };
+/** the materials of the norm by name (the codes are the ones of the WFM catalog) */
+const MAT_NAME: Record<string, string> = { "MAT-CLAMP": "Анкерный зажим, шт", "MAT-CONN": "Коннектор SC/APC, шт", "MAT-DROP": "Дроп-кабель, м", "MAT-PATCH": "Патч-корд SC/APC 1 м, шт", "MAT-ROSETTE": "Оптическая розетка, шт" };
 const MatPic = ({ id }: { id: string }) => <span className="mt__pic" aria-hidden="true"><img src={`/app/mat/${MAT_PIC[id] ?? "box"}.png`} alt="" width={44} height={44} loading="lazy" decoding="async" /></span>;
 function Materials({ m, busy, post, id, onReload }: { m: any; busy: boolean; post: (p: string, b?: any) => Promise<any>; id: string; onReload: () => Promise<void> | void }) {
   const items: any[] = m?.items ?? [];

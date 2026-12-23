@@ -466,8 +466,8 @@ export function UtoPanel({ lang, snap }: { lang: Lang; snap: Snap }) {
             const bd = BADGE[x.bucket] ?? { ru: x.status_label, kk: x.status_label, tone: 'mute' };
             const label = ['return', 'diagnosis'].includes(x.bucket) ? x.status_label : kk ? bd.kk : bd.ru;
             const loc = x.dimensions?.location;
-            return <tr key={x.serial} data-serial={x.serial} onClick={() => { location.hash = `#/equipment/${encodeURIComponent(x.serial)}`; }}>
-              <td><a className="uto-pg__sn" href={`#/equipment/${encodeURIComponent(x.serial)}`} onClick={(e) => e.stopPropagation()}><Icon name="ont" /><span translate="no">{x.serial}</span></a></td>
+            return <tr key={x.serial} data-serial={x.serial} onClick={() => { location.hash = `#/ont/${encodeURIComponent(x.serial)}`; }}>
+              <td><a className="uto-pg__sn" href={`#/ont/${encodeURIComponent(x.serial)}`} onClick={(e) => e.stopPropagation()}><Icon name="ont" /><span translate="no">{x.serial}</span></a></td>
               <td>{KIND_RU[x.kind]?.[kk ? 1 : 0] ?? x.kind}</td>
               <td><span className={`uto-st uto-st--${bd.tone}`}><i aria-hidden="true" />{label}</span>
                 {x.dismantle && <small className={`w-sub ${x.dismantle.overdue ? 'u-err' : ''}`}>{x.dismantle.overdue ? T('Демонтаж просрочен', 'Бөлшектеу мерзімі өтті') : T('Демонтаж до', 'Бөлшектеу мерзімі')} {dayAt(x.dismantle.due)} · {x.dismantle.work_order}</small>}</td>
