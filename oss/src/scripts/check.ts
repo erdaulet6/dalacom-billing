@@ -1892,6 +1892,7 @@ await test('ONT из личного запаса: скан в наряде бр�
   w.act(CI, wo.id, inst, { action: 'customer_confirmed', value: 'IC-CHK' });
   w.installReady(C, wo.id, inst);
   expect(s.getTerminal(sn.serial).status === 'installed' && !!w.view(wo.id).characteristic.service_check?.state && w.view(wo.id).characteristic.service_check!.attempt !== 0, 'проверка услуги не запустилась');
+  expect(!w.view(wo.id).pickup, 'ONT уже установлен, а наряд снова просит забрать роутер на складе');
   return `${sn.serial} из запаса ${inst} → порт ${port!.box} · ${port!.number}`;
 });
 

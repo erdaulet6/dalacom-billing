@@ -1540,8 +1540,8 @@ export function createWfm(db: Db, deps: WfmDeps) {
       port_hint: !port && addr?.serving_box_id && order && order.status !== 'installed'
         ? (db.prepare(`SELECT id, number FROM box_ports WHERE box_id = ? AND state = 'free' AND condition = 'ok' AND splitter_output IS NOT NULL ORDER BY number LIMIT 1`).get(addr.serving_box_id) as { id: string; number: number } | undefined) ?? null : null,
       ont: ont ?? null,
-      // роутер под заказ ещё не у инсталлятора: где забрать (склад УТО) и сколько ONT там есть
-      pickup: spec.id === 'WS-INSTALL-ONT' && asg && wo.order_id && !hasOntForOrder(asg.installer_id, wo.order_id) && !['completed', 'cancelled'].includes(wo.state)
+      // роутер под заказ ещё не у инсталлятора: где забрать (склад УТО) и сколько ONT там есть; отсканированный в наряде ONT уже у него
+      pickup: spec.id === 'WS-INSTALL-ONT' && !ch.scan_ont && asg && wo.order_id && !hasOntForOrder(asg.installer_id, wo.order_id) && !['completed', 'cancelled'].includes(wo.state)
         ? (db.prepare(`SELECT w.id, w.name, count(t.serial) n FROM warehouses w LEFT JOIN terminals t ON t.warehouse_id = w.id AND t.kind = 'ONT' AND t.status = 'in_stock' GROUP BY w.id ORDER BY n DESC LIMIT 1`).get() as { id: string; name: string; n: number } | undefined) ?? null : null,
       spec: { id: spec.id, name: spec.name, skill: spec.skill, duration_min: spec.standard_duration_min, appointment: !!spec.is_appointment_required, norm },
       work: { id: work.id, state: work.state, percentage_complete: work.percentage_complete, planned_duration: work.planned_duration, actual_duration: work.actual_duration },
