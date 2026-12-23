@@ -62,6 +62,15 @@ export function localDateTime(date: string, time = "00:00:00"): string {
   return `${date}T${time}${tzOffset(new Date(`${date}T12:00:00Z`))}`;
 }
 
+/** the business date of an event stamped by another system (tech accounting, OSS). Its clock is the real one, billing's may be simulated
+ *  (moved forward): a moment that already happened is shifted by the same offset, so an activation of today never starts in the past.
+ *  An event stamped later than the real time already carries the business time and is taken as it is; without simulation nothing changes. */
+export function eventDate(at?: string | null): string {
+  const t = at ? Date.parse(at) : Date.now();
+  if (!Number.isFinite(t)) return clock.today();
+  return localDate(new Date(clock.simulated() && t <= Date.now() + 60_000 ? t + clock.offsetMs() : t));
+}
+
 export function addDays(date: string, n: number): string {
   const d = new Date(`${date}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);

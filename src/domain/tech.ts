@@ -8,7 +8,7 @@
  */
 import { charOf } from "./accounts.ts";
 import { OSS } from "../config.ts";
-import { localDate } from "../clock.ts";
+import { eventDate } from "../clock.ts";
 import { getSetting, one, run, setSetting, tx } from "../db.ts";
 import { journal } from "./common.ts";
 import { confirm } from "./access.ts";
@@ -101,7 +101,7 @@ async function pollTechBusOnce() {
         if (w) { if (!isTechMirror(w)) assignInstaller(w, inst); }   // a WFM work order already names its installer
         else createInstallationWO({ product: p, accountId: p.billingAccount.id, customerId: getAccount(p.billingAccount.id)!.customer_id, installerId: inst, techOrderId: String(order).toUpperCase() });
       });
-      const date = localDate(new Date(ev.eventTime ?? Date.now()));
+      const date = eventDate(ev.eventTime);
       await confirm(cmd.id, `ТЕХУЧЁТ DALACOM: ${ev.description ?? "активация подтверждена"} (событие ${ev.eventId})`, date);
       techState.applied++;
     } else {

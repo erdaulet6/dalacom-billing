@@ -1865,6 +1865,36 @@ await test('Конструктор сети: новый населённый п�
   return `${L.id}: адреса, OLT ${olt.id}, PON, ОМСп, 2 сплиттера, ОРК, 2 участка — трасса замкнута; линия ${line.id} 42 м с маршрутом; симуляция: участков ${sim.links}, линий ${sim.drops}, схема не тронута`;
 });
 
+/* ── 23.12: репетиция подключения — ONT из личного запаса (выдан складом без заказа): скан бронирует порт ОРК дома, проверка услуги запускается ── */
+await test('ONT из личного запаса: скан в наряде бронирует порт дома; без брони монтаж не застревает', async () => {
+  const mem = openDb(':memory:'); resetDemo(mem);
+  const s = createService(mem); const w = s.wfm;
+  const C = { channel: 'staff' as const, actor: 'check' }, CI = { ...C, channel: 'integration' } as any;
+  const house = (mem.prepare(`SELECT a.id FROM addresses a WHERE a.id LIKE 'ADDR-MNS-%' AND a.id NOT LIKE '%-%-%-%'
+    AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.address_id = a.id AND o.status NOT IN ('cancelled','terminated')) ORDER BY a.id`).all() as Array<{ id: string }>)
+    .map((x) => x.id).find((id) => { try { return (s.checkAddress(id) as any).feasibility === 'available'; } catch { return false; } })!;
+  s.registerOrder(C, { order_id: 'ORD-STOCK-1', address_id: house, customer: 'Абонент (проверка)' } as any);
+  s.reservePort(C, 'ORD-STOCK-1', house);   // бронь создаёт наряд с автоназначением; затем убираем её — как заказ, пришедший из биллинга сразу с нарядом
+  const wo = w.listWorkOrders().find((v) => v.order_id === 'ORD-STOCK-1')!, inst = wo.assignment!.installer_id;
+  mem.prepare(`UPDATE box_ports SET state = 'free', order_id = NULL, reserved_until = NULL WHERE order_id = 'ORD-STOCK-1'`).run();
+  mem.prepare(`UPDATE orders SET status = 'new' WHERE id = 'ORD-STOCK-1'`).run();
+  expect(!w.view(wo.id).port, 'бронь не снята');
+  const sn = mem.prepare(`SELECT serial, warehouse_id FROM terminals WHERE kind = 'ONT' AND status = 'in_stock' AND warehouse_id IS NOT NULL ORDER BY serial LIMIT 1`).get() as { serial: string; warehouse_id: string };
+  const doc = s.issueBulk(C, { installer_id: inst, warehouse_id: sn.warehouse_id, serials: [sn.serial] }) as any;
+  s.acceptMove(C, { document: doc.document, accept: true, by_installer: inst } as any);
+  const a = mem.prepare('SELECT lat, lon FROM addresses WHERE id = ?').get(house) as { lat: number; lon: number };
+  for (const x of [{ action: 'enroute' }, { action: 'start', lat: a.lat, lon: a.lon }]) w.act(C, wo.id, inst, x as any);
+  const r = w.act(C, wo.id, inst, { action: 'scan_ont', value: sn.serial }) as any;
+  const port = w.view(wo.id).port;
+  expect(r.ok && /забронирован/.test(r.message) && port?.state === 'reserved', `порт после скана: ${JSON.stringify(port)} · ${r.message}`);
+  expect((mem.prepare('SELECT reserved_until u FROM box_ports WHERE id = ?').get(port!.id) as { u: string | null }).u === null, 'бронь у инсталлятора на месте не должна истекать');
+  for (const x of [{ action: 'photo_before', url: 'x' }, { action: 'photo_after', url: 'y' }, { action: 'materials', items: { 'MAT-DROP': 30 } }]) w.act(C, wo.id, inst, x as any);
+  w.act(CI, wo.id, inst, { action: 'customer_confirmed', value: 'IC-CHK' });
+  w.installReady(C, wo.id, inst);
+  expect(s.getTerminal(sn.serial).status === 'installed' && !!w.view(wo.id).characteristic.service_check?.state && w.view(wo.id).characteristic.service_check!.attempt !== 0, 'проверка услуги не запустилась');
+  return `${sn.serial} из запаса ${inst} → порт ${port!.box} · ${port!.number}`;
+});
+
 await A.close();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${failed.length ? '\x1b[31m' : '\x1b[32m'}Итого: ${results.length - failed.length} из ${results.length} проверок пройдено\x1b[0m\n`);

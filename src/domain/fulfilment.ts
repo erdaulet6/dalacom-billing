@@ -33,6 +33,7 @@ import { C, journal, ref } from "./common.ts";
 import { onPrepaidActivated } from "./cycle.ts";
 import { notify } from "./notify.ts";
 import { optionAllowed, setOptionTariffs } from "./promoAdmin.ts";
+import { syncOrdersForProduct } from "./orders.ts";
 import { optionLimits } from "./quote.ts";
 
 export type Mode = "none" | "oss" | "uto_wfm" | "external" | "mobile";
@@ -248,6 +249,7 @@ export function fulfilmentTick() {
       const fresh = save(p, { activationState: "active", activationDate: today, fulfilNextAt: "", fulfilLog: JSON.stringify(nextLog), ...(trial ? { chargeFrom: addDays(today, trial) } : {}) }, { startDate: localDateTime(today), status: "active" });
       journal(acc, "ACTIVATION", `«${p.name}» (${p.id}) предоставлена — ${MODES[mode]}${SIM}: начисление с ${trial ? addDays(today, trial) : today}`, { refType: "Product", refId: p.id });
       if (getAccount(acc)?.payment_type === "prepaid") onPrepaidActivated(acc, fresh.id, today);
+      syncOrdersForProduct(fresh.id);
       syncAccount(acc);
       notify(acc, "activated", `opt-ok:${p.id}`, `«${p.name}» работает!${trial ? ` Первые ${trial} дней бесплатно.` : ""}`);
     } else {

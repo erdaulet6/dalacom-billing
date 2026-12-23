@@ -92,7 +92,7 @@ Get-NetTCPConnection -LocalPort 8787 -State Listen | Select -ExpandProperty Owni
 ## Проверки (после изменений)
 
 ```
-npm test                  # 209/209
+npm test                  # 248/248
 npm run check:ui          # в конце «Интерфейс OK»; одна известная ошибка 401 на /dalacom/v1/auth/oss с главной консоли: гонка SSO, к делу не относится
 npm run conformance       # 438/438, расширения 5/5 (перезаписывает TMF_CONFORMANCE.md: числа автотестов и CTK там устаревают — проверять diff)
 npm run ctk               # 10/11: TMF678 457/464 (onHold счёта с оплатой) — известное с импорта, задача Billing (PRODUCT_CATALOG.md 10.6)

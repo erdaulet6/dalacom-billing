@@ -632,6 +632,10 @@ function Cabinet({ account, onLogout, onInstaller, onSwitch, onAdd }: { account:
   const curAcc = (a.accounts ?? []).find((x: any) => x.id === a.id) ?? a.accounts?.[0];
   const term = p?.contractTermMonths ? `договор ${p.contractTermMonths / 12 === 1 ? "1 год" : `${p.contractTermMonths / 12} года`}` : "без договора";
   const sp = speed ?? "—";
+  // options connected with the internet (SIM, ТВ+): the tariff line shows the internet only, so the whole month is named under it
+  const opts: any[] = p && !closed ? a.products.filter((x: any) => x.id !== p.id && !["terminated", "cancelled"].includes(x.status) && x.price) : [];
+  const optNames = [...opts.reduce((m: Map<string, number>, x: any) => { const n = /SIM/i.test(x.name) ? "SIM" : x.name; return m.set(n, (m.get(n) ?? 0) + 1); }, new Map<string, number>())].map(([n, k]) => (k > 1 || n === "SIM" ? `${k} ${n}` : n)).join(", ");
+  const monthAll = [p, ...opts].reduce((s: number, x: any) => s + Number(x?.promo?.priceMinor ?? x?.price ?? 0), 0);
   const add = () => onAdd({ customerId: a.customer.id, name: a.customer.name, phone: a.customer.phone ?? "" });
   // the order in progress (TMF622 tracker) lives in «Мои заказы» (the user, 10.12), not on the main cabinet screen
   const tracker = pending?.kind === "technicianVisit" ? <div className="pm-trk"><ConnectionCard o={pending} onPay={pay} /></div> : pending ? (
@@ -663,6 +667,7 @@ function Cabinet({ account, onLogout, onInstaller, onSwitch, onAdd }: { account:
         {p ? <div className="cc">
           <button className="cc__h" onClick={() => sub(<SvcCard a={a} p={p} status={status} />, "Моя услуга")}>
             <span><b>{planName(p)}</b><small>{p.promo ? <><s translate="no">{tgm(p.price)}</s> <span translate="no">{tgm(p.promo.priceMinor)}</span></> : <span translate="no">{tgm(p.price)}</span>} <span>в месяц</span> · <span>{term}</span></small>
+              {opts.length > 0 && <small className="cc__all" translate="no">{kz ? `Барлығы ${optNames} қоса: айына ${tgm(monthAll)}` : `Всего с ${optNames}: ${tgm(monthAll)} в месяц`}</small>}
               {p.promo && <em className="cc__promo"><span>{`Акция −${p.promo.percentage}%`}</span> · <span>{`месяц ${p.promo.month} из ${p.promo.months}`}</span></em>}</span><Icon name="chev" /></button>
           <div className="cc__t">
             <div className="ctl"><span className="ctl__k">{pre ? "Баланс" : "К оплате"}</span><b className="ctl__v" translate="no">{tgm(pre ? a.balances.wallet : a.balances.outstanding)}</b>

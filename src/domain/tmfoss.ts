@@ -18,7 +18,7 @@
 import { logServiceProblem } from "./lifecycle.ts";
 import { notify } from "./notify.ts";
 import { OSS, PUBLIC_URL } from "../config.ts";
-import { clock, localDate } from "../clock.ts";
+import { clock, eventDate, localDate } from "../clock.ts";
 import { getSetting, one, setSetting, tx } from "../db.ts";
 import { repo } from "../engine/repo.ts";
 import { C, journal } from "./common.ts";
@@ -155,7 +155,7 @@ async function onServiceStatus(s: any, confirm: (id: string, text: string, date?
   if (!cmd) return;
   const p = repo.get(C.product[0], C.product[1], cmd.product_id);
   if (p && serviceOf(p) !== s.id) await tx(() => { repo.upsert(C.product[0], C.product[1], { ...p, realizingService: [{ id: s.id, href: `${base()}/serviceInventory/v5/service/${s.id}`, "@referredType": "Service" }] }); });
-  await confirm(cmd.id, `OSS DALACOM (TMF638): услуга ${s.id} operatingStatus=running${techOrder ? `, заказ ${techOrder}` : ""}`, eventTime ? localDate(new Date(eventTime)) : undefined);
+  await confirm(cmd.id, `OSS DALACOM (TMF638): услуга ${s.id} operatingStatus=running${techOrder ? `, заказ ${techOrder}` : ""}`, eventTime ? eventDate(eventTime) : undefined);
 }
 
 export async function handleTmfEvent(eventType: string, body: any, confirm: (id: string, text: string, date?: string) => Promise<void>) {

@@ -923,7 +923,8 @@ async function wfmInstallerView(i: any) {
       customer: { name: cust?.name ?? v?.customer ?? null, phone: cust?.phone ?? v?.contact ?? null }, account: w?.billingAccount?.id ?? null, order: w?.order?.[0]?.id ?? null,
       tariff: p?.name ?? null, profile: p ? profileOf(offering(p.productOffering?.id ?? "")) ?? null : null, productStatus: p?.status ?? null, lineReady: charOf(p, "activationState") === "techReady",
       geo: p ? charOf(p, "geoLocation") ?? null : null, geoAccuracyM: p ? charOf(p, "geoAccuracyM") ?? null : null, activationDate: p ? charOf(p, "activationDate") ?? null : null,
-      completionDate: w?.completionDate ?? v?.completion_date ?? null, note: v?.state_reason ?? w?.note?.text ?? null, declinedBy: [], checklist: [], systemCheck: SYSTEM_CHECK, test: w ? testView(w) : null, wfm: v ?? null };
+      completionDate: w?.completionDate ?? v?.completion_date ?? null, note: v?.state_reason ?? w?.note?.text ?? null, declinedBy: [], checklist: [], systemCheck: SYSTEM_CHECK, test: w ? testView(w) : null, wfm: v ?? null,
+      port: v?.port ?? w?.workOrderItem?.[0]?.work?.workCharacteristic?.find((x: any) => x.name === "connectionPort")?.value ?? null };
   };
   const seen = new Set(views.map((v: any) => v.id));
   const jobs = [...views.map((v: any) => jobOf(repo.get("TMF697", "/workOrder", v.id), v)),

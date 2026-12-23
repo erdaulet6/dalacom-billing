@@ -16,7 +16,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { OSS, PUBLIC_URL, ROOT, WFM } from "../config.ts";
-import { addDays, clock, isoWithOffset, localDate } from "../clock.ts";
+import { addDays, clock, eventDate, isoWithOffset, localDate } from "../clock.ts";
 import { getSetting, setSetting, tx } from "../db.ts";
 import { repo, TmfError } from "../engine/repo.ts";
 import { C, journal, ref } from "./common.ts";
@@ -82,7 +82,8 @@ export async function techSearchTimeSlot(doc: any) {
   const spec = String((doc.relatedEntity ?? []).find((e: any) => e?.["@referredType"] === "WorkSpecification")?.id ?? WFM.installSpec);
   const place = await techPlaceOf(placeId);
   const wanted = (doc.requestedTimeSlot ?? []).map((t: any) => t.validFor).filter(Boolean);
-  const now = Date.now();
+  // billing's date may be simulated, ahead of the real one by which WFM plans: days billing would refuse as past are not offered
+  const now = Math.max(Date.now(), clock.now().getTime());
   const day0 = localDate(new Date(now));
   const since = wanted.map((w: any) => String(w.startDateTime ?? "").slice(0, 10)).filter(Boolean).sort()[0];
   const until = wanted.map((w: any) => String(w.endDateTime ?? "").slice(0, 10)).filter(Boolean).sort().at(-1);
@@ -244,6 +245,7 @@ export function mirror(v: any, links: { productId?: string; orderId?: string; ac
     { name: "fieldStage", value: v.state === "completed" ? "done" : STAGE_OF(ch.stages), valueType: "string" },
     { name: "checklist", value: Object.entries(CK).filter(([k]) => (v.required ?? []).some((r: any) => r.key === k && r.done)).map(([, b]) => b), valueType: "array" },
     ...(ch.scan_ont?.value ? [{ name: "ontSerial", value: ch.scan_ont.value, valueType: "string" }] : []),
+    ...(v.port ? [{ name: "connectionPort", value: { box: v.port.box, number: v.port.number }, valueType: "object" }] : []),   // the closed job still names its port
     ...(ch.service_check || ch.service_ok ? [{ name: "serviceTest", value: { round: ch.service_check?.cycle ?? 1, outcome: "wfm", channel: "tech", check: ch.service_check ?? null, ok: ch.service_ok ?? null }, valueType: "object" }] : []),
     { name: "wfmRequired", value: (v.required ?? []).map((r: any) => ({ key: r.key, label: r.label, done: r.done })), valueType: "array" },
   ];
@@ -304,7 +306,7 @@ export async function refreshWorkOrder(id: string) {
 /** the line goes live: with OSS channel «tech» the activation comes from its bus (activation_succeeded); the simulator activates here */
 let activateHook: ((productId: string, date: string) => Promise<void>) | undefined;
 export const onWfmCompleted = (fn: (productId: string, date: string) => Promise<void>) => { activateHook = fn; };
-async function afterInstall(productId: string, v: any) { await activateHook?.(productId, localDate(new Date(v.completion_date ?? Date.now()))); }
+async function afterInstall(productId: string, v: any) { await activateHook?.(productId, eventDate(v.completion_date)); }
 
 /* ───── the installer's mobile workplace (installer session of the app; installer_id = the session's installer) ───── */
 export async function installerDay(installerId: string) {

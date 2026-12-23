@@ -91,7 +91,7 @@ export function parseHash(h: string): Route {
     case 'scheme': return id ? { page: 'map', id } : { page: 'map' };   // #/scheme/box:<ОРК> или t:<территория> — карта с фокусом
     case 'network': return id ? { page: 'network', id } : { page: 'network' };
     case 'port': return { page: 'network', id };
-    case 'equipment': return { page: 'equipment' };
+    case 'equipment': return id ? { page: 'equipment', id } : { page: 'equipment' };
     case 'ont': return { page: 'equipment', id };
     case 'orders': return { page: 'orders' };
     case 'order': return { page: 'orders', id };

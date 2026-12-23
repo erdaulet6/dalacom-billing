@@ -303,8 +303,12 @@ export function syncOrdersForProduct(productId: string) {
   const orderId = orderIdOf(p);
   const orders = orderId ? [repo.get(C.order[0], C.order[1], orderId)].filter(Boolean) : [];
   for (const o of orders) {
-    const items = o.productOrderItem.map((i: any) => (i.product?.id === productId && p?.startDate ? { ...i, state: "completed" } : i));
-    const done = items.every((i: any) => i.state === "completed");
+    // SIM and ТВ+ of the same order start together with the internet (activateProduct): every item whose product works is completed,
+    // not only the item of the confirmed product — otherwise an order with options never closes
+    const works = (i: any) => !!i.product?.id && !!(i.product.id === productId ? p : repo.get(C.product[0], C.product[1], i.product.id))?.startDate;
+    const items = o.productOrderItem.map((i: any) => (i.state !== "completed" && works(i) ? { ...i, state: "completed" } : i));
+    const done = items.every((i: any) => i.state === "completed"), was = o.state === "completed";
+    if (was) continue;
     repo.upsert(C.order[0], C.order[1], { ...o, productOrderItem: items, ...(done ? { state: "completed", completionDate: clock.nowUtc() } : {}) });
     if (done) journal(o.billingAccount?.id ?? null, "ORDER", `Заказ ${o.id} исполнен: услуга активирована, начисление абонплаты запущено`, { refType: "ProductOrder", refId: o.id });
   }
