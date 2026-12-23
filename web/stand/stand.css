@@ -29,6 +29,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .st__div { width: 1px; height: 22px; background: var(--edge-2); }
 .st__tt { font: 600 15px var(--display); color: var(--mint); }
 .st__pp { margin-left: auto; display: flex; align-items: center; gap: 14px; padding: 6px 6px 6px 14px; border-radius: 16px; background: var(--glass); border: 1px solid var(--edge); }
+.st__pp--lang { padding: 6px; }
 .st__ppt { font: 700 11px var(--display); letter-spacing: .1em; text-transform: uppercase; color: var(--faint); }
 .st__re { display: inline-flex; align-items: center; gap: 7px; border: 0; border-radius: 11px; padding: 8px 14px; background: var(--pist); color: var(--deep); font-weight: 700;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, .25) inset, 0 6px 18px -8px rgba(150, 113, 246, .5); transition: transform .12s var(--ease), background-color .15s, box-shadow .2s; }

@@ -265,6 +265,8 @@ function Stand() {
   const [wf, setWf] = useState<Wf | null>(null);
   const [d, setD] = useState<Inside | null>(null);
   const [fails, setFails] = useState<boolean | null>(null);
+  // панель ведущего — только там, где сервер её разрешает (DEMO_LOGINS не off); на рабочем сервере её нет (решение 23.12.2026)
+  const [presenter, setPresenter] = useState(false);
   const [busy, setBusy] = useState(false);
   const [t0, setT0] = useState(() => Date.now());
   const [now, setNow] = useState(Date.now());
@@ -318,7 +320,7 @@ function Stand() {
   }, []);
   // the language of the stand follows to phone 2 (another origin); phone 1 follows by itself (same origin, storage event)
   useEffect(() => { right.current?.contentWindow?.postMessage({ type: "dalacom:lang", lang: l }, "*"); }, [l]);
-  useEffect(() => { api("GET", `${D}/app/demo/presenter`).then((x) => setFails(!!x.failsFirst), () => setFails(null)); }, []);
+  useEffect(() => { api("GET", `${D}/app/demo/presenter`).then((x) => { setPresenter(true); setFails(!!x.failsFirst); }, () => { setPresenter(false); setFails(null); }); }, []);
 
   // the events of THIS account only, by id: a reconnect asks for ?after=<last id> — nothing is lost, nothing comes twice (§7)
   const [evs, setEvs] = useState<Ev[]>([]);
@@ -378,14 +380,14 @@ function Stand() {
   return <div className="st">
     <header className="st__top">
       <div className="st__brand"><Wordmark className="st__wm" /><span className="st__div" aria-hidden="true" /><span className="st__tt"><span>Демо-стенд</span> <span translate="no">· с. Маншук</span></span></div>
-      <div className="st__pp" role="group" aria-label="Панель ведущего">
+      {presenter ? <div className="st__pp" role="group" aria-label="Панель ведущего">
         <span className="st__ppt">Панель ведущего</span>
         <LangSwitch />
         {fails !== null && <label className="sw"><input type="checkbox" checked={fails} onChange={(e) => setF(e.target.checked)} /><i aria-hidden="true" /><span>Проверка не пройдёт</span></label>}
         <button type="button" className="st__re st__re--soft" disabled={!d} onClick={() => setReplay((x) => x + 1)} title="Проиграть шаги этого заказа ещё раз — без новых операций в биллинге и сети"><Icon name="play" />Повторить демонстрацию</button>
         <button type="button" className="st__re st__re--soft" onClick={fresh2} title="Очистить экран стенда — данные систем не удаляются"><Icon name="plus" />Новая демонстрация</button>
         <button type="button" className="st__re" disabled={busy} onClick={restart} title="Пересоздать демо-данные стенда"><Icon name="reset" />{busy ? "Сбрасываем…" : "Сбросить демо-данные"}</button>
-      </div>
+      </div> : <div className="st__pp st__pp--lang"><LangSwitch /></div>}
       <div className="st__live"><i aria-hidden="true" /><span>в эфире</span><b translate="no">{mmss(now - t0)}</b></div>
     </header>
     <main className="st__grid">
