@@ -88,21 +88,24 @@ export function InstallerApp({ id: id0, fixed, onLogout }: { id: string; fixed?:
   const [fOpen, setFOpen] = useState(false);
   const [flt, setFlt] = useState<Record<"active" | "done", { street: string; day: string }>>({ active: { street: "", day: "" }, done: { street: "", day: "" } });
   const seen = useRef<Set<string> | null>(null);
+  /** the sign-in is over: no more requests (each server event asked again and was refused — hundreds of 401 in a row) */
+  const [gone, setGone] = useState(false);
   const load = useCallback(() => api("GET", `${D}/app/installers/${id}`).then((x) => {
     if (seen.current) { const fresh = x.jobs.find((j: any) => !seen.current!.has(j.id)); if (fresh) { setToast(fresh); setTimeout(() => setToast(undefined), 6000); } }
     seen.current = new Set(x.jobs.map((j: any) => j.id));
     setD(x);
-  }, (e) => setErr(e.message)), [id]);
+  }, (e) => { setErr(e.message); if (e?.status === 401) { setD(undefined); setGone(true); } }), [id]);
   useEffect(() => { api("GET", `${D}/app/installers`).then(setAll, () => undefined); }, []);
   useEffect(() => {
     seen.current = null; setD(undefined); setOpenJob(null);
     // demo («Смотреть как», «Открыть приложение …» after a pass): each installer has his own session, so take the demo one for him
-    if (!fixed) api("POST", `${D}/app/session/demo-installer`, { id }).then((r) => { appToken.set(r.token, "inst"); load(); }, (e) => setErr(e.message));
-    else load();
-    const es = new EventSource(`${D}/stream`); let t: any;
-    es.onmessage = () => { clearTimeout(t); t = setTimeout(load, 250); };
-    return () => es.close();
-  }, [load]);
+    if (gone) return;
+    let es: EventSource | undefined, t: any, off = false;
+    const start = () => { if (off) return; load(); es = new EventSource(`${D}/stream`); es.onmessage = () => { clearTimeout(t); t = setTimeout(load, 250); }; };
+    if (!fixed) api("POST", `${D}/app/session/demo-installer`, { id }).then((r) => { appToken.set(r.token, "inst"); start(); }, (e) => setErr(e.message));
+    else start();
+    return () => { off = true; clearTimeout(t); es?.close(); };
+  }, [load, gone]);
   const step = async (j: any) => {
     const n = NEXT[j.stage]; if (!n) return;
     setBusy(j.id); setErr(undefined);
@@ -129,7 +132,7 @@ export function InstallerApp({ id: id0, fixed, onLogout }: { id: string; fixed?:
   const open = (j: string) => { setOpenJob(j); requestAnimationFrame(() => document.querySelector(".phone .screen")?.scrollTo?.(0, 0)); window.scrollTo(0, 0); };
 
   // the first load: the silhouette of «Мои наряды» (greeting, the day, the job cards); a failure → plain words and «Повторить»
-  const retry = () => { setErr(undefined); if (fixed) load(); else api("POST", `${D}/app/session/demo-installer`, { id }).then((r) => { appToken.set(r.token, "inst"); load(); }, (e) => setErr(e.message)); };
+  const retry = () => { setErr(undefined); if (gone) setGone(false); else if (fixed) load(); else api("POST", `${D}/app/session/demo-installer`, { id }).then((r) => { appToken.set(r.token, "inst"); load(); }, (e) => setErr(e.message)); };
   if (!d) return <InstallerSkeleton err={err} onRetry={retry} />;
   // WFM_MODE=tech: the mobile workplace of the WFM brief («Мой день · Материалы · Профиль», the steps go to WFM of the tech module)
   if (d.wfm === "tech") return <WfmInstallerApp d={d} id={id} onReload={load} onLogout={onLogout}
@@ -279,10 +282,10 @@ function JobCard({ j, busy, err, onBack, onStep, onDecline, onMark, onTest, onCa
         {j.stage === "onSite" && test?.state === "failed" && <div className="st st--bad" role="alert"><div>
           <b translate="no">{failTitle}</b>
           <dl className="st__dl"><dt>Что нарушено</dt><dd>{test.diagnosis.broken}</dd><dt>Вероятная причина</dt><dd>{test.diagnosis.cause}</dd><dt>Что проверить</dt><dd>{test.diagnosis.check}</dd></dl>
-          {test.generated && <small className="muted">Значения — симулятор OSS (демо)</small>}</div></div>}
+          </div></div>}
         {j.stage === "onSite" && test?.state === "passed" && <div className="st st--ok" role="status"><Icon name="check" /><div><b>{test.title}</b>
           {test.checks?.length > 0 && <ul className="st__ck">{test.checks.map((c: any) => <li key={c.name}><span>{c.name}</span>: <b translate="no">{c.value === "да" ? (kz ? "иә" : "да") : c.value}</b></li>)}</ul>}
-          {test.generated && <small className="muted">Значения — симулятор OSS (демо)</small>}</div></div>}
+          </div></div>}
         {j.stage !== "onSite" && <button className="b" disabled={busy} onClick={onStep}><Icon name={n.icon} />{busy ? "Отправляем…" : n.label}</button>}
         {j.stage === "onSite" && test?.state === "failed" && j.state === "held" && <div className="st st--run" role="status"><Icon name="clock" /><div><b>Работа на паузе: ждёт сети</b><span>Разбирает оператор центра управления. Заказ в работе, услуга не включена, ONT за абонентом.</span>{j.note ? <small className="muted">{j.note}</small> : null}</div></div>}
         {j.stage === "onSite" && test?.state === "failed" && j.state !== "held" && <>

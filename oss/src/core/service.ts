@@ -758,6 +758,37 @@ export function createService(db: Db) {
     return wo.id;
   }
 
+  /**
+   * Дома исполнительной схемы ВПТС считаются обследованными (решение PO 23.12.2026): шкаф назван схемой и у него есть порты в линии —
+   * то же правило, по которому биллинг предлагает дом в приложении (src/domain/coverage.ts). Иначе заказ принимается, а порт не бронируется.
+   * Вызывается при запуске сервера, повтор ничего не меняет. Дома без шкафа и шкафы без портов в линии остаются «требуется проверка».
+   * Заказы, которые ждали обследования, получают порт. skip — адреса, где обследование показывают нарочно (сценарий пульта демо).
+   */
+  function confirmScheme(ctx: Ctx, skip: string[] = []) {
+    const rows = (db.prepare(`SELECT a.id, EXISTS (SELECT 1 FROM orders o WHERE o.address_id = a.id) ordered FROM addresses a
+      WHERE a.feasibility = 'unverified' AND a.serving_box_id IS NOT NULL
+        AND EXISTS (SELECT 1 FROM box_ports p WHERE p.box_id = a.serving_box_id AND p.splitter_output IS NOT NULL) ORDER BY a.id`)
+      .all() as Array<{ id: string; ordered: number }>).filter((a) => !skip.includes(a.id));
+    const note = 'Дом исполнительной схемы: шкаф подтверждён по схеме (решение 23.12.2026)';
+    const quiet = rows.filter((a) => !a.ordered);
+    if (quiet.length) tx(db, () => {
+      const up = db.prepare(`UPDATE addresses SET feasibility = 'confirmed', note = ? WHERE id = ?`);
+      for (const a of quiet) up.run(note, a.id);
+      logEvent(ctx, { action: 'survey_confirmed', summary: `Дома исполнительной схемы считаются обследованными: ${quiet.length}. Подключение — от шкафа, указанного на схеме.`,
+        data: { from_scheme: true, addresses: quiet.map((a) => a.id) } });
+    });
+    const reserved: string[] = [], failed: Array<{ order_id: string; error: string }> = [];
+    for (const a of rows.filter((x) => x.ordered)) {
+      confirmSurvey(ctx, { address_id: a.id, note });
+      const waiting = db.prepare(`SELECT o.id FROM orders o WHERE o.address_id = ? AND o.status = 'new'
+        AND NOT EXISTS (SELECT 1 FROM box_ports p WHERE p.order_id = o.id) ORDER BY o.created_at`).all(a.id) as Array<{ id: string }>;
+      for (const o of waiting) {
+        try { reservePort(ctx, o.id, a.id); reserved.push(o.id); } catch (e) { failed.push({ order_id: o.id, error: (e as Error).message }); }
+      }
+    }
+    return { confirmed: rows.length, reserved, failed };
+  }
+
   /* ───────────── reserve_port: бронь ресурса (TMF716 ResourceReservation; ветка «ONT нет» — reservationPeriod 7 дней) ───────────── */
 
   function reservePort(ctx: Ctx, orderId: string, addressId: string, ttlMinutes?: number, portId?: string) {
@@ -4025,7 +4056,7 @@ export function createService(db: Db) {
     submitActivationResult, simulateActivation, registerOrder, getTerminal, getOrderStatus, listTerminals,
     replaceTerminal, simulateNetworkIncident, submitServiceEvent, getCatalog, getEventFeed, busStats, publishOutbox, expireDue,
     tmfGeographicAddress, tmfGeographicLocation, tmfResource, mapObjects,
-    tmfService, listTmfServices, createServiceOrder, getServiceOrder, listServiceOrders, processServiceOrders, registerHub, deleteHub, deliverTmf, tmfDeliveryStats, setGeoLocation, confirmSurvey,
+    tmfService, listTmfServices, createServiceOrder, getServiceOrder, listServiceOrders, processServiceOrders, registerHub, deleteHub, deliverTmf, tmfDeliveryStats, setGeoLocation, confirmSurvey, confirmScheme,
     receiveTerminals, transferTerminals, installerStock, inventoryCount, addOlt, stockOverview,
     deviceStatus, runPing, rebootDevice, simulateDeviceInform, snapshot, wfm, assurance, receiveDismantled, diagnoseTerminal,
     compatibleStockOnt, importTemplate, importPreview, importConfirm, batches, issueBulk, acceptMove, transferToInstaller, returnToWarehouse, moveWarehouse, movesList, personalStock, utoDashboard, utoList, checkOntReplenish,

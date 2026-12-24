@@ -1,6 +1,7 @@
 /** Shared helpers of the subscriber and installer apps */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { qrMatrix } from "../qr.ts";
+import { typedPhone } from "./phone.ts";
 
 export const D = "/dalacom/v1";
 export const TMF = { order: "/tmf-api/productOrderingManagement/v4", prepay: "/tmf-api/prepayBalanceManagement/v4", payment: "/tmf-api/paymentManagement/v4", pm: "/tmf-api/paymentMethod/v4" };
@@ -40,6 +41,8 @@ export async function api<X = any>(method: string, path: string, body?: any, key
   if (r.status === 401 && j?.code === "INVALID_TOKEN" && tok && appToken.get(who) === tok) {
     appToken.set(null, who); window.dispatchEvent(new CustomEvent("dalacom:signed-out", { detail: who }));
   }
+  // signed out in another tab (the same storage): this screen has no token any more — the sign-in screen too, not a refusal on every event
+  else if (r.status === 401 && j?.code === "AUTH_REQUIRED" && !tok && !appToken.get(who)) window.dispatchEvent(new CustomEvent("dalacom:signed-out", { detail: who }));
   if (!r.ok) throw new ApiError(j?.message ?? `HTTP ${r.status}`, r.status, j?.code, j?.details);
   return j;
 }
@@ -65,6 +68,22 @@ export const initials = (n: string) => n.replace(/[«»"]/g, "").split(/\s+/).fi
 export const qs = () => new URLSearchParams(location.search);
 /** a Kazakhstan mobile number as people write it: +7 775 323 85 11 (any input with 10 digits after the country code) */
 export const fmtPhone = (v: string) => { const d = v.replace(/\D/g, "").replace(/^[78](?=\d{10}$)/, ""); return d.length === 10 ? `+7 ${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6, 8)} ${d.slice(8)}` : v; };
+/** the phone field of the app: spaces by itself, extra digits are not taken, the caret stays where the number is edited */
+export function PhoneInput({ id, className, value, onChange }: { id: string; className?: string; value: string; onChange: (v: string) => void }) {
+  const el = useRef<HTMLInputElement>(null), after = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const n = after.current, i = el.current; after.current = null;
+    if (n == null || !i || document.activeElement !== i) return;
+    let p = value.length;
+    for (let left = n; left > 0 && p > 0; p--) if (/\d/.test(value[p - 1])) left--;
+    if (n > 0) i.setSelectionRange(p, p);
+  });
+  const [, again] = useState(0);
+  return <input id={id} ref={el} className={className} value={value} inputMode="tel" autoComplete="tel" onChange={(e) => {
+    after.current = e.target.value.slice(e.target.selectionStart ?? e.target.value.length).replace(/\D/g, "").length;   // digits right of the caret
+    onChange(typedPhone(e.target.value, value)); again((x) => x + 1);
+  }} />;
+}
 export const EMBED = qs().has("embed");
 
 /** QR code as crisp SVG modules with a quiet zone */

@@ -26,6 +26,14 @@ import { registerOps } from './ops-routes.ts';
 const db = openDb();
 if (isEmpty(db)) resetDemo(db, { prune: true });
 const svc = createService(db);
+/** Дома схемы ВПТС — обследованы (решение PO 23.12.2026). Дом сценария «обследование» пульта демо не трогаем, пока его заказ в базе. */
+const confirmScheme = () => {
+  const demo = !!db.prepare('SELECT 1 FROM orders WHERE id = ?').get(SURVEY.order);
+  const r = svc.confirmScheme({ channel: 'system', tool: 'survey-scheme', actor: 'system:survey-scheme' }, demo ? [SURVEY.address] : []);
+  if (r.confirmed) console.log(`Адреса схемы подтверждены: ${r.confirmed}; порт забронирован заказам: ${r.reserved.join(', ') || '—'}`);
+  for (const f of r.failed) console.error(`Порт для ${f.order_id} не забронирован: ${f.error}`);
+};
+confirmScheme();
 const app = express();
 const jsonSmall = express.json({ limit: '100kb' }), jsonPhoto = express.json({ limit: '9mb' });   // фото наряда — data URL до 6 МБ
 app.use((req, res, next) => (req.path === '/api/wfm/upload' || req.path === '/api/oss/uploads' || req.path.startsWith('/api/uto/') ? jsonPhoto : jsonSmall)(req, res, next));   // УТО: файл партии до 5 000+ строк и массовые операции
@@ -292,6 +300,7 @@ app.post('/api/demo/reset', wrap((req) => {
   requireAdmin(req);
   if (demoBusy) fail('VALIDATION_ERROR', 'Дождитесь окончания шага.');
   resetDemo(db, { prune: true });
+  confirmScheme();
   for (const k of Object.keys(demoRuns)) delete demoRuns[k];
   demoLog.length = 0;
   return demoState();

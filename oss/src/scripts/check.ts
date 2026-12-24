@@ -1608,6 +1608,26 @@ await test('Миграции с откатом: старая tmf_hubs (без TM
   return `${id}: до — CHECK, up → TMF656 ok (повтор — без изменений), down → HUB-OLD сохранён, TMF656 снова запрещён`;
 });
 
+await test('Дома схемы ВПТС обследованы (решение 23.12): confirmScheme подтверждает дома со шкафом, ждущий заказ получает порт, повтор — без изменений', async () => {
+  const mem = openDb(':memory:'); resetDemo(mem);
+  const s = createService(mem);
+  const n = (sql: string) => (mem.prepare(sql).get() as { n: number }).n;
+  const open = `FROM addresses a WHERE feasibility = 'unverified' AND serving_box_id IS NOT NULL AND EXISTS (SELECT 1 FROM box_ports p WHERE p.box_id = a.serving_box_id AND p.splitter_output IS NOT NULL)`;
+  const was = n(`SELECT count(*) n ${open}`), out = n(`SELECT count(*) n FROM addresses WHERE feasibility = 'unverified'`) - was;
+  const free = mem.prepare(`SELECT id ${open} AND id <> 'ADDR-MNS-001' ORDER BY id LIMIT 1`).get() as { id: string };
+  const C = { channel: 'system', tool: 'survey-scheme', actor: 'check' } as const;
+  s.registerOrder(C, { order_id: 'ORD-CHK-SCHEME', address_id: free.id, customer: 'Проверка схемы' } as any);
+  const r = s.confirmScheme(C, ['ADDR-MNS-001']);
+  expect(was > 50 && r.confirmed === was - 1 && r.failed.length === 0, `домов ${was}, подтверждено ${r.confirmed}, ошибок ${JSON.stringify(r.failed)}`);
+  expect(r.reserved.includes('ORD-CHK-SCHEME') && (s.getOrderStatus('ORD-CHK-SCHEME') as any), 'ждущий заказ без порта');
+  expect(n(`SELECT count(*) n FROM box_ports WHERE order_id = 'ORD-CHK-SCHEME' AND state = 'reserved'`) === 1, 'порт не забронирован');
+  expect(n(`SELECT count(*) n FROM wfm_work_orders o JOIN wfm_works w ON w.work_order_id = o.id WHERE o.address_id = '${free.id}' AND w.spec_id = 'WS-SURVEY' AND o.state <> 'completed'`) === 0, 'наряд обследования остался');
+  expect(n(`SELECT count(*) n FROM addresses WHERE feasibility = 'unverified'`) === out + 1, 'дома вне зоны шкафа не должны подтверждаться');
+  expect(s.confirmScheme(C, ['ADDR-MNS-001']).confirmed === 0, 'повтор что-то изменил');
+  mem.close();
+  return `подтверждено ${r.confirmed} домов, без шкафа или линии осталось ${out}`;
+});
+
 await test('Обследование: «Требуется проверка» → confirm_survey подтверждает шкаф из схемы (новая сеть не создаётся) → ORD-1004 резервирует порт', async () => {
   const before = await okCall('check_address', { address_id: 'ADDR-MNS-001' });
   expect(before.feasibility === 'requires_check', before.feasibility);

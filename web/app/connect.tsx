@@ -18,7 +18,7 @@ import { houseLabel, toLatLon, toXY, useVpts } from "./vmap.tsx";
 import { Map3D, type Map3DApi } from "./map3d.tsx";
 import { freeOnt } from "./portal.tsx";
 import { deviceToken, QuickLoginOffer, StepUp } from "./identity.tsx";
-import { api, ApiError, appToken, goHome, D, TA, TMF, addDays, DayMon, dd, gridTariffs, defaultPlan, initials, MGEN, MONTHS, MONTHS_FULL, planName, priceOf, QrSvg, slotLabel, speedOf, tg, tgm, tgp, toTop, uid, wdOf } from "./shared.tsx";
+import { api, ApiError, appToken, goHome, D, TA, TMF, addDays, DayMon, dd, gridTariffs, defaultPlan, initials, MGEN, MONTHS, MONTHS_FULL, PhoneInput, planName, priceOf, QrSvg, slotLabel, speedOf, tg, tgm, tgp, toTop, uid, wdOf } from "./shared.tsx";
 import { OFFER_PDF, OfferScreen } from "./offer.tsx";
 import { ConnectionCard } from "./connection.tsx";
 import { Appear, LoadError, Skeleton, SkeletonAvatar, SkeletonBlock, SkeletonCalendar, SkeletonCard, SkeletonSlots, SkeletonText } from "./skeleton.tsx";
@@ -77,8 +77,8 @@ const FLOW: Record<string, Step[]> = { self: ["addr", "qr", "self"], visit: ["ad
 /** the heading of each step (the user's mockup «Четыре экрана DALACOM»: Ваш адрес → Ваш тариф → Визит инсталлятора → Проверьте заявку) */
 const TITLE: Record<Step, string> = { addr: "Ваш адрес", qr: "Быстрое подключение", self: "Быстрое подключение", activating: "Подключаем", tariff: "Ваш тариф", date: "Визит инсталлятора", contacts: "Проверьте заявку", booked: "Заявка принята" };
 
-export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOnt, preMonths, preSims, preTv, preExtras, me, qr }: {
-  onBack: () => void; onDone: (acc: string) => void; onInstaller: (id: string, account?: string) => void; preAddr?: string | null; preTariff?: string; preOnt?: string | null; preMonths?: number; preSims?: number; preTv?: boolean; preExtras?: Record<string, number>;
+export function Connect({ onBack, onDone, onAccount, onInstaller, preAddr, preTariff, preOnt, preMonths, preSims, preTv, preExtras, me, qr }: {
+  onBack: () => void; onDone: (acc: string) => void; /** the order opened a billing account: remembered at once, however this screen is left */ onAccount?: (acc: string) => void; onInstaller: (id: string, account?: string) => void; preAddr?: string | null; preTariff?: string; preOnt?: string | null; preMonths?: number; preSims?: number; preTv?: boolean; preExtras?: Record<string, number>;
   /** «Подключиться по QR модема» (the user, 10.12): start at the scanner — the address comes from the ONT */
   qr?: boolean;
   /** signed in: the new connection opens one more billing account (ЛС) of the same customer — no name, phone or SMS again */
@@ -114,6 +114,7 @@ export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOn
   const [account, setAccount] = useState<string>();
   // the demo stand (web/stand) follows this account from the moment the order exists, before the cabinet is opened
   useEffect(() => { if (account && parent !== window) parent.postMessage({ type: "dalacom:account", account }, "*"); }, [account]);
+  useEffect(() => { if (account) onAccount?.(account); }, [account]);
   const [pay, setPay] = useState(false);
   const [allT, setAllT] = useState<any[]>([]);
   // SIM cards and ТВ+ ordered with the internet (TMF622 items reliesOn it); undefined until the Helper reports — then its catalog defaults apply
@@ -373,7 +374,7 @@ export function Connect({ onBack, onDone, onInstaller, preAddr, preTariff, preOn
         <h1 className="cx__t cx__t--top">{TITLE.contacts}</h1>
         <div className="rv">
           <div className="rv__r"><Icon name="pin" /><b>{shortAddr(addr.name)}</b><button type="button" className="rv__e" onClick={() => go("addr")}>Изменить</button></div>
-          <div className="rv__r"><Icon name="wifi" /><b>{planName(tariff)}<span className="rv__sub">{tgp(priceNow)}/мес{extras ? ` · ${extras}` : ""}</span></b><button type="button" className="rv__e" onClick={() => { setEditPlan(true); go("tariff"); }}>Изменить</button></div>
+          <div className="rv__r"><Icon name="wifi" /><b>{planName(tariff)}<span className="rv__sub">{action ? `${tgm(action.monthMinor)}/мес` : `${tgp(priceNow)}/мес`}{extras ? ` · ${extras}` : ""}</span>{action && <span className="rv__sub">{`первые ${action.months} месяца по акции, далее ${tgp(priceNow)}/мес`}</span>}</b><button type="button" className="rv__e" onClick={() => { setEditPlan(true); go("tariff"); }}>Изменить</button></div>
           <div className="rv__r"><Icon name="calendar" /><b><DayMon iso={slot.validFor.startDateTime.slice(0, 10)} /><span className="rv__sub">{slotLabel(slot).replace("–", " – ")}</span></b><button type="button" className="rv__e" onClick={() => go("date")}>Изменить</button></div>
         </div>
         <PayType v={ptype} onChange={setPtype} />
@@ -845,9 +846,9 @@ export function WifiReady({ ssid, onDone }: { ssid: string; onDone: () => void }
 function Booked({ account, slot, onDone, onInstaller }: { account: string; slot: any; onDone: () => void; onInstaller: (id: string, account?: string) => void }) {
   const [a, setA] = useState<any>();
   useEffect(() => {
-    const load = () => api("GET", `${D}/app/accounts/${account}`).then(setA, () => undefined);
-    load();
     const es = new EventSource(`${D}/stream`); let t: any;
+    const load = () => api("GET", `${D}/app/accounts/${account}`).then(setA, (e) => { if (e?.status === 401) es.close(); });
+    load();
     es.onmessage = () => { clearTimeout(t); t = setTimeout(load, 300); };
     return () => es.close();
   }, [account]);
@@ -971,7 +972,7 @@ export function PhoneConfirm({ phone, onPhone, confirmed, onConfirmed }: { phone
     <div className="otp">
       <label className="lbl" htmlFor="c-phone">Телефон</label>
       <div className="otp__row">
-        <input id="c-phone" className="in" value={phone} inputMode="tel" autoComplete="tel" onChange={(e) => { onPhone(e.target.value); setSent(undefined); }} />
+        <PhoneInput id="c-phone" className="in" value={phone} onChange={(v) => { onPhone(v); setSent(undefined); }} />
         {confirmed ? <span className="otp__ok"><Icon name="check" />подтверждён</span>
           : <button type="button" className="b b--sm b--soft" disabled={!full || busy || wait > 0} onClick={send}>{wait > 0 ? `${wait} с` : sent ? "Ещё раз" : "Получить код"}</button>}
       </div>
