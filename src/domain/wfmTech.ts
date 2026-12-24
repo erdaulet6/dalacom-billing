@@ -19,6 +19,7 @@ import { OSS, PUBLIC_URL, ROOT, WFM } from "../config.ts";
 import { addDays, clock, eventDate, isoWithOffset, localDate } from "../clock.ts";
 import { getSetting, setSetting, tx } from "../db.ts";
 import { repo, TmfError } from "../engine/repo.ts";
+import { SCHEMA_PATH } from "../engine/specs.ts";
 import { C, journal, ref } from "./common.ts";
 import { addressById, entranceOf, mduList } from "./coverage.ts";
 import { addressRef } from "./places.ts";
@@ -72,6 +73,9 @@ export async function techPlaceOf(placeId: string, flat?: string | number | null
 /* ───── TMF646 searchTimeSlot: WFM's exact times ─────
  * WFM answers the nearest free times from a moment (TMF646 requestedTimeSlot.startDateTime). The app asks a month (which days
  * have a time) or one day (all its times): a month — the first answer of each day; a day — walking the day answer by answer. */
+/** TMF646 v4 TimeSlot.relatedParty is one object (an array — the tech module before 24.12.2026) */
+const performerOf = (slot: any) => [slot?.relatedParty].flat().filter(Boolean)[0] as { id: string } | undefined;
+const slotParty = (slot: any) => { const p = performerOf(slot); return p ? { relatedParty: { ...p } } : {}; };
 async function slotsFrom(place: string, spec: string, fromIso: string, toIso?: string) {
   const r = await post("/tmf-api/appointment/v4/searchTimeSlot", { relatedPlace: { id: place, "@referredType": "GeographicAddress" },
     relatedEntity: [{ id: spec, "@referredType": "WorkSpecification" }], requestedTimeSlot: [{ validFor: { startDateTime: fromIso, ...(toIso ? { endDateTime: toIso } : {}) } }] });
@@ -91,8 +95,8 @@ export async function techSearchTimeSlot(doc: any) {
   const keep = (s: any, date?: string) => {
     const start = local(s.validFor?.startDateTime)!;
     if (date && start.slice(0, 10) !== date) return false;
-    // recommended (расширение WFM): рядом в этот день уже работает инсталлятор — визит ложится в его маршрут
-    if (!out.has(start)) out.set(start, { validFor: { startDateTime: start, endDateTime: local(s.validFor?.endDateTime) }, relatedParty: (s.relatedParty ?? []).map((p: any) => ({ ...p })), ...(s.recommended ? { recommended: true } : {}) });
+    // recommended — расширение (подкласс TMF630 DalacomTimeSlot): рядом в этот день уже работает инсталлятор — визит ложится в его маршрут
+    if (!out.has(start)) out.set(start, { validFor: { startDateTime: start, endDateTime: local(s.validFor?.endDateTime) }, ...slotParty(s), ...(s.recommended ? { "@type": "DalacomTimeSlot", "@baseType": "TimeSlot", "@schemaLocation": `${PUBLIC_URL}${SCHEMA_PATH}/DalacomTimeSlot.schema.json`, recommended: true } : {}) });
     return true;
   };
   const dayStart = (d: string) => Math.max(now, Date.parse(`${d}T00:00:00${isoWithOffset(new Date(`${d}T12:00:00Z`)).slice(-6)}`));
@@ -144,8 +148,8 @@ export async function techBookAppointment(doc: any) {
         let got = (await slotsFrom(tp, WFM.installSpec, new Date(d0).toISOString(), new Date(d1).toISOString()).catch(() => [] as any[]))
           .filter((x: any) => local(x.validFor?.startDateTime)?.slice(0, 10) === local(start)?.slice(0, 10));
         if (!got.length) got = await slotsFrom(tp, WFM.installSpec, new Date(start).toISOString()).catch(() => [] as any[]);
-        const alt = got.filter((x: any) => !(Date.parse(x.validFor?.startDateTime) === Date.parse(start) && (!performer || x.relatedParty?.some((p: any) => p.id === performer))))
-          .map((x: any, i: number) => ({ id: String(i + 1), validFor: { startDateTime: local(x.validFor?.startDateTime), endDateTime: local(x.validFor?.endDateTime) }, relatedParty: x.relatedParty ?? [] }));
+        const alt = got.filter((x: any) => !(Date.parse(x.validFor?.startDateTime) === Date.parse(start) && (!performer || performerOf(x)?.id === performer)))
+          .map((x: any, i: number) => ({ id: String(i + 1), validFor: { startDateTime: local(x.validFor?.startDateTime), endDateTime: local(x.validFor?.endDateTime) }, ...slotParty(x) }));
         throw new TmfError(409, `Время ${String(start).slice(0, 16).replace("T", " ")} уже занято — выберите из актуальных интервалов`, "Conflict", "SLOT_UNAVAILABLE", { availableTimeSlot: alt });
       }
       throw e;
@@ -174,7 +178,7 @@ export async function techCreateWorkOrder(o: { ord: string; addressId: string; p
   const start = o.apt?.validFor?.startDateTime ? new Date(o.apt.validFor.startDateTime).toISOString() : undefined;
   const wo = await post("/tmf-api/workOrderManagement/v4/workOrder", {
     externalId: `${o.orderId}/${o.orderItemId}`, description: `Подключение с монтажом ONT: «${o.product.name}»`,
-    place: [{ id: o.addressId, "@referredType": "GeographicAddress" }],
+    place: { id: o.addressId, "@referredType": "GeographicAddress" },
     workOrderItem: [{ id: "1", action: "add", work: { workSpecification: { id: WFM.installSpec, "@referredType": "WorkSpecification" } } }],
     relatedEntity: [{ id: o.ord, "@referredType": "ServiceOrder", role: "origin" }, ...(wfmBookingOf(o.apt) ? [{ id: wfmBookingOf(o.apt)!, "@referredType": "Appointment", role: "booking" }] : [])],
     relatedParty: [{ id: o.customerId, name: o.customerName, role: "customer", "@referredType": "Individual" }],

@@ -92,7 +92,7 @@ try {
   const ind = must(await bill.post("/tmf-api/party/v4/individual", { givenName: "Абонент", familyName: "WFM-проверки", contactMedium }), "individual");
   const cust = must(await bill.post("/tmf-api/customerManagement/v4/customer", { name, engagedParty: { id: ind.id, name, "@referredType": "Individual" }, contactMedium }), "customer");
   const slot = daySlots.find((s: any) => s.validFor.startDateTime === s0.validFor.startDateTime) ?? s0;
-  const apt = must(await bill.post("/tmf-api/appointment/v4/appointment", { validFor: slot.validFor, relatedPlace: place, relatedParty: [{ id: cust.id, role: "Customer", "@referredType": "Customer" }, ...(slot.relatedParty ?? [])] }), "appointment");
+  const apt = must(await bill.post("/tmf-api/appointment/v4/appointment", { validFor: slot.validFor, relatedPlace: place, relatedParty: [{ id: cust.id, role: "Customer", "@referredType": "Customer" }, ...(slot.relatedParty ? [slot.relatedParty] : [])] }), "appointment");
   const order = must(await bill.post("/tmf-api/productOrderingManagement/v4/productOrder", { notificationContact: phone, relatedParty: [{ id: cust.id, name, role: "Customer", "@referredType": "Customer" }],
     productOrderItem: [{ id: "1", action: "add", productOffering: { id: "PO-DAL100" }, appointment: { id: apt.id }, product: { place: [place], productCharacteristic: [{ name: "paymentType", value: "postpaid" }] } }] }), "productOrder");
   const acc = order.billingAccount.id;
@@ -110,7 +110,7 @@ try {
   const aptId = wo?.appointment?.id;
   const aptM = aptId ? must(await bill.get(`/tmf-api/appointment/v4/appointment/${aptId}`), "apt mirror") : null;
   ok("   визит TMF646 в WFM на выбранное время, в биллинге — зеркало с тем же id", aptM && aptM.status === "confirmed" && Date.parse(aptM.validFor.startDateTime) === Date.parse(slot.validFor.startDateTime) && !/^APT-0{3}/.test(aptId),
-    aptM ? `${aptM.id} ${aptM.status} ${aptM.validFor.startDateTime}; исполнитель ${inst} (в слоте был ${slot.relatedParty?.[0]?.id})` : "нет");
+    aptM ? `${aptM.id} ${aptM.status} ${aptM.validFor.startDateTime}; исполнитель ${inst} (в слоте был ${slot.relatedParty?.id})` : "нет");
   const trk = a.orders?.[0];
   ok("   трекер абонента: инсталлятор назначен (из WFM)", trk?.installer?.id === inst, trk?.steps?.map((s: any) => `${s.done ? "✓" : "·"} ${s.title}`).join(" | "));
 
@@ -230,7 +230,7 @@ try {
   ok("   visit_required из шины OSS → в кабинете «нужен визит», абоненту — о задержке (TMF681)", vr && vr.messages?.some((m: any) => /задерживается/.test(m.content)), vr ? `${vr.visitRequest.visitRequest}: ${vr.visitRequest.diagnosis?.metric}` : "нет события");
   const fixSlots = vr ? must(await bill.post("/tmf-api/appointment/v4/searchTimeSlot", { relatedPlace: { id: vr.visitRequest.place, role: "installationAddress", "@referredType": "GeographicAddress" }, relatedEntity: [{ id: vr.visitRequest.spec, role: "work", "@referredType": "WorkSpecification" }] }), "fix slots").availableTimeSlot : [];
   const fs0 = fixSlots?.[0];
-  ok("   время визита — из WFM по виду работы «Устранение неисправности при подключении» (норматив 1 ч)", fs0 && (Date.parse(fs0.validFor.endDateTime) - Date.parse(fs0.validFor.startDateTime)) === 3600000, fs0 ? `${fs0.validFor.startDateTime}, ${fs0.relatedParty?.[0]?.name}` : "нет");
+  ok("   время визита — из WFM по виду работы «Устранение неисправности при подключении» (норматив 1 ч)", fs0 && (Date.parse(fs0.validFor.endDateTime) - Date.parse(fs0.validFor.startDateTime)) === 3600000, fs0 ? `${fs0.validFor.startDateTime}, ${fs0.relatedParty?.name}` : "нет");
   const bk = fs0 ? await bill.post(`/dalacom/v1/app/accounts/${acc2}/visit`, { validFor: fs0.validFor }) : { status: 0, body: null };
   const fixWo = bk.body?.workOrder ? (await bill.get(`/tmf-api/workOrderManagement/v4/workOrder/${bk.body.workOrder}`)).body : null;
   ok("   CRM отправила визит в OSS → наряд WFM с диагностикой, зеркало в биллинге", bk.status === 200 && fixWo?.id === bk.body.workOrder, bk.status === 200 ? `${bk.body.workOrder} ${fixWo?.state}, ${bk.body.installer?.name ?? "—"}, ${bk.body.start}` : JSON.stringify(bk.body).slice(0, 200));

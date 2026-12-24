@@ -12,7 +12,7 @@ const src = JSON.parse(readFileSync(join(ROOT, "specs/sources.json"), "utf8"));
 const sha = (b: Buffer | Uint8Array) => createHash("sha256").update(b).digest("hex");
 const fetchMode = process.argv.includes("--fetch");
 let bad = 0;
-for (const f of [...src.apis, ...src.oda]) {
+for (const f of [...src.apis, ...src.ossApis, ...src.oda]) {
   const p = join(ROOT, f.localPath);
   const local = existsSync(p) ? sha(readFileSync(p)) : "missing";
   const ok = local === f.sha256;

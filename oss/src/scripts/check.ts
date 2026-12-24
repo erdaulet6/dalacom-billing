@@ -488,7 +488,7 @@ await test('Дашборд получает обновление по SSE пос
     const sq = await sqPost.json();
     const sqGet = await (await fetch(`${base}${sq.href}`, TA_H)).json();
     const spec = await (await fetch(`${base}/tmf-api/resourceCatalog/v5/resourceSpecification/ORK-FTTH-18`, TA_H)).json();
-    if (sqPost.status !== 201 || sq.state !== 'done' || sqGet.id !== sq.id || sq.serviceQualificationItem?.[0]?.eligibilityResultReason?.[0]?.code !== 'surveyRequired' || sq.serviceQualificationItem?.[0]?.appointmentRequired !== null
+    if (sqPost.status !== 201 || sq.state !== 'done' || sqGet.id !== sq.id || sq.serviceQualificationItem?.[0]?.eligibilityResultReason?.[0]?.code !== 'surveyRequired' || 'appointmentRequired' in sq.serviceQualificationItem[0]
       || spec['@type'] !== 'PhysicalResourceSpecification' || spec.resourceSpecCharacteristic?.[0]?.['@type'] !== 'CharacteristicSpecification') throw new Error('TMF645/TMF634: ' + JSON.stringify(sq).slice(0, 300));
     tmfNote = `TMF673 ${ga[0]?.id}, TMF639 ${rsc['@type']} usage=${rsc.usageState}, TMF645 ADDR-MNS-001 → ${sq.qualificationResult} (${sq.serviceQualificationItem?.[0]?.eligibilityResultReason?.[0]?.code}), TMF634 ${spec['@type']}`;
     const gl = ga[0]?.geographicLocation?.href ? await (await fetch(`${base}${ga[0].geographicLocation.href}`, TA_H)).json() : null;
@@ -818,11 +818,11 @@ await test('WFM: «Не выйду» сохраняет тип; время ви�
   mem.prepare(`DELETE FROM wfm_shifts WHERE reason = 'проверка' AND type = 'training'`).run();
   const sts = w.tmfSearchTimeSlot({ relatedPlace: { id: 'ADDR-MNS-111' }, relatedEntity: [{ id: 'WS-INSTALL-ONT', '@referredType': 'WorkSpecification' }] }) as any;
   const slot = sts.availableTimeSlot[0];
-  expect(slot && Date.parse(slot.validFor.endDateTime) - Date.parse(slot.validFor.startDateTime) === 120 * 60_000 && slot.relatedParty[0].role === 'performer', `слот: ${JSON.stringify(slot)}`);
+  expect(slot && Date.parse(slot.validFor.endDateTime) - Date.parse(slot.validFor.startDateTime) === 120 * 60_000 && slot.relatedParty.role === 'performer', `слот: ${JSON.stringify(slot)}`);
   const ap = w.tmfAppointment(w.apiBookAppointment({ channel: 'integration', actor: 'integration:billing' }, { validFor: { startDateTime: slot.validFor.startDateTime },
-    relatedEntity: [{ id: 'WO-0405', '@referredType': 'WorkOrder' }], relatedParty: [{ id: slot.relatedParty[0].id, role: 'performer' }] }).id) as any;
+    relatedEntity: [{ id: 'WO-0405', '@referredType': 'WorkOrder' }], relatedParty: [{ id: slot.relatedParty.id, role: 'performer' }] }).id) as any;
   const b5 = w.view('WO-0405');
-  expect(ap.status === 'initialized' && b5.state === 'acknowledged' && b5.assignment?.installer_id === slot.relatedParty[0].id && b5.assignment?.start === slot.validFor.startDateTime,
+  expect(ap.status === 'initialized' && b5.state === 'acknowledged' && b5.assignment?.installer_id === slot.relatedParty.id && b5.assignment?.start === slot.validFor.startDateTime,
     `бронь: визит ${ap.status}, наряд ${b5.state}, ${b5.assignment?.installer_id} ${b5.assignment?.start}`);
   w.apiPatchAppointment({ channel: 'integration', actor: 'integration:billing' }, ap.id, { status: 'confirmed' });
   expect(w.view('WO-0405').appointment?.status === 'confirmed' && before5.id !== ap.id, 'визит не подтверждён');
@@ -863,7 +863,7 @@ await test('WFM: «Не выйду» сохраняет тип; время ви�
   const sl = w.searchTimeSlot({ spec_id: 'WS-REPAIR', address_id: 'ADDR-MNS-117' }).slots[0];
   expect(sl && sl.parts.proximity === null && sl.km === null && sl.score === Math.round(sl.parts.load), `близость без координат: ${JSON.stringify(sl?.parts)} → ${sl?.score}`);
   mem.close();
-  return `тип «обучение» сохранён; WO-0405: визит отменён → CRM → бронь ${ap.id} на ${slot.relatedParty[0].name}; TMF697 ${wo1.id}; угроза срыва: ${sw.map((x) => `${x.wo}→${x.to ?? 'некого'}`).join(', ')}; сверка → ${rt.exception}`;
+  return `тип «обучение» сохранён; WO-0405: визит отменён → CRM → бронь ${ap.id} на ${slot.relatedParty.name}; TMF697 ${wo1.id}; угроза срыва: ${sw.map((x) => `${x.wo}→${x.to ?? 'некого'}`).join(', ')}; сверка → ${rt.exception}`;
 });
 
 /* ── Экраны 5, 6, 7 пакета: аварии (TMF656/642), ограничения и белый список, загрузки и расхождения ── */
@@ -1194,7 +1194,7 @@ await test('Бронь визита (TMF646): исполнитель закре�
   const [A, B] = mem.prepare(`SELECT id FROM addresses WHERE feasibility = 'confirmed' AND lat IS NOT NULL ORDER BY id LIMIT 2`).all() as Array<{ id: string }>;
   const slots = (w.tmfSearchTimeSlot({ relatedPlace: { id: A.id }, relatedEntity: [{ id: 'WS-INSTALL-ONT', '@referredType': 'WorkSpecification' }] }) as any).availableTimeSlot as any[];
   expect(slots.length >= 2, `свободных интервалов: ${slots.length}`);
-  const S = slots[0], P = S.relatedParty[0].id as string, T = S.validFor.startDateTime as string;
+  const S = slots[0], P = S.relatedParty.id as string, T = S.validFor.startDateTime as string;
   const book = (addr: string, start: string, performer?: string) => w.apiBookAppointment(C, { relatedPlace: { id: addr }, validFor: { startDateTime: start },
     relatedEntity: [{ id: 'WS-INSTALL-ONT', '@referredType': 'WorkSpecification' }], ...(performer ? { relatedParty: [{ id: performer, role: 'performer' }] } : {}) }).id as string;
   const h1 = book(A.id, T, P);
@@ -1204,7 +1204,7 @@ await test('Бронь визита (TMF646): исполнитель закре�
   let code = '', alt: any[] = [];
   try { book(B.id, T, P); code = 'ok'; } catch (e: any) { code = e.code; alt = e.details?.availableTimeSlot ?? []; }
   expect(code === 'SLOT_TAKEN', `двойная бронь: ${code}`);
-  expect(alt.length > 0 && !alt.some((x) => x.validFor.startDateTime === T && x.relatedParty?.[0]?.id === P), `актуальные интервалы: ${alt.length}, содержат занятый: ${alt.some((x) => x.validFor.startDateTime === T && x.relatedParty?.[0]?.id === P)}`);
+  expect(alt.length > 0 && !alt.some((x) => x.validFor.startDateTime === T && x.relatedParty?.id === P), `актуальные интервалы: ${alt.length}, содержат занятый: ${alt.some((x) => x.validFor.startDateTime === T && x.relatedParty?.id === P)}`);
   // без выбора исполнителя на то же время — другой свободный инсталлятор или 409, но не P
   let other = '';
   try { const h = book(B.id, T); other = (w.tmfAppointment(h) as any).relatedParty[0].id; w.apiPatchAppointment(C, h, { status: 'cancelled' }); } catch (e: any) { other = e.code; }
@@ -1224,7 +1224,7 @@ await test('Бронь визита (TMF646): исполнитель закре�
   // снятая бронь и истёкшая бронь освобождают время
   // интервал берём из нового поиска: вечером на дежурстве один инсталлятор, и прежний slots[1] уже занят нарядом выше
   const fresh = ((w.tmfSearchTimeSlot({ relatedPlace: { id: B.id }, relatedEntity: [{ id: 'WS-INSTALL-ONT', '@referredType': 'WorkSpecification' }] }) as any).availableTimeSlot as any[])[0];
-  const T2 = fresh.validFor.startDateTime as string, P2 = fresh.relatedParty[0].id as string;
+  const T2 = fresh.validFor.startDateTime as string, P2 = fresh.relatedParty.id as string;
   const freeAt2 = () => ((w.searchTimeSlot({ spec_id: 'WS-INSTALL-ONT', address_id: B.id, exact: T2 }) as any).slots as any[]).some((x) => x.installer_id === P2);
   const h3 = book(B.id, T2, P2);
   const busy3 = !freeAt2();

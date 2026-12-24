@@ -445,7 +445,7 @@ const tmfCheck = (places: string[], record?: Ctx) => {
       service: { '@type': 'Service', place: [{ '@type': 'RelatedPlaceRefOrValue', role: 'installationAddress',
         place: { '@type': 'PlaceRef', id: addrId, href: `${TMF}/geographicAddressManagement/v4/geographicAddress/${encodeURIComponent(addrId)}`, '@referredType': 'GeographicAddress' } }] },
       eligibilityResultReason: r.tmf.eligibilityResultReason ?? (r.feasibility === 'available' ? [] : [{ '@type': 'EligibilityResultReason', code: r.feasibility, label: r.reason ?? r.label }]),
-      appointmentRequired: r.tmf.appointmentRequired, alternateServiceProposal: r.tmf.alternateServiceProposal,
+      ...(r.tmf.appointmentRequired == null ? {} : { appointmentRequired: r.tmf.appointmentRequired }), alternateServiceProposal: r.tmf.alternateServiceProposal,
     };
   });
   const id = sqId(places);

@@ -150,9 +150,9 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
     if (!svc.length) return;
     ta.publish(ctx, { action: 'problem_customer_notice', summary: `${p.id}: событие в CRM — ${kind === 'outage' ? 'оповестить абонентов об аварии' : 'сообщить абонентам о восстановлении'} (${svc.length}).`,
       data: { problem: p.id, purpose: kind, affected: svc.length },
-      entity: { serviceProblem: { id: p.id, status: p.status, affectedService: svc.map((id) => ({ id, '@referredType': 'Service' })), affectedNumberOfServices: svc.length,
+      entity: { serviceProblem: { '@type': 'ServiceProblem', id: p.id, status: p.status, affectedService: svc.map((id) => ({ '@type': 'ServiceRef', id, '@referredType': 'Service' })), affectedNumberOfServices: svc.length,
         // расчётное время восстановления — только подтверждённое диспетчером (не придумывается)
-        characteristic: [{ name: 'customerNotification', value: kind === 'outage' ? 'outage' : 'restored' }, ...(kind === 'outage' && p.eta ? [{ name: 'estimatedRestoration', value: p.eta }] : [])] } } });
+        characteristic: [{ '@type': 'StringCharacteristic', name: 'customerNotification', value: kind === 'outage' ? 'outage' : 'restored' }, ...(kind === 'outage' && p.eta ? [{ '@type': 'StringCharacteristic', name: 'estimatedRestoration', value: p.eta }] : [])] } } });
   }
 
   /**
@@ -820,34 +820,46 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
   function tmfProblem(id: string) {
     const v = problemView(problem(id) ?? fail('ELEMENT_NOT_FOUND', `ServiceProblem ${id} не найдена.`));
     const B = '/tmf-api/serviceProblemManagement/v5';
+    const performer = v.work_order ? deps.wfm().view(v.work_order.id).assignment : null;
     return {
       id: v.id, href: `${B}/serviceProblem/${v.id}`, '@type': 'ServiceProblem', name: v.name, description: v.description, category: v.category === 'optics' ? 'Оптика' : 'Оборудование',
       priority: v.priority, reason: v.reason, status: v.status, statusChangeReason: v.status_change_reason ?? undefined, creationDate: v.creation_date, resolutionDate: v.resolution_date ?? undefined,
-      affectedNumberOfServices: v.affected_number, affectedService: v.affected.map((s) => ({ id: s.id, '@referredType': 'Service' })),
-      affectedLocation: v.affected_location ? [{ name: v.affected_location, '@referredType': 'GeographicAddress' }] : [],
-      rootCauseResource: v.root_cause_resource ? [{ id: v.root_cause_resource, '@referredType': 'Resource' }] : [],
-      originatorParty: { name: v.originator, '@referredType': 'PartyRole' }, responsibleParty: v.responsible ? { name: v.responsible, '@referredType': 'PartyRole' } : undefined,
-      underlyingAlarm: v.alarms.map((a) => ({ id: a.id, href: `/tmf-api/alarmManagement/v5/alarm/${a.id}`, '@referredType': 'Alarm' })),
+      affectedNumberOfServices: v.affected_number, affectedService: v.affected.map((s) => ({ '@type': 'ServiceRef', id: s.id, '@referredType': 'Service' })),
+      affectedLocation: v.affected_location ? [{ '@type': 'RelatedPlaceRefOrValue', role: 'affectedLocation', place: { '@type': 'GeographicAddress', name: v.affected_location } }] : [],
+      rootCauseResource: v.root_cause_resource ? [{ '@type': 'ResourceRef', id: v.root_cause_resource, '@referredType': 'Resource' }] : [],
+      // originatorParty и responsibleParty по схеме — ссылки с обязательным id: источник без id — originatingSystem, ответственный — исполнитель наряда
+      originatingSystem: v.originator, responsibleParty: performer ? { '@type': 'RelatedPartyRefOrPartyRoleRef', role: 'performer',
+        partyOrPartyRole: { '@type': 'PartyRef', id: performer.installer_id, name: performer.installer_name, '@referredType': 'Individual' } } : undefined,
+      underlyingAlarm: v.alarms.map((a) => ({ '@type': 'ResourceAlarmRef', id: a.id, href: `/tmf-api/alarmManagement/v5/alarm/${a.id}`, '@referredType': 'Alarm' })),
       problemEscalation: String(v.escalation),
-      relatedEntity: v.work_order ? [{ id: v.work_order.id, '@referredType': 'WorkOrder', role: 'callOut' }] : [],
-      troubleTicket: v.ticket_list.map((t) => ({ id: t.ticket_id, '@referredType': 'TroubleTicket' })),
+      relatedEntity: v.work_order ? [{ '@type': 'RelatedEntity', role: 'callOut', entity: { '@type': 'EntityRef', id: v.work_order.id, '@referredType': 'WorkOrder' } }] : [],
+      troubleTicket: v.ticket_list.map((t) => ({ '@type': 'TroubleTicketRef', id: t.ticket_id, '@referredType': 'TroubleTicket' })),
       characteristic: [
-        { name: 'scale', valueType: 'string', value: v.mass ? 'mass' : 'single' },
-        { name: 'acceptDeadline', valueType: 'string', value: v.accept_by },
-        { name: 'resolutionDeadline', valueType: 'string', value: v.deadline },
-        { name: 'isolationResult', valueType: 'string', value: v.root_cause ?? '' },
-        { name: 'troubleTicketCount', valueType: 'integer', value: v.tickets },
+        { '@type': 'StringCharacteristic', name: 'scale', valueType: 'string', value: v.mass ? 'mass' : 'single' },
+        { '@type': 'StringCharacteristic', name: 'acceptDeadline', valueType: 'string', value: v.accept_by },
+        { '@type': 'StringCharacteristic', name: 'resolutionDeadline', valueType: 'string', value: v.deadline },
+        { '@type': 'StringCharacteristic', name: 'isolationResult', valueType: 'string', value: v.root_cause ?? '' },
+        { '@type': 'IntegerCharacteristic', name: 'troubleTicketCount', valueType: 'integer', value: v.tickets },
+        ...(v.responsible ? [{ '@type': 'StringCharacteristic', name: 'responsible', valueType: 'string', value: v.responsible }] : []),
       ],
     };
+  }
+  /** TMF642 v5 CrossedThresholdInformation: порог — ссылка ThresholdRef, его значение — в описании (отдельного поля в схеме нет) */
+  function tmfThreshold(raw: string | null) {
+    if (!raw) return undefined;
+    const c = J<{ thresholdId?: string; thresholdValue?: string; thresholdDbm?: number; observedValue?: string; direction?: string }>(raw, {});
+    const limit = c.thresholdValue ?? (c.thresholdDbm != null ? `${c.thresholdDbm} dBm` : null);
+    return { threshold: { '@type': 'ThresholdRef', id: c.thresholdId ?? 'RX-MIN', '@referredType': 'Threshold' }, indicatorName: 'rxPower', indicatorUnit: 'dBm',
+      observedValue: c.observedValue, direction: c.direction, thresholdCrossingDescription: limit ? `Порог ${limit}` : undefined };
   }
   function tmfAlarm(id: string) {
     const a = db.prepare('SELECT * FROM alarms WHERE id = ?').get(id) as Alarm | undefined ?? fail('ELEMENT_NOT_FOUND', `Alarm ${id} не найден.`);
     return { id: a.id, href: `/tmf-api/alarmManagement/v5/alarm/${a.id}`, '@type': 'Alarm', externalAlarmId: a.external_alarm_id ?? undefined, state: a.state, alarmType: a.alarm_type,
       perceivedSeverity: a.perceived_severity, probableCause: a.probable_cause, specificProblem: a.specific_problem ?? undefined,
-      alarmedObject: { id: a.alarmed_object, '@referredType': a.alarmed_object_type }, alarmedObjectType: a.alarmed_object_type, sourceSystemId: a.source_system_id,
+      alarmedObject: { '@type': 'AlarmedObjectRef', id: a.alarmed_object, '@referredType': a.alarmed_object_type }, alarmedObjectType: a.alarmed_object_type, sourceSystemId: a.source_system_id,
       reportingSystemId: 'dalacom-tech-accounting', alarmRaisedTime: a.raised_time, alarmReportingTime: a.reporting_time, alarmChangedTime: a.changed_time ?? undefined,
       alarmClearedTime: a.cleared_time ?? undefined, ackState: a.ack_state, ackUserId: a.ack_user_id ?? undefined, serviceAffecting: !!a.service_affecting, isRootCause: !!a.is_root_cause,
-      crossedThresholdInformation: a.crossed_threshold ? J(a.crossed_threshold, {}) : undefined, plannedOutageIndicator: outageOf(a.id)?.planned_outage_indicator ?? 'InService' };
+      crossedThresholdInformation: tmfThreshold(a.crossed_threshold), plannedOutageIndicator: outageOf(a.id)?.planned_outage_indicator ?? 'InService' };
   }
 
   /* ═══════════════ 5. Ограничения и белый список ═══════════════ */

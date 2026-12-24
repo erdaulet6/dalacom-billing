@@ -389,7 +389,7 @@ export function createTechAcc(db: Db, deps: TechAccDeps) {
         ...(v.coverage.length ? [{ name: 'coverageArea', valueType: 'array', value: v.coverage }] : []),
         ...(v.node_type ? [{ name: 'nodeType', valueType: 'string', value: v.node_type.badge }] : []),
       ],
-      resourceRelationship: v.relationships.map((r) => ({ relationshipType: r.relationship_type, resource: { id: r.related_id, href: `/tmf-api/resourceInventoryManagement/v4/resource/${encodeURIComponent(r.related_id)}` } })),
+      resourceRelationship: v.relationships.map((r) => ({ relationshipType: r.relationship_type, id: r.related_id, href: `/tmf-api/resourceInventoryManagement/v4/resource/${encodeURIComponent(r.related_id)}` })),
       place: v.site ? [{ id: v.site, '@referredType': 'GeographicSite' }] : undefined,
     };
   }
@@ -524,11 +524,13 @@ export function createTechAcc(db: Db, deps: TechAccDeps) {
   }
   function tmfChangeRequest(id: string) {
     const v = crView(cr(id) ?? fail('ELEMENT_NOT_FOUND', `ChangeRequest ${id} не найден.`));
-    return { id: v.id, href: `/tmf-api/changeManagement/v4/changeRequest/${v.id}`, '@type': 'ChangeRequest', description: v.description, requestType: v.request_type,
+    // href по схеме TMF655 — полный адрес (format: uri): через портал биллинга, без него — сам техучёт
+    const root = process.env.BILLING_URL ? `${process.env.BILLING_URL.replace(/\/+$/, '')}/oss` : `http://localhost:${process.env.PORT ?? 4000}`;
+    return { id: v.id, href: `${root}/tmf-api/changeManagement/v4/changeRequest/${v.id}`, '@type': 'ChangeRequest', description: v.description, requestType: v.request_type,
       status: v.status, statusChangeDate: v.status_change_date, statusChangeReason: v.status_change_reason ?? undefined, priority: v.priority ?? undefined,
       impact: v.impact === 'outage' ? 'Перерыв связи' : 'Без перерыва', risk: v.risk ?? undefined, requestDate: v.request_date,
       plannedStartTime: v.planned_start, plannedEndTime: v.planned_end, actualStartTime: v.actual_start ?? undefined, actualEndTime: v.actual_end ?? undefined, completionDate: v.completion_date ?? undefined,
-      targetEntity: v.targets.map((t) => ({ id: t.id, name: t.name, '@referredType': 'Resource' })), impactEntity: v.impact_entity.map((s) => ({ id: s, '@referredType': 'Service' })),
+      targetEntity: v.targets.map((t) => ({ id: t.id, name: t.name, role: 'target', '@referredType': 'Resource' })), impactEntity: v.impact_entity.map((s) => ({ id: s, role: 'impacted', '@referredType': 'Service' })),
       workLog: v.work_log.map((w) => ({ description: w.text, recordTime: w.at, user: w.by ?? undefined })),
       changeRequestCharacteristic: v.notice_at ? [{ name: 'scheduledSendTime', value: v.notice_at }] : [] };
   }
@@ -671,7 +673,7 @@ export function createTechAcc(db: Db, deps: TechAccDeps) {
       requestedStartDate: v.requested_start_date ?? undefined, requestedCompletionDate: v.requested_completion_date ?? undefined, completionDate: v.completion_date ?? undefined,
       cancellationReason: v.cancellation_reason ?? undefined,
       externalReference: v.external_reference.map((r) => ({ id: r.id, externalReferenceType: r.type })),
-      orderItem: v.items.map((i) => ({ id: i.id, action: i.action, state: i.state, resource: { id: i.resource.id, name: i.resource.name, '@referredType': 'Resource',
+      orderItem: v.items.map((i) => ({ id: i.id, action: i.action, state: i.state, resource: { id: i.resource.id, href: `/tmf-api/resourceInventoryManagement/v4/resource/${encodeURIComponent(i.resource.id)}`, name: i.resource.name, '@referredType': 'Resource',
         ...(i.version ? { resourceVersion: i.version } : {}) }, resourceSpecification: i.resourceSpecification })),
       note: v.state_reason ? [{ text: v.state_reason }] : [] };
   }

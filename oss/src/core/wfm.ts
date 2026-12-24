@@ -323,6 +323,8 @@ export function createWfm(db: Db, deps: WfmDeps) {
     return { spec, slots };
   }
 
+  /** Схему подкласса отдаёт биллинг (specs/dalacom/ → /schema/dalacom/). */
+  const SLOT_SCHEMA = () => `${(process.env.BILLING_URL || 'http://localhost:8787').replace(/\/+$/, '')}/schema/dalacom/DalacomTimeSlot.schema.json`;
   /** Ответ TMF646 SearchTimeSlot (POST /searchTimeSlot). */
   function tmfSearchTimeSlot(body: any) {
     const specId = String(body?.relatedEntity?.find?.((e: any) => e?.['@referredType'] === 'WorkSpecification')?.id ?? body?.relatedEntity?.[0]?.id ?? 'WS-INSTALL-ONT');
@@ -355,9 +357,9 @@ export function createWfm(db: Db, deps: WfmDeps) {
       relatedPlace: addr ? { id: addr, '@referredType': 'GeographicAddress', role: 'installationAddress' } : undefined,
       relatedEntity: [{ id: specId, '@referredType': 'WorkSpecification', role: 'work' }],
       requestedTimeSlot: body?.requestedTimeSlot ?? [],
-      // recommended (расширение): рядом в этот день уже работает инсталлятор — визит ложится в его маршрут
-      availableTimeSlot: avail.map((s) => ({ '@type': 'TimeSlot', validFor: { startDateTime: s.start, endDateTime: s.end }, ...(s.zone || near.has(s.start) ? { recommended: true } : {}),
-        relatedParty: [{ id: s.installer_id, name: s.installer_name, role: 'performer', '@referredType': 'Individual' }] })),
+      // recommended — расширение DALACOM (подкласс TMF630 DalacomTimeSlot): рядом в этот день уже работает инсталлятор — визит ложится в его маршрут
+      availableTimeSlot: avail.map((s) => ({ ...(s.zone || near.has(s.start) ? { '@type': 'DalacomTimeSlot', '@baseType': 'TimeSlot', '@schemaLocation': SLOT_SCHEMA(), recommended: true } : { '@type': 'TimeSlot' }),
+        validFor: { startDateTime: s.start, endDateTime: s.end }, relatedParty: { id: s.installer_id, name: s.installer_name, role: 'performer', '@referredType': 'Individual' } })),
       searchResult: avail.length ? 'success' : 'noSlotAvailable',
     };
   }
@@ -1752,12 +1754,12 @@ export function createWfm(db: Db, deps: WfmDeps) {
     const v = view(id);
     const notes = J<Array<{ text: string; date: string }>>(q.wo(id)!.note, []);
     return {
-      id: v.id, href: `${BASE697}/workOrder/${v.id}`, '@type': 'WorkOrder', category: v.category, description: v.description, state: v.state, priority: v.priority,
+      id: v.id, href: `${BASE697}/workOrder/${v.id}`, '@type': 'WorkOrder', category: v.category, description: v.description, state: v.state, priority: v.priority == null ? undefined : String(v.priority),
       orderDate: v.order_date, requestedStartDate: v.requested_start_date ?? undefined, requestedCompletionDate: v.requested_completion_date ?? undefined,
       expectedCompletionDate: q.wo(id)!.expected_completion_date ?? undefined, startDate: q.wo(id)!.start_date ?? undefined, completionDate: v.completion_date ?? undefined,
       stateChangeDate: q.wo(id)!.state_change_date, cancellationReason: v.cancellation_reason ?? undefined,
-      place: v.address ? [{ id: v.address.id, '@referredType': 'GeographicAddress', role: 'workPlace' }] : [],
-      appointment: v.appointment ? [{ id: v.appointment.id, href: `${BASE646}/appointment/${v.appointment.id}`, '@referredType': 'Appointment' }] : [],
+      place: v.address ? { id: v.address.id, '@referredType': 'GeographicAddress' } : undefined,
+      appointment: v.appointment ? { id: v.appointment.id, href: `${BASE646}/appointment/${v.appointment.id}`, '@referredType': 'Appointment' } : undefined,
       relatedEntity: [
         ...(v.order_id ? [{ id: v.order_id, '@referredType': 'ServiceOrder', role: 'origin' }] : []),
         ...(v.port ? [{ id: v.port.id, '@referredType': 'PhysicalPort', role: 'resource' }] : []),
@@ -1767,14 +1769,15 @@ export function createWfm(db: Db, deps: WfmDeps) {
         ...(v.customer ? [{ id: v.order_id ?? v.id, name: v.customer, role: 'customer', '@referredType': 'Individual' }] : []),
         ...(v.assignment ? [{ id: v.assignment.installer_id, name: v.assignment.installer_name, role: 'performer', '@referredType': 'Individual' }] : []),
       ],
-      note: notes,
+      // note в TMF697 v4 — один объект: записи наряда одним текстом, дата — последней
+      note: notes.length ? { text: notes.map((n) => n.text).join('\n'), date: notes.at(-1)!.date } : undefined,
       workOrderItem: [{ id: '1', action: 'add', state: v.work.state,
         work: { id: v.work.id, '@type': 'Work', state: v.work.state, workSpecification: { id: v.spec.id, name: v.spec.name, '@referredType': 'WorkSpecification' },
           plannedDuration: { amount: v.work.planned_duration, units: 'minutes' }, actualDuration: v.work.actual_duration != null ? { amount: v.work.actual_duration, units: 'minutes' } : undefined,
           percentageComplete: v.work.percentage_complete,
           workforceEmployeeAssignment: v.assignment ? [{ id: v.assignment.id, description: `${v.spec.name}: ${v.assignment.installer_name}`, state: v.assignment.state,
             workforceEmployee: { id: v.assignment.installer_id, name: v.assignment.installer_name, '@referredType': 'Individual' }, skillType: v.spec.skill,
-            timeSlot: { validFor: { startDateTime: v.assignment.start, endDateTime: v.assignment.end } } }] : [],
+            timeSlot: [{ validFor: { startDateTime: v.assignment.start, endDateTime: v.assignment.end } }] }] : [],
           workCharacteristic: Object.entries(v.characteristic).filter(([k]) => k !== 'needs_pickup').map(([name, value]) => ({ name, value, valueType: 'object' })) },
       }],
     };
@@ -1805,7 +1808,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
     WHERE json_extract(j.value, '$.role') = 'externalId' AND json_extract(j.value, '$.id') = ?) ORDER BY o.order_date DESC LIMIT 1`).get(ext) as WoRow | undefined;
   /**
    * POST workOrder (TMF697): наряд от соседней системы. Вид работы — workOrderItem[0].work.workSpecification.id (по умолчанию «Подключение с монтажом ONT»),
-   * адрес — place[0].id, заказ OSS — relatedEntity ServiceOrder, абонент — relatedParty role=customer, телефон — notificationContact.
+   * адрес — place.id (или place[0].id), заказ OSS — relatedEntity ServiceOrder, абонент — relatedParty role=customer, телефон — notificationContact.
    * requestedStartDate — точное время визита из availableTimeSlot: назначение автоматическое по баллам именно на это время. Повтор с тем же externalId — тот же наряд.
    */
   function apiCreateWorkOrder(ctx: Ctx, body: any) {
