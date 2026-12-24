@@ -226,7 +226,7 @@ function WfmJob({ j, busy, post, onBack }: { j: any; busy: boolean; post: (p: st
         <div className="pk__t"><b>Заберите роутер на складе</b>
           <span>{pick.name}: кладовщик выдаст ONT под заказ <span translate="no">{v.order_id}</span>. Без него «Начать работу» не откроется.</span>
           <small>{pick.n ? `На складе ${pick.n} ONT` : "На складе нет свободных ONT — сообщите кладовщику"}</small>
-          <button type="button" className="lnk" disabled={busy || !pick.n} onClick={() => post(`/jobs/${j.id}/demo-issue`)}>демо: кладовщик выдал ONT</button></div>
+          <button type="button" className="lnk" disabled={busy || !pick.n} onClick={() => post(`/jobs/${j.id}/demo-issue`)}>Кладовщик выдал ONT</button></div>
       </div>}
       {open && <div className="jd__act">
         {stepBtn && <button className="b" disabled={busy} onClick={stepBtn[2] as any}><Icon name={stepBtn[1] as string} />{busy ? "Отправляем…" : stepBtn[0] as string}</button>}
@@ -252,7 +252,7 @@ function WfmJob({ j, busy, post, onBack }: { j: any; busy: boolean; post: (p: st
         {st.started && allIn && !sc && !ch.service_ok && j.state !== "held" && need.some((r) => r.key === "customer_sms")
           && <button className="b" disabled={busy} onClick={() => post(`/jobs/${j.id}/test`)}><Icon name="check" />{kz ? "Интернетті тексеру" : "Проверить интернет"}</button>}
         {j.state === "held" && <div className="st st--run" role="status"><Icon name="clock" /><div><b>Работа отложена</b><span>{v.state_reason}</span></div></div>}
-        {ch.service_ok && <div className="st st--ok" role="status"><Icon name="check" /><div><b>Услуга работает — можно уходить</b>{ch.service_ok.measures ? <span translate="no">{ch.service_ok.measures}</span> : null}</div></div>}
+        {ch.service_ok && <div className="st st--ok" role="status"><Icon name="check" /><div><b>Услуга работает — можно уходить</b>{ch.service_ok.measures ? <span translate="no">{String(ch.service_ok.measures).replace(/^Симулятор сети \(демо\):\s*/, "").replace(/^./, (x) => x.toUpperCase())}</span> : null}</div></div>}
         {st.started && <button className="b" disabled={busy || !req.every((r) => r.done)} onClick={() => post(`/jobs/${j.id}/stage`, { stage: "done" })}><Icon name="check" />Выполнено</button>}
         {prob ? <Reason title={PROB[prob][0]} hint={PROB[prob][2]} busy={busy} onCancel={() => setProb(null)}
           onSend={async (reason) => { const r = await act({ action: prob, reason }); setProb(null); if (r && prob === "transfer") onBack(); }} />
@@ -307,7 +307,7 @@ function Req({ r, j, busy, act, post, req }: { r: any; j: any; busy: boolean; ac
         : <button type="button" className="scn__cam" disabled={busy} onClick={() => setCam(true)}><Icon name="qr" />{r.key === "scan_port" ? "Сканировать QR порта" : "Сканировать QR на ONT"}</button>}
       <input className="in" value={val} onChange={(e) => setVal(e.target.value)} placeholder="или введите номер вручную" aria-label={r.key === "scan_port" ? "Порт ОРК" : "Серийный номер ONT"} autoCapitalize="characters" spellCheck={false} />
       {val.trim() && <button className="b" disabled={busy} onClick={() => act({ action: r.key, value: val.trim() })}><Icon name="check" /><span translate="no">Записать {val.trim()}</span></button>}
-      {demo && !val && !cam && <button type="button" className="lnk" onClick={() => setVal(demo)}>демо: подставить номер с наклейки</button>}</div>}
+      {demo && !val && !cam && <button type="button" className="lnk" onClick={() => setVal(demo)}>Подставить номер с наклейки</button>}</div>}
     {(r.key === "photo_before" || r.key === "photo_after") && <>
       <input ref={file} type="file" accept="image/*" capture="environment" hidden onChange={async (e) => { const f = e.target.files?.[0]; if (f) await upload(r.key, await shrink(f)); }} />
       <button className="b b--soft b--photo" disabled={busy} onClick={() => file.current?.click()}><Icon name="camera" />{r.key === "photo_before" ? "Сфотографировать до работ" : "Сфотографировать после работ"}</button></>}

@@ -21,7 +21,7 @@ import { startSheetDrag } from "./sheetdrag.ts";
 import { Emblem, Icon, QrScanMark, Wordmark } from "../icons.tsx";
 import { SmsBanner } from "./smsbanner.tsx";
 
-import { api, appToken, goHome, setAppRole, D, TA, TMF, EMBED, dd, extrasOf, fmtPhone, GRID, gridTariffs, initials, planName, priceOf, qs as query, speedOf, store, toTop, tg, tgm, tgp, uid } from "./shared.tsx";
+import { api, appToken, goHome, setAppRole, D, TA, TMF, EMBED, dd, extrasOf, fmtPhone, GRID, gridTariffs, initials, PhoneInput, planName, priceOf, qs as query, speedOf, store, toTop, tg, tgm, tgp, uid } from "./shared.tsx";
 import { Connect, DateStep, PasswordInput, qualify, tell, whyNot } from "./connect.tsx";
 import { InstallerApp, InstallerSkeleton } from "./installer.tsx";
 import { WifiPortal } from "./portal.tsx";
@@ -115,6 +115,8 @@ function Subscriber({ onStaff }: { onStaff: (s: Staff) => void }) {
   }, []);
   const go = (t: Tab) => { setTab(t); toTop(); };
   const signIn = (acc: string) => { store.set(KEY, acc); setAccount(acc); go("me"); };
+  /** an account appeared for the one signed in here (the order just placed, or by the operator): the full cabinet from now on */
+  const own = (acc: string) => { store.set(KEY, acc); setAccount(acc); };
   const signInProspect = (m: Me) => { store.set(ME_KEY, JSON.stringify(m)); setMe(m); go("me"); };
   // the subscriber's sign-in is no longer valid (shared.tsx api → 401): forget it, the cabinet tab shows the sign-in
   useEffect(() => {
@@ -134,7 +136,7 @@ function Subscriber({ onStaff }: { onStaff: (s: Staff) => void }) {
   const showInstaller = (id: string, auto = false, _acc?: string) => { if (!auto) window.open(`/app/?installer=${encodeURIComponent(id)}&intro=0`, "_blank"); };
   const phone = flow ? (
     <div className="phone">
-      <Connect qr={flow.qr} preAddr={flow.addr ?? preAddr} preOnt={preOnt} preTariff={flow.tariff} preMonths={flow.months} preSims={flow.sims} preTv={flow.tv} preExtras={flow.extras} me={flow.me} onBack={leave} onDone={(a) => { leave(); signIn(a); }} onInstaller={(id, acc) => showInstaller(id, true, acc)} />
+      <Connect qr={flow.qr} preAddr={flow.addr ?? preAddr} preOnt={preOnt} preTariff={flow.tariff} preMonths={flow.months} preSims={flow.sims} preTv={flow.tv} preExtras={flow.extras} me={flow.me} onBack={leave} onDone={(a) => { leave(); signIn(a); }} onAccount={own} onInstaller={(id, acc) => showInstaller(id, true, acc)} />
     </div>
   ) : (
     <div className="phone">
@@ -144,7 +146,7 @@ function Subscriber({ onStaff }: { onStaff: (s: Staff) => void }) {
         {tab === "map" && <MapScreen onConnect={(addr) => { setFlow({ addr }); toTop(); }} />}
         {tab === "help" && <Help onTab={go} />}
         {tab === "me" && (account ? <Cabinet account={account} onLogout={signOut} onInstaller={(id, acc) => showInstaller(id, true, acc)} onSwitch={signIn} onAdd={(me) => { setFlow({ me }); toTop(); }} />
-          : me ? <Prospect me={me} onConnect={() => { setFlow({ me }); toTop(); }} onMap={() => go("map")} onLogout={signOut} />
+          : me ? <Prospect me={me} onAccount={own} onConnect={() => { setFlow({ me }); toTop(); }} onMap={() => go("map")} onLogout={signOut} />
           : <Login onDone={signIn} onProspect={signInProspect} onConnect={() => connect()} onStaff={onStaff} />)}
       </div>
       <nav className="tabbar" aria-label="Разделы" style={{ ["--i" as any]: TABS.findIndex((x) => x[0] === tab) }}>
@@ -371,11 +373,11 @@ function Help({ onTab }: { onTab: (t: Tab) => void }) {
 /** «Кабинет»: one sign-in for everyone — the phone and an SMS code. A work phone of an employee opens his work app
  *  (the server answers with TMF691 userinfo and his party role), any other phone — the subscriber cabinet. */
 /** signed in, no connection yet (TMF629 Customer, status Prospective): connect from here, the name and phone are already known */
-function Prospect({ me, onConnect, onMap, onLogout }: { me: Me; onConnect: () => void; onMap: () => void; onLogout: () => void }) {
+function Prospect({ me, onAccount, onConnect, onMap, onLogout }: { me: Me; onAccount: (acc: string) => void; onConnect: () => void; onMap: () => void; onLogout: () => void }) {
   // undefined = still asking (skeleton), null = no order; the answer is kept for the session (no flash of «нет подключения»)
   const [order, setOrder] = useState<any>(() => kept(`prospect:${me.phone}`));
   const [oErr, setOErr] = useState(false);
-  const loadOrder = () => { setOErr(false); return api("GET", `${D}/app/me`).then((m) => setOrder(keep(`prospect:${me.phone}`, (m.orders ?? []).find((o: any) => !["completed", "cancelled"].includes(o.state)) ?? null)), () => setOErr(true)); };
+  const loadOrder = () => { setOErr(false); return api("GET", `${D}/app/me`).then((m) => { if (m.accounts?.length) return onAccount(m.accounts.at(-1).id); setOrder(keep(`prospect:${me.phone}`, (m.orders ?? []).find((o: any) => !["completed", "cancelled"].includes(o.state)) ?? null)); }, () => setOErr(true)); };
   useEffect(() => { loadOrder(); }, []);
   const first = me.name.split(/\s+/)[0];
   return (
@@ -438,16 +440,22 @@ function Register({ phone, onDone }: { phone: string; onDone: (m: Me) => void })
 
 /** sign-in by phone in two screens (the user's mockup, 10.12): the number → «Получить код», then «Введите код из SMS».
  *  The same POST /app/otp + /app/otp/verify + /app/login as before; a new number is registered after the code (TMF632 + TMF629). */
+/** a sign-in in progress outlives a look at another tab of the app: the phone, the code already sent and the step — in memory, while the code lives (5 min) */
+type LoginDraft = { phone: string; step: "phone" | "code" | "second" | "reg"; second: string[]; sent?: { id: string; sms: string; at: number } };
+let loginDraft: LoginDraft | null = null;
+const readDraft = (): LoginDraft | null => (loginDraft && loginDraft.step !== "phone" && !(loginDraft.sent && Date.now() - loginDraft.sent.at < 300_000) ? { phone: loginDraft.phone, step: "phone", second: [] } : loginDraft);
 function Login({ onDone, onProspect, onConnect, onStaff }: { onDone: (acc: string) => void; onProspect: (m: Me) => void; onConnect: () => void; onStaff: (s: Staff) => void }) {
-  const [phone, setPhone] = useState("+7 ");
-  const [step, setStep] = useState<"phone" | "code" | "second" | "reg">("phone");
-  const [second, setSecond] = useState<string[]>([]);
+  const [draft] = useState(readDraft);
+  const [phone, setPhone] = useState(draft?.phone ?? "+7 ");
+  const [step, setStep] = useState<"phone" | "code" | "second" | "reg">(draft?.step ?? "phone");
+  const [second, setSecond] = useState<string[]>(draft?.second ?? []);
   const [dir, setDir] = useState<"fwd" | "back">("fwd");
-  const [sent, setSent] = useState<{ id: string; sms: string }>();
+  const [sent, setSent] = useState<{ id: string; sms: string; at: number } | undefined>(draft?.sent);
+  useEffect(() => { loginDraft = { phone, step, second, sent }; }, [phone, step, second, sent]);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
-  const [wait, setWait] = useState(0);
+  const [wait, setWait] = useState(() => (draft?.sent ? Math.max(0, 30 - Math.floor((Date.now() - draft.sent.at) / 1000)) : 0));
   const [demo, setDemo] = useState(false);
   const codeRef = useRef<HTMLInputElement>(null);
   // demo: every installer on the line with his work phone (from TMF669 PartyRole) — the list grows with the crew
@@ -460,7 +468,7 @@ function Login({ onDone, onProspect, onConnect, onStaff }: { onDone: (acc: strin
   const send = async () => {
     if (!full || busy) return;
     setBusy(true); setErr(undefined); setCode("");
-    try { const r = await api("POST", `${D}/app/otp`, { phone }); setSent({ id: r.id, sms: r.demoSms }); setWait(30); to("code"); }
+    try { const r = await api("POST", `${D}/app/otp`, { phone }); setSent({ id: r.id, sms: r.demoSms, at: Date.now() }); setWait(30); to("code"); }
     catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
   const verify = async (c: string) => {
@@ -476,6 +484,7 @@ function Login({ onDone, onProspect, onConnect, onStaff }: { onDone: (acc: strin
   };
   const finish = async () => {
     const r = await api("POST", `${D}/app/login`, { login: phone, otp: sent!.id });
+    loginDraft = null;                                     // signed in: nothing to come back to
     if (r.staff) return onStaff(r.staff);
     appToken.set(r.token, "sub");
     if (r.account) onDone(r.account);
@@ -501,7 +510,7 @@ function Login({ onDone, onProspect, onConnect, onStaff }: { onDone: (acc: strin
           <p className="lg__p">Введите номер телефона. Мы пришлём код по SMS.</p>
           <form className="lg__f" onSubmit={(e) => { e.preventDefault(); send(); }}>
             <label className="lbl" htmlFor="c-phone">Телефон</label>
-            <input id="c-phone" className="in lg__phone" value={phone} inputMode="tel" autoComplete="tel" onChange={(e) => setPhone(e.target.value)} />
+            <PhoneInput id="c-phone" className="in lg__phone" value={phone} onChange={setPhone} />
             {err && <div className="err">{err}</div>}
             <button className="b lg__go" disabled={!full || busy}>{busy ? "Отправляем…" : "Получить код"}</button>
           </form>
@@ -511,16 +520,14 @@ function Login({ onDone, onProspect, onConnect, onStaff }: { onDone: (acc: strin
             <h2 className="lg__h2">Ещё не подключены?</h2>
             <button type="button" className="lg__link" onClick={onConnect}>Оформить подключение<Icon name="arrow" /></button>
           </div>
-          <div className="lg__sec lg__demo">
+          {staffDemo.length > 0 && <div className="lg__sec lg__demo">
             <button type="button" className="lg__dh" aria-expanded={demo} aria-controls="lg-demo" onClick={() => setDemo(!demo)}>
-              <span><b>Демо-номера инсталляторов</b><span>Сотрудники входят по рабочему номеру.</span></span><Icon name="chev" />
+              <span><b>Вход для инсталляторов</b><span>Сотрудники входят по рабочему номеру.</span></span><Icon name="chev" />
             </button>
             <div className={`lg__fold ${demo ? "on" : ""}`} id="lg-demo"><div>
-              {staffDemo.length > 0
-                ? <div className="staff-ph">{staffDemo.map((x) => <button key={x.id} type="button" tabIndex={demo ? 0 : -1} onClick={() => { setPhone(x.phone); setDemo(false); document.getElementById("c-phone")?.focus(); }}><b translate="no">{x.name}</b><span translate="no">{x.phone}</span></button>)}</div>
-                : <p className="lg__note">Список сотрудников недоступен.</p>}
+              <div className="staff-ph">{staffDemo.map((x) => <button key={x.id} type="button" tabIndex={demo ? 0 : -1} onClick={() => { setPhone(x.phone); setDemo(false); document.getElementById("c-phone")?.focus(); }}><b translate="no">{x.name}</b><span translate="no">{x.phone}</span></button>)}</div>
             </div></div>
-          </div>
+          </div>}
         </>}
         {step === "code" && sent && <>
           <button type="button" className="lg__back" aria-label="Назад" onClick={() => { setSent(undefined); to("phone", "back"); }}><Icon name="arrow" /></button>
