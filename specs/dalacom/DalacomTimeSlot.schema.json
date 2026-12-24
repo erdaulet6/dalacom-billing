@@ -1,0 +1,18 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "DalacomTimeSlot.schema.json",
+  "title": "DalacomTimeSlot",
+  "description": "Dalacom extension of TMF646 v4.0.0 TimeSlot (TMF630 sub-classing: @type DalacomTimeSlot, @baseType TimeSlot). Adds recommended: an installer already works nearby on that day, so the visit fits the route.",
+  "allOf": [
+    { "$ref": "https://raw.githubusercontent.com/tmforum-apis/TMF646_AppointmentManagement/2a3db07294a9f5ecace827715f3e93b5ee9df48a/TMF646-Appointment-v4.0.0.swagger.json#/definitions/TimeSlot" },
+    {
+      "type": "object",
+      "required": ["recommended"],
+      "properties": {
+        "recommended": { "type": "boolean", "description": "The time is recommended: an installer already has a job nearby on that day." },
+        "@type": { "type": "string", "const": "DalacomTimeSlot" },
+        "@baseType": { "type": "string", "const": "TimeSlot" }
+      }
+    }
+  ]
+}

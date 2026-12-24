@@ -609,13 +609,13 @@ export function createService(db: Db) {
     const unitInfo = unit ? { ...locView(unit), line: unitLine(unit.id) } : null;
     /**
      * Ответ TMF645 v5.0.0 (serviceQualificationItem): appointmentRequired — нужен ли выезд; alternateServiceProposal.alternateServiceAvailabilityDate —
-     * срок появления ёмкости (не известен — null, не выдумываем); eligibilityResultReason — причина отказа.
+     * срок появления ёмкости (не известен — поля нет, не выдумываем); eligibilityResultReason — причина отказа.
      */
     const tmf = (f: Feasibility, appointmentRequired: boolean | null, reason?: { code: string; label: string }) => ({
       qualificationResult: f === 'available' ? 'qualified' : 'unqualified',
       expirationDate: addMin(nowIso(), 24 * 60), appointmentRequired,
       eligibilityResultReason: f === 'available' ? [] : [{ '@type': 'EligibilityResultReason', code: reason?.code ?? f, label: reason?.label ?? LABEL_RU.feasibility[f] }],
-      alternateServiceProposal: f === 'no_free_ports' ? [{ '@type': 'AlternateServiceProposal', alternateServiceAvailabilityDate: null }] : [],
+      alternateServiceProposal: f === 'no_free_ports' ? [{ '@type': 'AlternateServiceProposal' }] : [],
     });
     // 14.12: помещение (частный дом или квартира) уже на линии с заказом — подключать нечего, и так же ответит registerOrder (UNIT_OCCUPIED);
     // свободные порты шкафа здесь ни при чём. Дом застройщика отвечает своей веткой ниже (линия квартиры).
@@ -2320,8 +2320,9 @@ export function createService(db: Db) {
       if (h.query && !new URLSearchParams(h.query).getAll('eventType').every(Boolean)) continue;
       const wanted = h.query ? new URLSearchParams(h.query).get('eventType') : null;
       if (wanted && !wanted.split(',').includes(eventType)) continue;
-      const payload = { '@type': eventType, eventId: `EVT-${randomUUID()}`, eventTime: at, eventType, domain: 'DALACOM.OSS',
-        title: eventType, priority: 'normal', reportingSystem: { id: 'dalacom-tech-accounting', name: 'DALACOM OSS · техучёт' }, event: { [entityKey]: entity } };
+      // TMF641 v4: у события нет @type и reportingSystem; TMF638 и TMF656 v5: есть, ссылка EntityRef — с @type
+      const v5 = api === 'serviceOrdering' ? {} : { '@type': eventType, reportingSystem: { '@type': 'EntityRef', id: 'dalacom-tech-accounting', name: 'DALACOM OSS · техучёт' } };
+      const payload = { ...v5, eventId: `EVT-${randomUUID()}`, eventTime: at, eventType, domain: 'DALACOM.OSS', title: eventType, priority: 'normal', event: { [entityKey]: entity } };
       const listener = eventType.charAt(0).toLowerCase() + eventType.slice(1);
       db.prepare('INSERT INTO tmf_deliveries(hub_id, url, event_type, payload, next_try_at, created_at) VALUES(?,?,?,?,?,?)')
         .run(h.id, `${h.callback.replace(/\/+$/, '')}/listener/${listener}`, eventType, JSON.stringify(payload), at, at);

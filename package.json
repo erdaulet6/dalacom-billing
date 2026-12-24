@@ -22,6 +22,7 @@
     "conformance": "tsx scripts/conformance.ts",
     "ctk": "tsx scripts/ctk.ts",
     "check:tmf-fields": "tsx scripts/tmf-fields.ts",
+    "check:oss-tmf": "tsx scripts/oss-tmf-check.ts",
     "check:ui": "tsx scripts/ui-check.ts",
     "mcp": "tsx src/mcp/server.ts",
     "check:integration": "tsx scripts/integration-check.ts",

@@ -97,6 +97,7 @@ npm run check:ui          # в конце «Интерфейс OK»; одна и
 npm run conformance       # 438/438, расширения 5/5 (перезаписывает TMF_CONFORMANCE.md: числа автотестов и CTK там устаревают — проверять diff)
 npm run ctk               # 10/11: TMF678 457/464 (onHold счёта с оплатой) — известное с импорта, задача Billing (PRODUCT_CATALOG.md 10.6)
 npm run check:tmf-fields  # поля вне официальных схем TMF (только объявленные расширения), подклассы TMF630 по своим схемам, события TMF620
+npm run check:oss-tmf     # ответы и уведомления техучёта против 11 официальных схем TM Forum (specs/sources.json → ossApis), сам поднимает техучёт на временной базе
 npm run check:integration # нужен техучёт на :4000 (TECH_DIR)
 npm run typecheck
 npm run package           # ZIP-поставка C:\Users\erdad\DALACOM_BSS_OSS_Billing.zip

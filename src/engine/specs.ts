@@ -170,26 +170,29 @@ function oas3View(src: any): any {
   return JSON.parse(JSON.stringify(view).replace(/"#\/components\/schemas\//g, '"#/definitions/'));
 }
 
+const readSources = () => JSON.parse(readFileSync(join(SPECS_DIR, "sources.json"), "utf8"));
+/** one entry of specs/sources.json → the parsed official file (id: to tell apart two versions of the same API) */
+function toSpec(e: any, id: string = e.id): ApiSpec {
+  const text = readFileSync(join(ROOT, e.localPath), "utf8");
+  const source = e.localPath.endsWith(".yaml") ? parseYaml(text) : JSON.parse(text);
+  const format = source.openapi ? "oas3" as const : "swagger2" as const;
+  const doc = format === "oas3" ? oas3View(source) : source;
+  const defs = doc.definitions ?? {};
+  const eventTypes = Object.keys(defs).filter((d) => /[a-z]Event$/.test(d) && !/^(Event|EventSubscription|Hub|Listener)/.test(d));
+  const specBasePath = String(doc.basePath ?? "/").replace(/\/+$/, "");
+  return {
+    id, title: doc.info?.title ?? e.id, version: doc.info?.version ?? "", specBasePath,
+    basePath: BASE_PATH_FIX[e.id] ?? specBasePath, doc, source, format, file: e.file, repo: e.repo, commit: e.commit, sha256: e.sha256,
+    routes: [...buildRoutes(e.id, doc), ...(EXTENSIONS[e.id] ?? [])], eventTypes: [...new Set(eventTypes)].sort(),
+  };
+}
+
 let cache: ApiSpec[] | undefined;
 export function loadSpecs(): ApiSpec[] {
-  if (cache) return cache;
-  const sources = JSON.parse(readFileSync(join(SPECS_DIR, "sources.json"), "utf8"));
-  cache = sources.apis.map((e: any) => {
-    const text = readFileSync(join(ROOT, e.localPath), "utf8");
-    const source = e.localPath.endsWith(".yaml") ? parseYaml(text) : JSON.parse(text);
-    const format = source.openapi ? "oas3" as const : "swagger2" as const;
-    const doc = format === "oas3" ? oas3View(source) : source;
-    const defs = doc.definitions ?? {};
-    const eventTypes = Object.keys(defs).filter((d) => /[a-z]Event$/.test(d) && !/^(Event|EventSubscription|Hub|Listener)/.test(d));
-    const specBasePath = String(doc.basePath ?? "/").replace(/\/+$/, "");
-    return {
-      id: e.id, title: doc.info?.title ?? e.id, version: doc.info?.version ?? "", specBasePath,
-      basePath: BASE_PATH_FIX[e.id] ?? specBasePath, doc, source, format, file: e.file, repo: e.repo, commit: e.commit, sha256: e.sha256,
-      routes: [...buildRoutes(e.id, doc), ...(EXTENSIONS[e.id] ?? [])], eventTypes: [...new Set(eventTypes)].sort(),
-    } satisfies ApiSpec;
-  }).sort((a: ApiSpec, b: ApiSpec) => a.id.localeCompare(b.id));
-  return cache!;
+  return cache ??= (readSources().apis as any[]).map((e) => toSpec(e)).sort((a, b) => a.id.localeCompare(b.id));
 }
+/** the standards of the tech accounting (oss/): checked by scripts/oss-tmf-check.ts, not served by billing; id = "TMF639@5.0.0" */
+export const loadOssSpecs = (): ApiSpec[] => (readSources().ossApis as any[]).map((e) => toSpec(e, `${e.id}@${e.version}`));
 
 export function getSpec(api: string): ApiSpec {
   const s = loadSpecs().find((x) => x.id === api);

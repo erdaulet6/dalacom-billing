@@ -711,7 +711,7 @@ function NetEvents() {
           <li key={s.id} className={open(s) ? "is-open" : "is-done"}>
             <span className="mono">{s.id}</span>
             <span className="dz-ev__ic" aria-hidden="true">{open(s) ? <svg viewBox="0 0 24 24"><path d="M3 9l5 5 4-4 4 4 5-5" /></svg> : <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" /></svg>}</span>
-            <span className="dz-ev__t"><b>{s.name}</b>{s.affectedLocation?.[0]?.name ? <small>{s.affectedLocation[0].name}</small> : null}</span>
+            <span className="dz-ev__t"><b>{s.name}</b>{s.affectedLocation?.[0]?.place?.name ? <small>{s.affectedLocation[0].place.name}</small> : null}</span>
             <span className="dz-ev__st">{open(s) ? "в работе" : "решено"}{s.resolutionDate && !open(s) ? ` ${d(String(s.resolutionDate).slice(0, 10))}` : ""}</span>
             <span className="dz-ev__p" title="Приоритет TMF656">P{s.priority ?? "—"}</span>
           </li>))}</ul>
