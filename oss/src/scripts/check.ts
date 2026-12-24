@@ -1628,6 +1628,36 @@ await test('Дома схемы ВПТС обследованы (решение 
   return `подтверждено ${r.confirmed} домов, без шкафа или линии осталось ${out}`;
 });
 
+await test('График смен продлевается сам: свободное время визита есть и после конца заведённого графика; снятая смена не возвращается, отпуск действует, повтор — без изменений', async () => {
+  const mem = openDb(':memory:'); resetDemo(mem);
+  const w = createService(mem).wfm, DAY = 86_400_000, now = Date.now();
+  const n = (sql: string, ...a: string[]) => (mem.prepare(sql).get(...a) as { n: number }).n;
+  const find = (d: number) => w.tmfSearchTimeSlot({ relatedPlace: { id: 'ADDR-MNS-029' }, requestedTimeSlot: [{ validFor: { startDateTime: new Date(now + d * DAY).toISOString(), endDateTime: new Date(now + (d + 30) * DAY).toISOString() } }] }).availableTimeSlot;
+  expect(find(1).length >= 28 && find(70).length === 0, 'до продления: время должно быть только внутри заведённого графика');
+  // смена INST-01 через 10 дней снята, у INST-02 отпуск на 100–110 день — уже за концом графика
+  const cut = mem.prepare(`SELECT id, start_at FROM wfm_shifts WHERE installer_id = 'INST-01' AND type = 'shift' AND start_at > ? ORDER BY start_at LIMIT 1`).get(new Date(now + 10 * DAY).toISOString()) as { id: number; start_at: string };
+  mem.prepare('DELETE FROM wfm_shifts WHERE id = ?').run(cut.id);
+  const last = mem.prepare(`SELECT start_at, end_at FROM wfm_shifts WHERE installer_id = 'INST-02' AND type = 'shift' ORDER BY start_at DESC LIMIT 1`).get() as { start_at: string; end_at: string };
+  const C = { channel: 'staff' as const, actor: 'проверка' };
+  w.crewAct(C, 'INST-02', { action: 'absence', type: 'vacation', from: new Date(now + 100 * DAY).toISOString(), to: new Date(now + 110 * DAY).toISOString() });
+  const r = w.extendShifts();
+  expect(r.installers.join() === 'INST-01,INST-02,INST-03,INST-05,INST-06' && r.added > 500, `продлено: ${JSON.stringify(r)}`);
+  expect(find(1).length >= 28 && find(70).length >= 30 && find(145).length >= 28, `после продления дней со временем: ${find(70).length}, ${find(145).length}`);
+  expect(n(`SELECT count(*) n FROM wfm_shifts WHERE installer_id = 'INST-01' AND start_at = ?`, cut.start_at) === 0, 'снятая смена вернулась');
+  expect(n(`SELECT count(*) n FROM (SELECT 1 FROM wfm_shifts WHERE type = 'shift' GROUP BY installer_id, start_at HAVING count(*) > 1)`) === 0, 'смены задвоились');
+  expect(n(`SELECT count(*) n FROM wfm_shifts WHERE installer_id = 'INST-02' AND type = 'shift' AND start_at > ? AND substr(start_at, 12) <> ?`, last.start_at, last.start_at.slice(11)) === 0, 'часы новых смен другие');
+  expect(!w.searchTimeSlot({ spec_id: 'WS-INSTALL-ONT', from: new Date(now + 102 * DAY).toISOString(), days: 5, limit: 400 }).slots.some((s) => s.installer_id === 'INST-02'), 'в отпуске предлагается время');
+  expect(n(`SELECT count(*) n FROM wfm_shifts WHERE installer_id = 'INST-04' AND type = 'shift'`) === 0, 'график заведён инсталлятору без смен');
+  expect(w.extendShifts().added === 0, 'повтор что-то добавил');
+  // через неделю — следующая порция; график, кончившийся год назад, продлевается с сегодняшнего дня, а не с прошлого года
+  expect(w.extendShifts(undefined, now + 8 * DAY).added > 0, 'через неделю график не продлён');
+  const year = now + 600 * DAY; w.extendShifts(undefined, year);
+  expect(n(`SELECT count(*) n FROM wfm_shifts WHERE type = 'shift' AND start_at > ? AND end_at < ?`, new Date(now + 210 * DAY).toISOString(), new Date(year - DAY).toISOString()) === 0
+    && n(`SELECT count(*) n FROM wfm_shifts WHERE installer_id = 'INST-01' AND type = 'shift' AND end_at > ?`, new Date(year).toISOString()) >= 180, 'прошедшие дни заведены или график не начат с сегодняшнего');
+  mem.close();
+  return `добавлено смен ${r.added}, время визита есть на полгода вперёд`;
+});
+
 await test('Обследование: «Требуется проверка» → confirm_survey подтверждает шкаф из схемы (новая сеть не создаётся) → ORD-1004 резервирует порт', async () => {
   const before = await okCall('check_address', { address_id: 'ADDR-MNS-001' });
   expect(before.feasibility === 'requires_check', before.feasibility);
