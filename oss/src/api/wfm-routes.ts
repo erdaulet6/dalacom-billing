@@ -33,6 +33,10 @@ export function registerWfm(app: Express, svc: Svc, whoOf: (req: Request) => acc
   if (sweepMs > 0) setInterval(() => { try { w.sweepJeopardy(); } catch (e) { console.error('WFM угроза срыва:', (e as Error).message); } }, sweepMs).unref();
   // Распределитель: накануне — оптимизация маршрутов на завтра, в начале смены — окончательное закрепление нарядов
   if (sweepMs > 0) setInterval(() => { try { w.planSweep(); } catch (e) { console.error('WFM распределитель:', (e as Error).message); } }, sweepMs).unref();
+  // График смен: при запуске и дальше сам продлевается вперёд — иначе свободные времена визита однажды кончаются
+  const shifts = () => { try { const r = w.extendShifts(); if (r.added) console.log(`График смен продлён: инсталляторов ${r.installers.length}, смен ${r.added}`); } catch (e) { console.error('WFM график смен:', (e as Error).message); } };
+  shifts();
+  if (sweepMs > 0) setInterval(shifts, sweepMs).unref();
   const ctxOf = (e: acc.Employee, tool: string): Ctx => ({ channel: 'staff', tool, actor: `${ROLES[e.role].name} ${e.givenName} ${e.familyName} (${e.login})` });
   const ok = (fn: (req: Request) => unknown) => (req: Request, res: Response, next: NextFunction) => {
     try { res.json({ ok: true, ...(fn(req) as object) }); } catch (err) { next(err); }

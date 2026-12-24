@@ -56,6 +56,8 @@ export const SETTINGS = {
   get skillLevelScore(): Record<string, number> { return { trainee: num('DALACOM_LEVEL_TRAINEE', 0), regular: num('DALACOM_LEVEL_REGULAR', 50), senior: num('DALACOM_LEVEL_SENIOR', 100) }; },
   /** Запас на дорогу между работами — 30 минут. */
   get travelMin() { return num('DALACOM_TRAVEL_MIN', 30); },
+  /** График смен заведён не меньше чем на столько дней вперёд — система продлевает его сама. Дата биллинга может идти впереди реальной, поэтому с запасом. */
+  get shiftHorizonDays() { return num('DALACOM_SHIFT_HORIZON_DAYS', 180); },
   /** Угроза срыва: не «в пути» за 30 минут до визита. */
   get enrouteBeforeMin() { return num('DALACOM_ENROUTE_BEFORE_MIN', 30); },
   /** «На месте» — не дальше 200 м от адреса, иначе пометка «вне адреса». */

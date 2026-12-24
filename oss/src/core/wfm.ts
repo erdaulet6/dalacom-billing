@@ -205,13 +205,45 @@ export function createWfm(db: Db, deps: WfmDeps) {
   function shiftsOf(inst: string) {
     return db.prepare(`SELECT * FROM wfm_shifts WHERE installer_id = ?`).all(inst) as Array<{ start_at: string; end_at: string; type: string }>;
   }
+  /** Смены и отсутствия вокруг промежутка (запас — сутки): поиск времени не читает весь график на каждый шаг. */
+  function shiftsAround(inst: string, from: number, to: number) {
+    return db.prepare(`SELECT * FROM wfm_shifts WHERE installer_id = ? AND start_at < ? AND end_at > ?`)
+      .all(inst, new Date(to + 86_400_000).toISOString(), new Date(from - 86_400_000).toISOString()) as Array<{ start_at: string; end_at: string; type: string }>;
+  }
+  /**
+   * График смен продлевается сам: после последней смены инсталлятора — такие же смены каждый день, до горизонта SETTINGS.shiftHorizonDays.
+   * Существующие строки не меняются: снятая внутри графика смена не возвращается, отпуск и больничный действуют и на новые смены.
+   * Инсталлятору без единой смены график не заводится. Раз в неделю, а не каждый день — чтобы не засорять журнал.
+   */
+  function extendShifts(ctx: Ctx = { channel: 'system', tool: 'wfm-planner', actor: 'system:wfm-planner' }, now = Date.now()) {
+    const DAY = 86_400_000, until = now + SETTINGS.shiftHorizonDays * DAY;
+    const last = db.prepare(`SELECT start_at, end_at FROM wfm_shifts WHERE installer_id = ? AND type = 'shift' ORDER BY start_at DESC LIMIT 1`);
+    const due = q.installers().flatMap((i) => {
+      const l = last.get(i.id) as { start_at: string; end_at: string } | undefined;
+      return l && Date.parse(l.start_at) < until ? [{ id: i.id, s: Date.parse(l.start_at), e: Date.parse(l.end_at) }] : [];
+    });
+    if (!due.length) return { added: 0, installers: [] as string[] };
+    return deps.tx(() => {
+      const ins = db.prepare(`INSERT INTO wfm_shifts(installer_id, start_at, end_at, type) VALUES(?,?,?,'shift')`);
+      let added = 0;
+      for (const l of due) {
+        // график кончился давно — прошедшие дни не заводятся
+        for (let k = Math.max(1, Math.ceil((now - l.e) / DAY)); l.s + k * DAY < until + 7 * DAY; k++) {
+          ins.run(l.id, new Date(l.s + k * DAY).toISOString(), new Date(l.e + k * DAY).toISOString()); added++;
+        }
+      }
+      const installers = due.map((l) => l.id);
+      deps.logEvent(ctx, { action: 'wfm_shifts_extended', summary: `График смен продлён: инсталляторов ${installers.length}, смен ${added}.`, data: { installers, added } });
+      return { added, installers };
+    });
+  }
   /** 14.12: свободные ONT на руках — без заказа и без резерва под другой наряд (уже зарезервированное под наряды не считается) */
   function onHandsOnt(inst: string) {
     return (db.prepare(`SELECT count(*) n FROM terminals WHERE installer_id = ? AND status = 'issued' AND kind = 'ONT' AND order_id IS NULL AND reserved_wo IS NULL`).get(inst) as { n: number }).n;
   }
   function dayShiftMin(inst: string, dayIso: string) {
     const d0 = LOCAL_DAY(dayIso).getTime(), d1 = d0 + 86_400_000;
-    return shiftsOf(inst).filter((s) => s.type === 'shift' || s.type === 'duty')
+    return shiftsAround(inst, d0, d1).filter((s) => s.type === 'shift' || s.type === 'duty')
       .reduce((a, s) => a + Math.max(0, Math.min(Date.parse(s.end_at), d1) - Math.max(Date.parse(s.start_at), d0)) / 60_000, 0);
   }
   function weekCount(inst: string) {
@@ -223,7 +255,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
     return busyOf(inst).filter(([s]) => s >= d0 && s < d1).reduce((a, [s, e]) => a + (e - s) / 60_000, 0);
   }
   function freeAt(inst: string, start: number, end: number, excludeWorkId?: string) {
-    const sh = shiftsOf(inst);
+    const sh = shiftsAround(inst, start, end);
     const working = sh.some((s) => (s.type === 'shift' || s.type === 'duty') && Date.parse(s.start_at) <= start && Date.parse(s.end_at) >= end);
     const absent = sh.some((s) => !['shift', 'duty'].includes(s.type) && overlap(Date.parse(s.start_at), Date.parse(s.end_at), start, end));
     if (!working || absent) return false;
@@ -2057,7 +2089,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
   }
 
   return { hooks, installReady, shiftAct, crewAct, setAvailability, noShowOf, createWorkOrder, autoAssign, searchTimeSlot, tmfSearchTimeSlot, act, complete, lead, view, myDay, board, listWorkOrders, materialsOf, specs,
-    tmfWorkOrder, tmfAppointment, receiveMaterials, returnMaterials, creditMaterials, resolveException, sweepJeopardy, optimizeDay, firmDay, planSweep, expireHolds, dispatchMode, setDispatchMode, zoneRadii, setZoneRadius, planInfo, smartRank, shadowStats, apiCreateWorkOrder, apiCancelWorkOrder, apiBookAppointment, apiPatchAppointment,
+    tmfWorkOrder, tmfAppointment, receiveMaterials, returnMaterials, creditMaterials, resolveException, sweepJeopardy, optimizeDay, firmDay, planSweep, extendShifts, expireHolds, dispatchMode, setDispatchMode, zoneRadii, setZoneRadius, planInfo, smartRank, shadowStats, apiCreateWorkOrder, apiCancelWorkOrder, apiBookAppointment, apiPatchAppointment,
     ownWork: (woId: string, installerId: string) => ownWork(woId, installerId).wo.id, q };
 }
 export type Wfm = ReturnType<typeof createWfm>;
