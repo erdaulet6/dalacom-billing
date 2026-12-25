@@ -36,6 +36,9 @@ if (!existsSync(join(OSS, "node_modules"))) {
 run("bss", ROOT, ["--import", "tsx", "src/server.ts"], { PORT: process.env.PORT ?? "8787" });
 if (await busy(8790)) console.log("[stand] порт 8790 уже занят — демо-стенд уже запущен.");
 else run("stand", ROOT, ["--import", "tsx", "scripts/stand.ts"], { PORT: process.env.PORT ?? "8787" });
-console.log("Портал: http://localhost:8787 (консоль admin — пароль из ADMIN_PASSWORD или data/admin-password.txt, приложение /app/) · демо-стенд, три экрана: http://localhost:8790 · техучёт: http://localhost:4000");
+// 24.12: the app alone on its own address — as the mobile subdomain on the server (deploy/plesk/mobile.mjs)
+if (await busy(8791)) console.log("[mobile] порт 8791 уже занят — приложение уже запущено.");
+else run("mobile", ROOT, ["--import", "tsx", "scripts/stand.ts"], { PORT: process.env.PORT ?? "8787", STAND_PORT: "8791", STAND_HOME: "/app/" });
+console.log("Портал: http://localhost:8787 (консоль admin — пароль из ADMIN_PASSWORD или data/admin-password.txt, приложение /app/) · демо-стенд, три экрана: http://localhost:8790 · приложение одним телефоном: http://localhost:8791 · техучёт: http://localhost:4000");
 const stop = () => { for (const k of kids) k.kill(); process.exit(0); };
 process.on("SIGINT", stop); process.on("SIGTERM", stop);

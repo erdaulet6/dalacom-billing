@@ -16,5 +16,6 @@ import "./ops.css";
 import "./theme.css";
 import "./redesign.css";
 import "./crm.css";
+import "./mobile.css";
 
 createRoot(document.getElementById("root")!).render(<App />);

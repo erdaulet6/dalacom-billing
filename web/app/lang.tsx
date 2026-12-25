@@ -1,21 +1,7 @@
-/** language picker (first launch, Kazakh first) and the ҚАЗ / РУС switch */
+/** the ҚАЗ / РУС switch: the app opens in Kazakh at once, without asking (the user, 24.12.2026) */
 import { useEffect, useState } from "react";
-import { Emblem } from "../icons.tsx";
-import { lang, langChosen, setLang, type Lang } from "./i18n.ts";
+import { lang, setLang, type Lang } from "./i18n.ts";
 
-/** first launch: Kazakh first, then Russian; the choice stays on the phone and can be changed in the header */
-export function LangPick() {
-  const [open, setOpen] = useState(!langChosen());
-  if (!open) return null;
-  const pick = (l: Lang) => { setLang(l); setOpen(false); };
-  return (
-    <div className="lang" translate="no" role="dialog" aria-label="Тілді таңдаңыз / Выберите язык">
-      <div className="lang__p"><Emblem className="lang__e" /><h2>Тілді таңдаңыз</h2><p>Выберите язык</p>
-        <button className="b" onClick={() => pick("kk")}>Қазақша</button>
-        <button className="b b--ghost2" onClick={() => pick("ru")}>Русский</button></div>
-    </div>
-  );
-}
 /** the current language, re-rendered when it changes in place (setLang no longer reloads the page) */
 export function useLang() {
   const [l, setL] = useState<Lang>(lang());

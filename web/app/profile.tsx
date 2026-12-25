@@ -58,7 +58,7 @@ export function ProfileMenu({ onLogout, onInbox, onConnect, tracker }: { onLogou
           {item(onInbox ?? "inbox", "bell", "Уведомления")}
           {item("notify", "edit", "Настройки уведомлений")}
           {item("profile", "users", "Профиль")}
-          {item("security", "lock", "Вход и безопасность", me?.identity?.passkeys ? <span className="pm__hint">Face ID</span> : undefined)}
+          {item("security", "lock", "Вход и безопасность", <span className="pm__hint" translate="no">Face ID</span>)}
         </div>
         <div className="pm__g">
           <div className="pm__i pm__i--static"><Icon name="globe" /><span className="pm__l">Язык</span>

@@ -61,13 +61,13 @@ const PAGES: [string, string][] = [
   await p.screenshot({ path: join(OUT, "00-intro.png") });
   const gone = await stopped(8000) && await p.locator("canvas").count() === 0;
   ok(on && gone && await p.locator(".sb__brand .brand__wm").first().isVisible(), "интро DALACOM после входа: логотип собирается и уходит в меню, консоль открыта");
-  await p.getByRole("button", { name: "Профиль" }).click();
+  await p.getByRole("link", { name: "Личный кабинет" }).click();
   await p.getByRole("button", { name: "Выйти" }).click();
   await enter();
   await playing();
   await p.keyboard.press("Escape");
   ok(await stopped(1000), "интро: Esc пропускает");
-  await p.getByRole("button", { name: "Профиль" }).click();
+  await p.getByRole("link", { name: "Личный кабинет" }).click();
   await p.getByRole("button", { name: "Выйти" }).click();
   await enter();
   await playing();
@@ -184,8 +184,7 @@ async function smsConfirm(p: any, phone: string) {
   ok(await p.getByText("Подключение доступно").waitFor({ timeout: 8000 }).then(() => true, () => false), "приложение: дом без ONT — «Подключение доступно», приедет инсталлятор");
   await p.screenshot({ path: join(OUT, "app-0-map.png") });
   await p.getByRole("button", { name: "Выбрать этот дом" }).click();
-  ok(await p.locator(".pc").isVisible() && await p.locator(".acard", { hasText: "Победы, 12" }).isVisible() && await p.locator(".acard .mm--3d .dmap").waitFor({ timeout: 3000 }).then(() => true, () => false), "приложение: шаг «Ваш тариф» — адрес, дом на карте села и карточка тарифа");
-  await p.locator(".cx__more").click();
+  ok(await p.locator(".spd__c").count() >= 3 && await p.locator(".cx__dk").isVisible() && await p.locator(".acard", { hasText: "Победы, 12" }).isVisible() && await p.locator(".acard .mm--3d .dmap").waitFor({ timeout: 3000 }).then(() => true, () => false), "приложение: шаг «Ваш тариф» — адрес, дом на карте села и сразу выбор из всех тарифов");
   const cards = (await p.locator(".spd__c").allInnerTexts()).join(" ").replace(/\s/g, "");
   ok(/100Мбит\/с/.test(cards) && /300Мбит\/с/.test(cards) && /500Мбит\/с/.test(cards) && !/₸/.test(cards), "приложение: карточки Dalacom 100 / 300 / 500 — только скорость, без цен");
   // 17.12: the cards come from the catalog (every internet tariff on sale), so a card is picked by its name, not by its place
@@ -208,7 +207,7 @@ async function smsConfirm(p: any, phone: string) {
   await simsTo(0);
   ok(await p.locator(".simst__v", { hasText: "Получить SIM-карту" }).isVisible(), "приложение: 0 SIM — «Получить SIM-карту»");
   await p.locator(".tvopt").click();
-  ok((await p.locator(".bld__sum").innerText()).includes("Dalacom 300") && await p.locator(".pc", { hasText: "ТВ+" }).waitFor({ timeout: 4000 }).then(() => true, () => false), "приложение: помощник собрал Dalacom 300 + ТВ+, карточка тарифа обновилась");
+  ok((await p.locator(".bld__sum").innerText()).includes("Dalacom 300") && await p.locator(".cx__dk", { hasText: "Dalacom 300" }).waitFor({ timeout: 4000 }).then(() => true, () => false), "приложение: помощник собрал Dalacom 300 + ТВ+, тариф и цена — над кнопкой");
   await p.screenshot({ path: join(OUT, "app-1-tariff.png") });
   await p.getByRole("button", { name: /Выбрать время/ }).click();
   await p.locator(".cal__d").first().waitFor({ timeout: 8000 });
@@ -217,6 +216,8 @@ async function smsConfirm(p: any, phone: string) {
   await p.locator(".cal__d:not([disabled])").nth(2).click();
   ok(await p.locator(".cal__d:not([disabled])").count() >= 10, "приложение: календарь визита на две недели");
   await p.locator(".slot:not(.slot--off)").first().click();
+  ok(await p.locator(".cx__dock .cx__go:not([disabled])").waitFor({ timeout: 8000 }).then(() => true, () => false) && await p.locator(".slot").count() === 3 && await p.locator(".slot.on").count() === 1, "приложение: время выбрано — остались три свободных интервала");
+  ok(await p.evaluate(() => { const b = document.querySelector(".cx__dock .cx__go")!.getBoundingClientRect(), ph = document.querySelector(".phone")!.getBoundingClientRect(); return b.top > ph.top && b.bottom <= Math.min(ph.bottom, innerHeight) + 1; }), "приложение: «К оформлению» видна сразу, без прокрутки");
   await p.screenshot({ path: join(OUT, "app-2-visit.png") });
   await p.getByRole("button", { name: "К оформлению" }).click();
   ok((await p.locator(".rv__r").count()) === 3 && (await p.locator(".cxh__n").innerText()) === "4 из 4", "приложение: «Проверьте заявку» — адрес, тариф и время с «Изменить»");
@@ -369,13 +370,12 @@ async function smsConfirm(p: any, phone: string) {
   await a.context().close();
 }
 
-// languages: the app starts in Kazakh, the subscriber picks the language on the first launch and can switch it
+// languages: the app starts in Kazakh, without asking for the language; the subscriber can switch it
 {
   const p = await page(390, 844, false, null, null);
   await p.goto(`${s.base}/app/`, { waitUntil: "networkidle" });
-  ok(await p.getByText("Тілді таңдаңыз").waitFor({ timeout: 8000 }).then(() => true, () => false), "приложение: первый запуск — выбор языка, қазақша первым");
-  await p.getByRole("button", { name: "Қазақша" }).click();
-  ok(await p.getByRole("button", { name: "Мекенжайды тексеру" }).waitFor({ timeout: 8000 }).then(() => true, () => false) && await p.getByText("Басты бет").first().isVisible(), "приложение: казахская версия");
+  ok(await p.getByRole("button", { name: "Мекенжайды тексеру" }).waitFor({ timeout: 8000 }).then(() => true, () => false) && await p.getByText("Басты бет").first().isVisible(), "приложение: первый запуск — сразу по-казахски");
+  ok(await p.getByText("Тілді таңдаңыз").count() === 0, "приложение: при открытии язык не спрашивается");
   await p.screenshot({ path: join(OUT, "app-0-kk.png") });
   await p.getByRole("button", { name: "РУС" }).click();
   ok(await p.getByRole("button", { name: "Проверить адрес" }).waitFor({ timeout: 8000 }).then(() => true, () => false), "приложение: переключение ҚАЗ → РУС");
@@ -393,7 +393,7 @@ async function smsConfirm(p: any, phone: string) {
   await p.screenshot({ path: join(OUT, "map-1-house.png") });
   const [app] = await Promise.all([p.context().waitForEvent("page"), p.getByText("Подключить этот дом").click()]);
   await app.setViewportSize({ width: 390, height: 844 });
-  ok(await app.locator(".pc").first().waitFor({ timeout: 8000 }).then(() => true, () => false) && await app.locator(".acard", { hasText: "Победы, 11" }).isVisible(), "карта → приложение: адрес выбран, сразу «Ваш тариф»");
+  ok(await app.locator(".spd__c").first().waitFor({ timeout: 8000 }).then(() => true, () => false) && await app.locator(".acard", { hasText: "Победы, 11" }).isVisible(), "карта → приложение: адрес выбран, сразу «Ваш тариф»");
   await app.screenshot({ path: join(OUT, "map-2-app.png") });
   await p.context().close();
 }
@@ -427,14 +427,14 @@ async function smsConfirm(p: any, phone: string) {
   ok(await p.locator("form.login__form").waitFor({ timeout: 8000 }).then(() => true, () => false) && await p.locator(".login__card").count() === 0 && !(await p.getByText(/Демо-учётки/).isVisible()), "вход: только логин и пароль, демо-учёток на экране нет");
   await p.screenshot({ path: join(OUT, "staff-0-login.png") });
   await formIn("kassir", "demo");
-  await p.getByRole("button", { name: "Профиль" }).waitFor({ timeout: 8000 });
+  await p.getByRole("link", { name: "Личный кабинет" }).waitFor({ timeout: 8000 });
   await p.goto(`${s.base}/#/payments`, { waitUntil: "networkidle" });
   ok(await p.getByRole("button", { name: /Зарегистрировать платёж/ }).isVisible(), "кассир: кнопка «Зарегистрировать платёж» есть");
   await p.goto(`${s.base}/#/bills`, { waitUntil: "networkidle" });
   await p.getByText("Неопознанные платежи").first().waitFor({ timeout: 8000 });
   ok(!(await p.getByRole("button", { name: "Запустить цикл по всем счетам" }).isVisible()), "кассир: кнопки расчётного цикла нет");
-  await p.getByRole("button", { name: "Профиль" }).click();
-  ok(await p.getByRole("dialog", { name: "Мои права" }).getByText("Регистрация и сторно платежей").isVisible(), "кассир: «Мои права» по TMF672");
+  await p.getByRole("link", { name: "Личный кабинет" }).click();
+  ok(await p.locator(".prof").getByText("Регистрация и сторно платежей").waitFor({ timeout: 8000 }).then(() => true, () => false), "кассир: «Личный кабинет» — свои права по TMF672 (страница по аватару)");
   await p.screenshot({ path: join(OUT, "staff-1-my-rights.png") });
   // TMF672 action read: the cashier's menu holds only its sections; the masked IIN
   const menu = (await p.locator(".w-nav").textContent()) ?? "";
@@ -442,10 +442,10 @@ async function smsConfirm(p: any, phone: string) {
     "кассир: в меню только свои разделы (без обзора, заказов, OSS, УТО, сотрудников)");
   await p.goto(`${s.base}/#/staff`, { waitUntil: "networkidle" });
   ok(!(await p.getByText("Матрица прав").isVisible()), "кассир: раздел «Сотрудники и права» не открывается");
-  await p.getByRole("button", { name: "Профиль" }).click();
+  await p.getByRole("link", { name: "Личный кабинет" }).click();
   await p.getByRole("button", { name: "Выйти" }).click();
   await formIn("boss-bill", "demo");
-  await p.getByRole("button", { name: "Профиль" }).waitFor({ timeout: 8000 });
+  await p.getByRole("link", { name: "Личный кабинет" }).waitFor({ timeout: 8000 });
   const bossMenu = (await p.locator(".w-nav").textContent()) ?? "";
   ok(/Главная/.test(bossMenu) && !/Пользователи и роли/.test(bossMenu) && !/Уведомления/.test(bossMenu), "руководитель: дашборд и отчёты, без сотрудников и уведомлений");
   await p.goto(`${s.base}/#/overview`, { waitUntil: "networkidle" });
@@ -453,10 +453,10 @@ async function smsConfirm(p: any, phone: string) {
     && await p.getByText("Собираемость").isVisible() && await p.getByText("ARPU").isVisible() && await p.locator(".chart svg").count() === 1,
     "руководитель: дашборд — выручка, собираемость, ARPU, график по месяцам");
   await p.screenshot({ path: join(OUT, "dashboard-head.png"), fullPage: true });
-  await p.getByRole("button", { name: "Профиль" }).click();
+  await p.getByRole("link", { name: "Личный кабинет" }).click();
   await p.getByRole("button", { name: "Выйти" }).click();
   await formIn("admin", ADMIN_PW);
-  await p.getByRole("button", { name: "Профиль" }).waitFor({ timeout: 8000 });
+  await p.getByRole("link", { name: "Личный кабинет" }).waitFor({ timeout: 8000 });
   await p.goto(`${s.base}/#/staff`, { waitUntil: "networkidle" });
   ok(await p.getByText("Матрица прав").first().waitFor({ timeout: 8000 }).then(() => true, () => false), "администратор: матрица прав TMF672 по ролям");
   await p.getByRole("button", { name: "Проверить" }).click();
@@ -473,32 +473,32 @@ async function smsConfirm(p: any, phone: string) {
   ok(/Логин: testova\.a/.test(creds) && temp.length === 10 && creds.includes(`Сайт: ${s.base}/`), "администратор: новый сотрудник — логин, временный пароль и ссылка одним текстом");
   await p.screenshot({ path: join(OUT, "staff-3-new.png") });
   await p.getByRole("button", { name: "Готово" }).click();
-  await p.getByRole("button", { name: "Профиль" }).click();
+  await p.getByRole("link", { name: "Личный кабинет" }).click();
   await p.getByRole("button", { name: "Выйти" }).click();
   // the first sign-in with the temporary password asks for an own password, then the console opens
   await formIn("testova.a", temp);
   ok(await p.getByText(/придумайте свой пароль/).waitFor({ timeout: 8000 }).then(() => true, () => false), "временный пароль: сначала смена пароля");
   await p.getByLabel("Временный пароль").fill(temp); await p.getByLabel("Новый пароль", { exact: true }).fill("kassa-2027"); await p.getByLabel("Новый пароль ещё раз").fill("kassa-2027");
   await p.getByRole("button", { name: "Сохранить пароль" }).click();
-  ok(await p.getByRole("button", { name: "Профиль" }).waitFor({ timeout: 8000 }).then(() => true, () => false), "после смены пароля открывается консоль");
-  await p.getByRole("button", { name: "Профиль" }).click();
+  ok(await p.getByRole("link", { name: "Личный кабинет" }).waitFor({ timeout: 8000 }).then(() => true, () => false), "после смены пароля открывается консоль");
+  await p.getByRole("link", { name: "Личный кабинет" }).click();
   await p.getByRole("button", { name: "Выйти" }).click();
   ok(await p.locator("form.login__form").waitFor({ timeout: 8000 }).then(() => true, () => false), "выход: снова экран входа");
   // one portal: demo / demo sees billing, OSS tech accounting and УТО in one menu; the role switcher re-signs in
   await formIn("demo", "demo");
-  await p.getByRole("button", { name: "Профиль" }).waitFor({ timeout: 8000 });
+  await p.getByRole("link", { name: "Личный кабинет" }).waitFor({ timeout: 8000 });
   const demoMenu = (await p.locator(".w-nav").textContent()) ?? "";
   ok(/Лицевые счета/.test(demoMenu) && /Диспетчерская/.test(demoMenu) && /Сеть/.test(demoMenu) && !/Мой день/.test(demoMenu) && /Оборудование/.test(demoMenu), "портал demo/demo: биллинг, OSS и УТО в одном меню; «Мой день» инсталлятора — только в его приложении (15.12)");
   await p.goto(`${s.base}/#/uto`, { waitUntil: "networkidle" });
   ok(await p.locator("iframe.tech__f, .tech .empty, .tech").first().waitFor({ timeout: 8000 }).then(() => true, () => false), "портал: раздел УТО открывается внутри сайта (модуль техучёта или честное сообщение)");
   await p.screenshot({ path: join(OUT, "portal-1-uto.png") });
-  await p.getByRole("button", { name: "Профиль" }).click();
+  await p.getByRole("link", { name: "Личный кабинет" }).click();
   await p.getByRole("button", { name: "Выйти" }).click();
   await formIn("sklad", "demo");
   await p.waitForFunction(() => /Кладовщик/.test(document.querySelector(".umenu")?.textContent ?? ""), null, { timeout: 8000 });
   const skladMenu = (await p.locator(".w-nav").textContent()) ?? "";
   ok(/Оборудование/.test(skladMenu) && !/Лицевые счета/.test(skladMenu) && !/Диспетчерская/.test(skladMenu) && !/Мой день/.test(skladMenu), "кладовщик видит только УТО");
-  await p.getByRole("button", { name: "Профиль" }).click();
+  await p.getByRole("link", { name: "Личный кабинет" }).click();
   await p.getByRole("button", { name: "Выйти" }).click();
   await p.context().close();
 }

@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { Icon } from "../icons.tsx";
 import { SmsBanner } from "./smsbanner.tsx";
 import { api, D, dd, fmtPhone } from "./shared.tsx";
+import { EgovCheck } from "./egov.tsx";
 import { LoadError, SkeletonBlock, SkeletonCard, SkeletonList } from "./skeleton.tsx";
 
 /* the device token after a second factor and the mark «on this phone there is a passkey». Not "dalacom-…": main.tsx clears those on a new build */
@@ -104,7 +105,7 @@ export function Security({ onPhoneChanged }: { onPhoneChanged?: () => void }) {
   const keys = (me.credential ?? []).filter((c: any) => c.tokenType === "webauthn-public-key" && c.state === "active");
   const phone = me.contactMedium?.[0]?.characteristic?.phoneNumber;
   return (
-    <div className="sec">
+    <div className="secp">
       <h3 className="pm-h">Быстрый вход</h3>
       <p className="muted small">Face ID, Touch ID или PIN телефона. Биометрия остаётся на устройстве — DALACOM её не получает и не хранит.</p>
       {keys.length > 0 && <ul className="pm-list">{keys.map((k: any) => <li key={k.id}><div className="pm-list__h"><b>{k.name}</b>
@@ -112,6 +113,8 @@ export function Security({ onPhoneChanged }: { onPhoneChanged?: () => void }) {
         <div className="muted small">добавлен {dd(String(k.creationDate).slice(0, 10))}</div></li>)}</ul>}
       {passkeySupported() ? <button className="b b--soft" disabled={busy} onClick={() => run(addPasskey)}>{keys.length ? "Добавить ещё устройство" : "Включить вход по Face ID / Touch ID"}</button>
         : <p className="muted small">На этом устройстве ключи доступа недоступны.</p>}
+
+      {me.egov && <EgovCheck />}
 
       <h3 className="pm-h">Номер для входа</h3>
       <div className="pm-list__h"><b translate="no">{phone ? fmtPhone(phone) : ""}</b>{!chg && <button className="lg__link lg__link--sm" onClick={() => setChg({ newPhone: "+7 ", oldCode: "", newCode: "" })}>Сменить номер</button>}</div>
@@ -145,9 +148,12 @@ export function Security({ onPhoneChanged }: { onPhoneChanged?: () => void }) {
   );
 }
 
-/** after a connection or a registration: offer the quick sign-in once */
+/** «Не сейчас» is kept until the next sign-in by SMS; the settings («Вход и безопасность») always have the switch */
+const LATER_KEY = "dlc-passkey-later";
+export const askQuickLogin = () => ls.set(LATER_KEY, null);
+/** on entering the cabinet (the user, 24.12): offer the quick sign-in */
 export function QuickLoginOffer() {
-  const [st, setSt] = useState<"idle" | "busy" | "on" | "skip">(hasLocalPasskey() || !passkeySupported() ? "skip" : "idle");
+  const [st, setSt] = useState<"idle" | "busy" | "on" | "skip">(hasLocalPasskey() || !passkeySupported() || ls.get(LATER_KEY) ? "skip" : "idle");
   const [err, setErr] = useState<string>();
   if (st === "skip") return null;
   if (st === "on") return <div className="login-intro"><span className="login-intro__ic"><Icon name="check" /></span><div><b>Быстрый вход включён</b><p>В следующий раз войдёте по Face ID / Touch ID без SMS.</p></div></div>;
@@ -156,8 +162,8 @@ export function QuickLoginOffer() {
       <b>Входить по Face ID / Touch ID?</b>
       <p>Без кода из SMS. Биометрия остаётся на телефоне — DALACOM её не получает.</p>
       {err && <div className="err">{err}</div>}
-      <button type="button" className="b b--sm" disabled={st === "busy"} onClick={async () => { setSt("busy"); setErr(undefined); try { await addPasskey(); setSt("on"); } catch (e: any) { setErr(e.message); setSt("idle"); } }}>Включить</button>{" "}
-      <button type="button" className="lg__link lg__link--sm" onClick={() => setSt("skip")}>Не сейчас</button>
+      <div className="login-intro__a"><button type="button" className="b b--sm" disabled={st === "busy"} onClick={async () => { setSt("busy"); setErr(undefined); try { await addPasskey(); setSt("on"); } catch (e: any) { setErr(e.message); setSt("idle"); } }}>Включить</button>
+      <button type="button" className="lg__link lg__link--sm" onClick={() => { ls.set(LATER_KEY, "1"); setSt("skip"); }}>Не сейчас</button></div>
     </div></div>
   );
 }

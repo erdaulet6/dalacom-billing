@@ -1,0 +1,66 @@
+/* ═════ Консоль в мобильном браузере (просьба пользователя 24.12.2026: «адаптируй под мобильный браузер»).
+   Подключается последним (web/main.tsx): только правила для узкого экрана, широкий экран не меняется. ═════ */
+
+/* кнопка меню: на телефоне — «☰» / «✕» вместо стрелок сворачивания */
+.sb__burger { display: none; }
+@media (max-width: 900px) {
+  /* меню: логотип слева, кнопка меню справа, пункты и поиск — во всю ширину экрана */
+  .w-nav.sb, .w-nav.sb.is-col { align-items: stretch; }
+  .w-nav.sb > * { align-self: stretch; width: auto; max-width: none; }
+  .sb__top, .sb.is-col .sb__top { justify-content: space-between; width: 100%; }
+  .w-nav.sb .sb__col { width: 44px; height: 44px; color: var(--c-ink); }
+  .w-nav.sb .sb__col > .ico { display: none; }
+  .w-nav.sb .sb__col .sb__burger { display: grid; place-items: center; }
+  .w-nav.sb .sb__col .sb__burger .ico { width: 24px; height: 24px; transform: none !important; }
+  .sb__q kbd { display: none; }
+
+  /* открытое меню — панель справа поверх страницы, как на сайте auyltelecom.kz (просьба пользователя 24.12.2026):
+     сверху логотип и ✕, страница за панелью затемнена; нажатие по затемнению закрывает меню */
+  .w-nav.sb.is-mob {
+    position: fixed; top: 0; right: 0; bottom: 0; left: auto; z-index: 60;
+    width: min(380px, 88vw); height: 100dvh; max-height: none;
+    padding: 12px 16px 24px; border: 0; background: #fff; box-shadow: -12px 0 40px rgba(10, 12, 30, .18);
+    overflow: hidden auto; overscroll-behavior: contain;
+    animation: sb-in .24s cubic-bezier(.2, .8, .2, 1);
+  }
+  .w-nav.sb.is-mob .sb__top { height: 56px; margin-bottom: 8px; }
+  .w-nav.sb.is-mob .sb__col { width: 48px; height: 48px; border-radius: 14px; background: #F2F3F7; }
+  .w-nav.sb.is-mob .sb__list { gap: 2px; }
+  .w-nav.sb.is-mob .sb__h { min-height: 48px; font-size: 16px; }
+  .w-nav.sb.is-mob .sb__sub a { min-height: 44px; font-size: 15px; }
+  /* полоса меню ушла в панель — страница не подпрыгивает на её высоту */
+  .shell:has(> .w-nav.sb.is-mob) { padding-top: 57px; }
+  .sb__scrim { position: fixed; inset: 0; z-index: 55; background: rgba(12, 14, 32, .45); animation: sb-fade .24s ease-out; }
+  @keyframes sb-in { from { transform: translateX(100%); } }
+  @keyframes sb-fade { from { opacity: 0; } }
+}
+@media (max-width: 900px) and (prefers-reduced-motion: reduce) { .w-nav.sb.is-mob, .sb__scrim { animation: none; } }
+
+@media (max-width: 640px) {
+  /* поля страницы: экран узкий, отступы по 16 px */
+  .header__inner { padding: 0 16px; }
+  .top { padding: 20px 16px 4px; }
+  .top h1 { font-size: 24px !important; }
+  .page { padding: 14px 16px 40px; }
+  .card { padding: 16px; }
+  .hm2__c, .hm3 { padding: 18px 16px; border-radius: 16px; }
+
+  /* заголовок карточки со ссылкой справа: ссылка переносится под заголовок, а не вылезает за край */
+  .hm3__h { flex-wrap: wrap; gap: 6px 12px; }
+  .hm3__h h3 { font-size: 22px; }
+  .hm3__h .grow { display: none; }
+
+  /* большие числа карточек: сумма в одну строку, ссылка «Открыть счета» — под ней */
+  .hm2__big > b { font-size: 40px; }
+  .hm2__debt { flex-direction: column; align-items: flex-start; gap: 12px; }
+
+  /* «OSS не отвечает»: текст во всю ширину, «Повторить» — строкой ниже */
+  .hm3__warn { flex-wrap: wrap; font-size: 14.5px; }
+  .hm3__warn span { flex: 1 1 calc(100% - 40px); min-width: 0; }
+  .hm3__retry { margin-left: 36px; }
+
+  /* таблицы: строки не рвутся по словам, таблица листается вбок внутри карточки */
+  table.rows, table.matrix { display: block; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+  table.rows th, table.rows td, table.matrix th, table.matrix td { white-space: nowrap; }
+  table.rows td { height: 44px; }
+}

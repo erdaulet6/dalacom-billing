@@ -23,6 +23,8 @@
   --spring: cubic-bezier(.34, 1.36, .64, 1);          /* a soft overshoot, ≈ the lens spring */
   --spring-out: cubic-bezier(.22, 1, .36, 1);
   --ink: #111318;
+  /* the tab bar above the edge of the screen: 12 px, on an iPhone with the home indicator 22 px (34 − 12), as other apps do */
+  --nav-b: max(12px, calc(env(safe-area-inset-bottom) - 12px));
 }
 
 /* ── the ground: white space with a faint brand light under the glass (so the glass has something to bend) ── */
@@ -32,12 +34,14 @@
     radial-gradient(60% 34% at 0% 0%, rgba(150, 113, 246, .16), transparent 70%),
     radial-gradient(52% 30% at 100% 38%, rgba(91, 175, 249, .14), transparent 70%),
     radial-gradient(70% 34% at 20% 100%, rgba(221, 208, 255, .38), transparent 70%); }
+/* on a phone the page stretches past its ends and white shows there: the light fades out before both ends, so it has no cut edge */
+@media (max-width: 519px) { .phone::before { --t: min(160px, 20%); --e: min(520px, 50%); --fade: linear-gradient(180deg, transparent 0, rgba(0, 0, 0, .5) calc(var(--t) * .5), #000 var(--t), #000 calc(100% - var(--e)), rgba(0, 0, 0, .84) calc(100% - var(--e) * .75), rgba(0, 0, 0, .5) calc(100% - var(--e) * .5), rgba(0, 0, 0, .16) calc(100% - var(--e) * .25), rgba(0, 0, 0, .04) calc(100% - var(--e) * .12), transparent 100%); -webkit-mask-image: var(--fade); mask-image: var(--fade); } }
 body { background: #FFFFFF; }
 @media (min-width: 520px) { body { background: radial-gradient(120% 80% at 50% 0%, #F5F2FF 0%, #EAF6FF 55%, #DCE6F7 100%); } }
 
 /* ═══ GlassNavigation — the floating tab bar (subscriber and installer) ═══ */
 .tabbar, .ins__tabs {
-  left: 50%; bottom: calc(12px + env(safe-area-inset-bottom)); width: calc(100% - 32px); max-width: 398px; padding: 5px; border: 0; border-radius: 999px;
+  left: 50%; bottom: var(--nav-b); width: calc(100% - 32px); max-width: 398px; padding: 5px; border: 0; border-radius: 999px;
   background: var(--g-reg); -webkit-backdrop-filter: var(--g-reg-blur); backdrop-filter: var(--g-reg-blur);
   box-shadow: var(--g-edge), var(--g-hair), var(--g-drop); overflow: visible; }
 .tabbar::after, .ins__tabs::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 0;
@@ -53,6 +57,18 @@ body { background: #FFFFFF; }
   /* the installer app: its tab bar lives inside the screen (sticky), not in the phone frame — same 16 px on both sides */
   .ins > .tabbar { left: auto; right: auto; width: auto; max-width: none; margin: auto 16px 0; transform: none; }
 }
+/* the page scrolls down: the bar shrinks to its icons and leaves the screen to the content; up, at the top or a touch on it — full size
+   (glass.ts, html.nav-min). Only transform and opacity move, so nothing is laid out again while scrolling. */
+.tabbar { transform-origin: 50% 100%; transition: transform .32s var(--spring-out); }
+.tabbar button > span { transition: opacity .18s ease; }
+.tabbar button .ti { translate: 0 0; transition: transform .38s var(--spring), translate .32s var(--spring-out), scale .32s var(--spring-out); }
+.nav-min .tabbar { transform: translateX(-50%) scale(.76); }
+.nav-min .tabbar button > span { opacity: 0; }
+.nav-min .tabbar button .ti { translate: 0 8px; scale: 1.18; }
+@media (min-width: 520px) {
+  .nav-min .phone:not(.pt__phone) > .tabbar, .nav-min .ins > .tabbar { transform: scale(.76); }
+}
+@media (prefers-reduced-motion: reduce) { .tabbar, .tabbar button > span, .tabbar button .ti { transition: none; } }
 /* no SVG backdrop or no backdrop at all: a solid enough panel so the labels stay readable */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .tabbar, .ins__tabs { background: rgba(255, 255, 255, .94); }
@@ -183,13 +199,12 @@ html.g-scrolled .bar--home { position: sticky; top: 0; z-index: 4; background: r
 /* ═══ GlassModal / GlassBottomSheet — the world behind blurs in, the panel is thick glass; a pull down closes it (sheetdrag.ts) ═══ */
 .sheet { background: rgba(10, 16, 40, .22); -webkit-backdrop-filter: blur(10px) saturate(1.2); backdrop-filter: blur(10px) saturate(1.2); animation: gFade .3s ease both; }
 @keyframes gFade { from { background: rgba(10, 16, 40, 0); -webkit-backdrop-filter: blur(0); backdrop-filter: blur(0); } }
-.sheet__p, .ps__p, .pm-sheet, .pf2, .ios__sheet-p, .cxs, .lang__p {
+.sheet__p, .ps__p, .pm-sheet, .pf2, .ios__sheet-p, .cxs {
   background: var(--g-thick); -webkit-backdrop-filter: var(--g-thick-blur); backdrop-filter: var(--g-thick-blur);
   box-shadow: var(--g-edge), var(--g-hair), 0 -20px 60px -30px rgba(10, 31, 68, .45); animation: gUp .5s var(--spring-out) both; }
 @keyframes gUp { from { transform: translateY(40px); opacity: 0; } }
 .hsheet { background: rgba(255, 255, 255, .76); -webkit-backdrop-filter: var(--g-thick-blur); backdrop-filter: var(--g-thick-blur); box-shadow: var(--g-edge), var(--g-hair), 0 -16px 40px -22px rgba(10, 31, 68, .45); }
 .ps__grab, .hsheet__grip, .pf2__grip, .cxs__grip { background: rgba(60, 60, 67, .3); }
-.lang { background: rgba(10, 16, 40, .25); -webkit-backdrop-filter: blur(16px) saturate(1.3); backdrop-filter: blur(16px) saturate(1.3); }
 
 /* ═══ GlassFloatingButton — map controls and close buttons ═══ */
 .vm__zoom, .mapc__full, .geo, .hsheet__x, .ps__x, .pf2__x, .cxs__x, .scanner__x, .mp__x, .jf__x {
@@ -198,7 +213,7 @@ html.g-scrolled .bar--home { position: sticky; top: 0; z-index: 4; background: r
 .vm__zoom button { background: transparent !important; }
 
 /* ═══ notifications and toasts: thick glass ═══ */
-.smsb, .ia__toast, .hint, .ok-line, .err {
+.smsb, .ia__toast, .ok-line, .err {
   -webkit-backdrop-filter: var(--g-thick-blur); backdrop-filter: var(--g-thick-blur); box-shadow: var(--g-edge), var(--g-hair), 0 12px 30px -18px rgba(10, 31, 68, .4); }
 .smsb { background: rgba(255, 255, 255, .74); }
 
@@ -220,7 +235,7 @@ html.g-scrolled .bar--home { position: sticky; top: 0; z-index: 4; background: r
 
 @media (prefers-reduced-motion: reduce) {
   .b, .jrow, .spd__c, .tvopt, .opt, .seg > button, .cal__d { transition: none !important; }
-  .sheet, .sheet__p, .ps__p, .pm-sheet, .pf2, .cxs, .lang__p { animation: none !important; }
+  .sheet, .sheet__p, .ps__p, .pm-sheet, .pf2, .cxs { animation: none !important; }
 }
 
 /* the installer header: brand, «Монтаж» and ҚАЗ / РУС fit 360–430 */

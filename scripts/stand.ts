@@ -11,6 +11,10 @@
  *                   With it set, the stand listens on PORT (Plesk / Passenger give it), the Host header becomes the portal's host.
  *   STAND_PHONE2  — the origin of phone 2, e.g. https://crm.example.kz (another origin than the stand → its own sign-in).
  *                   Without it, the local trick localhost ↔ 127.0.0.1 stays. The page reads it from /stand-config.json.
+ *
+ * 24.12 — the same proxy gives the one-phone app its own address (the user: a subdomain with only the app, to add it to
+ * the home screen of a phone): STAND_HOME=/app/ — «/» leads to the app instead of the three columns.
+ *   locally: npm run start:all → http://localhost:8791 · on the server: deploy/plesk/mobile.mjs
  */
 import http from "node:http";
 import https from "node:https";
@@ -20,12 +24,19 @@ const PORT = Number(process.env.STAND_PORT ?? (TARGET_URL ? process.env.PORT ?? 
 const TARGET = TARGET_URL ?? new URL(`http://localhost:${Number(process.env.PORT ?? 8787)}`);
 const PHONE2 = (process.env.STAND_PHONE2 ?? "").replace(/\/+$/, "") || null;
 const lib = TARGET.protocol === "https:" ? https : http;
+const HOME = process.env.STAND_HOME ?? "";   // "/app/" — one phone, no stand
 
 http.createServer((req, res) => {
   let path = req.url ?? "/";
   if (path === "/stand-config.json") {
     res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
     res.end(JSON.stringify({ phone2: PHONE2 }));
+    return;
+  }
+  if (HOME && (path === "/" || path.startsWith("/?"))) {
+    // a redirect, not a rewrite: the app lives under /app/ (its manifest scope), so «Add to Home Screen» keeps that address
+    res.writeHead(302, { location: `${HOME}${path.slice(1)}`, "cache-control": "no-store" });
+    res.end();
     return;
   }
   if (path === "/" || path.startsWith("/?")) path = `/stand/${path.slice(1)}`;
@@ -40,4 +51,5 @@ http.createServer((req, res) => {
   });
   res.on("close", () => { if (!res.writableEnded) up.destroy(); });   // the live stream ends with the page
   req.pipe(up);
-}).listen(PORT, () => console.log(`Демо-стенд: порт ${PORT} (три экрана; портал ${TARGET.origin}${PHONE2 ? `; второй телефон — ${PHONE2}` : ""})`));
+}).listen(PORT, () => console.log(HOME ? `Приложение DALACOM (один телефон): порт ${PORT} → ${HOME} (портал ${TARGET.origin})`
+  : `Демо-стенд: порт ${PORT} (три экрана; портал ${TARGET.origin}${PHONE2 ? `; второй телефон — ${PHONE2}` : ""})`));

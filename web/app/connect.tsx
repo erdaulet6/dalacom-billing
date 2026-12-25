@@ -17,7 +17,7 @@ import { MiniMap } from "./installer.tsx";
 import { houseLabel, toLatLon, toXY, useVpts } from "./vmap.tsx";
 import { Map3D, type Map3DApi } from "./map3d.tsx";
 import { freeOnt } from "./portal.tsx";
-import { deviceToken, QuickLoginOffer, StepUp } from "./identity.tsx";
+import { deviceToken, StepUp } from "./identity.tsx";
 import { api, ApiError, appToken, goHome, D, TA, TMF, addDays, DayMon, dd, gridTariffs, defaultPlan, initials, MGEN, MONTHS, MONTHS_FULL, PhoneInput, planName, priceOf, QrSvg, slotLabel, speedOf, tg, tgm, tgp, toTop, uid, wdOf } from "./shared.tsx";
 import { OFFER_PDF, OfferScreen } from "./offer.tsx";
 import { ConnectionCard } from "./connection.tsx";
@@ -125,7 +125,6 @@ export function Connect({ onBack, onDone, onAccount, onInstaller, preAddr, preTa
   const [monthly, setMonthly] = useState<number>();               // the Helper total per month (tiyn), the server recomputes it
   const [firstMonth, setFirstMonth] = useState<number>();         // the first month (ТВ+ free for 30 days, the promotion)
   const [action, setAction] = useState<Promo>();                 // TMF671 promotion of a new connection (shown; the server writes it on the product)
-  const [editPlan, setEditPlan] = useState(false);                 // the Helper opened under the tariff card
   const pickPlan = (s: Sel) => { setTariff(s.offering); setSims(s.sims); setTv(s.tv); setXs(s.extras ?? {}); setMonths(s.months); setMonthly(s.totalMinor); setFirstMonth(s.firstMonthMinor); setAction(s.promo); };
   const priceNow = tariff ? monthly ?? priceOf(tariff) : 0;
   const payNow = tariff ? firstMonth ?? priceNow : 0;
@@ -351,15 +350,12 @@ export function Connect({ onBack, onDone, onAccount, onInstaller, preAddr, preTa
       {step === "tariff" && <div className="body cx__body">
         <AddrCard addr={addr} house={house} onChange={() => go("addr")} />
         <h1 className="cx__t">{TITLE.tariff}</h1>
-        {tariff ? <Appear><PlanCard t={tariff} price={priceNow} first={firstMonth} promo={action} sims={sims ?? 0} tv={!!tv} months={months} /></Appear>
-          : <SkeletonBlock label="Загружаем тариф"><SkeletonCard lines={5} action /></SkeletonBlock>}
-        <button type="button" className={`cx__more ${editPlan ? "on" : ""}`} aria-expanded={editPlan} onClick={() => setEditPlan(!editPlan)}>
-          <span>{editPlan ? "Свернуть" : "Изменить тариф, срок, SIM и ТВ+"}</span><Icon name="chev" /></button>
-        {/* the Helper is always mounted (it reports the catalog defaults to the card), shown under the card on «Изменить» */}
-        <div className={`cx__fold ${editPlan ? "cx__fold--on" : ""}`} inert={!editPlan}><div>
-          {allT.length > 0 && <Builder all={allT} initial={tariff?.id} initialMonths={months} initialSims={sims} initialTv={tv} initialExtras={xs} onChange={pickPlan} />}
-        </div></div>
-        <button className="b cx__go" disabled={!tariff} onClick={() => { setEditPlan(false); go("date"); }}>Выбрать время</button>
+        {allT.length > 0 ? <Builder all={allT} initial={tariff?.id} initialMonths={months} initialSims={sims} initialTv={tv} initialExtras={xs} onChange={pickPlan} />
+          : <SkeletonBlock label="Загружаем тарифы"><SkeletonCard lines={5} action /></SkeletonBlock>}
+        {tariff && <div className="cx__dock">
+          <p className="cx__dk"><b>{planName(tariff)}{extras ? <small> + <span>{extras}</span></small> : null}</b><span className="num" translate="no">{action ? tgm(action.monthMinor) : tgp(priceNow)}</span><span>/мес</span></p>
+          {action && <p className="cx__dn">{`первые ${action.months} месяца по акции, далее ${tgp(priceNow)}/мес`}</p>}
+          <button className="b cx__go" onClick={() => go("date")}>Выбрать время</button></div>}
       </div>}
 
       {step === "date" && <div className="body cx__body">
@@ -374,7 +370,7 @@ export function Connect({ onBack, onDone, onAccount, onInstaller, preAddr, preTa
         <h1 className="cx__t cx__t--top">{TITLE.contacts}</h1>
         <div className="rv">
           <div className="rv__r"><Icon name="pin" /><b>{shortAddr(addr.name)}</b><button type="button" className="rv__e" onClick={() => go("addr")}>Изменить</button></div>
-          <div className="rv__r"><Icon name="wifi" /><b>{planName(tariff)}<span className="rv__sub">{action ? `${tgm(action.monthMinor)}/мес` : `${tgp(priceNow)}/мес`}{extras ? ` · ${extras}` : ""}</span>{action && <span className="rv__sub">{`первые ${action.months} месяца по акции, далее ${tgp(priceNow)}/мес`}</span>}</b><button type="button" className="rv__e" onClick={() => { setEditPlan(true); go("tariff"); }}>Изменить</button></div>
+          <div className="rv__r"><Icon name="wifi" /><b>{planName(tariff)}<span className="rv__sub">{action ? `${tgm(action.monthMinor)}/мес` : `${tgp(priceNow)}/мес`}{extras ? ` · ${extras}` : ""}</span>{action && <span className="rv__sub">{`первые ${action.months} месяца по акции, далее ${tgp(priceNow)}/мес`}</span>}</b><button type="button" className="rv__e" onClick={() => go("tariff")}>Изменить</button></div>
           <div className="rv__r"><Icon name="calendar" /><b><DayMon iso={slot.validFor.startDateTime.slice(0, 10)} /><span className="rv__sub">{slotLabel(slot).replace("–", " – ")}</span></b><button type="button" className="rv__e" onClick={() => go("date")}>Изменить</button></div>
         </div>
         <PayType v={ptype} onChange={setPtype} />
@@ -464,27 +460,6 @@ function AddrCard({ addr, house, onChange }: { addr: any; house: string | null; 
 
 /** «Ваш тариф» (the mockup's second screen): the chosen offering as one card — speed, SIM cards, ТВ+, the monthly sum, the term.
  *  Everything from the catalog (TMF620) and the Helper; the server recomputes the sum at the order. */
-function PlanCard({ t, price, first, promo, sims, tv, months }: { t: any; price: number; first?: number; promo?: Promo; sims: number; tv: boolean; months: number }) {
-  const speed = t.speed ?? speedOf(t.profile);
-  return (
-    <div className="pc" aria-label={`Выбран тариф ${planName(t)}`}>
-      <div className="pc__h"><b className="pc__n">{planName(t)}</b><i className="pc__r" aria-hidden="true" /></div>
-      <ul className="pc__l">
-        {speed ? <li><Icon name="wifi" /><span>{speed} Мбит/с</span></li> : null}
-        {sims > 0 && <li><SimIcon /><span>{sims} SIM</span></li>}
-        {tv && <li><Icon name="tv" /><span>ТВ+</span></li>}
-      </ul>
-      {promo ? <>
-        <div className="pc__p"><b className="num">{tgm(promo.monthMinor)}</b><span>/мес</span></div>
-        <div className="pc__m">{`первые ${promo.months} месяца по акции, далее ${tgp(price)}/мес`}</div>
-      </> : <div className="pc__p"><b className="num">{tgp(price)}</b><span>/мес</span></div>}
-      <div className="pc__m">{months ? `Договор: ${yearsLabel(months / 12)}` : "Без договора, помесячно"}</div>
-      {first != null && first < (promo ? promo.monthMinor : price) && <div className="pc__f">Первый месяц — {tgm(first)}: ТВ+ бесплатно</div>}
-    </div>
-  );
-}
-const SimIcon = () => <svg className="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"><path d="M7 3h7.5L18 6.5V21H7Z" /><path d="M10 11.5h5v6h-5zM12.5 11.5v6M10 14.5h5" strokeWidth="1.4" /></svg>;
-
 type Geo = { lat: number; lon: number };
 /** prepaid (аванс) or postpaid (по счёту): the TMF666 accountType of the new ЛС — two segments and one line about the chosen one */
 function PayType({ v, onChange }: { v: "prepaid" | "postpaid"; onChange: (v: "prepaid" | "postpaid") => void }) {
@@ -610,6 +585,11 @@ export function DateStep({ addr, slot, from = "", onSlot, onNext, spec, next = "
   const [dayExact, setDayExact] = useState<Record<string, any[]>>({});
   const [failed, setFailed] = useState(false);                            // a failed ask: plain words and «Повторить»
   const [round, setRound] = useState(0);
+  const [allTimes, setAllTimes] = useState(false);                         // «Другое время»: the whole day again
+  const times = useRef<HTMLHeadingElement>(null);
+  const picked = slot?.validFor.startDateTime as string | undefined;
+  // the list got shorter: keep the chosen time on the screen, above the button
+  useEffect(() => { if (picked && !allTimes) times.current?.nextElementSibling?.scrollIntoView({ block: "nearest" }); }, [picked, allTimes]);
   useEffect(() => {                                                        // first ask: today from the search date, the nearest free day
     if (today) return;
     api("POST", TA.slots, { relatedPlace: placeRef(addr), ...work }).then((r) => {
@@ -645,6 +625,12 @@ export function DateStep({ addr, slot, from = "", onSlot, onNext, spec, next = "
   const canPrev = ym > today.slice(0, 7), canNext = nextYm(ym) <= last.slice(0, 7);
   const daySlots = (slots[date.slice(0, 7)] ?? []).filter((s) => s.validFor.startDateTime.startsWith(date));
   const go = (m: string) => { setYm(m); };
+  const same = (x: any) => slot?.validFor.startDateTime === x.validFor.startDateTime;
+  /** a time is picked → only it and its free neighbours stay (three in all), the rest open by «Другое время» */
+  const near = (list: any[]) => { const i = list.findIndex(same); if (allTimes || i < 0) return list; const from = Math.max(0, Math.min(i - 1, list.length - 3)); return list.slice(from, from + 3); };
+  const free = exact ? dayExact[date] ?? [] : daySlots, short = near(free);
+  const folded = short.length < free.length;
+  const take = (s: any) => { setAllTimes(false); onSlot(s); };
   const HOURS = Array.from({ length: 9 }, (_, k) => 9 + k);                 // the visit windows of a day, 09:00–18:00 (TMF646)
   const hh = (h: number) => `${String(h).padStart(2, "0")}:00`;
   return (
@@ -671,30 +657,34 @@ export function DateStep({ addr, slot, from = "", onSlot, onNext, spec, next = "
           onClick={() => { setDate(s.validFor.startDateTime.slice(0, 10)); onSlot(s); }}>{dd(s.validFor.startDateTime.slice(0, 10))}, {slotLabel(s)}</button>)}</div>}</div>}
       {holdErr && <div className="err" role="alert">{holdErr}</div>}
       {date ? <>
-        <h2 className="cx__h2"><DayMon iso={date} />{date.slice(0, 4) !== today.slice(0, 4) ? ` ${date.slice(0, 4)}` : ""}<span className="cx__h2s">{WDAY_FULL[wdOf(date)]}</span></h2>
+        <h2 className="cx__h2" ref={times}><DayMon iso={date} />{date.slice(0, 4) !== today.slice(0, 4) ? ` ${date.slice(0, 4)}` : ""}<span className="cx__h2s">{WDAY_FULL[wdOf(date)]}</span></h2>
         {exact ? <div className="slots" role="radiogroup" aria-label="Время визита">
           {!dayExact[date] && !failed && <SkeletonBlock label="Загружаем свободное время"><SkeletonSlots count={4} /></SkeletonBlock>}
-          {(dayExact[date] ?? []).map((s) => {
-            const on = slot?.validFor.startDateTime === s.validFor.startDateTime;
+          {short.map((s) => {
+            const on = same(s);
             return <label key={s.validFor.startDateTime} className={`slot ${on ? "on" : ""}`}>
-              <input type="radio" name="slot" checked={on} onChange={() => onSlot(s)} /><i aria-hidden="true" />
+              <input type="radio" name="slot" checked={on} onChange={() => take(s)} /><i aria-hidden="true" />
               <b>{s.validFor.startDateTime.slice(11, 16)} – {String(s.validFor.endDateTime ?? "").slice(11, 16)}</b>{s.relatedParty?.[0]?.name ? <span translate="no">{s.relatedParty[0].name}</span> : null}
               {s.recommended ? <><span className="slot__br" aria-hidden="true" /><span className="slot__recw"><em className="slot__rec">Рекомендуем</em></span></> : null}</label>;
           })}
         </div> : !slots[date.slice(0, 7)] ? <SkeletonBlock label="Загружаем свободное время"><SkeletonSlots count={4} /></SkeletonBlock> : <div className="slots" role="radiogroup" aria-label="Время визита">
           {HOURS.map((h) => {
-            const s = daySlots.find((x) => Number(x.validFor.startDateTime.slice(11, 13)) === h);
-            const on = !!s && slot?.validFor.startDateTime === s.validFor.startDateTime;
+            const s = short.find((x) => Number(x.validFor.startDateTime.slice(11, 13)) === h);
+            if (!s && folded) return null;
+            const on = !!s && same(s);
             return <label key={h} className={`slot ${on ? "on" : ""} ${s ? "" : "slot--off"}`}>
-              <input type="radio" name="slot" disabled={!s} checked={on} onChange={() => s && onSlot(s)} /><i aria-hidden="true" />
+              <input type="radio" name="slot" disabled={!s} checked={on} onChange={() => s && take(s)} /><i aria-hidden="true" />
               <b>{hh(h)} – {hh(h + 1)}</b>{!s && <span>все инсталляторы заняты</span>}</label>;
           })}
         </div>}
+        {folded && <button type="button" className="cx__other" onClick={() => setAllTimes(true)}>Другое время</button>}
         {(exact ? dayExact[date]?.length === 0 : !!slots[date.slice(0, 7)] && !daySlots.length) && <div className="empty">На этот день всё занято — выберите другой</div>}
       </> : <div className="hint">Выберите день визита в календаре</div>}
       <div className="hint"><Icon name="users" /> {exact ? "Точное время визита. Инсталлятора назначит система: свободного именно в это время, с лучшим баллом." : "Инсталлятора назначит система: свободного в это время и с лучшим рейтингом."}</div>
-      {slot && holding !== undefined && <div className="hint slotc__st" role="status" aria-live="polite">{holding ? <><Icon name="clock" /> Проверяем, что время свободно, и закрепляем инсталлятора…</> : <><Icon name="check" /> Время закреплено за вами до оформления заявки</>}</div>}
-      <button type="button" className="b cx__go" disabled={!slot || holding} onClick={onNext}>{next}</button>
+      {slot && <div className="cx__dock">
+        <p className="cx__dk" role="status" aria-live="polite">{holding ? <><Icon name="clock" /><span>Закрепляем время…</span></>
+          : <><Icon name="check" /><b><DayMon iso={slot.validFor.startDateTime.slice(0, 10)} /><span translate="no">, {slotLabel(slot)}</span></b></>}</p>
+        <button type="button" className="b cx__go" disabled={holding} onClick={onNext}>{next}</button></div>}
     </>
   );
 }
@@ -862,7 +852,6 @@ function Booked({ account, slot, onDone, onInstaller }: { account: string; slot:
       <div className="body">
         {o ? <Appear><ConnectionCard o={o} onPay={onDone} /></Appear> : <SkeletonBlock label="Загружаем заявку"><SkeletonCard lines={4} /></SkeletonBlock>}
         {o && !inst && <SkeletonBlock label="Назначаем инсталлятора"><SkeletonCard avatar lines={1} /></SkeletonBlock>}
-        <QuickLoginOffer />
         <button className="b" onClick={onDone}>Перейти в личный кабинет</button>
         <div className="hint">Абонплата начнёт считаться только со дня, когда интернет заработает. Лицевой счёт {account}.</div>
       </div>

@@ -72,6 +72,17 @@ Plesk → `stand.<домен>` → «Node.js»: тот же Application Root и 
 - Application Startup File: `deploy/plesk/stand.mjs`;
 - настройки — `deploy/plesk/stand.env`: `STAND_TARGET` = `https://crm.<домен>` (второй телефон открывается с этого же адреса).
 
+## 7а. Поддомен приложения: один телефон, без стенда
+
+Приложение абонента и инсталлятора на своём адресе, чтобы открыть его в Chrome или Safari на телефоне и добавить на экран «Домой».
+Своих данных нет, всё берёт у CRM; `/` ведёт на `/app/`. Локально — `npm run start:all` → `http://localhost:8791`.
+
+Plesk → новый поддомен (например `my.<домен>`), SSL Let's Encrypt (без https телефон не добавит приложение как отдельное) → «Node.js»:
+- Application Root: `/dalacom/deploy/plesk/mobile-app` — **своя папка**, не `/dalacom` (как у стенда: с общей папкой Passenger объединит приложения);
+- Document Root: `/dalacom/deploy/plesk/mobile-app/public`;
+- Application Startup File: `mobile.mjs`;
+- «Среда» → переменная `MOBILE_TARGET` = `https://crm.<домен>` (или файл `deploy/plesk/mobile.env`, см. `mobile.env.example`).
+
 ## 8. Настройки веб-сервера (обязательно)
 
 Живые обновления экранов (поток событий консоли и стенда) не должны буферизоваться, а приложение не должно засыпать.

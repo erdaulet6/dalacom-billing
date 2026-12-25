@@ -18,7 +18,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .ok { color: var(--ok); } .bad { color: var(--bad); }
 .ico { width: 20px; height: 20px; flex: 0 0 auto; }
 
-.phone { max-width: 430px; min-height: 100vh; margin: 0 auto; background: var(--bg); position: relative; display: flex; flex-direction: column; overflow: hidden; overflow: clip; }
+/* dvh, not vh: with the browser's address bar shown 100vh is taller than the visible screen, and the bottom of the map went under the tab bar */
+.phone { max-width: 430px; min-height: 100dvh; margin: 0 auto; background: var(--bg); position: relative; display: flex; flex-direction: column; overflow: hidden; overflow: clip; }
 @media (min-width: 520px) { .phone { min-height: 860px; border-radius: 36px; box-shadow: 0 30px 80px -30px rgba(10, 31, 68, .45), 0 0 0 10px #111318; } }
 .demo-bar { background: #111318; color: #A2A4AF; font-size: 11.5px; text-align: center; padding: 5px 8px; }
 .demo-bar a { color: #fff; }
@@ -490,10 +491,6 @@ a.ib { text-decoration: none; }
 .tpick { display: flex; gap: 8px; align-items: center; background: var(--tint); color: var(--brand-dark); border-radius: 12px; padding: 10px 12px; margin-top: 6px; font-size: 14px; }
 .tpick .ico { width: 18px; height: 18px; }
 /* language: first-launch picker and the ҚАЗ / РУС switch */
-.lang { position: fixed; inset: 0; z-index: 100; background: rgba(17, 19, 24, .55); display: grid; place-items: center; padding: 20px; backdrop-filter: blur(4px); }
-.lang__p { width: min(360px, 100%); background: #fff; border-radius: 24px; padding: 26px 22px 20px; display: flex; flex-direction: column; gap: 10px; text-align: center; box-shadow: 0 30px 60px -20px rgba(0, 0, 0, .4); }
-.lang__e { width: 48px; height: 48px; margin: 0 auto 4px; }
-.lang__p h2 { margin: 0; font: 700 22px var(--display); color: var(--ink); } .lang__p p { margin: 0 0 8px; color: var(--muted); }
 .lsw { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 2px; background: #fff; margin-right: 8px; }
 .lsw button { border: 0; background: transparent; border-radius: 999px; height: 30px; padding: 0 10px; font: 600 12.5px var(--font); color: var(--muted); }
 .lsw button.on { background: var(--brand); color: #fff; }

@@ -13,7 +13,6 @@ body { background: var(--bg); }
 .wm__t { font: 800 1em/1 var(--display); letter-spacing: -.005em; color: #0A1F44; }
 .brand .wm { font-size: 21px; }
 .brand--light .dm, .brand__g.dm { width: 26px; height: 26px; }
-.lang__e.dm { width: 64px; height: 64px; margin: 0 auto; }
 /* the end of the intro: a short glint along the fold of the D */
 .dm__glint { stroke-dasharray: 0 60; }
 html.dm-flash .bar .dm__glint { animation: dmGlint .7s ease-out both; }
@@ -520,26 +519,6 @@ input, textarea { caret-color: var(--emerald); }
 .acard__map .mm { margin: 0; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; }
 .rv__e { border: 0; background: transparent; padding: 8px 10px; border-radius: 10px; font: 600 15px var(--font); color: var(--cx-g); cursor: pointer; flex: none; }
 .rv__e:hover { background: var(--cx-soft); } .rv__e:active { background: #D6CFF5; }
-.pc { position: relative; padding: 18px 18px 16px; border-radius: 22px; background: #fff; box-shadow: 0 0 0 1.5px var(--cx-g), 0 14px 30px -20px rgba(108, 68, 217, .55); animation: popIn .3s var(--ease-out) both; }
-.pc__h { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.pc__n { font: 800 22px var(--display); color: var(--ink); }
-.pc__r { width: 24px; height: 24px; border-radius: 50%; background: var(--cx-g); box-shadow: inset 0 0 0 6px var(--cx-g), inset 0 0 0 12px #fff; flex: none; }
-.pc__l { list-style: none; margin: 14px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 18px; }
-.pc__l li { display: inline-flex; align-items: center; gap: 7px; font: 500 16px var(--font); color: var(--text); }
-.pc__l .ico { width: 20px; height: 20px; color: var(--cx-g); }
-.pc__p { margin-top: 16px; display: flex; align-items: baseline; gap: 4px; }
-.pc__p b { font: 800 30px var(--display); color: var(--ink); letter-spacing: -.01em; }
-.pc__p span { font-size: 16px; color: var(--muted); }
-.pc__m { margin-top: 2px; font-size: 14.5px; color: var(--muted); }
-.pc__f { margin-top: 12px; padding: 9px 12px; border-radius: 12px; background: var(--cx-soft); font-size: 14px; color: #5B38C4; font-weight: 600; }
-.cx__more { all: unset; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 48px; padding: 0 14px; border-radius: 14px; cursor: pointer;
-  font: 600 15px var(--font); color: var(--cx-g); background: #fff; box-shadow: inset 0 0 0 1px var(--cx-hair); transition: background-color .15s ease; }
-.cx__more:hover { background: #FAFAFC; } .cx__more:focus-visible { outline: 2px solid var(--cx-g); outline-offset: 2px; }
-.cx__more .ico { width: 18px; height: 18px; transform: rotate(90deg); transition: transform .3s var(--ease-out); }
-.cx__more.on .ico { transform: rotate(-90deg); }
-.cx__fold { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .4s var(--ease-drawer), opacity .25s ease, margin .4s var(--ease-drawer); margin-top: -14px; }
-.cx__fold > div { min-height: 0; overflow: hidden; }
-.cx__fold--on { grid-template-rows: 1fr; opacity: 1; margin-top: 0; }
 
 /* ── 3 · calendar and time rows ── */
 .cx .cal { border: 0; border-radius: 22px; padding: 14px 12px 12px; box-shadow: 0 0 0 1px var(--cx-hair), 0 8px 24px -18px rgba(10, 31, 68, .35); }
@@ -634,8 +613,8 @@ input, textarea { caret-color: var(--emerald); }
 .mm__pt circle:last-child { fill: var(--cx-g, #6C44D9); stroke: #fff; stroke-width: 1.2; }
 
 @media (prefers-reduced-motion: reduce) {
-  .cx__in, .cxs, .cxs__h, .pc, .gs, .cx .cal__d.on, .cxs__l { animation: none !important; }
-  .cxh__bar i::after, .cx__fold, .gs__pin svg, .gs__pin i, .cx__more .ico { transition: none !important; }
+  .cx__in, .cxs, .cxs__h, .gs, .cx .cal__d.on, .cxs__l { animation: none !important; }
+  .cxh__bar i::after, .gs__pin svg, .gs__pin i { transition: none !important; }
 }
 /* in the desktop phone frame (fixed height, the screen scrolls inside): the map step fits the frame, the point picker stays in it */
 @media (min-width: 520px) {
@@ -812,7 +791,7 @@ input, textarea { caret-color: var(--emerald); }
 .tabbar__ind { top: 6px; bottom: 6px; left: 6px; width: calc((100% - 12px) / 4); }
 .tabbar__ind::before { inset: 0; border-radius: 24px; background: #E1DBF6; }
 .tabbar button { padding: 8px 0 7px; }
-.view { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+.view { padding-bottom: calc(84px + var(--nav-b)); }
 @media (min-width: 520px) {
   .phone:not(.pt__phone) > .tabbar { position: absolute; left: 12px; right: 12px; bottom: 12px; width: auto; max-width: none; transform: none; margin: 0; }
   .phone:not(.pt__phone) > .view { padding-bottom: 92px; }
@@ -822,7 +801,7 @@ input, textarea { caret-color: var(--emerald); }
 .view:has(> .cab2) { background: #EFF0F4; }
 .view:has(> .mapscr) { padding-bottom: 0; }
 .mapscr { height: 100dvh; }
-.mapscr > .hsheet { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+.mapscr > .hsheet { padding-bottom: calc(84px + var(--nav-b)); }
 @media (min-width: 520px) { .phone:not(.pt__phone) > .view:has(> .mapscr) { padding-bottom: 0; } .mapscr { height: auto; } .mapscr > .hsheet { padding-bottom: 96px; } }
 
 /* the order in progress inside «Мои заказы» (moved from the cabinet screen, 10.12) */
@@ -1014,8 +993,10 @@ input, textarea { caret-color: var(--emerald); }
 .b.b--warn { background: #B8402B; color: #fff; }
 .b.b--warn:disabled { background: #D9C9C4; }
 
-/* app feel on a phone: the page itself never rubber-bands; sheets drag and spring back (sheetdrag.ts) */
-html, body { overscroll-behavior: none; }
+/* app feel on a phone: the page stretches at its ends and springs back, as in native apps (contain, not auto: no pull-to-refresh on Android).
+   The map, the installer's screens (white would show above their dark bar) and the screens under an open sheet stay still; sheets drag and spring back on their own (sheetdrag.ts) */
+html, body { overscroll-behavior: contain; }
+html:has(.mapscr, .cx--map, .sheet, .gs, .ofr, .ins__bar), html:has(.mapscr, .cx--map, .sheet, .gs, .ofr, .ins__bar) body { overscroll-behavior: none; }
 .mapscr { overscroll-behavior: none; }
 .hsheet { touch-action: none; will-change: transform; }
 .hsheet__grip, .sheet__p::before { cursor: grab; }
@@ -1141,7 +1122,6 @@ button.pm-doc { width: 100%; font: inherit; font-weight: 600; text-align: left; 
 .slotc__b { min-height: 40px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--line, #d9dee5); background: #fff; font: inherit; font-weight: 600; cursor: pointer; }
 .slotc__b:hover { border-color: var(--brand, #1f9d55); }
 .slotc__b:active { transform: scale(.98); }
-.slotc__st { margin-top: 10px; }
 
 /* 15.12: списки фактов в листах (аванс/постоплата, отключение) — столбиком, иконка + заголовок + текст; не .offl (его же стилизует glass.css как строку) */
 .ptl { list-style: none; margin: 4px 0 14px; padding: 0; display: grid; gap: 10px; }
@@ -1313,3 +1293,32 @@ button.pm-doc { width: 100%; font: inherit; font-weight: 600; text-align: left; 
 .xopt b { display: block; font: 700 16px/1.25 var(--display); color: #111318; }
 .xopt small { display: block; margin-top: 2px; font-size: 13.5px; color: #6B7080; }
 .svc__ok--wait { color: #B45309 !important; background: #FEF3C7 !important; }
+
+/* eGov QR in «Вход и безопасность» (egov.tsx) */
+.egov { display: flex; flex-direction: column; gap: 10px; }
+.egov .pm-h, .egov p { margin-bottom: 0; }
+.egov__q { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px; border: 1px solid var(--line); border-radius: 18px; background: #fff; text-align: center; }
+.egov__q p { margin: 0; } .egov__q .b { width: 100%; } .egov__st { font-weight: 600; }
+.egov__ok { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 18px; background: #fff; overflow-wrap: anywhere; }
+/* «Вход и безопасность» (identity.tsx): one column. Was .sec — the class of the section headings, a row, so the sheet fell apart */
+.secp { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.secp > p { margin: 0; } .secp .pm-h { margin: 12px 0 0; font: 700 17px/1.25 var(--display); color: var(--ink); } .secp > .pm-h:first-child { margin-top: 0; }
+.secp .egov .pm-h { margin-top: 12px; }
+
+/* the step's button stays at hand over the bottom edge, with what is chosen (tariff and its price, the time of the visit) */
+.cx__dock { position: sticky; bottom: 0; z-index: 5; margin: 0 -16px calc(-28px - env(safe-area-inset-bottom)); padding: 10px 16px calc(12px + env(safe-area-inset-bottom)); display: grid; gap: 8px;
+  background: rgba(255, 255, 255, .94); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); box-shadow: 0 -1px 0 rgba(17, 19, 24, .07), 0 -14px 30px -22px rgba(10, 31, 68, .5); }
+.cx__dock .cx__go { width: 100%; margin: 0; }
+.cx__dk { display: flex; align-items: baseline; gap: 6px; margin: 0; min-width: 0; font-size: 15px; color: var(--muted); }
+.cx__dk b { color: var(--ink); font-weight: 650; } .cx__dk b + .num { margin-left: auto; color: var(--ink); font-weight: 700; } .cx__dk .ico { width: 18px; height: 18px; align-self: center; color: var(--emerald); flex: none; }
+.cx__other { align-self: center; min-height: 44px; padding: 0 16px; border: 0; background: none; color: var(--emerald); font: 600 15px var(--font); cursor: pointer; }
+.cx .slots { scroll-margin: 90px 0 190px; }
+.sheet .cx__dock { margin: 0; padding: 10px 0 0; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; position: static; }
+
+/* a sheet is open: the tab bar steps aside. In the cabinet the sheet sits in a layer below the bar, which covered its last button */
+.phone:has(.sheet) .tabbar { opacity: 0; visibility: hidden; pointer-events: none; }
+.sheet { overscroll-behavior: contain; } .pm-sheet { max-height: 86dvh; overscroll-behavior: contain; padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+.cx__dk small { font-weight: 500; font-size: 14px; color: var(--muted); }
+.cx__dn { margin: -6px 0 0; font-size: 13px; color: var(--muted); }
+.login-intro__a { display: flex; align-items: center; gap: 16px; margin-top: 12px; } .login-intro__a .b { width: auto; min-width: 124px; padding: 0 20px; }
+.pm__seg.has-glens button.on { color: var(--emerald); }

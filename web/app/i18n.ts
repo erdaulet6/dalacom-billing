@@ -1,6 +1,6 @@
 /**
- * Kazakh / Russian for the subscriber app (and the installer app). Kazakh is the default; the subscriber picks the language
- * on the first launch and can switch it any time (the choice is kept on the phone).
+ * Kazakh / Russian for the subscriber app (and the installer app). Kazakh is the default; the app opens in it
+ * without asking, the ҚАЗ / РУС switch changes it any time (the choice is kept on the phone).
  * The UI is written in Russian; in Kazakh mode a translator rewrites the page text: whole texts by the dictionary, then known
  * phrases inside longer texts (template strings, server messages), then month and weekday words. Text the translator must not
  * touch (names, the language picker) carries translate="no".
@@ -13,13 +13,22 @@ export const lang = (): Lang => {
   if (q === "kk" || q === "ru") { try { localStorage.setItem(KEY, q); } catch { /* private mode */ } return q; }
   try { const v = localStorage.getItem(KEY); return v === "ru" ? "ru" : "kk"; } catch { return "kk"; }
 };
-/** the subscriber has chosen a language at least once */
-export const langChosen = () => { try { return !!localStorage.getItem(KEY) || new URLSearchParams(location.search).has("lang"); } catch { return true; } };
 /** switch the language in place: no reload — the screen, tabs, filters and open sheets stay where they are, only the text changes */
 export const setLang = (l: Lang) => { try { localStorage.setItem(KEY, l); } catch { /* private mode */ } apply(l); };
 
 /** Russian → Kazakh */
 const KK: Record<string, string> = {
+  "Другое время": "Басқа уақыт", "Закрепляем время…": "Уақытты бекітудеміз…",
+  // 24.12: подтверждение личности через eGov QR
+  "Личность": "Жеке басы", "Подтвердить через eGov": "eGov арқылы растау", "Готовим QR…": "QR дайындалуда…", "Проверить ещё раз": "Қайта тексеру",
+  "Подтвердите, что кабинет ваш, ключом ЭЦП в приложении eGov Mobile. Ключ остаётся в телефоне.": "Кабинеттің сіздікі екенін eGov Mobile қосымшасындағы ЭЦҚ кілтімен растаңыз. Кілт телефонда қалады.",
+  "Открыть eGov Mobile": "eGov Mobile ашу", "Показать QR для другого телефона": "Басқа телефонға арналған QR көрсету",
+  "Откройте eGov Mobile на телефоне → «eGov QR» и наведите камеру.": "Телефонда eGov Mobile → «eGov QR» ашып, камераны бағыттаңыз.",
+  "Ждём подтверждения…": "Растауды күтудеміз…", "QR отсканирован. Подтвердите в eGov Mobile.": "QR сканерленді. eGov Mobile-да растаңыз.",
+  "Данные из eGov получены": "eGov деректері алынды", "ИИН": "ЖСН", "Проверочный режим: данные не сохранены.": "Тексеру режимі: деректер сақталған жоқ.",
+  "Время вышло. Получите новый QR.": "Уақыт бітті. Жаңа QR алыңыз.", "Запрос отклонён в eGov Mobile.": "Сұрау eGov Mobile-да қабылданбады.",
+  "Сервис eGov QR не отвечает — попробуйте ещё раз": "eGov QR сервисі жауап бермейді — қайталап көріңіз", "Ответ eGov не подошёл — получите новый QR": "eGov жауабы сәйкес келмеді — жаңа QR алыңыз",
+  "Срок ЭЦП истёк — обновите ключ в eGov Mobile": "ЭЦҚ мерзімі өтті — кілтті eGov Mobile-да жаңартыңыз",
   // 14.12: склад УТО в приложении инсталлятора («Материалы»)
   "Анкерный зажим, шт": "Анкерлік қысқыш, дана", "Коннектор SC/APC, шт": "SC/APC коннекторы, дана", "Дроп-кабель, м": "Дроп-кабель, м", "Патч-корд SC/APC 1 м, шт": "SC/APC патч-корды 1 м, дана", "Оптическая розетка, шт": "Оптикалық розетка, дана",
   "Ждут подтверждения получения": "Алуды растауды күтуде",

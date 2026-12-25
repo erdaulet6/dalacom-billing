@@ -29,7 +29,6 @@ export function startSheetDrag() {
     if (!s || e.touches.length !== 1 || t.closest("input, textarea, select, [data-nodrag]")) { el = null; return; }
     el = s; on = false; dy = 0; y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; t0 = performance.now();
     scroller = scrollParent(t, s);
-    el.style.animation = "none";        // the entrance animation would fight the finger
   }, { passive: true });
 
   document.addEventListener("touchmove", (e) => {
@@ -40,6 +39,9 @@ export function startSheetDrag() {
       // inside a scrolled list the list scrolls first; the sheet moves only from its top edge pulling down
       if (scroller && (d < 0 || scroller.scrollTop > 0)) { el = null; return; }
       on = true; y0 = e.touches[0].clientY;
+      // the entrance animation would fight the finger. Only for a real drag: switching it off and on again on a plain tap replayed it,
+      // the sheet jumped down under the finger and the click missed the ✕
+      el.style.animation = "none";
     }
     e.preventDefault();
     dy = e.touches[0].clientY - y0;
@@ -50,7 +52,7 @@ export function startSheetDrag() {
     if (!el) return;
     const s = el, fast = dy > 0 && dy / Math.max(1, performance.now() - t0) > 0.6;
     el = null;
-    if (!on) { s.style.animation = ""; return; }
+    if (!on) return;
     on = false;
     const closeBtn = s.classList.contains("hsheet") ? s.querySelector<HTMLElement>(".hsheet__x") : null;
     const backdrop = s.classList.contains("sheet__p") ? s.parentElement : null;

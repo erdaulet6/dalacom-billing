@@ -12,6 +12,7 @@ import { type AppSession, endSessionById, openAppSession, sessionsOf } from "../
 import { consumeOtp, otpRow, sendOtp, verifyOtp } from "../domain/otp.ts";
 import { maskPhone, mustLoginPhone, nationalOf } from "../domain/phone.ts";
 import { smsGateway } from "../domain/sms.ts";
+import { egovOn, egovStatus, startEgov } from "../domain/egov.ts";
 import { journal } from "../domain/common.ts";
 import {
   accountsOfIdentity, changeLoginPhone, checkKnowledge, decideReview, deviceTrusted, endSessions, ensureIdentity, history, identityById,
@@ -120,8 +121,11 @@ export function identityRoutes(r: Router, h: H, appSessionOf: (req: Request) => 
     return { ...identityView(di), sessions: sessionsOf(di.id, s.tokenHash),
       history: all<any>("SELECT at, action, old_value, new_value, reason FROM di_history WHERE identity_id=? ORDER BY id DESC LIMIT 30", di.id)
         .map((x) => ({ ...x, old_value: x.action.startsWith("phone") || x.action.startsWith("contact") ? (x.old_value ? maskPhone(x.old_value) : null) : x.old_value, new_value: x.action.startsWith("phone") || x.action.startsWith("contact") ? (x.new_value ? maskPhone(x.new_value) : null) : x.new_value })),
-      stepUp: stepUpOn() };
+      stepUp: stepUpOn(), egov: egovOn(di.login_phone) };
   }));
+  /* ── eGov QR (проба, egov.ts): имя и ИИН из ЭЦП владельца кабинета; ничего не сохраняет и прав не даёт ── */
+  r.post("/app/identity/egov", h((req) => { const { di } = mine(req); return startEgov(di.id, di.login_phone); }));
+  r.get("/app/identity/egov/:id", h((req) => { const { di } = mine(req); return egovStatus(di.id, di.login_phone, String(req.params.id)); }));
   r.post("/app/identity/sessions/:sid/end", h((req) => tx(() => { const { di } = mine(req); const out = endSessionById(di.id, String(req.params.sid)); history(di.id, "session_ended", String(req.params.sid), null, "владелец завершил сеанс"); return out; })));
   r.post("/app/identity/sessions/end-others", h((req) => tx(() => { const { s, di } = mine(req); return { ended: endSessions(di.id, s.tokenHash, "владелец завершил другие сеансы") }; })));
   r.post("/app/identity/passkey/options", h((req) => { const { di } = mine(req); const pd = di.party_id && di.party_type ? partyDoc(di.party_type, di.party_id) : undefined; return registrationOptions(di.id, di.login_phone, partyName(pd), rpOf(req)); }));

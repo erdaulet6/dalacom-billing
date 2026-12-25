@@ -533,9 +533,18 @@ function Delta({ now, prev, kind = "rel", good = "up", vs }: { now: number | nul
 
 /** grouped bars: начислено vs получено by month — the mockup of the manager. Direct labels over the bars (the gold series is under 3:1 on white,
  *  so every bar carries its value), one axis, a recessive grid. A tap or Enter on a month selects it in the picker; hover/focus — the tooltip. */
+/** true while the screen is narrower than the query (phone); follows rotation and resizing */
+function useNarrow(q = "(max-width: 640px)") {
+  const [on, setOn] = useState(() => typeof matchMedia !== "undefined" && matchMedia(q).matches);
+  useEffect(() => { const mq = matchMedia(q); const f = () => setOn(mq.matches); f(); mq.addEventListener("change", f); return () => mq.removeEventListener("change", f); }, [q]);
+  return on;
+}
+
 function MoneyChart({ months, sel, onPick }: { months: any[]; sel?: string; onPick?: (p: string) => void }) {
   const [hi, setHi] = useState<number | null>(null);
-  const W = 720, H = 300, L = 78, R = 8, T = 26, B = 34;
+  // on a phone the picture is drawn narrower, so that its labels stay readable instead of shrinking with a 720-wide drawing
+  const narrow = useNarrow();
+  const W = narrow ? 380 : 720, H = narrow ? 260 : 300, L = narrow ? 64 : 78, R = 8, T = 26, B = 34;
   const max = Math.max(1, ...months.flatMap((m) => [m.revenue, m.received]));
   const step = niceStep(max / 100 / 4) * 100;
   const top = Math.ceil(max / step) * step;
@@ -2167,37 +2176,62 @@ function Login() {
   );
 }
 
+/** the avatar in the header opens «Личный кабинет» — a page of its own, not a popup (user's request 24.12.2026) */
 function UserMenu() {
   const a = useAuth();
-  const [open, setOpen] = useState(false);
-  const [pw, setPw] = useState(false);
-  useEffect(() => { const close = () => setOpen(false); window.addEventListener("hashchange", close); return () => window.removeEventListener("hashchange", close); }, []);
+  const here = useRoute().page === "profile";
   const u = a.user;
   if (!u) return <span className="opsw" title="ACCESS_CONTROL=off: изменения без входа (разработка)"><span className="opsw__ava">С</span>Система · без входа</span>;
   return (
     <div className="umenu">
-      {pw && <Modal title="Сменить пароль" onClose={() => setPw(false)}><PasswordForm onDone={() => { setPw(false); toast("Пароль изменён"); }} /></Modal>}
-      <button type="button" className="opsw" onClick={() => setOpen(!open)} aria-expanded={open} aria-label="Профиль">
+      <a className="opsw" href="#/profile" aria-label="Личный кабинет" aria-current={here ? "page" : undefined} title="Личный кабинет">
         <span className="opsw__ava">{u.name.slice(0, 1)}</span><span className="umenu__n"><b>{u.name}</b><span className="muted small">{u.role}</span></span>
-      </button>
-      {open && (
-        <div className="umenu__p card" role="dialog" aria-label="Мои права">
-          <div><b>{u.name}</b> · {u.role}</div>
-          <div className="small muted">Логин {u.login}</div>
-          <div className="row">{canSee("access") && <a className="btn sm" href="#/staff" onClick={() => setOpen(false)}>Сотрудники и права</a>}<button type="button" className="btn sm" onClick={() => { setOpen(false); setPw(true); }}>Сменить пароль</button><button type="button" className="btn sm" onClick={() => { setOpen(false); void signOut(); }}>Выйти</button></div>
-          <h4>Вижу</h4>
-          <ul className="umenu__l">
-            {u.readPermissions.filter((p) => p.function !== "personalData").map((p) => <li key={p.function}>{p.name}</li>)}
+      </a>
+    </div>
+  );
+}
+
+/** «Личный кабинет»: who I am, my password, what I see and what I may change (TMF672 rights of the signed-in staff member) */
+function Profile() {
+  const a = useAuth();
+  const [pw, setPw] = useState(false);
+  const u = a.user;
+  if (!u) return null;
+  const sees = u.readPermissions.filter((p) => p.function !== "personalData");
+  return (
+    <>
+      <Top title="Личный кабинет" sub="Данные вашей учётной записи" />
+      <div className="page prof">
+        {pw && <Modal title="Сменить пароль" onClose={() => setPw(false)}><PasswordForm onDone={() => { setPw(false); toast("Пароль изменён"); }} /></Modal>}
+        <div className="card prof__card">
+          <div className="prof__who"><span className="opsw__ava prof__ava" aria-hidden="true">{u.name.slice(0, 1)}</span><div><h3>{u.name}</h3><div className="muted">{u.role}</div></div></div>
+          <dl className="prof__dl">
+            <dt>Логин</dt><dd>{u.login}</dd>
+            <dt>Должность</dt><dd>{u.role}</dd>
+            <dt>Доступ</dt><dd>{u.permissions.length ? `меняет: ${u.permissions.length} ${u.permissions.length === 1 ? "раздел" : u.permissions.length < 5 ? "раздела" : "разделов"}` : "только просмотр"}</dd>
+          </dl>
+          <div className="row prof__acts">
+            <button type="button" className="btn pri" onClick={() => setPw(true)}><Icon name="lock" />Сменить пароль</button>
+            {canSee("access") && <a className="btn" href="#/staff"><Icon name="shieldu" />Сотрудники и права</a>}
+            <button type="button" className="btn" onClick={() => void signOut()}><Icon name="logout" />Выйти</button>
+          </div>
+        </div>
+        <div className="card prof__card">
+          <h3>Вижу</h3>
+          <ul className="prof__l">
+            {sees.map((p) => <li key={p.function}>{p.name}</li>)}
             <li className={u.reads.includes("personalData") ? "" : "muted"}>{u.reads.includes("personalData") ? "Персональные данные полностью" : "ИИН, телефон и e-mail — скрыты"}</li>
           </ul>
-          <h4>Меняю</h4>
-          <ul className="umenu__l">
+        </div>
+        <div className="card prof__card">
+          <h3>Меняю</h3>
+          <ul className="prof__l">
             {u.permissions.map((p) => <li key={p.function}>{p.name}</li>)}
             {!u.permissions.length && <li className="muted">Изменений нет — только просмотр</li>}
           </ul>
         </div>
-      )}
-    </div>
+      </div>
+    </>
   );
 }
 
@@ -3187,6 +3221,7 @@ const SECTIONS: { id: string; label: string; ic: string }[] = [
 /** page → [section, label in the menu]; the order here is the order inside a section */
 const PLACE: Record<string, [string, string]> = {
   overview: ["home", "Дашборд"],
+  profile: ["profile", "Личный кабинет"],   // the avatar in the header; not a menu item
   accounts: ["subs", "Лицевые счета"], tickets: ["subs", "Обращения"], notifications: ["subs", "Уведомления"],
   orders: ["orders", "Заказы и монтаж"], "oss-orders": ["orders", "Подключения"],
   tariffs: ["billing", "Тарифы и подписки"], bills: ["billing", "Счета и начисления"], payments: ["billing", "Платежи"], prepaid: ["billing", "Предоплатный баланс"],
@@ -3202,10 +3237,19 @@ const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(naviga
 type NavItem = (typeof NAV)[number];
 function SideNav({ nav, page }: { nav: NavItem[]; page: string }) {
   const [col, setCol] = useState(() => localStorage.getItem("dl-nav-col") === "1");
-  const [mob, setMob] = useState(false);   // a phone: the menu opens under the top strip
+  const [mob, setMob] = useState(false);   // a phone: the menu slides in from the left over the page (as on the site)
   const [q, setQ] = useState("");
   const search = useRef<HTMLInputElement>(null);
   useEffect(() => setMob(false), [page]);
+  // the open menu on a phone: the page under it does not scroll, Escape closes it
+  useEffect(() => {
+    if (!mob) return;
+    const h = document.documentElement, prev = h.style.overflow;
+    h.style.overflow = "hidden";
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") setMob(false); };
+    addEventListener("keydown", key);
+    return () => { h.style.overflow = prev; removeEventListener("keydown", key); };
+  }, [mob]);
   const items = useMemo(() => nav.map((n) => ({ ...n, sec: PLACE[n.id]?.[0] ?? "settings", label: PLACE[n.id]?.[1] ?? n.label }))
     .sort((a, b) => PLACE_ORDER.indexOf(a.id) - PLACE_ORDER.indexOf(b.id)), [nav]);
   const curSec = items.find((n) => n.id === page)?.sec;
@@ -3246,12 +3290,13 @@ function SideNav({ nav, page }: { nav: NavItem[]; page: string }) {
     );
   };
   return (
+    <>
     <nav className={`w-nav sb${col ? " is-col" : ""}${mob ? " is-mob" : ""}`} aria-label="Разделы">
       <div className="sb__top">
         <a className="brand sb__brand" href="#/" aria-label="DALACOM">
           <span id="brand-mark" className="brand__mark"><Wordmark className="brand__wm" /><Emblem className="brand__em" /></span>
         </a>
-        <button type="button" className="sb__col" onClick={() => (matchMedia("(max-width: 900px)").matches ? setMob(!mob) : setCol(!col))} aria-label={col ? "Развернуть меню" : "Свернуть меню"} aria-pressed={col} title={col ? "Развернуть меню" : "Свернуть меню"}><Icon name="lc-collapse" /></button>
+        <button type="button" className="sb__col" onClick={() => (matchMedia("(max-width: 900px)").matches ? setMob(!mob) : setCol(!col))} aria-label={col ? "Развернуть меню" : "Свернуть меню"} aria-pressed={col} title={col ? "Развернуть меню" : "Свернуть меню"}><Icon name="lc-collapse" /><span className="sb__burger" aria-hidden="true"><Icon name={mob ? "lc-x" : "lc-menu"} /></span></button>
       </div>
       <label className="sb__q">
         <Icon name="lc-search" />
@@ -3264,6 +3309,8 @@ function SideNav({ nav, page }: { nav: NavItem[]; page: string }) {
       {!groups.length && <p className="sb__none">Ничего не найдено</p>}
       {groups.some((s) => s.id === "settings") ? <ul className="sb__list sb__bottom">{groups.filter((s) => s.id === "settings").map(section)}</ul> : <div className="sb__spacer" />}
     </nav>
+    {mob && <div className="sb__scrim" onClick={() => setMob(false)} aria-hidden="true" />}
+    </>
   );
 }
 
@@ -3319,7 +3366,7 @@ function Console() {
     all.splice(net >= 0 ? net + 1 : lastOps >= 0 ? lastOps + 1 : all.findIndex((n) => n.id === "orders"), 0, ATLAS);
     return all.filter((n) => canSee(n.area));
   }, [a.user]);
-  const page = nav.some((n) => n.id === route.page) ? route.page : nav[0]?.id ?? "none";
+  const page = route.page === "profile" && a.user ? "profile" : nav.some((n) => n.id === route.page) ? route.page : nav[0]?.id ?? "none";
   const isTech = page in TECH_PAGE && page !== "oss-scheme";
   useEffect(() => { document.title = `${PLACE[page]?.[1] ?? nav.find((n) => n.id === page)?.label ?? "Нет разделов"} · DALACOM BSS/OSS`; }, [page]);
   const place = PLACE[page];
@@ -3353,6 +3400,7 @@ function Console() {
           {page === "tickets" && <Tickets tick={live.tick} />}
           {page === "tmf" && <Tmf />}
           {page === "staff" && <Staff tick={live.tick} />}
+          {page === "profile" && <Profile />}
           {page === "oss-scheme" && <VillageMap />}
           {(isTech || techRole()) && <TechHost key={auth.user?.login ?? "-"} page={isTech ? TECH_PAGE[page] : null} id={route.id} title={place?.[1] ?? nav.find((n) => n.id === page)?.label ?? "Техучёт"} />}
           {page === "none" && <div className="page"><Empty>У вашей роли нет разделов для просмотра — обратитесь к администратору</Empty></div>}

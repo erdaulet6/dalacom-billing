@@ -101,6 +101,9 @@ const hosts = new Map<HTMLElement, Host>();
 const cfgOf = (el: HTMLElement) => HOSTS.find((c) => el.matches(c.sel))!;
 const itemsOf = (el: HTMLElement) => Array.from(el.querySelectorAll<HTMLElement>(cfgOf(el).item)).filter((b) => !b.classList.contains("glens") && b.offsetParent !== null);
 
+/** the tab bar is drawn smaller while the page scrolls down (html.nav-min): screen px → the bar's own px */
+const scaleOf = (el: HTMLElement, r = el.getBoundingClientRect()) => (el.offsetWidth && r.width ? r.width / el.offsetWidth : 1);
+
 function measure(h: Host, to?: HTMLElement) {
   const items = itemsOf(h.el);
   const on = to ?? items.find(ACTIVE);
@@ -108,8 +111,9 @@ function measure(h: Host, to?: HTMLElement) {
   if (!on) { h.lens.style.opacity = "0"; return false; }
   const cfg = cfgOf(h.el), out = cfg.out ?? 0;
   const hb = h.el.getBoundingClientRect(), b = on.getBoundingClientRect();
-  const w = Math.round(b.width), hh = Math.round(b.height + out * 2);
-  h.tx = b.left - hb.left - h.el.clientLeft; h.ty = b.top - hb.top - h.el.clientTop - out; h.tw = w; h.th = hh;
+  const k = scaleOf(h.el, hb);
+  const w = Math.round(b.width / k), hh = Math.round(b.height / k + out * 2);
+  h.tx = (b.left - hb.left) / k - h.el.clientLeft; h.ty = (b.top - hb.top) / k - h.el.clientTop - out; h.tw = w; h.th = hh;
   h.lens.style.width = `${w}px`; h.lens.style.height = `${hh}px`;
   if (!cfgOf(h.el).frame) filterFor(h, w, hh);
   if (!h.ready) { h.x = h.tx; h.y = h.ty; h.ready = true; h.lens.style.opacity = ""; paint(h, 0, 0); }
@@ -176,22 +180,22 @@ function attach(el: HTMLElement) {
       return;
     }
     if (!on || !on.contains(e.target as Node)) return;           // a drag starts on the lens (the active item)
-    h.drag = { id: e.pointerId, x0: e.clientX, moved: false, dx: e.clientX - (el.getBoundingClientRect().left + h.x) };
+    h.drag = { id: e.pointerId, x0: e.clientX, moved: false, dx: (e.clientX - el.getBoundingClientRect().left) / scaleOf(el) - h.x };
   });
   el.addEventListener("pointermove", (e) => {
     const g = h.drag; if (!g || g.id !== e.pointerId) return;
     if (!g.moved && Math.abs(e.clientX - g.x0) < 6) return;
     if (!g.moved) { g.moved = true; try { el.setPointerCapture(e.pointerId); } catch { /* */ } h.lens.classList.add("glens--held"); }
-    const hb = el.getBoundingClientRect();
-    h.tx = Math.max(0, Math.min(hb.width - h.tw, e.clientX - hb.left - g.dx));
-    h.lens.style.setProperty("--gx", `${Math.max(0, Math.min(100, ((e.clientX - hb.left - h.tx) / h.tw) * 100))}%`);
+    const hb = el.getBoundingClientRect(), k = scaleOf(el, hb), px = (e.clientX - hb.left) / k;
+    h.tx = Math.max(0, Math.min(el.offsetWidth - h.tw, px - g.dx));
+    h.lens.style.setProperty("--gx", `${Math.max(0, Math.min(100, ((px - h.tx) / h.tw) * 100))}%`);
     run(h);
   });
   const end = (e: PointerEvent) => {
     const g = h.drag; if (!g || g.id !== e.pointerId) return;
     h.drag = null; h.lens.classList.remove("glens--held"); h.lens.style.removeProperty("--gx");
     if (!g.moved) return;
-    const hb = el.getBoundingClientRect(), mid = hb.left + h.x + h.tw / 2;
+    const hb = el.getBoundingClientRect(), mid = hb.left + (h.x + h.tw / 2) * scaleOf(el, hb);
     const items = itemsOf(el);
     const near = items.reduce((a, b) => { const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
       return Math.abs(rb.left + rb.width / 2 - mid) < Math.abs(ra.left + ra.width / 2 - mid) ? b : a; }, items[0]);
@@ -222,6 +226,22 @@ function onScroll(e: Event) {
   const t = e.target as Element | Document;
   const y = t === document ? scrollY : (t as Element).scrollTop ?? 0;
   document.documentElement.classList.toggle("g-scrolled", y > 6);
+  navOnScroll(t, y);
+}
+
+/** the tab bar shrinks while the page is read downwards and comes back on the way up. Only the screen itself counts
+ *  (not a list inside a sheet); small jitters of the finger and the bounce at the ends of the page do not */
+const navMin = (on: boolean) => document.documentElement.classList.toggle("nav-min", on);
+let navAt: Element | Document | null = null, navY = 0;     // the scroller and the turning point of the finger
+function navOnScroll(t: Element | Document, y: number) {
+  if (t !== document && !(t as Element).matches?.(".view, .screen, .ins, .ins__body")) return;
+  const s = t === document ? document.documentElement : t as Element;
+  const max = s.scrollHeight - s.clientHeight, at = Math.max(0, Math.min(max, y));
+  if (t !== navAt) { navAt = t; navY = 0; }
+  if (at < 24 || max < 80) { navY = at; navMin(false); return; }
+  const min = document.documentElement.classList.contains("nav-min");
+  if (min ? at > navY : at < navY) navY = at;               // still going the same way: move the turning point along
+  else if (Math.abs(at - navY) > (min ? 10 : 16)) { navY = at; navMin(!min); }
 }
 
 let started = false;
@@ -233,6 +253,10 @@ export function startGlass() {
   new MutationObserver(() => { if (!pend) pend = requestAnimationFrame(() => { pend = 0; scan(); }); }).observe(document.body, { childList: true, subtree: true });
   addEventListener("resize", () => hosts.forEach((h) => { h.ready = false; update(h); }));
   document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+  // a click or the keyboard focus on the small bar opens it to full size. Not the focus of a press: the bar would grow
+  // between the press and the release, the finger would leave the button and the click would be lost
+  const open = (e: Event) => { if ((e.target as Element)?.closest?.(".tabbar")) navMin(false); };
+  document.addEventListener("click", open, true); document.addEventListener("focusin", (e) => { if ((e.target as Element)?.matches?.(":focus-visible")) open(e); });
   // the light follows the finger: the highlight of pressed glass leans to the touch point
   document.addEventListener("pointerdown", (e) => {
     const g = (e.target as Element)?.closest?.<HTMLElement>(".b, .card, .gtap");

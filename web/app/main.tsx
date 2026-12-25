@@ -27,12 +27,12 @@ import { InstallerApp, InstallerSkeleton } from "./installer.tsx";
 import { WifiPortal } from "./portal.tsx";
 import { Builder, type Sel } from "./builder.tsx";
 import { ProfileMenu } from "./profile.tsx";
-import { deviceToken, hasLocalPasskey, passkeyLogin, passkeySupported, StepUp } from "./identity.tsx";
+import { askQuickLogin, QuickLoginOffer, deviceToken, hasLocalPasskey, passkeyLogin, passkeySupported, StepUp } from "./identity.tsx";
 import { Hero } from "./hero.tsx";
 import { houseLabel, useVpts, type VHouse } from "./vmap.tsx";
 import { Map3D } from "./map3d.tsx";
 import { startI18n } from "./i18n.ts";
-import { LangPick, LangSwitch, useLang } from "./lang.tsx";
+import { LangSwitch, useLang } from "./lang.tsx";
 import { Splash, splashWanted } from "./splash.tsx";
 import { startGlass } from "./glass.ts";
 import { ConnectionCard } from "./connection.tsx";
@@ -49,7 +49,7 @@ type Me = { customerId: string; name: string; phone: string };
 const readMe = (): Me | null => { try { return JSON.parse(store.get(ME_KEY) ?? "null"); } catch { return null; } };
 
 function App() {
-  return <><AppBody /><LangPick /></>;
+  return <AppBody />;
 }
 /** the demo stand (web/stand, «Начать заново»): the phone forgets its sign-in and opens the app from the start */
 if (parent !== window) addEventListener("message", (e) => {
@@ -389,6 +389,7 @@ function Prospect({ me, onAccount, onConnect, onMap, onLogout }: { me: Me; onAcc
           <div className="cab-hi"><b>Сәлем,<br /><span translate="no">{first}</span>!</b><span translate="no">{fmtPhone(me.phone)}</span></div>
           <img className="cab-hero__art" src="/app/img/router.webp" alt="" width={868} height={430} decoding="async" />
         </div>
+        <QuickLoginOffer />
         {order === undefined ? (oErr ? <LoadError onRetry={loadOrder} /> : <SkeletonBlock label="Загружаем заявку"><SkeletonCard lines={2} action /></SkeletonBlock>)
         : order ? <div className="cab-state skel-in">
           <span className="cab-state__k">{`Заявка ${order.id}`}</span>
@@ -484,6 +485,7 @@ function Login({ onDone, onProspect, onConnect, onStaff }: { onDone: (acc: strin
   };
   const finish = async () => {
     const r = await api("POST", `${D}/app/login`, { login: phone, otp: sent!.id });
+    askQuickLogin();                                       // the cabinet offers Face ID after a sign-in by SMS
     loginDraft = null;                                     // signed in: nothing to come back to
     if (r.staff) return onStaff(r.staff);
     appToken.set(r.token, "sub");
@@ -552,7 +554,7 @@ function Login({ onDone, onProspect, onConnect, onStaff }: { onDone: (acc: strin
           <StepUp otp={sent.id} methods={second} onDone={async (r) => { appToken.set(r.token); setBusy(true); try { await finish(); } catch (e: any) { setErr(e.message); } finally { setBusy(false); } }} />
           {err && <div className="err">{err}</div>}
         </>}
-        {step === "reg" && <Register phone={phone} onDone={onProspect} />}
+        {step === "reg" && <Register phone={phone} onDone={(m) => { loginDraft = null; onProspect(m); }} />}
       </div>
     </div>
   );
@@ -671,6 +673,7 @@ function Cabinet({ account, onLogout, onInstaller, onSwitch, onAdd }: { account:
       </div>
       <div className="body skel-in">
         <OutageBanner account={a.id} />
+        <QuickLoginOffer />
         {p ? <div className="cc">
           <button className="cc__h" onClick={() => sub(<SvcCard a={a} p={p} status={status} />, "Моя услуга")}>
             <span><b>{planName(p)}</b><small>{p.promo ? <><s translate="no">{tgm(p.price)}</s> <span translate="no">{tgm(p.promo.priceMinor)}</span></> : <span translate="no">{tgm(p.price)}</span>} <span>в месяц</span> · <span>{term}</span></small>
