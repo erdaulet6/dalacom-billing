@@ -2,6 +2,7 @@
  * Internal project operations (not part of any TMF API), under /dalacom/v1.
  * Writes run in the same serialized transaction as the TMF endpoints and accept an Idempotency-Key header.
  */
+import { codeState, memoryMb, previousRun, RELEASE, STARTED } from "../release.ts";
 import { internetOfferings, optionTargets } from "../domain/promoAdmin.ts";
 import { offering as offeringOf } from "../domain/catalog.ts";
 import { candidates, createPriceChange, noticeDays, priceChangesOf, setNoticeDays } from "../domain/priceChange.ts";
@@ -182,7 +183,7 @@ export function dalacomRouter() {
   // production: no simulated business date, no demo load, no reset of the data
   r.use((req, _res, next) => (PRODUCTION && /^\/(clock|tick|demo\/load|reset)$/.test(req.path) ? next(new TmfError(404, "Недоступно в рабочем режиме", "Not Found", "NOT_FOUND")) : next()));
 
-  r.get("/health", h(() => ({ status: "ok", time: new Date().toISOString(), businessDate: clock.today(), simulated: clock.simulated() })));
+  r.get("/health", h(() => ({ status: "ok", release: RELEASE, code: codeState(), started: STARTED, memoryMb: memoryMb(), previous: previousRun(), time: new Date().toISOString(), businessDate: clock.today(), simulated: clock.simulated() })));
   r.get("/config", h(() => ({
     currency: BILLING.currency, minorUnit: "тиын (1/100)", timeZone: BILLING.timeZone, dueAfterDays: BILLING.dueAfterDays,
     rounding: { mode: BILLING.roundingMode, unitMinor: BILLING.roundingUnitMinor }, vat: { rateBp: BILLING.vatRateBp, demo: BILLING.vatIsDemo },

@@ -476,7 +476,15 @@ export function createService(db: Db) {
 
   /* ───────────── Схема подключения, line-id и счётчики ───────────── */
 
+  /** Полный снимок спрашивает путь и состояние вышестоящего оборудования для каждого порта: на время снимка — один раз на шкаф. */
+  let snap: { path: Map<string, ReturnType<typeof readPath>>; node: Map<string, { bad: Blocked | null; up: string[] }> } | null = null;
+  type Blocked = { id: string; administrativeState: string | null; operationalState: string | null; resourceStatus: string | null };
   function networkPath(boxId: string) {
+    if (!snap) return readPath(boxId);
+    if (!snap.path.has(boxId)) snap.path.set(boxId, readPath(boxId));
+    return snap.path.get(boxId)!;
+  }
+  function readPath(boxId: string) {
     const r = db.prepare(
       `SELECT b.id box_id, b.name box_name, s.id splitter_id, s.name splitter_name, s.ratio, s.outputs,
               s.odf_port, o.id odf_id, o.name odf_name, o.capacity odf_capacity, op.id olt_port_id, op.name olt_port_name, op.slot, op.number pon_number,
@@ -521,6 +529,16 @@ export function createService(db: Db) {
    *  Состояния — TMF639 v4: administrativeState locked | shutdown, operationalState disable, resourceStatus standby | suspended
    *  (принято, но не введено; выводится; отключено; приостановлено). Такое оборудование не бронируется. Записи состояний — слой техучёта (ops_resources). */
   let opsReady = false;
+  function opsNode(id: string): { bad: Blocked | null; up: string[] } {
+    const kept = snap?.node.get(id); if (kept) return kept;
+    const r = db.prepare('SELECT id, administrative_state, operational_state, resource_status FROM ops_resources WHERE id = ?').get(id) as
+      { id: string; administrative_state: string | null; operational_state: string | null; resource_status: string | null } | undefined;
+    const bad = r && (['locked', 'shutdown'].includes(r.administrative_state ?? '') || r.operational_state === 'disable' || ['standby', 'suspended'].includes(r.resource_status ?? ''))
+      ? { id: r.id, administrativeState: r.administrative_state, operationalState: r.operational_state, resourceStatus: r.resource_status } : null;
+    const n = { bad, up: bad ? [] : (db.prepare(`SELECT related_id FROM ops_relationships WHERE resource_id = ? AND relationship_type IN ('connectedTo', 'isContainedIn')`).all(id) as Array<{ related_id: string }>).map((u) => u.related_id) };
+    snap?.node.set(id, n);
+    return n;
+  }
   function blockedResource(p: PortRow): { id: string; administrativeState: string | null; operationalState: string | null; resourceStatus: string | null } | null {
     if (!opsReady) opsReady = !!db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ops_resources'`).get();
     if (!opsReady) return null;
@@ -533,11 +551,9 @@ export function createService(db: Db) {
       const cur = queue.shift()!;
       if (seen.has(cur)) continue;
       seen.add(cur);
-      const r = db.prepare('SELECT id, administrative_state, operational_state, resource_status FROM ops_resources WHERE id = ?').get(cur) as
-        { id: string; administrative_state: string | null; operational_state: string | null; resource_status: string | null } | undefined;
-      if (r && (['locked', 'shutdown'].includes(r.administrative_state ?? '') || r.operational_state === 'disable' || ['standby', 'suspended'].includes(r.resource_status ?? '')))
-        return { id: r.id, administrativeState: r.administrative_state, operationalState: r.operational_state, resourceStatus: r.resource_status };
-      for (const u of db.prepare(`SELECT related_id FROM ops_relationships WHERE resource_id = ? AND relationship_type IN ('connectedTo', 'isContainedIn')`).all(cur) as Array<{ related_id: string }>) queue.push(u.related_id);
+      const n = opsNode(cur);
+      if (n.bad) return n.bad;
+      queue.push(...n.up);
     }
     return null;
   }
@@ -4001,6 +4017,11 @@ export function createService(db: Db) {
   /* ───────────── Снимок для дашборда ───────────── */
 
   function snapshot() {
+    expireDue();                                  // меняет данные — до снимка
+    snap = { path: new Map(), node: new Map() };
+    try { return readSnapshot(); } finally { snap = null; }
+  }
+  function readSnapshot() {
     const boxes = (db.prepare('SELECT id FROM boxes ORDER BY id').all() as Array<{ id: string }>).map(({ id }) => {
       const b = q.box(id)!;
       const ports = q.ports(id);

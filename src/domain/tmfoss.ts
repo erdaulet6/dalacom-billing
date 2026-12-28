@@ -180,15 +180,17 @@ export async function notifyOutage(sp: any) {
   const accounts = new Set<string>();
   for (const ref of sp.affectedService ?? []) {
     const sid = String(ref?.id ?? ""); if (!sid) continue;
-    let order = "";
+    let order = "", silent = false;
     try {
       const r = await fetch(`${base()}/serviceInventory/v5/service/${encodeURIComponent(sid)}`, { headers: auth(), signal: AbortSignal.timeout(4000) });
       if (r.ok) { const s: any = await r.json(); order = String(charValue(s, "orderId") ?? "").toUpperCase(); }
-    } catch { /* OSS not answering: the product link below may still find the account */ }
+      else silent = r.status >= 500;
+    } catch { silent = true; }   // OSS not answering: the product link below may still find the account
     const byOrder = order ? one<any>("SELECT account_id FROM oss_event WHERE upper(tech_order_id)=? AND account_id IS NOT NULL ORDER BY created DESC LIMIT 1", order) : null;
     const byProduct = byOrder ? null : repo.list(C.product[0], C.product[1], (p: any) => (p.realizingService ?? []).some((x: any) => x.id === sid))[0];
     const acc = byOrder?.account_id ?? byProduct?.billingAccount?.id;
     if (acc) accounts.add(acc);
+    else if (silent) throw new Error(`услуга ${sid}: техучёт не ответил — уведомление об аварии повторим`);   // nobody is left out silently: the message is read again
   }
   const k = kind === "outage" ? "outage" : "outage_over";
   const eta = k === "outage" ? (sp.characteristic ?? []).find((c: any) => c.name === "estimatedRestoration")?.value ?? null : null;

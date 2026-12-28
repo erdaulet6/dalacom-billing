@@ -23,6 +23,7 @@ import { deviceToken, StepUp } from "./identity.tsx";
 import { api, ApiError, appToken, goHome, D, TA, TMF, addDays, DayMon, dd, gridTariffs, defaultPlan, initials, MGEN, MONTHS, MONTHS_FULL, PhoneInput, planName, priceOf, QrSvg, slotLabel, speedOf, tg, tgm, tgp, toTop, uid, wdOf } from "./shared.tsx";
 import { OFFER_PDF, OfferScreen } from "./offer.tsx";
 import { ConnectionCard } from "./connection.tsx";
+import { CodeWait, mmss, plain, useCountdown, waitOf } from "./countdown.tsx";
 import { OutageBanner } from "./outage.tsx";
 import { Appear, LoadError, Skeleton, SkeletonAvatar, SkeletonBlock, SkeletonCalendar, SkeletonCard, SkeletonSlots, SkeletonText } from "./skeleton.tsx";
 
@@ -850,17 +851,20 @@ function Booked({ account, slot, onDone, onInstaller }: { account: string; slot:
   }, [account]);
   const o = a?.orders?.[0];
   const inst = o?.installer;
+  const kz = useLang() === "kk", T = (ru: string, k: string) => (kz ? k : ru);
+  const day = slot.validFor.startDateTime.slice(0, 10) as string;
+  const today = String(o?.orderDay ?? "") === day;                         // a visit of the same day: no «накануне»
   useEffect(() => { if (inst?.id) onInstaller(inst.id, account); }, [inst?.id]);
   return (
     <div className="screen">
-      <div className="fin fin--top"><div className="fin__ic"><Icon name="check" /></div><h2>Заявка {o?.id ?? ""} принята</h2>
-        <p>Инсталлятор приедет <b>{dd(slot.validFor.startDateTime.slice(0, 10))}, {slotLabel(slot)}</b>. Накануне придёт SMS.</p></div>
+      <div className="fin fin--top"><div className="fin__ic"><Icon name="check" /></div><h2>{T(`Заявка ${o?.id ?? ""} принята`, `${o?.id ?? ""} өтінімі қабылданды`)}</h2>
+        <p>{T("Инсталлятор приедет", "Инсталлятор")} <b>{today ? T("сегодня", "бүгін") : dd(day)}, {slotLabel(slot)}</b>{T(".", " келеді.")}{o && !today ? T(" Накануне придёт SMS.", " Алдыңғы күні SMS келеді.") : ""}</p></div>
       <div className="body">
         <OutageBanner account={account} />
         {o ? <Appear><ConnectionCard o={o} onPay={onDone} /></Appear> : <SkeletonBlock label="Загружаем заявку"><SkeletonCard lines={4} /></SkeletonBlock>}
         {o && !inst && <SkeletonBlock label="Назначаем инсталлятора"><SkeletonCard avatar lines={1} /></SkeletonBlock>}
         <button className="b" onClick={onDone}>Перейти в личный кабинет</button>
-        <div className="hint">Абонплата начнёт считаться только со дня, когда интернет заработает. Лицевой счёт {account}.</div>
+        <div className="hint">{T(`Абонплата начнёт считаться только со дня, когда интернет заработает. Лицевой счёт ${account}.`, `Абоненттік төлем интернет іске қосылған күннен бастап қана есептеледі. Дербес шот ${account}.`)}</div>
       </div>
     </div>
   );
@@ -947,11 +951,11 @@ export function PhoneConfirm({ phone, onPhone, confirmed, onConfirmed }: { phone
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
-  const [wait, setWait] = useState(0);
-  useEffect(() => { if (!wait) return; const t = setTimeout(() => setWait(wait - 1), 1000); return () => clearTimeout(t); }, [wait]);
+  const [wait, setWait] = useCountdown(), [early, setEarly] = useState(false);
+  useEffect(() => { if (!wait) setEarly(false); }, [wait]);
   const send = async () => {
     setBusy(true); setErr(undefined); setCode("");
-    try { const r = await api("POST", `${D}/app/otp`, { phone }); setSent({ id: r.id, sms: r.demoSms }); setWait(30); } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+    try { const r = await api("POST", `${D}/app/otp`, { phone }, undefined, { timeoutMs: 25_000 }); setSent({ id: r.id, sms: r.demoSms }); setWait(r.resendInSec ?? 60); setEarly(false); } catch (e: any) { const w = waitOf(e); if (w) { setWait(w); setEarly(true); } else setErr(plain(e)); } finally { setBusy(false); }
   };
   const verify = async (c: string) => {
     setBusy(true); setErr(undefined);
@@ -968,9 +972,9 @@ export function PhoneConfirm({ phone, onPhone, confirmed, onConfirmed }: { phone
     <div className="otp">
       <label className="lbl" htmlFor="c-phone">Телефон</label>
       <div className="otp__row">
-        <PhoneInput id="c-phone" className="in" value={phone} onChange={(v) => { onPhone(v); setSent(undefined); }} />
+        <PhoneInput id="c-phone" className="in" value={phone} onChange={(v) => { if (v !== phone) setWait(0); onPhone(v); setSent(undefined); }} />
         {confirmed ? <span className="otp__ok"><Icon name="check" />подтверждён</span>
-          : <button type="button" className="b b--sm b--soft" disabled={!full || busy || wait > 0} onClick={send}>{wait > 0 ? `${wait} с` : sent ? "Ещё раз" : "Получить код"}</button>}
+          : <button type="button" className="b b--sm b--soft" disabled={!full || busy || wait > 0} onClick={send}>{wait > 0 ? <span className="num" translate="no">{mmss(wait)}</span> : sent ? "Ещё раз" : "Получить код"}</button>}
       </div>
       {sent && !confirmed && <>
         <SmsBanner text={sent.sms} onCode={(c) => { setCode(c); verify(c); }} />
@@ -978,6 +982,7 @@ export function PhoneConfirm({ phone, onPhone, confirmed, onConfirmed }: { phone
         <input id="c-code" className="in otp__code" inputMode="numeric" autoComplete="one-time-code" maxLength={4} value={code} placeholder="• • • •"
           onChange={(e) => { const v = e.target.value.replace(/\D/g, "").slice(0, 4); setCode(v); if (v.length === 4) verify(v); }} />
       </>}
+      {early && !confirmed && <CodeWait left={wait} />}
       {err && <div className="err">{err}</div>}
     </div>
   );

@@ -79,6 +79,8 @@ test("шаг 3: «Выполнено» — только после подтве�
   // the subscriber's tracker: «идёт подключение» / the fault
   const trk = ok(await s.get(`${D}/orders/${b.o.id}`), 200);
   assert.equal(trk.test.state, "failed");
+  assert.match(trk.address, /\d/, "адрес визита абонент видит под датой и временем");
+  assert.match(trk.orderDay, /^\d{4}-\d\d-\d\d$/);
   assert.match(trk.steps.find((x: any) => x.key === "visit").note, /завершает настройку подключения/);
   ok(await act(b.inst, b.w, "test"), 200);   // «Исправил — повторить тест»
   await wait(1700);

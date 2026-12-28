@@ -31,12 +31,14 @@ export const appToken = {
 export class ApiError extends Error {
   constructor(message: string, public status: number, public code?: string, public details?: any) { super(message); }
 }
-export async function api<X = any>(method: string, path: string, body?: any, key?: string, extra?: { headers?: Record<string, string>; onHeaders?: (h: Headers) => void }): Promise<X> {
+export async function api<X = any>(method: string, path: string, body?: any, key?: string, extra?: { headers?: Record<string, string>; onHeaders?: (h: Headers) => void; timeoutMs?: number }): Promise<X> {
   const who = role, tok = appToken.get(who);
-  const r = await fetch(path, { method, headers: { "content-type": method === "PATCH" ? "application/merge-patch+json" : "application/json", ...(tok ? { Authorization: `Bearer ${tok}` } : {}), ...(key ? { "Idempotency-Key": key } : {}), ...(extra?.headers ?? {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const r = await fetch(path, { ...(extra?.timeoutMs ? { signal: AbortSignal.timeout(extra.timeoutMs) } : {}), method, headers: { "content-type": method === "PATCH" ? "application/merge-patch+json" : "application/json", ...(tok ? { Authorization: `Bearer ${tok}` } : {}), ...(key ? { "Idempotency-Key": key } : {}), ...(extra?.headers ?? {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
   extra?.onHeaders?.(r.headers);
   const t = await r.text();
-  const j = t ? JSON.parse(t) : undefined;
+  let j: any;
+  // the hosting answers with its own HTML page while the application starts: plain words, not «Unexpected token <»
+  try { j = t ? JSON.parse(t) : undefined; } catch { throw new ApiError("Сервер запускается — повторите через минуту", r.status, "NOT_READY"); }
   // the sign-in is gone (the portal restarted, the session ended): forget it and go back to the sign-in screen, not a dead screen
   if (r.status === 401 && j?.code === "INVALID_TOKEN" && tok && appToken.get(who) === tok) {
     appToken.set(null, who); window.dispatchEvent(new CustomEvent("dalacom:signed-out", { detail: who }));

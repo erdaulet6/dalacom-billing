@@ -20,6 +20,7 @@ import { refreshOutages } from "./domain/outage.ts";
 import { pollWfm } from "./domain/wfmTech.ts";
 import { expireVisitHolds } from "./domain/appointments.ts";
 import { TmfError } from "./engine/errors.ts";
+import { keepAwake, keepLife } from "./release.ts";
 import { techAssets, techProxy } from "./techProxy.ts";
 import { gate } from "./gate.ts";
 import { seedStaff } from "./domain/staff.ts";
@@ -166,6 +167,8 @@ const httpServer = app.listen(PORT, () => {
   console.log(`  доступ: ${ACCESS.enforced ? "по правам TMF672 (вход в консоль, токены систем)" : "ACCESS_CONTROL=off — без входа (разработка, автотесты)"}`);
   console.log(`  бизнес-дата ${clock.today()} (${BILLING.timeZone})${clock.simulated() ? " · РЕЖИМ СИМУЛЯЦИИ: дата сдвинута" : ""}`);
 });
+keepLife();
+keepAwake(PUBLIC_URL);
 // keep idle connections longer than clients (fetch/undici, browsers) do: a server-side close racing a reused socket gives ECONNRESET
 httpServer.keepAliveTimeout = 65_000;
 httpServer.headersTimeout = 66_000;

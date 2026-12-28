@@ -380,7 +380,15 @@ app.post('/api/device/:action', async (req, res, next) => {
 /** when this process started: after an update it tells whether the new code is already running */
 const STARTED = new Date().toISOString();
 app.get('/api/health', (_req, res) => { res.json({ ok: true, version: stateVersion(db), db: dbPath(), mode: 'simulator', started: STARTED, bus: svc.busStats().outbox }); });
-app.get('/api/snapshot', wrap(() => svc.snapshot()));
+// 28.12: несколько открытых экранов спрашивают один и тот же снимок (500 КБ) каждые секунды — готовый ответ, пока база не менялась (не старше 3 с)
+let shot: { key: string; at: number; body: string } | null = null;
+const dbState = () => `${(db.prepare('SELECT total_changes() AS n').get() as { n: number }).n}/${(db.prepare('PRAGMA data_version').get() as { data_version: number }).data_version}`;
+app.get('/api/snapshot', (_req, res, next) => {
+  try {
+    if (!shot || shot.key !== dbState() || Date.now() - shot.at > 3000) { const body = JSON.stringify({ ok: true, ...svc.snapshot() }); shot = { key: dbState(), at: Date.now(), body }; }
+    res.type('application/json').send(shot.body);
+  } catch (e) { next(e); }
+});
 app.get('/api/addresses/:id/check', wrap((req) => svc.checkAddress(String(req.params.id))));
 app.get('/api/orders/:id', wrap((req) => svc.getOrderStatus(String(req.params.id))));
 app.get('/api/terminals/:serial', wrap((req) => svc.getTerminal(String(req.params.serial))));

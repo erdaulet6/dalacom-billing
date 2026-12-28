@@ -2,7 +2,7 @@
  * Link to the DALACOM tech-accounting module (TELCO IN A DAY, dalacom-tech-accounting).
  *  - health: GET /api/health
  *  - activation results: the module publishes TMF638 ServiceStateChangeEvent (title activation_succeeded / activation_failed)
- *    to topic dalacom.service.inventory; billing reads it as consumer group "billing" (GET /api/bus/{topic}?group=billing&commit=true).
+ *    to topic dalacom.service.inventory; billing reads it as consumer group "billing" (techBus.ts: a message is committed after it is handled).
  *    A pending "activate" OSS command for that order is confirmed with the real activation date → charging starts (TMFS005).
  *  - commands to the module are sent by the OSS queue (access.ts, channel "tech").
  */
@@ -19,6 +19,7 @@ import { repo } from "../engine/repo.ts";
 import { notifyOutage } from "./tmfoss.ts";
 import { C } from "./common.ts";
 import { refreshTechLines } from "./techLines.ts";
+import { readBus } from "./techBus.ts";
 
 export const techState = { online: false, checkedAt: "", lastError: "" as string | null, lastPoll: "", received: 0, applied: 0, url: OSS.techUrl };
 
@@ -70,17 +71,9 @@ async function pollTechBusOnce() {
   await techHealth();
   if (!techState.online) return;
   await refreshTechLines();   // the lines OSS holds for orders — the map must not offer an address that is already connected
-  let feed: any;
-  try {
-    const r = await fetch(`${OSS.techUrl}/api/bus/dalacom.service.inventory?group=billing&commit=true&limit=100`, { signal: AbortSignal.timeout(4000) });
-    feed = await r.json();
-  } catch (e: any) { techState.lastError = String(e?.message ?? e); return; }
-  techState.lastPoll = new Date().toISOString();
   // WFM facts: terminal_issued on dalacom.resource.inventory says which installer got the ONT for the order (BP-13)
   try {
-    const rr = await fetch(`${OSS.techUrl}/api/bus/dalacom.resource.inventory?group=billing&commit=true&limit=200`, { signal: AbortSignal.timeout(4000) });
-    const rf: any = await rr.json();
-    for (const m of rf?.messages ?? rf?.data?.messages ?? []) {
+    await readBus("dalacom.resource.inventory", "billing", async (m) => {
       const ev = m.event ?? {};
       const res = ev.event?.resource ?? {};
       if (ev.title === "terminal_issued" && res.order_id && res.installer) await tx(() => setSetting(`tech.installer.${String(res.order_id).toUpperCase()}`, String(res.installer)));
@@ -88,50 +81,51 @@ async function pollTechBusOnce() {
       if (["dismantle_requested", "terminal_dismantled", "terminal_received_back", "terminal_diagnosed"].includes(ev.title)) {
         const serial = String(res.id ?? res.ont_serial ?? "").toUpperCase();
         const p = serial ? repo.list(C.product[0], C.product[1], (x: any) => String(charOf(x, "ontSerial") ?? "").toUpperCase() === serial).at(-1) : undefined;
-        if (p?.billingAccount?.id) await tx(() => journal(p.billingAccount.id, "DISMANTLE", `ТЕХУЧЁТ DALACOM: ${ev.description ?? ev.title}`, { refType: "Product", refId: p.id }));
+        const text = `ТЕХУЧЁТ DALACOM: ${ev.description ?? ev.title}`;
+        if (p?.billingAccount?.id && !one("SELECT 1 FROM journal WHERE account_id=? AND entry='DISMANTLE' AND text=?", p.billingAccount.id, text)) await tx(() => journal(p.billingAccount.id, "DISMANTLE", text, { refType: "Product", refId: p.id }));
       }
-    }
-  } catch { /* resource topic is optional for billing */ }
+    }, 200);
+  } catch (e: any) { techState.lastError = String(e?.message ?? e); }   // the topic is optional for billing: the other ones are read all the same
   // a mass outage (TMF656 on dalacom.service.problem): OSS asks CRM to tell the subscribers behind the failed element — and later that it is over
   try {
-    const pr = await fetch(`${OSS.techUrl}/api/bus/dalacom.service.problem?group=billing&commit=true&limit=100`, { signal: AbortSignal.timeout(4000) });
-    const pf: any = await pr.json();
-    for (const m of pf?.messages ?? pf?.data?.messages ?? []) {
+    await readBus("dalacom.service.problem", "billing", async (m) => {
       const ev = m.event ?? {};
-      if (ev.title !== "problem_customer_notice") continue;
+      if (ev.title !== "problem_customer_notice") return;
       const sp = ev.event?.serviceProblem?.serviceProblem ?? ev.event?.serviceProblem;
       if (sp?.id) await notifyOutage(sp);
-    }
-  } catch { /* the problem topic is optional: no outage news this round */ }
-  const messages = feed?.messages ?? feed?.data?.messages ?? [];
-  for (const m of messages) {
-    techState.received++;
-    const ev = m.event ?? {};
-    const kind = ev.title as string;
-    const order = ev.event?.service?.order_id ?? m.key;
-    if (!order || !["activation_succeeded", "activation_failed"].includes(kind)) continue;
-    // a failed attempt of the acceptance test does not close the activation: OSS retries, the installer fixes and retests
-    // (handoff2: «до 3 попыток», «Исправил — повторить тест») — a later activation_succeeded still confirms it
-    const cmd = one<any>("SELECT * FROM oss_event WHERE action='activate' AND command='activate' AND status IN ('sent','failed') AND upper(tech_order_id)=upper(?) ORDER BY created LIMIT 1", order);
-    if (!cmd || (cmd.status === "failed" && ["cancelled", "terminated"].includes(repo.get(C.product[0], C.product[1], cmd.product_id ?? "")?.status))) continue;
-    if (kind === "activation_succeeded") {
-      // WFM fact from the tech module (terminal_issued: ONT issued to INST-xx): the installer of the TMF697 work order
-      const inst = getSetting(`tech.installer.${String(order).toUpperCase()}`);
-      const p = cmd.product_id ? repo.get(C.product[0], C.product[1], cmd.product_id) : undefined;
-      if (inst && p && installerView(inst)) await tx(() => {
-        const w = workOrderOfProduct(p.id);
-        if (w) { if (!isTechMirror(w)) assignInstaller(w, inst); }   // a WFM work order already names its installer
-        else createInstallationWO({ product: p, accountId: p.billingAccount.id, customerId: getAccount(p.billingAccount.id)!.customer_id, installerId: inst, techOrderId: String(order).toUpperCase() });
-      });
-      const date = eventDate(ev.eventTime);
-      await confirm(cmd.id, `ТЕХУЧЁТ DALACOM: ${ev.description ?? "активация подтверждена"} (событие ${ev.eventId})`, date);
-      techState.applied++;
-    } else {
-      await tx(() => {
-        run("UPDATE oss_event SET status='failed', last_error=?, attempts=attempts+1 WHERE id=?", ev.description ?? "активация не удалась", cmd.id);
-        journal(cmd.account_id, "OSS_ERROR", `Техучёт сообщил об ошибке активации ${order}: ${ev.description ?? ""}. Начисление не начинается`, { refType: "OssEvent", refId: cmd.id });
-      });
-    }
-  }
+    });
+  } catch (e: any) { techState.lastError = String(e?.message ?? e); }
+  try { await readBus("dalacom.service.inventory", "billing", onService); techState.lastPoll = new Date().toISOString(); }
+  catch (e: any) { techState.lastError = String(e?.message ?? e); }
   await catchUpActivations().catch((e) => { techState.lastError = String(e?.message ?? e); });
+}
+/** activation_succeeded / activation_failed of an order */
+async function onService(m: any) {
+  techState.received++;
+  const ev = m.event ?? {};
+  const kind = ev.title as string;
+  const order = ev.event?.service?.order_id ?? m.key;
+  if (!order || !["activation_succeeded", "activation_failed"].includes(kind)) return;
+  // a failed attempt of the acceptance test does not close the activation: OSS retries, the installer fixes and retests
+  // (handoff2: «до 3 попыток», «Исправил — повторить тест») — a later activation_succeeded still confirms it
+  const cmd = one<any>("SELECT * FROM oss_event WHERE action='activate' AND command='activate' AND status IN ('sent','failed') AND upper(tech_order_id)=upper(?) ORDER BY created LIMIT 1", order);
+  if (!cmd || (cmd.status === "failed" && ["cancelled", "terminated"].includes(repo.get(C.product[0], C.product[1], cmd.product_id ?? "")?.status))) return;
+  if (kind === "activation_succeeded") {
+    // WFM fact from the tech module (terminal_issued: ONT issued to INST-xx): the installer of the TMF697 work order
+    const inst = getSetting(`tech.installer.${String(order).toUpperCase()}`);
+    const p = cmd.product_id ? repo.get(C.product[0], C.product[1], cmd.product_id) : undefined;
+    if (inst && p && installerView(inst)) await tx(() => {
+      const w = workOrderOfProduct(p.id);
+      if (w) { if (!isTechMirror(w)) assignInstaller(w, inst); }   // a WFM work order already names its installer
+      else createInstallationWO({ product: p, accountId: p.billingAccount.id, customerId: getAccount(p.billingAccount.id)!.customer_id, installerId: inst, techOrderId: String(order).toUpperCase() });
+    });
+    const date = eventDate(ev.eventTime);
+    await confirm(cmd.id, `ТЕХУЧЁТ DALACOM: ${ev.description ?? "активация подтверждена"} (событие ${ev.eventId})`, date);
+    techState.applied++;
+  } else {
+    await tx(() => {
+      run("UPDATE oss_event SET status='failed', last_error=?, attempts=attempts+1 WHERE id=?", ev.description ?? "активация не удалась", cmd.id);
+      journal(cmd.account_id, "OSS_ERROR", `Техучёт сообщил об ошибке активации ${order}: ${ev.description ?? ""}. Начисление не начинается`, { refType: "OssEvent", refId: cmd.id });
+    });
+  }
 }

@@ -13,6 +13,7 @@ import { TestServer } from "./helpers.ts";
 
 const received: any[] = [];
 const bus: any[] = [];
+let committed = 0, dropNext = 0;
 let failProfile = false;
 const active: any[] = [];   // TMF638 services OSS calls active
 let stub: Server;
@@ -27,8 +28,11 @@ function startStub() {
         const json = (code: number, o: any) => { rsp.writeHead(code, { "content-type": "application/json" }); rsp.end(JSON.stringify(o)); };
         if (req.url === "/api/health") return json(200, { ok: true, mode: "stub" });
         if (req.url?.startsWith("/api/bus/dalacom.service.inventory")) {
-          const out = bus.splice(0, bus.length);
-          return json(200, { ok: true, topic: "dalacom.service.inventory", count: out.length, messages: out.map((e, i) => ({ topic: "dalacom.service.inventory", offset: i + 1, key: e.event.service.order_id, event: e })) });
+          // as the real bus: from an offset or from the committed one; commit=true remembers the last message of the answer
+          const q = new URL(req.url, "http://x").searchParams, from = q.has("from") ? Number(q.get("from")) : committed, out = bus.slice(from, from + Number(q.get("limit") ?? 20));
+          if (out.length && dropNext > 0) { dropNext--; return void rsp.destroy(); }   // the answer is lost on the way
+          if (q.get("commit") === "true" && out.length) committed = Math.max(committed, from + out.length);
+          return json(200, { ok: true, topic: "dalacom.service.inventory", count: out.length, messages: out.map((e, i) => ({ topic: "dalacom.service.inventory", offset: from + i + 1, key: e.event.service.order_id, event: e })) });
         }
         if (req.url === "/api/integration/service-events" && req.method === "POST") {
           if (req.headers.authorization !== "Bearer demo-billing-token") return json(401, { ok: false, error: { code: "UNAUTHORIZED", message: "Токен не распознан." } });
@@ -155,4 +159,16 @@ test("сообщение шины «услуга включена» потеря
   const a = await s.acc360(r.body.id);
   assert.equal(a.journal.filter((j: any) => j.entry === "ACTIVATION").length, 1, "включение — один раз");
   assert.ok(a.ossEvents.find((e: any) => e.action === "activate").ossResponse.includes("сверка"));
+});
+
+test("ответ шины потерялся по дороге (перезапуск, обрыв связи) — сообщение читается снова, а не пропадает", async () => {
+  const r = await s.post("/dalacom/v1/accounts", { customer: { name: "Абонент с обрывом связи" }, paymentType: "postpaid", offeringId: "PO-DAL100", techOrderId: "ORD-7091" });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  await s.settle(400);
+  dropNext = 2;   // the reading and the repeated reading
+  bus.push({ eventId: "EVT-7091", eventTime: new Date().toISOString(), eventType: "ServiceStateChangeEvent", title: "activation_succeeded", description: "Услуга по ORD-7091 активирована", event: { service: { order_id: "ORD-7091", state: "active" } } });
+  assert.ok(await waitFor(async () => !!(await s.acc360(r.body.id)).products[0].startDate), "услуга включена со второго чтения");
+  assert.equal(dropNext, 0);
+  assert.match((await s.acc360(r.body.id)).ossEvents.find((e: any) => e.action === "activate").ossResponse, /EVT-7091/, "по сообщению шины, а не по сверке");
+  assert.ok(await waitFor(async () => committed === bus.length), "после обработки сообщение отмечено прочитанным");
 });

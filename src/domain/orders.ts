@@ -369,6 +369,12 @@ function postpaidSteps(p: any) {
     { key: "paidpost", title: bill && paid >= bill.amount_minor ? "Оплата поступила" : "Оплата счёта", done: !!bill && paid >= bill.amount_minor, note: due ? `оплатить до ${d(due)}` : undefined },
   ];
 }
+/** where the installer goes: the house of the subscription (the name of the address list) and the flat of a ЖК */
+function visitAddress(p: any, w: any, apt: any): string | undefined {
+  const pl = p?.place?.[0] ?? w?.place ?? apt?.relatedPlace;
+  const name = (pl?.id ? repo.get("TMF673", "/geographicAddress", pl.id)?.name : undefined) ?? pl?.name, flat = p ? charOf(p, "flat") : undefined;
+  return name ? `${name}${flat && !/кв\./.test(name) ? `, кв. ${flat}` : ""}` : undefined;
+}
 export function orderTracker(orderId: string) {
   const o = repo.get(C.order[0], C.order[1], orderId);
   if (!o) throw new TmfError(404, `Заказ ${orderId} не найден`, "Not Found", "NOT_FOUND");
@@ -417,7 +423,7 @@ export function orderTracker(orderId: string) {
         { key: "activated", title: activated && (!prepaid || paidOnce) ? `Интернет подключён ${charOf(p, "activationDate")}` : "Активация услуги", done: activated && (!prepaid || paidOnce) }]),
   ];
   return { id: o.id, state: o.state, account: o.billingAccount?.id, product: p ? { id: p.id, name: p.name, status: p.status } : undefined,
-    kind: "technicianVisit", paymentType: prepaid ? "prepaid" : "postpaid", firstMonthMinor: prepaid ? month : undefined, stage, installer: inst ? { id: inst.id, name: inst.name, phone: inst.phone, rating: inst.rating, kind: inst.kind } : undefined,
+    address: visitAddress(p, w, apt), orderDay: dateOf(o.orderDate), kind: "technicianVisit", paymentType: prepaid ? "prepaid" : "postpaid", firstMonthMinor: prepaid ? month : undefined, stage, installer: inst ? { id: inst.id, name: inst.name, phone: inst.phone, rating: inst.rating, kind: inst.kind } : undefined,
     workOrder: w ? { id: w.id, state: w.state } : undefined, test: w && stage === "onSite" ? testView(w) : null, appointment: apt ? { id: apt.id, status: apt.status, validFor: apt.validFor } : undefined, orderTotalPrice: o.orderTotalPrice, steps };
 }
 

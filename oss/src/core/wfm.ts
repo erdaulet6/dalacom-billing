@@ -193,7 +193,15 @@ export function createWfm(db: Db, deps: WfmDeps) {
    * с запасом на дорогу 30 мин (SETTINGS.travelMin). Выбор лучшего: раньше по времени → меньше загрузка за день → есть ONT на руках → выше уровень. */
   /** Бронь визита, которую сейчас превращают в назначение наряда: её время не считается занятым (иначе исполнитель «занят сам собой»). */
   let skipHold: string | null = null;
+  /** Поиск свободного времени спрашивает занятость и смены на каждый получасовой шаг: на время одного поиска они читаются один раз. */
+  let seek: { busy: Map<string, Array<readonly [number, number]>>; shifts: Map<string, Array<{ start_at: string; end_at: string; type: string; s: number; e: number }>> } | null = null;
   function busyOf(inst: string, excludeWorkId?: string) {
+    if (!seek) return readBusy(inst, excludeWorkId);
+    const k = `${inst}|${excludeWorkId ?? ''}|${skipHold ?? ''}`;
+    let v = seek.busy.get(k); if (!v) seek.busy.set(k, v = readBusy(inst, excludeWorkId));
+    return v;
+  }
+  function readBusy(inst: string, excludeWorkId?: string): Array<readonly [number, number]> {
     const works = (db.prepare(`SELECT a.start_at, a.end_at, a.work_id FROM wfm_assignments a JOIN wfm_works w ON w.id = a.work_id
       WHERE a.installer_id = ? AND a.state NOT IN ('cancelled','rejected') AND w.state NOT IN ('cancelled','rejected','failed') AND a.start_at IS NOT NULL`).all(inst) as Array<{ start_at: string; end_at: string; work_id: string }>)
       .filter((b) => b.work_id !== excludeWorkId).map((b) => [Date.parse(b.start_at), Date.parse(b.end_at)] as const);
@@ -207,6 +215,10 @@ export function createWfm(db: Db, deps: WfmDeps) {
   }
   /** Смены и отсутствия вокруг промежутка (запас — сутки): поиск времени не читает весь график на каждый шаг. */
   function shiftsAround(inst: string, from: number, to: number) {
+    if (seek) {
+      let all = seek.shifts.get(inst); if (!all) seek.shifts.set(inst, all = shiftsOf(inst).map((x) => ({ ...x, s: Date.parse(x.start_at), e: Date.parse(x.end_at) })));
+      return all.filter((x) => x.s < to + 86_400_000 && x.e > from - 86_400_000);
+    }
     return db.prepare(`SELECT * FROM wfm_shifts WHERE installer_id = ? AND start_at < ? AND end_at > ?`)
       .all(inst, new Date(to + 86_400_000).toISOString(), new Date(from - 86_400_000).toISOString()) as Array<{ start_at: string; end_at: string; type: string }>;
   }
@@ -280,7 +292,12 @@ export function createWfm(db: Db, deps: WfmDeps) {
   const LEVEL: Record<string, number> = { trainee: 1, regular: 2, senior: 3 };
   const SKILL_RU: Record<string, string> = { ftth_install: 'Подключение FTTH', ftth_repair: 'Ремонт FTTH', fiber_splice: 'Сварка волокна', survey: 'Обследование' };
 
-  function searchTimeSlot(input: { spec_id: string; address_id?: string | null; from?: string; days?: number; exact?: string | null; excludeWorkId?: string; limit?: number }) {
+  function searchTimeSlot(input: Parameters<typeof seekSlots>[0]) {
+    if (seek) return seekSlots(input);
+    seek = { busy: new Map(), shifts: new Map() };
+    try { return seekSlots(input); } finally { seek = null; }
+  }
+  function seekSlots(input: { spec_id: string; address_id?: string | null; from?: string; days?: number; exact?: string | null; excludeWorkId?: string; limit?: number }) {
     const spec = q.spec(input.spec_id) ?? fail('VALIDATION_ERROR', `Вид работы ${input.spec_id} не найден в каталоге.`, { spec_id: input.spec_id });
     const dur = spec.standard_duration_min;
     const from = input.from ? Date.parse(input.from) : Date.now() + RULES.leadMin * 60_000;
@@ -325,6 +342,11 @@ export function createWfm(db: Db, deps: WfmDeps) {
 
   /** Ответ TMF646 SearchTimeSlot (POST /searchTimeSlot). */
   function tmfSearchTimeSlot(body: any) {
+    if (seek) return tmfSlots(body);
+    seek = { busy: new Map(), shifts: new Map() };             // календарь на месяц — тридцать поисков подряд
+    try { return tmfSlots(body); } finally { seek = null; }
+  }
+  function tmfSlots(body: any) {
     const specId = String(body?.relatedEntity?.find?.((e: any) => e?.['@referredType'] === 'WorkSpecification')?.id ?? body?.relatedEntity?.[0]?.id ?? 'WS-INSTALL-ONT');
     const addr = body?.relatedPlace?.id ?? null;
     // Окно поиска — запрошенное (requestedTimeSlot), но не раньше «сейчас + подготовка» и не дальше 62 дней.
@@ -700,6 +722,8 @@ export function createWfm(db: Db, deps: WfmDeps) {
   }
   /** Планировщик: накануне в DALACOM_ROUTES_OPTIMIZE_AT — теневой расчёт на завтра (только рекомендации, без переназначения); в начале смены каждого — его наряды на сегодня закрепляются. */
   function planSweep(ctx: Ctx = { channel: 'system', tool: 'wfm-planner', actor: 'system:wfm-planner' }, now = Date.now()) {
+    // График смен продлевается и отсюда: на сервере 24.12 не оказалось нового wfm-routes.ts, график кончился 21.02 — времени визита не стало
+    try { extendShifts(ctx, now); } catch (e) { console.error('WFM график смен:', (e as Error).message); }
     const d = new Date(now), hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
     const tomorrow = keyOf(LOCAL_DAY(new Date(now).toISOString()).getTime() + 86_400_000);
     if (hm >= SETTINGS.routesOptimizeAt) {

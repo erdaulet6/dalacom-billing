@@ -37,6 +37,7 @@ export function ConnectionCard({ o, onPay, compact }: { o: any; onPay?: () => vo
 
   const visitSub = <>
     {when && <span className="cn__when" translate="no">{when}</span>}
+    {o.address && <span className="cn__addr"><Icon name="pin" /><span className="sr-only">{T("Адрес", "Мекенжай")}: </span><span translate="no">{kz ? String(o.address).replace(/кв\. ?(\S+)/, "$1-пәтер") : o.address}</span></span>}
     {stage === "enRoute" && <span className="cn__msg">{T("Инсталлятор в пути", "Инсталлятор жолда")}</span>}
     {stage === "onSite" && !test && <span className="cn__msg">{T("Инсталлятор на месте — подключает оборудование", "Инсталлятор орнында — жабдықты қосып жатыр")}</span>}
     {stage === "onSite" && test?.state === "running" && <span className="cn__msg">{T("Проверяем подключение…", "Қосылымды тексеріп жатырмыз…")}</span>}

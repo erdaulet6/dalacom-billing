@@ -19,7 +19,7 @@ import { DatabaseSync } from "node:sqlite";
 import { TestServer } from "../tests/helpers.ts";
 
 const ROOT = join(import.meta.dirname, "..");
-const TECH_DIR = process.env.TECH_DIR ?? join(process.env.USERPROFILE ?? process.env.HOME ?? "", "OneDrive - AUYLTELECOM LLP", "Рабочий стол", "DALACOM", "dalacom-tech-accounting");
+const TECH_DIR = process.env.TECH_DIR ?? join(ROOT, "oss");   // the module this repository ships, not its old copy
 if (!existsSync(join(TECH_DIR, "src", "api", "server.ts"))) { console.log(`Модуль техучёта не найден (${TECH_DIR}). Укажите TECH_DIR.`); process.exit(2); }
 const dir = mkdtempSync(join(tmpdir(), "dalacom-wfm-"));
 const TECH_DB = join(dir, "tech.db");

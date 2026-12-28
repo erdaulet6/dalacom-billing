@@ -9,11 +9,23 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { DB_FILE, ROOT } from "./config.ts";
 
 mkdirSync(dirname(DB_FILE), { recursive: true });
-export const db = new DatabaseSync(DB_FILE);
+/** db.prepare parses the SQL text every time, and one screen is thousands of the same queries: a parsed statement is kept and used again;
+ *  a change of the schema (exec) drops what is kept. */
+export function cacheStatements<T extends DatabaseSync>(db: T, max = 2000): T {
+  const kept = new Map<string, StatementSync>(), prepare = db.prepare.bind(db), exec = db.exec.bind(db);
+  db.prepare = ((sql: string) => {
+    let s = kept.get(sql);
+    if (!s) { s = prepare(sql); if (kept.size >= max) kept.clear(); kept.set(sql, s); }
+    return s;
+  }) as typeof db.prepare;
+  db.exec = ((sql: string) => { if (/\b(CREATE|DROP|ALTER|ATTACH|DETACH)\b/i.test(sql)) kept.clear(); return exec(sql); }) as typeof db.exec;
+  return db;
+}
+export const db = cacheStatements(new DatabaseSync(DB_FILE));
 db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 10000;");
 
 export function migrate(): string[] {

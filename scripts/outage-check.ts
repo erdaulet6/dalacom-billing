@@ -64,6 +64,12 @@ try {
   const conf = p.getByRole("button", { name: /^Подтвердить/ }); if (await conf.count()) await conf.first().tap().catch(() => undefined);
   await p.locator(".chk2").last().tap(); await p.getByRole("button", { name: "Оформить заявку" }).tap(); await p.getByText(/Заявка SO-\d+ принята/).waitFor();
   ok(await p.getByText(/Ваша заявка в силе/).first().waitFor().then(() => true, () => false), "заявка принята: «заявка в силе, подключение может задержаться»"); await shot("4-accepted");
+  // the visit card: the address under the date; the screen changes its language in place, wholly
+  const adr = p.locator(".cn__addr"), say = (l: string) => p.evaluate((x: string) => dispatchEvent(new StorageEvent("storage", { key: "dalacom-lang", newValue: x })), l);
+  ok(/Победы.*12/.test(await adr.innerText()) && await p.evaluate(() => { const w = document.querySelector(".cn__when")!.getBoundingClientRect(), x = document.querySelector(".cn__addr")!.getBoundingClientRect(); return x.top >= w.bottom - 1; }), "адрес визита — под датой и временем", await adr.innerText());
+  await p.locator(".cn").evaluate((e: Element) => e.scrollIntoView({ block: "center" })); await p.waitForTimeout(400); await shot("7-address-ru");
+  await say("kk"); await p.getByText(/өтінімі қабылданды/).waitFor(); const kz = await p.locator(".fin--top").innerText() + await p.locator(".cn").innerText() + await p.locator(".screen .hint").last().innerText();
+  ok(!/принята|приедет|начн[её]т|только|когда|Адрес/i.test(kz), "экран «Заявка принята» по-казахски — целиком", kz.replace(/\s+/g, " ").slice(0, 160)); await shot("7-address-kk"); await say("ru"); await p.getByText(/Заявка SO-\d+ принята/).waitFor();
   await p.getByRole("button", { name: "Перейти в личный кабинет" }).tap(); await p.locator(".cab2").first().waitFor(); ok(await shown(), "личный кабинет: предупреждение есть");
   const acc = (await bill.get(`${D}/accounts`, A)).body; const id = (Array.isArray(acc) ? acc : acc.accounts ?? acc.items).find((a: any) => /Айдана/.test(JSON.stringify(a)))?.id;
   const news = async () => (await bill.get(`${D}/app/accounts/${id}`, A)).body.messages.map((m: any) => m.subject as string).filter((s: string) => /Авария|Связь/.test(s));

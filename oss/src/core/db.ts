@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,12 +12,25 @@ export function dbPath(): string {
 
 export type Db = DatabaseSync;
 
+/** db.prepare разбирает текст запроса каждый раз: один экран — это тысячи одинаковых запросов, разбор занимал большую часть времени.
+ *  Разобранный запрос хранится и используется снова; изменение структуры базы (exec) сбрасывает запас. */
+export function cacheStatements<T extends DatabaseSync>(db: T, max = 2000): T {
+  const kept = new Map<string, StatementSync>(), prepare = db.prepare.bind(db), exec = db.exec.bind(db);
+  db.prepare = ((sql: string) => {
+    let s = kept.get(sql);
+    if (!s) { s = prepare(sql); if (kept.size >= max) kept.clear(); kept.set(sql, s); }
+    return s;
+  }) as typeof db.prepare;
+  db.exec = ((sql: string) => { if (/\b(CREATE|DROP|ALTER|ATTACH|DETACH)\b/i.test(sql)) kept.clear(); return exec(sql); }) as typeof db.exec;
+  return db;
+}
+
 export const SCHEMA_VERSION = '11';
 
 /** Открывает базу. Все процессы (MCP, API, демо) работают с одним файлом в режиме WAL. */
 export function openDb(path = dbPath()): Db {
   mkdirSync(dirname(path), { recursive: true });
-  const db = new DatabaseSync(path);
+  const db = cacheStatements(new DatabaseSync(path));
   db.exec('PRAGMA journal_mode = WAL;');
   db.exec('PRAGMA busy_timeout = 10000;');
   db.exec('PRAGMA synchronous = NORMAL;');

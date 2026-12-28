@@ -39,6 +39,7 @@ import { LangSwitch, useLang } from "./lang.tsx";
 import { Splash, splashWanted } from "./splash.tsx";
 import { startGlass } from "./glass.ts";
 import { ConnectionCard } from "./connection.tsx";
+import { CodeWait, mmss, plain, useCountdown, waitOf } from "./countdown.tsx";
 import { OutageBanner } from "./outage.tsx";
 import { Appear, LoadError, Skeleton, SkeletonAvatar, SkeletonBlock, SkeletonCard, SkeletonList, SkeletonText, forgetKept, keep, kept } from "./skeleton.tsx";
 
@@ -431,7 +432,7 @@ function Register({ phone, onDone }: { phone: string; onDone: (m: Me) => void })
 /** sign-in by phone in two screens (the user's mockup, 10.12): the number → «Получить код», then «Введите код из SMS».
  *  The same POST /app/otp + /app/otp/verify + /app/login as before; a new number is registered after the code (TMF632 + TMF629). */
 /** a sign-in in progress outlives a look at another tab of the app: the phone, the code already sent and the step — in memory, while the code lives (5 min) */
-type LoginDraft = { phone: string; step: "phone" | "code" | "second" | "reg"; second: string[]; sent?: { id: string; sms: string; at: number } };
+type LoginDraft = { phone: string; step: "phone" | "code" | "second" | "reg"; second: string[]; sent?: { id: string; sms: string; at: number; again: number } };
 let loginDraft: LoginDraft | null = null;
 const readDraft = (): LoginDraft | null => (loginDraft && loginDraft.step !== "phone" && !(loginDraft.sent && Date.now() - loginDraft.sent.at < 300_000) ? { phone: loginDraft.phone, step: "phone", second: [] } : loginDraft);
 function Login({ onDone, onProspect, onConnect, onStaff }: { onDone: (acc: string) => void; onProspect: (m: Me) => void; onConnect: () => void; onStaff: (s: Staff) => void }) {
@@ -440,26 +441,28 @@ function Login({ onDone, onProspect, onConnect, onStaff }: { onDone: (acc: strin
   const [step, setStep] = useState<"phone" | "code" | "second" | "reg">(draft?.step ?? "phone");
   const [second, setSecond] = useState<string[]>(draft?.second ?? []);
   const [dir, setDir] = useState<"fwd" | "back">("fwd");
-  const [sent, setSent] = useState<{ id: string; sms: string; at: number } | undefined>(draft?.sent);
+  const [sent, setSent] = useState<LoginDraft["sent"]>(draft?.sent);
   useEffect(() => { loginDraft = { phone, step, second, sent }; }, [phone, step, second, sent]);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
-  const [wait, setWait] = useState(() => (draft?.sent ? Math.max(0, 30 - Math.floor((Date.now() - draft.sent.at) / 1000)) : 0));
+  // until the server gives a new code to this number (its own term, not a guess of the screen)
+  const [wait, setWait] = useCountdown(draft?.sent ? (draft.sent.again - Date.now()) / 1000 : 0);
+  const [early, setEarly] = useState(false);               // asked too early: «код уже отправлен» with the countdown
   const [demo, setDemo] = useState(false);
   const codeRef = useRef<HTMLInputElement>(null);
   // demo: every installer on the line with his work phone (from TMF669 PartyRole) — the list grows with the crew
   const [staffDemo, setStaffDemo] = useState<{ id: string; name: string; phone: string }[]>([]);
   useEffect(() => { api("GET", `${D}/app/installers`).then((x: any[]) => setStaffDemo(x.filter((i) => i.phone).sort((a, b) => Number(a.kind === "partner") - Number(b.kind === "partner") || a.id.localeCompare(b.id, "en", { numeric: true }))), () => undefined); }, []);
-  useEffect(() => { if (!wait) return; const t = setTimeout(() => setWait(wait - 1), 1000); return () => clearTimeout(t); }, [wait]);
+  useEffect(() => { if (!wait) setEarly(false); }, [wait]);
   useEffect(() => { if (step === "code") codeRef.current?.focus({ preventScroll: true }); }, [step]);
   const full = phone.replace(/\D/g, "").length >= 11;
   const to = (s: typeof step, d: typeof dir = "fwd") => { setDir(d); setErr(undefined); setStep(s); };
   const send = async () => {
     if (!full || busy) return;
     setBusy(true); setErr(undefined); setCode("");
-    try { const r = await api("POST", `${D}/app/otp`, { phone }); setSent({ id: r.id, sms: r.demoSms, at: Date.now() }); setWait(30); to("code"); }
-    catch (e: any) { setErr(e.message); } finally { setBusy(false); }
+    try { const r = await api("POST", `${D}/app/otp`, { phone }, undefined, { timeoutMs: 25_000 }); const again = r.resendInSec ?? 60; setSent({ id: r.id, sms: r.demoSms, at: Date.now(), again: Date.now() + again * 1000 }); setWait(again); setEarly(false); to("code"); }
+    catch (e: any) { const w = waitOf(e); if (w) { setWait(w); setEarly(true); } else setErr(plain(e)); } finally { setBusy(false); }
   };
   const verify = async (c: string) => {
     if (!sent || c.length !== 4 || busy) return;
@@ -491,7 +494,6 @@ function Login({ onDone, onProspect, onConnect, onStaff }: { onDone: (acc: strin
       if (me.accounts?.length) onDone(me.accounts.at(-1).id); else if (me.customer) onProspect({ customerId: me.customer.id, name: me.customer.name, phone: me.phone }); else { setPhone(me.phone); to("reg"); }
     } catch (e: any) { setErr(e.message); } finally { setBusy(false); }
   };
-  const mmss = (n: number) => `0:${String(n).padStart(2, "0")}`;
   return (
     <div className="screen lg">
       <div className="bar bar--home"><Brand /><span className="grow" /><LangSwitch /></div>
@@ -501,9 +503,10 @@ function Login({ onDone, onProspect, onConnect, onStaff }: { onDone: (acc: strin
           <p className="lg__p">Введите номер телефона. Мы пришлём код по SMS.</p>
           <form className="lg__f" onSubmit={(e) => { e.preventDefault(); send(); }}>
             <label className="lbl" htmlFor="c-phone">Телефон</label>
-            <PhoneInput id="c-phone" className="in lg__phone" value={phone} onChange={setPhone} />
+            <PhoneInput id="c-phone" className="in lg__phone" value={phone} onChange={(v) => { if (v !== phone) { setWait(0); setErr(undefined); } setPhone(v); }} />
+            {early && <CodeWait left={wait} />}
             {err && <div className="err">{err}</div>}
-            <button className="b lg__go" disabled={!full || busy}>{busy ? "Отправляем…" : "Получить код"}</button>
+            <button className="b lg__go" disabled={!full || busy || (early && wait > 0)}>{busy ? "Отправляем…" : "Получить код"}{!busy && early && wait > 0 && <span className="cdw__b num" translate="no">{mmss(wait)}</span>}</button>
           </form>
           {hasLocalPasskey() && passkeySupported() && <button type="button" className="b b--soft lg__go" disabled={busy} onClick={byKey}>Войти по Face ID / Touch ID</button>}
           <p className="lg__note">Новый номер зарегистрируем после подтверждения.</p>

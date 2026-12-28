@@ -96,12 +96,13 @@ Get-NetTCPConnection -LocalPort 8787 -State Listen | Select -ExpandProperty Owni
 ## Проверки (после изменений)
 
 ```
-npm test                  # 253/253
+npm test                  # 267/267
 npm run check:ui          # в конце «Интерфейс OK»; одна известная ошибка 401 на /dalacom/v1/auth/oss с главной консоли: гонка SSO, к делу не относится
 npm run conformance       # 438/438, расширения 5/5 (перезаписывает TMF_CONFORMANCE.md: числа автотестов и CTK там устаревают — проверять diff)
 npm run ctk               # 10/11: TMF678 457/464 (onHold счёта с оплатой) — известное с импорта, задача Billing (PRODUCT_CATALOG.md 10.6)
 npm run check:tmf-fields  # поля вне официальных схем TMF (только объявленные расширения), подклассы TMF630 по своим схемам, события TMF620
-npm run check:integration # нужен техучёт на :4000 (TECH_DIR)
+npm run check:server      # репетиция сервера: запуск файлом Plesk (deploy/plesk/crm.mjs), дата 2027, обрывы связи с техучётом, перезапуски; обязательно перед каждым архивом
+npm run check:countdown   # обратный отсчёт SMS-кода на входе (рус/каз)
 npm run typecheck
 npm run package           # ZIP-поставка C:\Users\erdad\DALACOM_BSS_OSS_Billing.zip
 ```
@@ -186,5 +187,10 @@ npm run package           # ZIP-поставка C:\Users\erdad\DALACOM_BSS_OSS_
 - SQLite `lower()` не приводит кириллицу к нижнему регистру, поэтому поиск делается в JS.
 - Адреса Маншука не править вручную: схема меняется в техучёте (`db/seed-manshuk.json`), затем `npm run vpts:import`; ЖК — только в `public/map/manshuk-mdu.json`.
 - Headless WebGL в UI-проверках требует `--use-angle=swiftshader`.
+- Шину техучёта читать только через `readBus()` (`src/domain/techBus.ts`): сообщение отмечается прочитанным после обработки, поэтому может прийти повторно. Прежнее чтение с `commit=true` теряло новости при перезапуске (28.12.2026).
+- **Сервер на настоящей дате (решение пользователя 28.12.2026, «с чистого листа»):** `deploy/plesk/base.json` — имя новых баз (`billing-2026-12-28.db`, `oss-2026-12-28.db` рядом со старыми); создаёт `deploy/plesk/new-base.mjs` при первом запуске:
+  сотрудники, пароли, тарифы и настройки перенесены, абонентов нет, старые базы не меняются. Вернуться — `PLESK_BASE=old`. Поменять имя в `base.json` = снова начать с нуля. Проверка: `SERVER_FRESH=1 npm run check:server`.
+- Каждый архив для Plesk: поднять номер в `src/release.ts`, собрать `python scripts/plesk-update.py <файл.zip> [--dist]` — в нём всегда ВСЕ файлы сервера и список их сумм; репетиция из распакованного архива.
+  После заливки `/dalacom/v1/health` → `release` и `code: "complete"`; если файл не доехал, он назван в `code.stale` (28.12.2026: не доехавший `wfm-routes.ts` оставил календарь визитов пустым).
 - Не коммитить секреты (`.env`, `.claude/settings.local.json`). Коммит и push только по просьбе пользователя.
 - Общаться с пользователем по-русски.

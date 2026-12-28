@@ -13,6 +13,7 @@ import { api, D, goHome, initials, speedOf } from "./shared.tsx";
 import { MiniMap } from "./installer.tsx";
 import { Scanner } from "./scanner.tsx";
 import { say } from "./notices.tsx";
+import { CodeWait, mmss, useCountdown, waitOf } from "./countdown.tsx";
 
 /** QR на наклейке ONT: «DALACOM:ONT:DAL-ONT-016», ссылка с серийным номером или сам номер — берём серийный номер */
 const serialOf = (t: string) => { const s = String(t).trim(); const m = /(?:ONT[:/=])([A-Za-z0-9-]+)\s*$/.exec(s) ?? /[?&](?:sn|serial)=([^&#]+)/i.exec(s); return (m ? decodeURIComponent(m[1]) : s).toUpperCase(); };
@@ -334,12 +335,13 @@ export function SmsConfirm({ j, busy, post, ready }: { j: any; busy: boolean; po
   const [digits, setDigits] = useState<string[]>(["", "", "", "", "", ""]);
   const [err, setErr] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
+  const [wait, setWait] = useCountdown();                  // the server has just sent a code (from another tab, before a reload)
   const box = useRef<(HTMLInputElement | null)[]>([]);
   useEffect(() => { if (!sent) return; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [sent]);
   const masked = j.customer?.phone ? String(j.customer.phone).replace(/\s/g, "").replace(/^(\+7)(\d{3})\d{3}\d{2}(\d{2})$/, "$1 $2 *** ** $3") : "телефон абонента";
   const send = async () => {
     setErr(null);
-    try { const r = await post(`/jobs/${j.id}/confirm-code`); if (r?.sent) { setSent({ phone: r.phone, until: Date.now() + r.expiresInSec * 1000, resendAt: Date.now() + r.resendInSec * 1000 }); setDigits(["", "", "", "", "", ""]); setTimeout(() => box.current[0]?.focus(), 50); } }
+    try { const r = await post(`/jobs/${j.id}/confirm-code`, undefined, (text) => { const w = waitOf(text); if (w) setWait(w); else { setErr(text); say(text, { bad: true }); } }); if (r?.sent) { setSent({ phone: r.phone, until: Date.now() + r.expiresInSec * 1000, resendAt: Date.now() + r.resendInSec * 1000 }); setDigits(["", "", "", "", "", ""]); setTimeout(() => box.current[0]?.focus(), 50); } }
     catch (e: any) { setErr(e?.message ?? String(e)); }
   };
   const code = digits.join("");
@@ -354,7 +356,7 @@ export function SmsConfirm({ j, busy, post, ready }: { j: any; busy: boolean; po
     if (d.length > 1) { const n = [...digits]; for (let k = 0; k < 6 - i && k < d.length; k++) n[i + k] = d[k]; setDigits(n); box.current[Math.min(5, i + d.length)]?.focus(); return; }
     const n = [...digits]; n[i] = d; setDigits(n); if (d && i < 5) box.current[i + 1]?.focus();
   };
-  const left = sent ? Math.max(0, Math.ceil((sent.resendAt - now) / 1000)) : 0, alive = sent ? sent.until > now : false;
+  const left = Math.max(wait, sent ? Math.ceil((sent.resendAt - now) / 1000) : 0), alive = sent ? sent.until > now : false;
   return <div className="smsc">
     <p className="smsc__t">{sent ? "Введите код абонента" : "Отправьте код подтверждения абоненту."}</p>
     <p className="smsc__p" translate="no">{sent?.phone ?? masked}</p>
@@ -362,11 +364,13 @@ export function SmsConfirm({ j, busy, post, ready }: { j: any; busy: boolean; po
     {sent && <div className={`smsc__c ${err ? "smsc__c--bad" : ""}`} role="group" aria-label="Код из SMS абонента">{digits.map((d, i) =>
       <input key={i} ref={(el) => { box.current[i] = el; }} className="smsc__d" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={d} aria-label={`Цифра ${i + 1}`}
         onChange={(e) => put(i, e.target.value)} onKeyDown={(e) => { if (e.key === "Backspace" && !digits[i] && i > 0) box.current[i - 1]?.focus(); }} />)}</div>}
+    {sent && alive && !err && <p className="smsc__hint">Код действует ещё <span className="num" translate="no">{mmss(Math.ceil((sent.until - now) / 1000))}</span></p>}
     {sent && !alive && !err && <p className="smsc__hint">Срок кода истёк — отправьте новый.</p>}
     {err && <p className="smsc__err" role="alert">{err}</p>}
-    {!sent ? <button className="b" disabled={busy || !ready} onClick={send}><Icon name="chat" />Отправить SMS-код</button>
+    {wait > 0 && <CodeWait left={wait} />}
+    {!sent ? <button className="b" disabled={busy || !ready || left > 0} onClick={send}><Icon name="chat" />Отправить SMS-код</button>
       : <><button className="b" disabled={busy || code.length !== 6 || !alive} onClick={verify}><Icon name="check" />Подтвердить монтаж</button>
-        <button className="b b--ghost2" disabled={busy || left > 0} onClick={send}><Icon name="chat" /><span>Отправить ещё раз{left > 0 ? <span className="num" translate="no"> · {left} с</span> : null}</span></button></>}
+        <button className="b b--ghost2" disabled={busy || left > 0} onClick={send}><Icon name="chat" /><span>Отправить ещё раз{left > 0 ? <span className="num" translate="no"> · {mmss(left)}</span> : null}</span></button></>}
   </div>;
 }
 

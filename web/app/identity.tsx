@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { Icon } from "../icons.tsx";
 import { SmsBanner } from "./smsbanner.tsx";
 import { api, D, dd, fmtPhone } from "./shared.tsx";
+import { CodeWait, plain, useCountdown, waitOf } from "./countdown.tsx";
 import { EgovCheck } from "./egov.tsx";
 import { LoadError, SkeletonBlock, SkeletonCard, SkeletonList } from "./skeleton.tsx";
 
@@ -99,7 +100,8 @@ export function Security({ onPhoneChanged }: { onPhoneChanged?: () => void }) {
   const [chg, setChg] = useState<{ newPhone: string; start?: any; oldCode: string; newCode: string } | null>(null);
   const load = () => api("GET", `${D}/app/identity`).then(setMe, (e) => setErr(e.message));
   useEffect(() => { load(); }, []);
-  const run = async (fn: () => Promise<any>) => { setBusy(true); setErr(undefined); try { await fn(); await load(); } catch (e: any) { setErr(e.message); } finally { setBusy(false); } };
+  const [wait, setWait] = useCountdown();
+  const run = async (fn: () => Promise<any>) => { setBusy(true); setErr(undefined); try { await fn(); await load(); } catch (e: any) { const w = waitOf(e); if (w) setWait(w); else setErr(plain(e)); } finally { setBusy(false); } };
   if (!me) return err ? <LoadError onRetry={() => { setErr(undefined); load(); }} />
     : <SkeletonBlock label="Загружаем настройки входа"><SkeletonCard lines={2} action /><SkeletonList count={2} lines={1} /></SkeletonBlock>;
   const keys = (me.credential ?? []).filter((c: any) => c.tokenType === "webauthn-public-key" && c.state === "active");
@@ -123,7 +125,8 @@ export function Security({ onPhoneChanged }: { onPhoneChanged?: () => void }) {
           <label className="lbl" htmlFor="sec-new">Новый номер</label>
           <input id="sec-new" className="in" inputMode="tel" autoComplete="tel" value={chg.newPhone} onChange={(e) => setChg({ ...chg, newPhone: e.target.value })} />
           <p className="muted small">Коды придут на оба номера: старый подтверждает, что это вы, новый — что он ваш.</p>
-          <button className="b" disabled={busy || chg.newPhone.replace(/\D/g, "").length < 11}>Получить коды</button>
+          {wait > 0 && <CodeWait left={wait} />}
+          <button className="b" disabled={busy || wait > 0 || chg.newPhone.replace(/\D/g, "").length < 11}>Получить коды</button>
           <button type="button" className="lg__link lg__link--sm" onClick={() => setChg(null)}>Отмена</button>
         </form> : <form onSubmit={(e) => { e.preventDefault(); run(async () => { await api("POST", `${D}/app/identity/phone/confirm`, { oldId: chg.start.old.id, oldCode: chg.oldCode, newId: chg.start.new.id, newCode: chg.newCode }); setChg(null); onPhoneChanged?.(); }); }}>
           {chg.start.old.demoSms && <SmsBanner text={chg.start.old.demoSms} onCode={(c) => setChg({ ...chg, oldCode: c })} />}

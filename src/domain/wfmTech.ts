@@ -15,6 +15,7 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { readBus } from "./techBus.ts";
 import { OSS, PUBLIC_URL, ROOT, WFM } from "../config.ts";
 import { addDays, clock, eventDate, isoWithOffset, localDate } from "../clock.ts";
 import { getSetting, setSetting, tx } from "../db.ts";
@@ -389,10 +390,6 @@ export async function bookFixVisit(accountId: string, body: any) {
 }
 
 /* ───── poll: the WFM topic (work orders) and the OSS topic (visit_required) as consumer group «billing-wfm» ───── */
-async function feed(topic: string) {
-  const j = await get(`/api/bus/${topic}?group=billing-wfm&commit=true&limit=200`);
-  return (j.messages ?? j.data?.messages ?? []) as any[];
-}
 /** 15.12: one poll at a time (no overlapping rounds — the events of a work order are applied in their order) */
 let polling = false;
 export async function pollWfm() {
@@ -403,24 +400,24 @@ export async function pollWfm() {
 async function pollWfmOnce() {
   if (!wfmTech()) return;
   try {
-    const ids = new Set<string>();
-    for (const m of await feed("dalacom.workforce.workorder")) {
+    // the work order is read inside the handler: the message counts as delivered only when the mirror is written
+    const read = new Set<string>(), again = async (id: string) => { await refreshWorkOrder(id); read.add(id); };
+    await readBus("dalacom.workforce.workorder", "billing-wfm", async (m) => {
       const body = m.event?.event ? Object.values(m.event.event)[0] as any : {};
       const wo = String(body?.work_order ?? (/^WO-/.test(String(body?.id ?? "")) ? body.id : "") ?? "");
-      if (wo && (repo.get(WO[0], WO[1], wo) || productByTechOrder(body?.order_id))) ids.add(wo);
+      if (wo && !read.has(wo) && (repo.get(WO[0], WO[1], wo) || productByTechOrder(body?.order_id))) await again(wo);
       // 14.12 (решение 3): бронь времени истекла в WFM → запись визита CRM / биллинга отменяется тут же
       if (m.event?.title === "visit_hold_expired" && body?.id) await tx(() => cancelHoldOfWfm(String(body.id)));
-    }
+    }, 200);
     await tx(() => expireVisitHolds());
-    for (const m of await feed("dalacom.service.inventory")) {
+    await readBus("dalacom.service.inventory", "billing-wfm", async (m) => {
       const kind = m.event?.title;
       if (kind === "visit_required") await tx(() => onVisitRequired(m.event));
       const body = m.event?.event ? Object.values(m.event.event)[0] as any : {};
-      if (kind === "connect_fix_created" && body?.work_order) ids.add(String(body.work_order));
-    }
+      if (kind === "connect_fix_created" && body?.work_order) await again(String(body.work_order));
+    }, 200);
     // open mirrors are read again every poll: the service check runs on WFM's side between bus events
-    for (const w of repo.list(WO[0], WO[1], (x) => OPEN.includes(x.state) && x.workOrderItem?.[0]?.work?.workCharacteristic?.some((c: any) => c.name === "wfmSystem" && c.value === "tech"))) ids.add(w.id);
-    for (const id of ids) await refreshWorkOrder(id).catch((e) => { wfmState.lastError = `${id}: ${e.message}`; });
+    for (const w of repo.list(WO[0], WO[1], (x) => OPEN.includes(x.state) && x.workOrderItem?.[0]?.work?.workCharacteristic?.some((c: any) => c.name === "wfmSystem" && c.value === "tech"))) if (!read.has(w.id)) await refreshWorkOrder(w.id).catch((e) => { wfmState.lastError = `${w.id}: ${e.message}`; });
     wfmState.lastPoll = new Date().toISOString();
   } catch (e: any) { wfmState.lastError = e?.message ?? String(e); }
 }

@@ -30,7 +30,8 @@ export function sendOtp(phoneIn: string, opts: { purpose?: OtpPurpose; client?: 
   const now = Date.now(), purpose = opts.purpose ?? "login";
   const last = one<any>("SELECT created FROM otp_code WHERE phone=? ORDER BY created DESC LIMIT 1", phone);
   if (last && now - Date.parse(last.created) < RESEND_S() * 1000)
-    throw new TmfError(429, `Код уже отправлен. Новый можно запросить через ${Math.ceil((RESEND_S() * 1000 - (now - Date.parse(last.created))) / 1000)} с`, "Too Many Requests", "OTP_TOO_OFTEN");
+    throw new TmfError(429, `Код уже отправлен. Новый можно запросить через ${Math.ceil((RESEND_S() * 1000 - (now - Date.parse(last.created))) / 1000)} с`, "Too Many Requests", "OTP_TOO_OFTEN",
+      { resendInSec: Math.ceil((RESEND_S() * 1000 - (now - Date.parse(last.created))) / 1000) });
   const hour = iso(now - 3600_000);
   if (Number(one<any>("SELECT COUNT(*) n FROM otp_code WHERE phone=? AND created>?", phone, hour)?.n ?? 0) >= PER_PHONE_H())
     throw new TmfError(429, "Слишком много кодов на этот номер — попробуйте через час", "Too Many Requests", "OTP_RATE_PHONE");
@@ -44,7 +45,7 @@ export function sendOtp(phoneIn: string, opts: { purpose?: OtpPurpose; client?: 
   const text = `DALACOM: код подтверждения ${code}. Никому не сообщайте.`;
   smsGateway().send(phone, text);
   journal(null, "NOTIFICATION", `SMS-код (${purpose}) отправлен на ${maskPhone(phone)} (TMF681)`, { refType: "Otp", refId: id });
-  return { id, expiresInSec: TTL_S(), ...(ACCESS.smsDemo ? { demoSms: text } : {}) };
+  return { id, expiresInSec: TTL_S(), resendInSec: RESEND_S(), ...(ACCESS.smsDemo ? { demoSms: text } : {}) };
 }
 
 export const otpRow = (id: string) => one<OtpRow>("SELECT id, phone, purpose, expires, tries, verified, used, context FROM otp_code WHERE id=?", String(id ?? ""));
