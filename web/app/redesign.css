@@ -149,7 +149,8 @@ input, textarea { caret-color: var(--emerald); }
 
 /* photographs from the approved mockup: they melt into the page instead of sitting in a box */
 .art { display: block; width: calc(100% + 36px); max-width: none; height: auto; margin: 8px -18px -28px; }
-.art--help { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 28%); mask-image: linear-gradient(to bottom, transparent 0, #000 28%); }
+/* both ends fade: the lower one goes under the floating bar, so the photo has no cut edge and no empty strip below it */
+.art--help { margin-bottom: -76px; --fade: linear-gradient(to bottom, transparent 0, #000 28%, #000 74%, rgba(0, 0, 0, .55) 87%, rgba(0, 0, 0, .15) 96%, transparent 100%); -webkit-mask-image: var(--fade); mask-image: var(--fade); }
 .cab-hero { display: flex; flex-direction: column; margin: 0 -18px; }
 .cab-hero .cab-hi { position: relative; z-index: 1; padding: 0 18px; }
 .cab-hero .cab-hi b { font-size: clamp(34px, 10vw, 42px); line-height: 1.02; }
@@ -1111,7 +1112,8 @@ button.pm-doc { width: 100%; font: inherit; font-weight: 600; text-align: left; 
 .smsc__d { width: 100%; min-width: 0; height: 48px; padding: 0; box-sizing: border-box; text-align: center; font: 700 22px/1 var(--display, system-ui); border: 1.5px solid #D9DBE6; border-radius: 12px; background: #fff; color: #1C1F2A; font-variant-numeric: tabular-nums; }
 .smsc__d:focus { outline: none; border-color: #6C44D9; box-shadow: 0 0 0 3px rgba(108, 68, 217, .18); }
 .smsc__hint { margin: 0; font-size: 13px; color: #6B7083; }
-.smsc__err { margin: 0; font-size: 13px; color: #B42318; }
+.smsc__err { margin: 0; font: 600 14px/1.35 var(--font); color: #B42318; }
+.smsc__c--bad .smsc__d { border-color: #E08A82; background: #FFF6F5; }
 .pm__b { display: block; margin-top: 4px; font-size: 13px; }
 .pm__f { margin-top: 6px; }
 .dmt { display: grid; gap: 8px; padding: 4px 0 10px; } .dmt label { display: grid; gap: 4px; font-size: 13px; color: #6B7083; }
@@ -1322,3 +1324,34 @@ button.pm-doc { width: 100%; font: inherit; font-weight: 600; text-align: left; 
 .cx__dn { margin: -6px 0 0; font-size: 13px; color: var(--muted); }
 .login-intro__a { display: flex; align-items: center; gap: 16px; margin-top: 12px; } .login-intro__a .b { width: auto; min-width: 124px; padding: 0 20px; }
 .pm__seg.has-glens button.on { color: var(--emerald); }
+
+/* a message whose own place is out of sight (notices.tsx) */
+.ntc { position: fixed; z-index: 2600; box-sizing: border-box; display: flex; align-items: center; gap: 11px; min-height: 56px; padding: 11px 13px; border: 0; border-radius: 18px; text-align: left;
+  background: #fff; color: #111318; font: 600 15px/1.35 var(--font); box-shadow: 0 0 0 .5px rgba(17, 19, 24, .12), 0 16px 40px -12px rgba(10, 31, 68, .5); animation: ntcIn .34s cubic-bezier(.22, 1, .36, 1) both; transition: transform .24s ease-in, opacity .24s ease-in; }
+.ntc__ic { flex: none; width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; background: #E6F6EC; color: #17803D; }
+.ntc--bad .ntc__ic { background: #FDECEA; color: #C4281C; }
+.ntc__ic .ico { width: 20px; height: 20px; }
+.ntc__t { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.ntc__t small { display: block; margin-top: 2px; font: 500 13.5px/1.35 var(--font); color: #5B6070; }
+.ntc > .ico { flex: none; width: 16px; height: 16px; opacity: .45; }
+.ntc--out { animation: none; transform: translateY(-130%); opacity: 0; }
+@keyframes ntcIn { from { transform: translateY(-130%); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .ntc { animation: none; transition: opacity .2s; } .ntc--out { transform: none; } }
+
+/* this phone on the demo stand (showroom.tsx): the question and the mark while the screen is shown */
+.show__q { z-index: 3000; }
+.show__q .sheet__p { text-align: left; }
+.show__q h2 { margin: 0; font: 700 21px/1.25 var(--display); }
+.show__q p { margin: 0; font-size: 15px; line-height: 1.45; }
+.show__ic { width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; background: #ECE7FB; color: #6C44D9; }
+.show__ic .ico { width: 24px; height: 24px; }
+.show__code { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-radius: 14px; background: #F3F4F8; }
+.show__code b { font: 800 28px/1 var(--display); color: #6C44D9; letter-spacing: .06em; }
+.show__on { position: fixed; z-index: 2500; top: max(4px, env(safe-area-inset-top)); left: 58.2%; transform: translateX(-50%); display: flex; align-items: center; gap: 7px; min-height: 30px; padding: 4px 9px 4px 11px; border: 0; border-radius: 99px;
+  background: rgba(17, 19, 24, .82); color: #fff; font: 600 12.5px/1 var(--font); }
+.show__on::before { content: ""; position: absolute; inset: -7px -8px; }
+.show__on i { width: 8px; height: 8px; border-radius: 50%; background: #FF4D4F; animation: showOn 1.6s ease-in-out infinite; }
+.show__on .ico { width: 14px; height: 14px; opacity: .8; }
+@media (max-width: 519px) { .show__on { gap: 9px; padding: 4px 9px 4px 10px; } .show__on span { display: none; } }   /* between the logo and ҚАЗ / РУС there is room for the red light and ✕ only */
+@keyframes showOn { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .show__on i { animation: none; } }

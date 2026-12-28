@@ -30,7 +30,7 @@ let played = false;        // one play per page load, even if the home screen re
 /** should the splash play on this load? decided once, before anything renders (the home hero then skips its own intro) */
 export function splashWanted(): boolean {
   const q = new URLSearchParams(location.search);
-  if (window.self !== window.top || ["installer", "wifi", "embed", "addr", "ont", "login"].some((k) => q.has(k)) || /(^|&)intro=0\b/.test(location.search.slice(1))) return false;
+  if (window.self !== window.top || ["installer", "wifi", "embed", "stand", "addr", "ont", "login"].some((k) => q.has(k)) || /(^|&)intro=0\b/.test(location.search.slice(1))) return false;
   try {
     if (sessionStorage.getItem(KEY) === "1") return false;
     sessionStorage.setItem(KEY, "1");

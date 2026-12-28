@@ -9,7 +9,7 @@
 import { charOf } from "./accounts.ts";
 import { OSS } from "../config.ts";
 import { eventDate } from "../clock.ts";
-import { getSetting, one, run, setSetting, tx } from "../db.ts";
+import { all, getSetting, one, run, setSetting, tx } from "../db.ts";
 import { journal } from "./common.ts";
 import { confirm } from "./access.ts";
 import { assignInstaller, createInstallationWO, isTechMirror, workOrderOfProduct } from "./workorders.ts";
@@ -41,6 +41,28 @@ export async function pollTechBus() {
   if (polling) return;
   polling = true;
   try { await pollTechBusOnce(); } finally { polling = false; }
+}
+/** 25.12: the bus counts a message as delivered the moment it is read — a restart of billing in that second loses «услуга включена», and the
+ *  order waits for ever. So the activations still open are compared with the FACT in OSS (TMF638 Service.state) every 15 seconds.
+ *  confirm() ignores what is confirmed already. */
+let factsAt = 0;
+export async function catchUpActivations() {
+  if (Date.now() - factsAt < Number(process.env.TECH_FACTS_MS ?? 15_000)) return;
+  factsAt = Date.now();
+  const live = (id: string | null) => { const p = id ? repo.get(C.product[0], C.product[1], id) : undefined; return p && !p.startDate && !["cancelled", "terminated"].includes(p.status) ? p : undefined; };
+  const open = all<any>("SELECT * FROM oss_event WHERE action='activate' AND command='activate' AND channel='tech' AND status IN ('sent','failed') ORDER BY created")
+    .map((e) => ({ e, order: String(e.tech_order_id ?? charOf(live(e.product_id), "techOrderId") ?? "").toUpperCase() })).filter((x) => x.order && live(x.e.product_id));
+  if (!open.length) return;
+  const r = await fetch(`${OSS.techUrl}/tmf-api/serviceInventory/v5/service?state=active`, { headers: { Authorization: `Bearer ${OSS.techToken}` }, signal: AbortSignal.timeout(4000) });
+  const list: any = r.ok ? await r.json() : null;
+  if (!Array.isArray(list)) return;
+  const byOrder = new Map<string, any>(list.map((s: any) => [String((s.serviceCharacteristic ?? []).find((c: any) => c.name === "orderId")?.value ?? "").toUpperCase(), s]));
+  for (const { e, order } of open) {
+    const s = byOrder.get(order);
+    if (!s) continue;
+    await confirm(e.id, `ТЕХУЧЁТ DALACOM: услуга по ${order} работает (сверка с TMF638 ${s.id}: сообщение шины не дошло)`, s.startDate ? eventDate(s.startDate) : undefined);
+    techState.applied++;
+  }
 }
 /** read new activation results from the tech module's bus and confirm matching activation commands */
 async function pollTechBusOnce() {
@@ -111,4 +133,5 @@ async function pollTechBusOnce() {
       });
     }
   }
+  await catchUpActivations().catch((e) => { techState.lastError = String(e?.message ?? e); });
 }

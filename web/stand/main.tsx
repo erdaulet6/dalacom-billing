@@ -8,8 +8,11 @@
  * reads which account it is signed in to and follows that account. The centre column reads the real records of the account
  * (GET /app/accounts/:id/inside: TMF622 order, TMF697 work order and its service test, the OSS command, charges, the journal)
  * — nothing here is staged; there is no «Далее», everything moves from taps in the phones.
+ *
+ * 25.12 «Настоящие телефоны»: instead of the two frames, two real phones anywhere — joined by a QR code or by the phone number, each owner
+ * agrees on his phone (web/app/showroom.tsx). The stand draws their screens live; the centre follows the account of the linked subscriber.
  */
-import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { StrictMode, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import "@fontsource/golos-text/400.css";
 import "@fontsource/golos-text/500.css";
@@ -20,7 +23,10 @@ import "@fontsource/geologica/800.css";
 import "@fontsource/ibm-plex-mono/500.css";
 import "./stand.css";
 import { Icon, Wordmark } from "../icons.tsx";
-import { api, D } from "../app/shared.tsx";
+import { api, D, QrSvg } from "../app/shared.tsx";
+import { live } from "../live.ts";
+import { Mirror } from "./mirror.tsx";
+import { useShow, type Screen, type Side } from "./show.ts";
 import { lang, startI18n } from "../app/i18n.ts";
 import { LangSwitch, useLang } from "../app/lang.tsx";
 
@@ -245,12 +251,36 @@ function usePhoneScale() {
   return k;
 }
 
-function Phone({ n, role, who, src, frame, k }: { n: number; role: string; who?: { pre?: string; name: string } | null; src: string; frame: React.RefObject<HTMLIFrameElement | null>; k: number }) {
+function Phone({ n, role, who, src, frame, k, real }: { n: number; role: string; who?: { pre?: string; name: string } | null; src: string; frame: React.RefObject<HTMLIFrameElement | null>; k: number; real?: ReactNode }) {
   return <div className="ph">
     <div className="ph__cap"><span className="ph__n" translate="no">{n}</span><b>{role}</b>{who ? <span className="ph__who">{who.pre ? <><span>{who.pre}</span>: </> : null}<span translate="no">{who.name}</span></span> : <span className="ph__hint">приложение DALACOM</span>}</div>
     <div className="ph__box" style={{ width: 390 * k + 24, height: 844 * k + 24 }}>
-      <div className="ph__in" style={{ transform: `scale(${k})` }}><iframe ref={frame} title={`Телефон ${n}: ${role}`} src={src} /></div>
+      <div className="ph__in" style={{ transform: `scale(${k})` }}>{real ?? <iframe ref={frame} title={`Телефон ${n}: ${role}`} src={src} />}</div>
     </div>
+  </div>;
+}
+
+/** one screen of the stand in the show with real phones: how to join, then the live screen */
+function RealScreen({ side, x, app, onInvite, onUnlink }: { side: Side; x: Screen | undefined; app: string; onInvite: (phone: string) => Promise<any>; onUnlink: () => void }) {
+  const [phone, setPhone] = useState(""), [err, setErr] = useState<string>(), [busy, setBusy] = useState(false);
+  if (!x) return <div className="rl"><p className="rl__w">Готовим показ…</p></div>;
+  if (x.linked) return <><Mirror frame={x.frame} scroll={x.scroll} tap={x.tap} title={side === "sub" ? "Экран телефона абонента" : "Экран телефона инсталлятора"} />
+    {!x.online && <p className="rl__off" role="status">Телефон заблокирован или без связи. Ждём</p>}
+    <button type="button" className="rl__x" onClick={onUnlink}>Отключить телефон</button></>;
+  const send = async () => { setErr(undefined); setBusy(true); try { await onInvite(phone); } catch (e: any) { setErr(e?.message ?? "Не получилось"); } finally { setBusy(false); } };
+  const v = x.invite;
+  return <div className="rl">
+    <h2>{side === "sub" ? "Телефон абонента" : "Телефон инсталлятора"}</h2>
+    <p>Наведите камеру телефона на код и нажмите «Показать»</p>
+    <QrSvg text={`${app}/app/?stand=${x.join}`} size={236} />
+    <p className="rl__or"><span>или по номеру, если он уже вошёл в приложение</span></p>
+    <form className="rl__f" onSubmit={(e) => { e.preventDefault(); send(); }}>
+      <input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" autoComplete="off" placeholder="+7 700 000 00 00" aria-label="Номер телефона" />
+      <button type="submit" disabled={busy || phone.replace(/\D/g, "").length < 10}>Запросить</button>
+    </form>
+    {err ? <p className="rl__e" role="alert">{err}</p>
+      : v?.state === "wait" ? <p className="rl__c" role="status"><b translate="no">{v.code}</b><span>Запрос отправлен. Откройте приложение на телефоне: там появится это число, нажмите «Показать»</span></p>
+      : v?.state === "no" ? <p className="rl__e" role="status">На телефоне отказались</p> : v?.state === "late" ? <p className="rl__e" role="status">Не ответили за 3 минуты. Запросите ещё раз</p> : null}
   </div>;
 }
 
@@ -276,13 +306,16 @@ function Stand() {
   // 17.12: на своём субдомене второй телефон открывается с адреса CRM (настройка стенда STAND_PHONE2) — другой адрес, свой вход;
   // локально — прежний приём localhost ↔ 127.0.0.1
   const [phone2, setPhone2] = useState<string | null | undefined>(undefined);
-  useEffect(() => { fetch("/stand-config.json").then((r) => (r.ok ? r.json() : {})).then((j: any) => setPhone2(j?.phone2 ?? null)).catch(() => setPhone2(null)); }, []);
+  // the address real phones open: the setting STAND_APP, else my.<domain> next to stand.<domain>, else this address
+  const [appUrl, setAppUrl] = useState(() => (/^stand\./.test(location.hostname) ? `${location.protocol}//${location.host.replace(/^stand\./, "my.")}` : location.origin));
+  useEffect(() => { fetch("/stand-config.json").then((r) => (r.ok ? r.json() : {})).then((j: any) => { setPhone2(j?.phone2 ?? null); if (j?.app) setAppUrl(j.app); }).catch(() => setPhone2(null)); }, []);
   const src2 = useMemo(() => phone2 === undefined ? "about:blank"
     : `${phone2 ?? `${location.protocol}//${otherHost()}:${location.port}`}/app/?intro=0&embed=1&login=1&lang=${lang()}&n=${nonce}`, [nonce, phone2]);
 
   // phone 1 shares this origin: which account (or registered phone without a connection) it is signed in to
   useEffect(() => {
     const iv = setInterval(() => {
+      if (showOn.current) { setNow(Date.now()); return; }          // real phones: the account comes from the linked phone
       try { const signed = localStorage.getItem("dalacom-app-token:sub") ? localStorage.getItem(KEY) : null; setAcc(signed ?? (localStorage.getItem("dalacom-app-token:sub") ? fresh.current : null)); setRegistered(!!localStorage.getItem(ME_KEY) || !!localStorage.getItem(KEY)); } catch { /* private mode */ }
       setNow(Date.now());
     }, 700);
@@ -290,9 +323,8 @@ function Stand() {
   }, []);
   // a fresh order in phone 1: the app names its account at once (before «Перейти в личный кабинет» stores it)
   const fresh = useRef<string | null>(null);
-  useEffect(() => {
-    const on = (e: MessageEvent) => {
-      if (e.source !== left.current?.contentWindow) return;
+  const showOn = useRef(false);
+  const onApp = useCallback((e: { data: any }) => {
       if (e.data?.type === "dalacom:account") { fresh.current = String(e.data.account); setAcc(fresh.current); setJr((m) => ({ ...m, order: { step: "order", text: `Заявка оформлена · ${fresh.current}`, state: "completed", at: new Date().toISOString() } })); }
       // 14.12: календарь абонента → WFM: фазы брони времени (открыл, дата, время/проверка, забронировано, конфликт, снято)
       if (e.data?.type === "dalacom:wfm") {
@@ -315,9 +347,19 @@ function Stand() {
           return nx;
         });
       }
-    };
-    addEventListener("message", on); return () => removeEventListener("message", on);
   }, []);
+  useEffect(() => {
+    const on = (e: MessageEvent) => { if (left.current && e.source === left.current.contentWindow) onApp(e); };
+    addEventListener("message", on); return () => removeEventListener("message", on);
+  }, [onApp]);
+  /* the show with real phones */
+  const wipe = () => { seen.current.clear(); fresh.current = null; setJr({}); setWf(null); setD(null); setAcc(null); setRegistered(false); setT0(Date.now()); };
+  const show = useShow((events, first) => { if (first) wipe(); for (const data of events) onApp({ data }); });
+  showOn.current = show.active;
+  const sub = show.screens?.sub, inst = show.screens?.inst;
+  const realAcc = sub?.linked ? sub.account : null;
+  useEffect(() => { if (!show.active) return; if (realAcc) { setAcc(realAcc); setRegistered(true); } else if (!sub?.linked) setAcc(null); }, [show.active, realAcc, sub?.linked]);
+  const toggleShow = () => { wipe(); setNonce((x) => x + 1); if (show.active) show.stop(); else show.start(); };
   // the language of the stand follows to phone 2 (another origin); phone 1 follows by itself (same origin, storage event)
   useEffect(() => { right.current?.contentWindow?.postMessage({ type: "dalacom:lang", lang: l }, "*"); }, [l]);
   useEffect(() => { api("GET", `${D}/app/demo/presenter`).then((x) => { setPresenter(true); setFails(!!x.failsFirst); }, () => { setPresenter(false); setFails(null); }); }, []);
@@ -330,21 +372,18 @@ function Stand() {
   const pull = useCallback(() => {
     if (!acc) return;
     const forAcc = acc;
-    api("GET", `${D}/app/accounts/${forAcc}/events?after=${lastId.current}`).then((r: any) => {
+    (showOn.current ? show.get(`/events?after=${lastId.current}`) : api("GET", `${D}/app/accounts/${forAcc}/events?after=${lastId.current}`)).then((r: any) => {
       if (forAcc !== acc || r.accountId !== forAcc || !r.events?.length) return;
       setEvs((m) => { const seen = new Set(m.map((e) => e.id)); const add = (r.events as Ev[]).filter((e) => !seen.has(e.id)); if (!add.length) return m;
         lastId.current = Math.max(lastId.current, ...add.map((e) => e.id)); return [...m, ...add].sort((x, y) => x.id - y.id); });
     }, () => undefined);
-  }, [acc]);
-  const load = useCallback(() => { if (acc) { api("GET", `${D}/app/accounts/${acc}/inside`).then(setD, () => undefined); pull(); } else setD(null); }, [acc, pull]);
+  }, [acc, show.get]);
+  const load = useCallback(() => { if (acc) { (showOn.current ? show.get("/inside") : api("GET", `${D}/app/accounts/${acc}/inside`)).then((x: any) => { if (x?.account === acc) setD(x); }, () => undefined); pull(); } else setD(null); }, [acc, pull, show.get]);
   useEffect(() => {
     load();
-    const es = new EventSource(`${D}/stream`); let t: any;
-    es.onmessage = () => { clearTimeout(t); t = setTimeout(load, 120); };
-    es.onerror = () => setLink("lost");
-    es.onopen = () => { setLink("on"); load(); };   // reconnected: catch up from the last id
+    const off = live(load, { wait: 120, onLink: (x) => setLink(x ? "on" : "lost") });   // reconnected: catch up from the last id
     const iv = setInterval(load, 1200);   // the attempts of a service test change by time, not by events
-    return () => { es.close(); clearInterval(iv); clearTimeout(t); };
+    return () => { off(); clearInterval(iv); };
   }, [load]);
 
   // заявка уже оформлена (стенд открыт заново) — шаги до неё абонент прошёл, линия не идёт поверх серых шагов
@@ -388,12 +427,16 @@ function Stand() {
         <button type="button" className="st__re st__re--soft" onClick={fresh2} title="Очистить экран стенда — данные систем не удаляются"><Icon name="plus" />Новая демонстрация</button>
         <button type="button" className="st__re" disabled={busy} onClick={restart} title="Пересоздать демо-данные стенда"><Icon name="reset" />{busy ? "Сбрасываем…" : "Сбросить демо-данные"}</button>
       </div> : <div className="st__pp st__pp--lang"><LangSwitch /></div>}
+      <button type="button" className={`st__re st__re--soft st__real${show.active ? " is-on" : ""}`} aria-pressed={show.active} onClick={toggleShow}><Icon name="phone" />{show.active ? "Закончить показ" : "Настоящие телефоны"}</button>
       <div className="st__live"><i aria-hidden="true" /><span>в эфире</span><b translate="no">{mmss(now - t0)}</b></div>
     </header>
+    {show.err && <p className="st__err" role="alert">{show.err}</p>}
     <main className="st__grid">
-      <Phone n={1} role="Абонент" who={d?.customer ? { name: d.customer } : null} src={src1} frame={left} k={k} />
+      <Phone n={1} role="Абонент" who={d?.customer ? { name: d.customer } : null} src={src1} frame={left} k={k}
+        real={show.active ? <RealScreen side="sub" x={sub} app={appUrl} onInvite={(p) => show.invite("sub", p)} onUnlink={() => show.unlink("sub")} /> : undefined} />
       <Centre wf={wf} d={d} lanes={shown} fxs={fxs} beams={beams} evs={evs} replay={replay} link={link} jr={jr} stamp={stamp} done={done} total={total} registered={registered} />
-      <Phone n={2} role="Инсталлятор" who={d?.installer ? { pre: "назначен", name: d.installer } : null} src={src2} frame={right} k={k} />
+      <Phone n={2} role="Инсталлятор" who={d?.installer ? { pre: "назначен", name: d.installer } : inst?.linked && inst.who ? { name: inst.who } : null} src={src2} frame={right} k={k}
+        real={show.active ? <RealScreen side="inst" x={inst} app={appUrl} onInvite={(p) => show.invite("inst", p)} onUnlink={() => show.unlink("inst")} /> : undefined} />
     </main>
   </div>;
 }

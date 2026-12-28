@@ -37,7 +37,7 @@ import { ossPause, processOss, retryCommand, simulator, confirmedAccess, syncToT
 import { pay } from "../domain/service.ts";
 import { clock, isPeriod, periodOf, prevPeriod, periodStart, periodEnd, addDays, localDate } from "../clock.ts";
 import { all, one, tx } from "../db.ts";
-import { OUTAGE_TEXT } from "../domain/tmfoss.ts";
+import { outageAtAddress, outageOfAccount } from "../domain/outage.ts";
 import { bus, recentEvents } from "../engine/events.ts";
 import { idemCheck, idemStore } from "../engine/idempotency.ts";
 import { repo, TmfError } from "../engine/repo.ts";
@@ -66,6 +66,7 @@ import { AP, slotLabel } from "../domain/appointments.ts";
 import { messagesOf } from "../domain/notify.ts";
 import { autopayMethod, methodsOf } from "../domain/paymethods.ts";
 import { accountEvents, insideView } from "../domain/inside.ts";
+import { showroomRoutes } from "./showroomRoutes.ts";
 import { houseCard } from "../domain/housecard.ts";
 import { bookFixVisit, fileDir, installerAct, installerDay, installerAvailability, installerDemoIssue, installerMaterials, installerShift, installerUto, installerUtoAccept, installerUtoReject, installerUtoReturn, saveFile, visitRequestOfAccount, wfmInfo, wfmTech, wfmView } from "../domain/wfmTech.ts";
 import { demoInstallSms, sendInstallCode, verifyInstallCode } from "../domain/installCode.ts";
@@ -566,6 +567,7 @@ export function dalacomRouter() {
     return signInByOtp(req, String(req.body?.id ?? ""), String(req.body?.code ?? ""));
   })));
   identityRoutes(r, h, appSessionOf);
+  showroomRoutes(r, h, appSessionOf);
   r.post("/auth/app/logout", h(async (req) => { const t = String(req.body?.token ?? ""); if (t) await tx(() => { closeAppSession(t); }); return { ok: true }; }));
   // demo only (DEMO_LOGINS): the installer phone opened by link /app/?installer=INST-xx next to the subscriber phone
   r.post("/app/session/demo-installer", h(async (req) => {
@@ -669,11 +671,9 @@ export function dalacomRouter() {
   r.get("/houses/:id/card", h((req) => houseCard(String(req.params.id))));
   r.get("/app/accounts/:id/events", h((req) => accountEvents(String(req.params.id), Math.max(0, Number(req.query.after ?? 0) || 0))));
   // a mass outage on this account's line right now (TMF656 from OSS → TMF681 sent): the app shows a banner until «связь восстановлена»
-  r.get("/app/accounts/:id/outage", h((req) => {
-    const acc = mustAccount(req.params.id as string, 404);
-    const last = one<any>("SELECT kind, created FROM notification WHERE account_id=? AND kind IN ('outage','outage_over') ORDER BY created DESC, rowid DESC LIMIT 1", acc.id);
-    return last?.kind === "outage" ? { active: true, since: last.created, text: OUTAGE_TEXT.outage } : { active: false };
-  }));
+  r.get("/app/accounts/:id/outage", h((req) => outageOfAccount(mustAccount(req.params.id as string, 404).id)));
+  // the same for a house that is only being chosen (no order, no sign-in): whether there is an outage there now, nothing about the network
+  r.get("/app/addresses/:id/outage", h((req) => outageAtAddress(String(req.params.id), req.query.flat ? String(req.query.flat) : undefined)));
   /* Wi-Fi name and password → ONT via OSS (ACS / TR-069). The password is never stored in BSS, the journal or notifications;
      the app shows «сохранено» only after OSS confirms (tech module), or the ACS simulator — labelled as such. ONT offline → 409 ONT_OFFLINE. */
   r.post("/app/accounts/:id/wifi", h(async (req) => {
@@ -924,6 +924,11 @@ async function wfmInstallerView(i: any) {
       tariff: p?.name ?? null, profile: p ? profileOf(offering(p.productOffering?.id ?? "")) ?? null : null, productStatus: p?.status ?? null, lineReady: charOf(p, "activationState") === "techReady",
       geo: p ? charOf(p, "geoLocation") ?? null : null, geoAccuracyM: p ? charOf(p, "geoAccuracyM") ?? null : null, activationDate: p ? charOf(p, "activationDate") ?? null : null,
       completionDate: w?.completionDate ?? v?.completion_date ?? null, note: v?.state_reason ?? w?.note?.text ?? null, declinedBy: [], checklist: [], systemCheck: SYSTEM_CHECK, test: w ? testView(w) : null, wfm: v ?? null,
+      // what the finished job is really waiting for: the first payment, a refusal of OSS, or OSS itself
+      activation: !p || p.status === "active" ? null : (() => {
+        const e = one<any>("SELECT status, last_error FROM oss_event WHERE product_id=? AND action='activate' ORDER BY created DESC, id DESC LIMIT 1", p.id);
+        if (charOf(p, "activationState") === "techReady" && !charOf(p, "prepayPaidAt")) return { state: "payment", needMinor: Number(charOf(p, "prepayNeedMinor") ?? 0) };
+        return e?.status === "failed" ? { state: "failed", error: e.last_error ?? null } : { state: "running" }; })(),
       port: v?.port ?? w?.workOrderItem?.[0]?.work?.workCharacteristic?.find((x: any) => x.name === "connectionPort")?.value ?? null };
   };
   const seen = new Set(views.map((v: any) => v.id));

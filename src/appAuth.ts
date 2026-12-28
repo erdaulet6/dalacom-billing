@@ -71,6 +71,7 @@ export function checkApp(s: AppSession, method: string, path: string, body: any)
 
   // the presenter panel of the demo screen (prompt «демо-стенд», §2): open to any session, the route itself needs DEMO_LOGINS
   if (path === `${D}/app/demo/presenter`) return;
+  if (path === `${D}/app/stand-invite` && (m === "GET" || m === "POST")) return;   // «Показать экран на стенде?» — asked and answered for the phone of this session only
   if (s.kind === "installer") {
     // WFM_MODE=tech adds the steps of WFM (act, a photo / signature file), the shift and the materials on hand — his own only
     if ((x = path.match(/^\/dalacom\/v1\/app\/installers\/([^/]+)(\/jobs\/[^/]+\/(stage|decline|checklist|test|cantfix|act|file|demo-issue|confirm-code|confirm-code\/verify)|\/availability|\/shift|\/materials\/return)?$/))) {   // 14.12: «Получил на складе» убран — получение только документом склада (/uto/accept)

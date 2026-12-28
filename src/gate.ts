@@ -36,6 +36,7 @@ const INTERNAL: [RegExp, string | null][] = [
   [/^\/app\/(otp|otp\/verify|otp\/step-up|otp\/step-up\/options|login|session\/demo-installer|demo\/presenter)$/, null],   // demo/presenter: only with DEMO_LOGINS (checked in the route)
   // TMF720 identity before a session: quick sign-in with a passkey; a recycled number and a recovery request (the SMS code is the proof, access comes only after a check)
   [/^\/app\/(passkey\/login-options|passkey\/login|identity\/recycled|identity\/recovery)$/, null],
+  [/^\/stand\/(session|session\/[^/]+\/(invite|unlink)|join|push|leave)$/, null],   // the stand with real phones: the proof is its own secret (showroom.ts)
   [/^\/identity\/migrate$/, "access"],
   [/^\/(identity|identities)(\/.*)?$/, "account"],    // reviews of identities, block / unblock a cabinet: the customer desk
   [/^\/(clock|tick|demo\/load|reset)$/, "simulation"],
@@ -85,7 +86,8 @@ const INTERNAL_READ: [RegExp, string | null][] = [
   [/^\/atlas$/, "techNetwork"],
   [/^\/auth\//, null],
   // before sign-in the app reads: the QR code of an ONT (address and flat only) and the installer list (names; work phones only in the demo)
-  [/^\/app\/(ont\/[^/]+|installers|addresses\/[^/]+\/flats|demo\/presenter)$/, null],
+  [/^\/app\/(ont\/[^/]+|installers|addresses\/[^/]+\/(?:flats|outage)|demo\/presenter)$/, null],
+  [/^\/stand\/session\/[^/]+\/(state|inside|events)$/, null],   // the stand with real phones: only with the secret of that stand (showroom.ts)
   [/^\/app\//, "account"],
   [/^\/(identity|identities)(\/.*)?$/, "account"],
   [/^\/(overview|dashboard|journal|events|traffic|attention|reports\/long-minimal-access|spec\/invariants)$/, "dashboard"],

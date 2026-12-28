@@ -23,6 +23,7 @@ const TARGET_URL = process.env.STAND_TARGET ? new URL(process.env.STAND_TARGET) 
 const PORT = Number(process.env.STAND_PORT ?? (TARGET_URL ? process.env.PORT ?? 8790 : 8790));
 const TARGET = TARGET_URL ?? new URL(`http://localhost:${Number(process.env.PORT ?? 8787)}`);
 const PHONE2 = (process.env.STAND_PHONE2 ?? "").replace(/\/+$/, "") || null;
+const APP = (process.env.STAND_APP ?? "").replace(/\/+$/, "") || null;   // the address of the app for real phones (QR codes of the stand), e.g. https://my.example.kz
 const lib = TARGET.protocol === "https:" ? https : http;
 const HOME = process.env.STAND_HOME ?? "";   // "/app/" — one phone, no stand
 
@@ -30,7 +31,7 @@ http.createServer((req, res) => {
   let path = req.url ?? "/";
   if (path === "/stand-config.json") {
     res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-    res.end(JSON.stringify({ phone2: PHONE2 }));
+    res.end(JSON.stringify({ phone2: PHONE2, app: APP }));
     return;
   }
   if (HOME && (path === "/" || path.startsWith("/?"))) {
@@ -42,7 +43,13 @@ http.createServer((req, res) => {
   if (path === "/" || path.startsWith("/?")) path = `/stand/${path.slice(1)}`;
   const headers = { ...req.headers, host: TARGET.host };
   const up = lib.request({ protocol: TARGET.protocol, hostname: TARGET.hostname, port: TARGET.port || (TARGET.protocol === "https:" ? 443 : 80), path, method: req.method, headers }, (r) => {
-    res.writeHead(r.statusCode ?? 502, r.headers);
+    const head = { ...r.headers };
+    // the live stream: nginx in front of the portal eats «X-Accel-Buffering: no», so the nginx in front of THIS address kept the events
+    // back and no phone got them (found 25.12.2026) — say it again and send the headers at once
+    const live = String(head["content-type"] ?? "").startsWith("text/event-stream");
+    if (live) head["x-accel-buffering"] = "no";
+    res.writeHead(r.statusCode ?? 502, head);
+    if (live) res.flushHeaders();
     r.pipe(res);
   });
   up.on("error", () => {

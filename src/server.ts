@@ -16,6 +16,7 @@ import { registerHooks } from "./domain/hooks.ts";
 import { confirm, processOss, tick } from "./domain/access.ts";
 import { handleTmfEvent, linkServices, onTmfFacts, subscribeHubs, tmfState } from "./domain/tmfoss.ts";
 import { pollTechBus, techHealth } from "./domain/tech.ts";
+import { refreshOutages } from "./domain/outage.ts";
 import { pollWfm } from "./domain/wfmTech.ts";
 import { expireVisitHolds } from "./domain/appointments.ts";
 import { TmfError } from "./engine/errors.ts";
@@ -141,6 +142,8 @@ setInterval(() => { void processOss(); }, 1000).unref();
 // 15.12: предоставление и отключение технических опций (демо-симуляция по профилям активации)
 setInterval(() => { try { if (!fulfilmentDue()) return; } catch { return; } void tx(() => fulfilmentTick()).catch((e) => console.error("option fulfilment:", e)); }, 1000).unref();
 if (TICK_MS > 0) setInterval(() => { runDailyJobs().then(() => tx(() => tick())).catch((e) => console.error("tick:", e)); }, TICK_MS).unref();
+// 25.12: an outage reaches those who are only connecting too (TMF656 affectedLocation → the app, TMF681)
+if (OSS.mode !== "simulator") setInterval(() => { void refreshOutages().catch((e) => console.error("outages:", e)); }, Number(process.env.OUTAGE_POLL_MS ?? 5000)).unref();
 if (OSS.mode === "tech") setInterval(() => { void pollTechBus().catch((e) => console.error("tech poll:", e)); }, OSS.pollMs).unref();
 // WFM_MODE=tech: WFM work orders and OSS «нужен визит» from the tech module (consumer group billing-wfm) → billing mirrors, TMF681 to the subscriber
 // 14.12 (решение 3): брони времени визита без заказа отменяются по сроку в любом режиме WFM

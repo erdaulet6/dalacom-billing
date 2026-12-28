@@ -1077,6 +1077,17 @@ export function createService(db: Db) {
       }
       const box = q.box(port.box_id)!;
       const at = nowIso();
+      // 25.12: под заказ был выдан один ONT, а инсталлятор поставил другой — свободный из своего запаса (скан его принимает). За заказом —
+      // только установленный: прежний отвязывается и остаётся на руках свободным, иначе «UNIQUE constraint failed: terminals.order_id»
+      const spare = q.activeOntOfOrder(o.id);
+      if (spare && spare.serial !== t.serial) {
+        if (spare.status !== 'issued') fail('ORDER_HAS_OTHER_TERMINAL', `По заказу ${o.id} уже установлен ONT ${spare.serial}. Для замены используйте замену ONT.`, { order_id: o.id, ont_serial: spare.serial });
+        db.prepare('UPDATE terminals SET order_id = NULL, reserved_wo = NULL, updated_at = ? WHERE serial = ?').run(at, spare.serial);
+        addHistory(ctx, { serial: spare.serial, action: 'order_released', from_status: 'issued', to_status: 'issued', order_id: o.id, installer_id: spare.installer_id,
+          note: `Под заказ ${o.id} установлен другой ONT — ${t.serial}; этот остался у инсталлятора свободным`, at, document_ref: documentRef || basisOf(o.id).ref });
+        logEvent(ctx, { action: 'terminal_order_released', order_id: o.id, ont_serial: spare.serial,
+          summary: `ONT ${spare.serial} был выдан под ${o.id}, но установлен ${t.serial}: ${spare.serial} — снова свободный остаток инсталлятора ${spare.installer_id ?? '—'}.`, data: { installed: t.serial, installer: spare.installer_id } });
+      }
       // Одна транзакция: техучёт + УТО + услуга + журнал + событие в outbox.
       db.prepare(`UPDATE box_ports SET state = 'occupied', ont_serial = ?, unit_id = ?, reserved_until = NULL, updated_at = ? WHERE id = ?`).run(t.serial, o.unit_id, at, port.id);
       db.prepare(`UPDATE terminals SET status = 'installed', order_id = ?, reserved_wo = NULL, port_id = ?, address_id = ?, unit_id = ?, updated_at = ? WHERE serial = ?`)
@@ -1354,14 +1365,15 @@ export function createService(db: Db) {
       data: { reason, service_problem: sp?.id ?? null }, entity: sp ? { relatedEntity: [{ id: sp.id, '@referredType': 'ServiceProblem', role: 'cause' }] } : undefined });
   }
 
-  /** Демо: что ответит симулятор сети. Причина не устранена — тот же результат; «Монтаж готов» в первом цикле — низкий уровень (как в макете). */
+  /** Что ответит симулятор сети. Причина не устранена — тот же результат. Учебный сбой первой проверки (низкий уровень, как в макете) —
+   *  только с DALACOM_SIM_FIRST_FAIL=1 (автотесты): исправный монтаж проходит проверку с первого раза (решение пользователя 25.12.2026). */
   function simOutcome(t: TestRow): { status: 'active' | 'failed'; reason: string | null } {
     if (t.attempt > 1) {
       const prev = db.prepare(`SELECT st.result, ae.reason FROM service_tests st LEFT JOIN activation_events ae ON ae.event_id = st.event_id
         WHERE st.service_id = ? AND st.cycle = ? AND st.attempt = ?`).get(t.service_id, t.cycle, t.attempt - 1) as { result: string | null; reason: string | null } | undefined;
       return prev?.result === 'failed' ? { status: 'failed', reason: prev.reason ?? 'Причина не указана' } : { status: 'active', reason: null };
     }
-    return t.cycle === 1 ? { status: 'failed', reason: 'Оптический уровень на ONT −29,4 дБм' } : { status: 'active', reason: null };
+    return t.cycle === 1 && SETTINGS.simFirstFail ? { status: 'failed', reason: 'Оптический уровень на ONT −29,4 дБм' } : { status: 'active', reason: null };
   }
   const TEST_CTX: Ctx = { channel: 'system', tool: 'service-test', actor: 'system:service-test' };
   /**
@@ -1939,8 +1951,8 @@ export function createService(db: Db) {
          JOIN boxes b ON b.id = bp.box_id
          LEFT JOIN splitters s ON s.id = b.splitter_id
          LEFT JOIN olt_ports op ON op.id = s.olt_port_id
-        WHERE (b.id = ? OR s.id = ? OR s.odf_id = ? OR op.id = ? OR op.olt_id = ?) AND bp.state = 'occupied'`,
-    ).all(elementId, elementId, elementId, elementId, elementId) as unknown as Array<PortRow & { box_name: string }>;
+        WHERE (b.id = ? OR s.id = ? OR s.parent_splitter_id = ? OR s.odf_id = ? OR op.id = ? OR op.olt_id = ?) AND bp.state = 'occupied'`,
+    ).all(elementId, elementId, elementId, elementId, elementId, elementId) as unknown as Array<PortRow & { box_name: string }>;
     return rows.map((r) => ({ order_id: r.order_id, port_id: r.id, port_number: r.number, box: r.box_name, ont_serial: r.ont_serial, unit_id: r.unit_id,
       port_state_label: LABEL_RU.port.occupied }));
   }

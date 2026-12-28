@@ -27,6 +27,7 @@ function expect(cond: unknown, msg: string): asserts cond { if (!cond) throw new
 
 // Пауза между попытками автотеста по пакету — 2 мин; в проверке сжата (повторы ведёт таймер OSS в MCP-сервере)
 process.env.DALACOM_TEST_STEP_MS ??= '20';
+process.env.DALACOM_SIM_FIRST_FAIL ??= '1';   // диагностика на месте проверяется учебным сбоем первой проверки
 const A = await connectMcp({ dbFile: DB, name: 'check-agent-A' });
 const call = A.call;
 const okCall = async (tool: string, args: Record<string, unknown>) => {
@@ -677,6 +678,24 @@ await test('WFM: резерв порта → наряд и визит с авт�
   expect(done.overuse.includes('MAT-DROP'), 'перерасход дропа (80 м при норме 60) не отмечен');
   const drop = w.materialsOf('INST-01').items.find((i) => i.id === 'MAT-DROP')!;
   expect(drop.qty === 70, `остаток дропа ${drop.qty}, ожидалось 150 − 80 = 70`);
+  // 25.12: под заказ выдан один ONT, отсканирован другой — свободный из запаса инсталлятора: монтаж проходит, выданный снова свободен
+  {
+    process.env.DALACOM_SIM_FIRST_FAIL = '0';
+    try {
+      const m2 = openDb(':memory:'); resetDemo(m2); const s2 = createService(m2), w2 = s2.wfm;
+      s2.issueTerminal(C, 'DAL-ONT-003', 'ORD-0805', 'INST-01');
+      const other = (m2.prepare(`SELECT serial FROM terminals WHERE kind = 'ONT' AND status = 'in_stock' AND spec_id = (SELECT spec_id FROM terminals WHERE serial = 'DAL-ONT-003') LIMIT 1`).get() as { serial: string }).serial;
+      m2.prepare(`UPDATE terminals SET status = 'issued', installer_id = 'INST-01', warehouse_id = NULL WHERE serial = ?`).run(other);
+      for (const a of [{ action: 'enroute' }, { action: 'start', lat: h111.lat, lon: h111.lon }, { action: 'scan_ont', value: other }, { action: 'photo_before', url: 'x' }, { action: 'photo_after', url: 'y' }, { action: 'materials', items: { 'MAT-DROP': 50, 'MAT-CONN': 2 } }]) w2.act(C, 'WO-0405', 'INST-01', a as any);
+      w2.act(CI, 'WO-0405', 'INST-01', { action: 'customer_confirmed', value: 'IC-CHK2' });
+      w2.installReady(C, 'WO-0405', 'INST-01'); await sleep(120);
+      const row = (sn: string) => m2.prepare('SELECT status, order_id, installer_id FROM terminals WHERE serial = ?').get(sn) as { status: string; order_id: string | null; installer_id: string | null };
+      expect(row(other).status === 'installed' && row(other).order_id === 'ORD-0805', `установлен не тот ONT: ${JSON.stringify(row(other))}`);
+      expect(row('DAL-ONT-003').status === 'issued' && row('DAL-ONT-003').order_id === null && row('DAL-ONT-003').installer_id === 'INST-01', `выданный ONT не освободился: ${JSON.stringify(row('DAL-ONT-003'))}`);
+      const c2 = w2.view('WO-0405').characteristic;
+      expect(!!c2.service_ok, `проверка интернета не прошла с первого раза: ${JSON.stringify(c2.service_check)}`);
+    } finally { process.env.DALACOM_SIM_FIRST_FAIL = '1'; }
+  }
   // 4. Доска: угроза срыва с предложением; TMF697 / TMF646 представления
   const b = w.board();
   const risk = b.exceptions.find((e) => e.kind === 'risk');
@@ -864,6 +883,25 @@ await test('WFM: «Не выйду» сохраняет тип; время ви�
   expect(sl && sl.parts.proximity === null && sl.km === null && sl.score === Math.round(sl.parts.load), `близость без координат: ${JSON.stringify(sl?.parts)} → ${sl?.score}`);
   mem.close();
   return `тип «обучение» сохранён; WO-0405: визит отменён → CRM → бронь ${ap.id} на ${slot.relatedParty[0].name}; TMF697 ${wo1.id}; угроза срыва: ${sw.map((x) => `${x.wo}→${x.to ?? 'некого'}`).join(', ')}; сверка → ${rt.exception}`;
+});
+
+await test('Авария и те, кто ещё подключается: TMF656 affectedLocation называет все дома за узлом сети, и без услуги; соседняя ветка не названа; решённая — не в списке открытых', async () => {
+  const mem = openDb(':memory:'); resetDemo(mem);
+  const s = createService(mem); const a = s.assurance;
+  const C = { channel: 'staff' as const, actor: 'check' };
+  const houses = (box: string) => (mem.prepare('SELECT id FROM addresses WHERE serving_box_id = ? ORDER BY id').all(box) as Array<{ id: string }>).map((x) => x.id);
+  const mine = houses('ORKSPN-MNS-1-3');
+  const p = (s.simulateNetworkIncident(C, 'ORKSPN-MNS-1-3', 'start') as any).problem_id as string;
+  const got = a.tmfProblem(p).affectedLocation.map((x: any) => x.id);
+  expect(mine.length > 0 && JSON.stringify(got) === JSON.stringify(mine), `дома шкафа: ${mine.length}, названо: ${got.length}`);
+  const olt = (s.simulateNetworkIncident(C, 'OLT-MNS', 'start') as any).problem_id as string;
+  const all = (mem.prepare('SELECT count(*) n FROM addresses a JOIN boxes b ON b.id = a.serving_box_id WHERE b.splitter_id IS NOT NULL').get() as { n: number }).n;
+  expect(a.tmfProblem(olt).affectedLocation.length === all, `OLT: ${a.tmfProblem(olt).affectedLocation.length} из ${all}`);
+  const OPEN = ['acknowledged', 'inProgress', 'held', 'pending'];
+  expect(a.listProblemIds(OPEN).includes(p), 'открытая авария не в списке');
+  s.simulateNetworkIncident(C, 'ORKSPN-MNS-1-3', 'clear'); a.problemAct(C, p, { action: 'accept' }); a.problemAct(C, p, { action: 'resolve' });
+  expect(!a.listProblemIds(OPEN).includes(p), 'решённая авария осталась среди открытых');
+  return `${mine.length} домов за шкафом, ${all} за OLT`;
 });
 
 /* ── Экраны 5, 6, 7 пакета: аварии (TMF656/642), ограничения и белый список, загрузки и расхождения ── */
@@ -1944,6 +1982,40 @@ await test('ONT из личного запаса: скан в наряде бр�
   expect(s.getTerminal(sn.serial).status === 'installed' && !!w.view(wo.id).characteristic.service_check?.state && w.view(wo.id).characteristic.service_check!.attempt !== 0, 'проверка услуги не запустилась');
   expect(!w.view(wo.id).pickup, 'ONT уже установлен, а наряд снова просит забрать роутер на складе');
   return `${sn.serial} из запаса ${inst} → порт ${port!.box} · ${port!.number}`;
+});
+
+/* ── 25.12: «Проверка интернета не запустилась: адрес ещё не обследован» на рабочем сайте — роутер уже отсканирован, а брони порта нет ── */
+await test('Роутер отсканирован, а брони порта нет: «Повторить проверку» сама подтверждает дом и бронирует порт; нет места в шкафу — названа настоящая причина', async () => {
+  const mem = openDb(':memory:'); resetDemo(mem);
+  const s = createService(mem); const w = s.wfm;
+  const C = { channel: 'staff' as const, actor: 'check' }, CI = { ...C, channel: 'integration' } as any;
+  const house = (mem.prepare(`SELECT a.id FROM addresses a WHERE a.id LIKE 'ADDR-MNS-%' AND a.id NOT LIKE '%-%-%-%'
+    AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.address_id = a.id) ORDER BY a.id`).all() as Array<{ id: string }>)
+    .map((x) => x.id).find((id) => { try { return (s.checkAddress(id) as any).feasibility === 'available'; } catch { return false; } })!;
+  s.registerOrder(C, { order_id: 'ORD-NOPORT', address_id: house, customer: 'Абонент (проверка)' } as any);
+  s.reservePort(C, 'ORD-NOPORT', house);
+  const wo = w.listWorkOrders().find((v) => v.order_id === 'ORD-NOPORT')!, inst = wo.assignment!.installer_id;
+  const sn = mem.prepare(`SELECT serial, warehouse_id FROM terminals WHERE kind = 'ONT' AND status = 'in_stock' AND warehouse_id IS NOT NULL ORDER BY serial LIMIT 1`).get() as { serial: string; warehouse_id: string };
+  const doc = s.issueBulk(C, { installer_id: inst, warehouse_id: sn.warehouse_id, serials: [sn.serial] }) as any;
+  s.acceptMove(C, { document: doc.document, accept: true, by_installer: inst } as any);
+  const a = mem.prepare('SELECT lat, lon, serving_box_id box FROM addresses WHERE id = ?').get(house) as { lat: number; lon: number; box: string };
+  for (const x of [{ action: 'enroute' }, { action: 'start', lat: a.lat, lon: a.lon }, { action: 'scan_ont', value: sn.serial }, { action: 'photo_before', url: 'x' }, { action: 'photo_after', url: 'y' },
+    { action: 'materials', items: { 'MAT-DROP': 30 } }]) w.act(C, wo.id, inst, x as any);
+  w.act(CI, wo.id, inst, { action: 'customer_confirmed', value: 'IC-CHK' });
+  // как на рабочем сайте: брони нет, дом не подтверждён, а в шкафу занято всё
+  mem.prepare(`UPDATE box_ports SET state = 'free', order_id = NULL, reserved_until = NULL WHERE order_id = 'ORD-NOPORT'`).run();
+  mem.prepare(`UPDATE orders SET status = 'new' WHERE id = 'ORD-NOPORT'`).run();
+  mem.prepare(`UPDATE addresses SET feasibility = 'unverified' WHERE id = ?`).run(house);
+  const free = (mem.prepare(`SELECT id FROM box_ports WHERE box_id = ? AND state = 'free' AND condition = 'ok'`).all(a.box) as Array<{ id: string }>).map((x) => x.id);
+  for (const id of free) mem.prepare(`UPDATE box_ports SET condition = 'faulty' WHERE id = ?`).run(id);
+  let why = ''; try { w.installReady(C, wo.id, inst); } catch (e: any) { why = e.message; }
+  expect(/нет свободных портов/.test(why) && !/обследован/.test(why), `причина: ${why}`);
+  expect(/нет свободных портов/.test(w.view(wo.id).characteristic.service_check!.diagnosis!.cause), 'в наряде не та причина');
+  for (const id of free) mem.prepare(`UPDATE box_ports SET condition = 'ok' WHERE id = ?`).run(id);
+  w.installReady(C, wo.id, inst, true);
+  const port = w.view(wo.id).port;
+  expect(port?.state === 'occupied' && s.getTerminal(sn.serial).status === 'installed' && w.view(wo.id).characteristic.service_check!.attempt !== 0, `проверка не запустилась: ${JSON.stringify(port)}`);
+  return `${house}: ${why} → порт ${port!.number}, проверка идёт`;
 });
 
 await A.close();

@@ -36,7 +36,7 @@ const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
 /* ── tech module ── */
 const techEnv: Record<string, string> = {};
 for (const [k, v] of Object.entries(process.env)) if (v !== undefined) techEnv[k] = v;
-Object.assign(techEnv, { DALACOM_DB: TECH_DB, PORT: String(TECH_PORT), NODE_NO_WARNINGS: "1", DALACOM_TEST_STEP_MS: "2500", DALACOM_WFM_SWEEP_MS: "0" });
+Object.assign(techEnv, { DALACOM_DB: TECH_DB, PORT: String(TECH_PORT), NODE_NO_WARNINGS: "1", DALACOM_TEST_STEP_MS: "2500", DALACOM_WFM_SWEEP_MS: "0", DALACOM_SIM_FIRST_FAIL: "1" });
 const tech: ChildProcess = spawn(process.execPath, ["--import", "tsx", join(TECH_DIR, "src", "api", "server.ts")], { cwd: TECH_DIR, env: techEnv, stdio: ["ignore", "pipe", "pipe"] });
 let techLog = ""; tech.stdout!.on("data", (d) => (techLog += d)); tech.stderr!.on("data", (d) => (techLog += d));
 const up = await waitFor(async () => (await fetch(`${TECH}/api/health`)).ok, 40000);
@@ -121,7 +121,7 @@ try {
   }
   // 3. OSS / warehouse: port and ONT for the order (their MCP)
   const { connectMcp } = await import(pathToFileURL(join(TECH_DIR, "src", "scripts", "mcp-client.ts")).href);
-  process.env.DALACOM_TEST_STEP_MS = "2500";                      // the MCP process of the tech module answers tests with the same pause
+  process.env.DALACOM_SIM_FIRST_FAIL = "1"; process.env.DALACOM_TEST_STEP_MS = "2500";                      // the MCP process of the tech module answers tests with the same pause
   const mcp = await connectMcp({ dbFile: TECH_DB, name: "wfm-check" });
   const view0 = (await (await fetch(`${TECH}/api/integration/wfm/workOrder/${wo.id}`, { headers: { Authorization: "Bearer demo-billing-token" } })).json() as any).work_order;
   const r1 = await mcp.call("reserve_port", { order_id: ord, address_id: view0.address.id });

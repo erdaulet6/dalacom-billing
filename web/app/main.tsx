@@ -10,6 +10,7 @@
  */
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { Notices } from "./notices.tsx";
 import "@fontsource/golos-text/400.css";
 import "@fontsource/golos-text/500.css";
 import "@fontsource/golos-text/600.css";
@@ -20,6 +21,8 @@ import "./styles.css";
 import { startSheetDrag } from "./sheetdrag.ts";
 import { Emblem, Icon, QrScanMark, Wordmark } from "../icons.tsx";
 import { SmsBanner } from "./smsbanner.tsx";
+import { Showroom } from "./showroom.tsx";
+import { live } from "../live.ts";
 
 import { api, appToken, goHome, setAppRole, D, TA, TMF, EMBED, dd, extrasOf, fmtPhone, GRID, gridTariffs, initials, PhoneInput, planName, priceOf, qs as query, speedOf, store, toTop, tg, tgm, tgp, uid } from "./shared.tsx";
 import { Connect, DateStep, PasswordInput, qualify, tell, whyNot } from "./connect.tsx";
@@ -36,6 +39,7 @@ import { LangSwitch, useLang } from "./lang.tsx";
 import { Splash, splashWanted } from "./splash.tsx";
 import { startGlass } from "./glass.ts";
 import { ConnectionCard } from "./connection.tsx";
+import { OutageBanner } from "./outage.tsx";
 import { Appear, LoadError, Skeleton, SkeletonAvatar, SkeletonBlock, SkeletonCard, SkeletonList, SkeletonText, forgetKept, keep, kept } from "./skeleton.tsx";
 
 /** decided once at start, before the home hero reads its own «already seen» flag */
@@ -49,7 +53,7 @@ type Me = { customerId: string; name: string; phone: string };
 const readMe = (): Me | null => { try { return JSON.parse(store.get(ME_KEY) ?? "null"); } catch { return null; } };
 
 function App() {
-  return <AppBody />;
+  return <><AppBody /><Notices /><Showroom /></>;
 }
 /** the demo stand (web/stand, «Начать заново»): the phone forgets its sign-in and opens the app from the start */
 if (parent !== window) addEventListener("message", (e) => {
@@ -267,21 +271,6 @@ function QrCard({ onQr }: { onQr: () => void }) {
   };
   return <button type="button" className="qrin" onClick={tap}><span className="qrin__ic"><QrScanMark className={go ? "qrs--go" : ""} /></span>
     <span><b>Модем DALACOM уже дома?</b><small>Сканируйте QR-код на наклейке</small></span><Icon name="chev" /></button>;
-}
-
-/** a mass outage on the subscriber's line (OSS TMF656 → CRM TMF681): a banner until the line is back; updates live from the stream */
-function OutageBanner({ account }: { account: string }) {
-  const lang = useLang();
-  const [o, setO] = useState<{ active: boolean; since?: string; text?: string } | null>(null);
-  useEffect(() => {
-    let stop = false; const load = () => api("GET", `${D}/app/accounts/${account}/outage`).then((x) => { if (!stop) setO(x); }, () => undefined);
-    load(); const es = new EventSource(`${D}/stream`); let t: any; es.onmessage = () => { clearTimeout(t); t = setTimeout(load, 400); };
-    return () => { stop = true; es.close(); clearTimeout(t); };
-  }, [account]);
-  if (!o?.active) return null;
-  const since = o.since ? new Date(o.since).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Almaty" }) : null;
-  return <div className="outage" role="alert"><span className="outage__ic" aria-hidden="true"><Icon name="warn" /></span>
-    <div><b>Авария на линии{since ? <span className="outage__t" translate="no">{lang === "kk" ? ` · ${since}-тен бері` : ` · с ${since}`}</span> : null}</b><p>{o.text}</p></div></div>;
 }
 
 function Brand({ light }: { light?: boolean }) {
@@ -603,7 +592,7 @@ function Cabinet({ account, onLogout, onInstaller, onSwitch, onAdd }: { account:
   // the last answer is kept for the session: a tab change or a background refresh never blanks the cabinet
   const load = useCallback(() => api("GET", `${D}/app/accounts/${account}`).then((x) => { keep(`acc:${account}`, x); setA(x); setErr(undefined); }, (e) => setErr(e.message)), [account]);
   useEffect(() => { setA(kept(`acc:${account}`)); setErr(undefined); }, [account]);
-  useEffect(() => { load(); const es = new EventSource(`${D}/stream`); let t: any; es.onmessage = () => { clearTimeout(t); t = setTimeout(load, 300); }; return () => es.close(); }, [load]);
+  useEffect(() => { load(); return live(load, { wait: 300 }); }, [load]);
   // the internet is on and the ONT still has the sticker password → once, the window to create one's own Wi-Fi (the user, 10.12)
   useEffect(() => {
     const q = a?.products?.find((x: any) => x.status === "active" && x.ontSerial && !x.wifiPasswordSet);

@@ -23,6 +23,8 @@
     "ctk": "tsx scripts/ctk.ts",
     "check:tmf-fields": "tsx scripts/tmf-fields.ts",
     "check:ui": "tsx scripts/ui-check.ts",
+    "check:show": "tsx scripts/show-check.ts",
+    "check:outage": "node --import tsx scripts/outage-check.ts",
     "mcp": "tsx src/mcp/server.ts",
     "check:integration": "tsx scripts/integration-check.ts",
     "check:wfm": "tsx scripts/wfm-check.ts",
@@ -39,7 +41,8 @@
     "oss:setup": "npm --prefix oss ci && npm --prefix oss run reset && npm --prefix oss run build && chmod -R a+rX dist",
     "oss:check": "npm --prefix oss run verify",
     "plesk:setup": "node deploy/plesk/setup.mjs",
-    "remove-accounts": "tsx scripts/remove-accounts.ts"
+    "remove-accounts": "tsx scripts/remove-accounts.ts",
+    "oss-process": "node scripts/oss-process.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

@@ -12,12 +12,15 @@ import { LangSwitch, useLang } from "./lang.tsx";
 import { api, D, goHome, initials, speedOf } from "./shared.tsx";
 import { MiniMap } from "./installer.tsx";
 import { Scanner } from "./scanner.tsx";
+import { say } from "./notices.tsx";
 
 /** QR на наклейке ONT: «DALACOM:ONT:DAL-ONT-016», ссылка с серийным номером или сам номер — берём серийный номер */
 const serialOf = (t: string) => { const s = String(t).trim(); const m = /(?:ONT[:/=])([A-Za-z0-9-]+)\s*$/.exec(s) ?? /[?&](?:sn|serial)=([^&#]+)/i.exec(s); return (m ? decodeURIComponent(m[1]) : s).toUpperCase(); };
 import { DayHero, EmptyDayArt, type DayStatus } from "./dayhero.tsx";
 
 type Tab = "day" | "done" | "mat" | "me";
+/** an action of the installer; null = refused, the reason is already shown (or given to onErr — a field shows it at its own place) */
+export type Post = (p: string, b?: any, onErr?: (text: string) => void) => Promise<any>;
 const hm = (iso?: string | null) => (iso ? new Date(iso).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Almaty" }) : "");
 const dmy = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit", timeZone: "Asia/Almaty" }) : "");
 /** YYYY-MM-DD (a day of an absence period) → 12.12 */
@@ -46,13 +49,12 @@ export function WfmInstallerApp({ d, id, onReload, onLogout, who }: { d: any; id
   const [open, setOpen] = useState<string | null>(null);
   const kzL = useLang() === "kk";
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string>();
-  const [msg, setMsg] = useState<string>();
   const [sheet, setSheet] = useState<null | "wont" | "cant">(null);
-  const post = async (path: string, body: any = {}) => {
-    setBusy(true); setErr(undefined); setMsg(undefined);
-    try { const r = await api("POST", `${D}/app/installers/${id}${path}`, body); setMsg(r?.message); await onReload(); return r; }
-    catch (e: any) { setErr(e.message); return null; } finally { setBusy(false); }
+  // the answer to a press is a notification, not a line on the page: such a line stayed on every tab until the next press (25.12.2026)
+  const post: Post = async (path, body = {}, onErr) => {
+    setBusy(true);
+    try { const r = await api("POST", `${D}/app/installers/${id}${path}`, body); say(r?.message); await onReload(); return r; }
+    catch (e: any) { if (onErr) onErr(e.message); else say(e.message, { bad: true }); return null; } finally { setBusy(false); }
   };
   const jobs = d.jobs as any[];
   // the newest assigned job first (14.12, the user): a job that just came in is seen without scrolling
@@ -61,7 +63,7 @@ export function WfmInstallerApp({ d, id, onReload, onLogout, who }: { d: any; id
   const done = jobs.filter((j) => ["completed", "failed"].includes(j.state)).sort((a, b) => String(b.created ?? "").localeCompare(String(a.created ?? "")));
   const job = open ? jobs.find((j) => j.id === open) : null;
   const row = (j: any) => { const [label, cls] = STATE[j.state] ?? [j.state, "acc"];
-    return <li key={j.id}><button type="button" className="jrow" onClick={() => { setOpen(j.id); setMsg(undefined); setErr(undefined); }}>
+    return <li key={j.id}><button type="button" className="jrow" onClick={() => { setOpen(j.id); }}>
       <Icon name="pin" /><span className="jrow__t"><b>{j.address ?? j.wfm?.address?.name ?? "Адрес уточняется"}</b><span>{j.wfm?.spec?.name ?? "Наряд"}</span>
         <small><span translate="no">{j.id}</span>{j.slot?.startDateTime ? <> · {dmy(j.slot.startDateTime)} {String(j.slot.startDateTime).slice(11, 16)}–{String(j.slot.endDateTime ?? "").slice(11, 16)}</> : null}</small></span>
       <span className={`chip2 chip2--${cls}`}>{label}</span><Icon name="chev" /></button></li>; };
@@ -108,8 +110,6 @@ export function WfmInstallerApp({ d, id, onReload, onLogout, who }: { d: any; id
       <div className="ins__bar"><a className="brand brand--light ins__brand" href="/app/" onClick={goHome} aria-label="DALACOM — Мой день"><Emblem className="brand__g" /><span><b>DALACOM</b><small className="ins__app">Монтаж</small></span></a><span className="grow" /><LangSwitch light /></div>
       {tab === "day" && !job && <DayHero name={i.name} date={longDate} shift={sh.start && !sh.off ? `${hm(sh.start)}–${hm(sh.end)}` : null} status={dayStatus} />}
       <div className={`ins__body ${tab === "day" && !job ? "ins__body--sheet" : ""}`} style={{ paddingBottom: 96 }}>
-        {err && <div className="err" role="alert">{err}</div>}
-        {msg && !err && <div className="hint" role="status"><Icon name="check" /> {msg}</div>}
         {tab === "day" && !job && <>
           <i className="dh__grab" aria-hidden="true" />
           <div className="dh__hrow"><h2 className="dh__h">Наряды на сегодня</h2><span className={`dh__n ${active.length ? "dh__n--on" : ""}`} aria-label={`Нарядов: ${active.length}`}>{active.length}</span></div>
@@ -262,7 +262,11 @@ function WfmJob({ j, busy, post, onBack }: { j: any; busy: boolean; post: (p: st
               <button key={k} type="button" className="jx__r" disabled={busy} onClick={() => setProb(k)}><Icon name={PROB[k][3]} /><span><b>{PROB[k][0]}</b><small>{PROB[k][1]}</small></span><Icon name="chev" /></button>)}
           </div>}
       </div>}
-      {!open && j.state === "completed" && <div className="st st--ok"><Icon name="check" /><div><b>Наряд выполнен</b><span>{j.productStatus === "active" ? "Интернет включён" : "OSS включает услугу…"}</span></div></div>}
+      {!open && j.state === "completed" && <div className={`st ${j.activation?.state === "failed" ? "st--bad" : "st--ok"}`}><Icon name={j.activation?.state === "failed" ? "warn" : "check"} /><div><b>Наряд выполнен</b>
+        {j.productStatus === "active" ? <span>Интернет включён</span>
+          : j.activation?.state === "payment" ? <span>Линия готова. Тариф включится, когда абонент оплатит первый месяц</span>
+          : j.activation?.state === "failed" ? <><span>Тариф не включился. Сообщите диспетчеру — вашей работы больше не нужно</span>{j.activation.error ? <small>{j.activation.error}</small> : null}</>
+          : <span>OSS включает услугу…</span>}</div></div>}
     </div>
   );
 }
@@ -319,10 +323,14 @@ function Req({ r, j, busy, act, post, req }: { r: any; j: any; busy: boolean; ac
   </div>;
 }
 
+type Sent = { phone: string; until: number; resendAt: number };
 /** 14.12: монтаж подтверждает абонент одноразовым SMS-кодом. Инсталлятор видит только маску телефона и таймер — код приходит абоненту.
  *  После верного кода OSS сама запускает проверку интернета (TMF653); «Выполнено» — после подтверждения OSS. */
-export function SmsConfirm({ j, busy, post, ready }: { j: any; busy: boolean; post: (p: string, b?: any) => Promise<any>; ready: boolean }) {
-  const [sent, setSent] = useState<{ phone: string; until: number; resendAt: number } | null>(null);
+export function SmsConfirm({ j, busy, post, ready }: { j: any; busy: boolean; post: Post; ready: boolean }) {
+  // kept for the job: another tab or a reload must not hide the field of a code that is still valid
+  const key = `dalacom-smsc:${j.id}`;
+  const [sent, setSentS] = useState<Sent | null>(() => { try { const s = JSON.parse(sessionStorage.getItem(key) ?? "null"); return s?.until > Date.now() ? s : null; } catch { return null; } });
+  const setSent = (s: Sent | null) => { setSentS(s); try { if (s) sessionStorage.setItem(key, JSON.stringify(s)); else sessionStorage.removeItem(key); } catch { /* private mode */ } };
   const [digits, setDigits] = useState<string[]>(["", "", "", "", "", ""]);
   const [err, setErr] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
@@ -331,14 +339,18 @@ export function SmsConfirm({ j, busy, post, ready }: { j: any; busy: boolean; po
   const masked = j.customer?.phone ? String(j.customer.phone).replace(/\s/g, "").replace(/^(\+7)(\d{3})\d{3}\d{2}(\d{2})$/, "$1 $2 *** ** $3") : "телефон абонента";
   const send = async () => {
     setErr(null);
-    try { const r = await post(`/jobs/${j.id}/confirm-code`); if (!r) { setSent((s) => s); return; } if (r?.sent) { setSent({ phone: r.phone, until: Date.now() + r.expiresInSec * 1000, resendAt: Date.now() + r.resendInSec * 1000 }); setDigits(["", "", "", "", "", ""]); setTimeout(() => box.current[0]?.focus(), 50); } }
+    try { const r = await post(`/jobs/${j.id}/confirm-code`); if (r?.sent) { setSent({ phone: r.phone, until: Date.now() + r.expiresInSec * 1000, resendAt: Date.now() + r.resendInSec * 1000 }); setDigits(["", "", "", "", "", ""]); setTimeout(() => box.current[0]?.focus(), 50); } }
     catch (e: any) { setErr(e?.message ?? String(e)); }
   };
   const code = digits.join("");
-  // ошибка (неверный или просроченный код) — текст показывает общая строка сообщений экрана; поле очищается для нового ввода
-  const verify = async () => { setErr(null); const r = await post(`/jobs/${j.id}/confirm-code/verify`, { code }); if (!r) { setDigits(["", "", "", "", "", ""]); box.current[0]?.focus(); } };
+  // ошибка (неверный или просроченный код) — уведомление с подсказкой и текст у самого поля; поле очищается для нового ввода
+  const verify = async () => {
+    setErr(null);
+    const r = await post(`/jobs/${j.id}/confirm-code/verify`, { code }, (text) => { setErr(text); say(text, { bad: true, hint: /Осталось попыток/.test(text) ? "Введите код ещё раз или нажмите «Отправить ещё раз»." : "Нажмите «Отправить ещё раз»." }); });
+    if (r) setSent(null); else { setDigits(["", "", "", "", "", ""]); box.current[0]?.focus({ preventScroll: true }); }
+  };
   const put = (i: number, s: string) => {
-    const d = s.replace(/\D/g, "");
+    const d = s.replace(/\D/g, ""); if (d) setErr(null);
     if (d.length > 1) { const n = [...digits]; for (let k = 0; k < 6 - i && k < d.length; k++) n[i + k] = d[k]; setDigits(n); box.current[Math.min(5, i + d.length)]?.focus(); return; }
     const n = [...digits]; n[i] = d; setDigits(n); if (d && i < 5) box.current[i + 1]?.focus();
   };
@@ -347,14 +359,14 @@ export function SmsConfirm({ j, busy, post, ready }: { j: any; busy: boolean; po
     <p className="smsc__t">{sent ? "Введите код абонента" : "Отправьте код подтверждения абоненту."}</p>
     <p className="smsc__p" translate="no">{sent?.phone ?? masked}</p>
     {!ready && <p className="smsc__hint">Сначала соберите остальные пункты — затем код.</p>}
-    {sent && <div className="smsc__c" role="group" aria-label="Код из SMS абонента">{digits.map((d, i) =>
+    {sent && <div className={`smsc__c ${err ? "smsc__c--bad" : ""}`} role="group" aria-label="Код из SMS абонента">{digits.map((d, i) =>
       <input key={i} ref={(el) => { box.current[i] = el; }} className="smsc__d" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={d} aria-label={`Цифра ${i + 1}`}
         onChange={(e) => put(i, e.target.value)} onKeyDown={(e) => { if (e.key === "Backspace" && !digits[i] && i > 0) box.current[i - 1]?.focus(); }} />)}</div>}
-    {sent && <p className="smsc__hint">{!alive ? "Срок кода истёк — отправьте новый." : left > 0 ? `Повторная отправка через ${left} с` : "Можно отправить код ещё раз"}</p>}
+    {sent && !alive && !err && <p className="smsc__hint">Срок кода истёк — отправьте новый.</p>}
     {err && <p className="smsc__err" role="alert">{err}</p>}
     {!sent ? <button className="b" disabled={busy || !ready} onClick={send}><Icon name="chat" />Отправить SMS-код</button>
       : <><button className="b" disabled={busy || code.length !== 6 || !alive} onClick={verify}><Icon name="check" />Подтвердить монтаж</button>
-        {left === 0 && <button className="b b--ghost2" disabled={busy} onClick={send}>Отправить код ещё раз</button>}</>}
+        <button className="b b--ghost2" disabled={busy || left > 0} onClick={send}><Icon name="chat" /><span>Отправить ещё раз{left > 0 ? <span className="num" translate="no"> · {left} с</span> : null}</span></button></>}
   </div>;
 }
 

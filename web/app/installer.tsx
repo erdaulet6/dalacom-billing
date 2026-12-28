@@ -11,10 +11,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Emblem, Icon } from "../icons.tsx";
 import { LangSwitch, useLang } from "./lang.tsx";
+import { live } from "../live.ts";
 import { api, appToken, goHome, D, dd, initials, MONTHS_FULL, speedOf, WD } from "./shared.tsx";
 import { houseLabel, toXY, useVpts } from "./vmap.tsx";
 import { Map3D } from "./map3d.tsx";
-import { SmsConfirm, WfmInstallerApp } from "./installer-wfm.tsx";
+import { SmsConfirm, WfmInstallerApp, type Post } from "./installer-wfm.tsx";
 import { LoadError, Skeleton, SkeletonBlock, SkeletonList, SkeletonMap } from "./skeleton.tsx";
 
 /** two steps for the installer: accept the job → connected (the work order completes, OSS switches the line on) */
@@ -100,12 +101,13 @@ export function InstallerApp({ id: id0, fixed, onLogout }: { id: string; fixed?:
     seen.current = null; setD(undefined); setOpenJob(null);
     // demo («Смотреть как», «Открыть приложение …» after a pass): each installer has his own session, so take the demo one for him
     if (gone) return;
-    let es: EventSource | undefined, t: any, off = false;
-    const start = () => { if (off) return; load(); es = new EventSource(`${D}/stream`); es.onmessage = () => { clearTimeout(t); t = setTimeout(load, 250); }; };
+    let stop: (() => void) | undefined, off = false;
+    const start = () => { if (off) return; load(); stop = live(load); };
     if (!fixed) api("POST", `${D}/app/session/demo-installer`, { id }).then((r) => { appToken.set(r.token, "inst"); start(); }, (e) => setErr(e.message));
     else start();
-    return () => { off = true; clearTimeout(t); es?.close(); };
+    return () => { off = true; stop?.(); };
   }, [load, gone]);
+  useEffect(() => { setErr(undefined); }, [openJob, view]);   // a refusal belongs to the screen where it happened
   const step = async (j: any) => {
     const n = NEXT[j.stage]; if (!n) return;
     setBusy(j.id); setErr(undefined);
@@ -154,7 +156,7 @@ export function InstallerApp({ id: id0, fixed, onLogout }: { id: string; fixed?:
       <Bar right={<LangSwitch light />} />
       <JobCard j={job} busy={busy === job.id} err={err} onBack={() => setOpenJob(null)} onStep={() => step(job)} onDecline={() => setDecl(job)}
         onMark={(item, done) => call(job, "checklist", { item, done })} onTest={() => call(job, "test")} onCantFix={(reason) => cantFix(job, reason)} onRefresh={load}
-        smsPost={async (p, b) => { setErr(undefined); try { const r = await api("POST", `${D}/app/installers/${id}${p}`, b ?? {}); await load(); return r; } catch (e: any) { setErr(e.message); return null; } }} />
+        smsPost={async (p, b, onErr) => { setErr(undefined); try { const r = await api("POST", `${D}/app/installers/${id}${p}`, b ?? {}); await load(); return r; } catch (e: any) { if (onErr) onErr(e.message); else setErr(e.message); return null; } }} />
       {sheets}
     </div>
   );
@@ -219,7 +221,7 @@ const pointOf = (geo?: string | null) => { const m = /^\s*(-?[\d.]+)\s*,\s*(-?[\
 /** a job (the mockup's right screen): title, status, the place on the plan, route, visit, subscriber, tariff, details, the next step */
 function JobCard({ j, busy, err, onBack, onStep, onDecline, onMark, onTest, onCantFix, onRefresh, smsPost }: { j: any; busy: boolean; err?: string; onBack: () => void; onStep: () => void; onDecline: () => void;
   /** 14.12: монтаж подтверждает абонент SMS-кодом (вместо подписи) — запросы к /app/installers/:id/jobs/:wo/confirm-code */
-  smsPost: (path: string, body?: any) => Promise<any>;
+  smsPost: Post;
   onMark: (item: string, done: boolean) => void; onTest: () => void; onCantFix: (reason: string) => void; onRefresh: () => void }) {
   const [why, setWhy] = useState<string | null>(null);
   const n = NEXT[j.stage];

@@ -817,14 +817,19 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
         planned: outageOf(a.id)?.planned_outage_indicator === 'OutOfService' })),
     };
   }
+  /** 25.12: адреса за элементом сети — и те, где услуги ещё нет: по ним CRM предупреждает абонентов, которые только подключаются */
+  const addressesBehind = (el: string) => db.prepare(`SELECT DISTINCT a.id, a.name FROM addresses a JOIN boxes b ON b.id = a.serving_box_id
+      LEFT JOIN splitters s ON s.id = b.splitter_id LEFT JOIN olt_ports op ON op.id = s.olt_port_id
+     WHERE b.id = ? OR s.id = ? OR s.parent_splitter_id = ? OR s.odf_id = ? OR op.id = ? OR op.olt_id = ? ORDER BY a.id`).all(el, el, el, el, el, el) as Array<{ id: string; name: string }>;
   function tmfProblem(id: string) {
     const v = problemView(problem(id) ?? fail('ELEMENT_NOT_FOUND', `ServiceProblem ${id} не найдена.`));
     const B = '/tmf-api/serviceProblemManagement/v5';
+    const area = v.mass && v.root_cause_resource ? addressesBehind(v.root_cause_resource) : [];
     return {
       id: v.id, href: `${B}/serviceProblem/${v.id}`, '@type': 'ServiceProblem', name: v.name, description: v.description, category: v.category === 'optics' ? 'Оптика' : 'Оборудование',
       priority: v.priority, reason: v.reason, status: v.status, statusChangeReason: v.status_change_reason ?? undefined, creationDate: v.creation_date, resolutionDate: v.resolution_date ?? undefined,
       affectedNumberOfServices: v.affected_number, affectedService: v.affected.map((s) => ({ id: s.id, '@referredType': 'Service' })),
-      affectedLocation: v.affected_location ? [{ name: v.affected_location, '@referredType': 'GeographicAddress' }] : [],
+      affectedLocation: area.length ? area.map((x) => ({ id: x.id, name: x.name, '@referredType': 'GeographicAddress' })) : v.affected_location ? [{ name: v.affected_location, '@referredType': 'GeographicAddress' }] : [],
       rootCauseResource: v.root_cause_resource ? [{ id: v.root_cause_resource, '@referredType': 'Resource' }] : [],
       originatorParty: { name: v.originator, '@referredType': 'PartyRole' }, responsibleParty: v.responsible ? { name: v.responsible, '@referredType': 'PartyRole' } : undefined,
       underlyingAlarm: v.alarms.map((a) => ({ id: a.id, href: `/tmf-api/alarmManagement/v5/alarm/${a.id}`, '@referredType': 'Alarm' })),
@@ -837,6 +842,7 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
         { name: 'resolutionDeadline', valueType: 'string', value: v.deadline },
         { name: 'isolationResult', valueType: 'string', value: v.root_cause ?? '' },
         { name: 'troubleTicketCount', valueType: 'integer', value: v.tickets },
+        ...(v.eta ? [{ name: 'estimatedRestoration', valueType: 'string', value: v.eta }] : []),   // только подтверждённое диспетчером
       ],
     };
   }
@@ -1373,7 +1379,7 @@ export function createAssurance(db: Db, deps: AssuranceDeps) {
 
   return { ta, troubleTicketEvent, attention, notifyCustomers, incidentStarted, incidentCleared, workOrderCompleted, problemAct, faults,
     deskAct, createProblem, correlate, simulate, problemHistory, problemTargets, problemSettings, saveProblemSettings, raiseOntSignal, problemView: (id: string) => problemView(problem(id) ?? fail('ELEMENT_NOT_FOUND', `Проблема ${id} не найдена.`)),
-    tmfProblem, tmfAlarm, limits, whitelist, setWhitelist, tmfPolicy, upload, resolveDiscrepancy, uploads, overview, seed, TEMPLATES, listProblemIds: () => (db.prepare('SELECT id FROM service_problems').all() as Array<{ id: string }>).map((r) => r.id),
+    tmfProblem, tmfAlarm, limits, whitelist, setWhitelist, tmfPolicy, upload, resolveDiscrepancy, uploads, overview, seed, TEMPLATES, listProblemIds: (status?: string[]) => (db.prepare('SELECT id, status FROM service_problems').all() as Array<{ id: string; status: string }>).filter((r) => !status || status.includes(r.status)).map((r) => r.id),
     listAlarmIds: () => (db.prepare('SELECT id FROM alarms').all() as Array<{ id: string }>).map((r) => r.id) };
 }
 export type Assurance = ReturnType<typeof createAssurance>;

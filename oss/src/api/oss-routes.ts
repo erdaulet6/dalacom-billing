@@ -169,8 +169,8 @@ export function registerOss(app: Express, svc: Svc, whoOf: (req: Request) => acc
   /* ── TM Forum ── */
   const raw = (fn: (req: Request) => unknown) => (req: Request, res: Response, next: NextFunction) => { try { res.json(fn(req)); } catch (err) { next(err); } };
   app.get('/tmf-api/serviceProblemManagement/v5/serviceProblem', raw((req) => {
-    let list = a.listProblemIds().map((id) => a.tmfProblem(id));
-    if (req.query.status) list = list.filter((x) => x.status === String(req.query.status));
+    // TMF630: несколько значений через запятую — «или»; отбор до сборки, список открытых биллинг читает раз в 5 секунд
+    let list = a.listProblemIds(req.query.status ? String(req.query.status).split(',') : undefined).map((id) => a.tmfProblem(id));
     if (req.query.priority) list = list.filter((x) => String(x.priority) === String(req.query.priority));
     return list;
   }));

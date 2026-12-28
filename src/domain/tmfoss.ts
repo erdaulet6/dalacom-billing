@@ -16,6 +16,7 @@
  * (or relatedEntity = the billing product): billing links the service and starts charging.
  */
 import { logServiceProblem } from "./lifecycle.ts";
+import { CONNECTING_TEXT, OUTAGE_TEXT, connecting, etaText, newsKey } from "./outage.ts";
 import { notify } from "./notify.ts";
 import { OSS, PUBLIC_URL } from "../config.ts";
 import { clock, eventDate, localDate } from "../clock.ts";
@@ -173,13 +174,6 @@ export async function handleTmfEvent(eventType: string, body: any, confirm: (id:
 /** the subscribers whose lines are on the failed branch — and only them (the network knows who is behind the element; neighbours on
  *  another branch keep working and are not disturbed). OSS names the affected services (TMF638 ids); CRM finds whose they are:
  *  the service's order (our TMF641 order to OSS) → the account. One message per problem and kind (dedup), high priority. */
-/** 15.12 (задание пользователя): тексты без технических обозначений (OLT, PON, ONT, порты, коды); время восстановления — только подтверждённое OSS */
-export const OUTAGE_TEXT = {
-  outage: "По вашему адресу возникли перебои с интернетом. Специалисты уже работают над восстановлением связи.",
-  outage_over: "Интернет восстановлен. Спасибо за ожидание. Если интернет не работает — сообщите нам в приложении.",
-};
-const etaText = (iso?: string | null) => { if (!iso) return ""; const d = new Date(iso); if (!Number.isFinite(d.getTime())) return "";
-  const t = new Intl.DateTimeFormat("ru-RU", { timeZone: "Asia/Almaty", hour: "2-digit", minute: "2-digit", day: "numeric", month: "long" }).format(d); return ` Ориентировочное время восстановления — ${t}.`; };
 export async function notifyOutage(sp: any) {
   const kind = (sp.characteristic ?? []).find((c: any) => c.name === "customerNotification")?.value;
   if (kind !== "outage" && kind !== "restored") return;
@@ -200,7 +194,7 @@ export async function notifyOutage(sp: any) {
   const eta = k === "outage" ? (sp.characteristic ?? []).find((c: any) => c.name === "estimatedRestoration")?.value ?? null : null;
   await tx(() => {
     // the dedup key carries the ETA: a confirmed restoration time is a new message, a repeat of the same one is not
-    for (const acc of accounts) notify(acc, k, `outage:${sp.id}:${k}:${eta ?? ""}:${acc}`, OUTAGE_TEXT[k] + etaText(eta), { priority: k === "outage" ? "high" : "normal" });
+    for (const acc of accounts) notify(acc, k, newsKey(sp.id, k, eta, acc), (connecting(acc) ? CONNECTING_TEXT : OUTAGE_TEXT)[k] + etaText(eta), { priority: k === "outage" ? "high" : "normal" });
     if (accounts.size) journal(null, "SERVICE_PROBLEM", `TMF656 ${sp.id}: ${k === "outage" ? "абонентам сообщено об аварии" : "абонентам сообщено о восстановлении связи"} — лицевых счетов ${accounts.size}`, { refType: "ServiceProblem", refId: sp.id });
   });
 }

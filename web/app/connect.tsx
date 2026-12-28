@@ -12,6 +12,8 @@ import { useEffect, useRef, useState } from "react";
 import { Emblem, Icon, Wordmark } from "../icons.tsx";
 import { Scanner } from "./scanner.tsx";
 import { SmsBanner } from "./smsbanner.tsx";
+import { toStand } from "./showroom.tsx";
+import { live } from "../live.ts";
 import { Builder, SIM_ID, TV_ID, yearsLabel, type Promo, type Sel } from "./builder.tsx";
 import { MiniMap } from "./installer.tsx";
 import { houseLabel, toLatLon, toXY, useVpts } from "./vmap.tsx";
@@ -21,6 +23,7 @@ import { deviceToken, StepUp } from "./identity.tsx";
 import { api, ApiError, appToken, goHome, D, TA, TMF, addDays, DayMon, dd, gridTariffs, defaultPlan, initials, MGEN, MONTHS, MONTHS_FULL, PhoneInput, planName, priceOf, QrSvg, slotLabel, speedOf, tg, tgm, tgp, toTop, uid, wdOf } from "./shared.tsx";
 import { OFFER_PDF, OfferScreen } from "./offer.tsx";
 import { ConnectionCard } from "./connection.tsx";
+import { OutageBanner } from "./outage.tsx";
 import { Appear, LoadError, Skeleton, SkeletonAvatar, SkeletonBlock, SkeletonCalendar, SkeletonCard, SkeletonSlots, SkeletonText } from "./skeleton.tsx";
 
 const placeRef = (a: any) => ({ id: a.id, href: a.href, name: a.name, role: "installationAddress", "@referredType": "GeographicAddress" });
@@ -51,14 +54,14 @@ export async function qualify(a: any) {
 }
 
 /** the demo stand (web/stand) shows the subscriber's way as a business process: each step of this screen is told to the parent page.
- *  Nothing is sent outside the page; a normal tab (no parent) does nothing. */
+ *  A normal tab does nothing, unless its owner agreed to show this phone on the stand (showroom.tsx). */
 export type SqCheck = { k: string; v: string; s: "ok" | "bad" | "skip" };
 export const tell = (step: string, text: string, state: "done" | "bad" | "run" | "wait" = "done", checks?: SqCheck[]) => {
-  if (parent !== window) parent.postMessage({ type: "dalacom:journey", step, text, state, at: new Date().toISOString(), ...(checks ? { checks } : {}) }, "*");
+  toStand({ type: "dalacom:journey", step, text, state, at: new Date().toISOString(), ...(checks ? { checks } : {}) });
 };
 /** the stand's WFM lane follows the calendar (14.12): open → date → time (WFM checks) → held (time + installer) | conflict; released / left */
 export const tellWfm = (phase: "open" | "date" | "time" | "held" | "conflict" | "released" | "left", extra: { date?: string; time?: string } = {}) => {
-  if (parent !== window) parent.postMessage({ type: "dalacom:wfm", phase, ...extra, at: new Date().toISOString() }, "*");
+  toStand({ type: "dalacom:wfm", phase, ...extra, at: new Date().toISOString() });
 };
 
 /** why an address cannot be connected right now: a clear title per reason, not one generic refusal */
@@ -113,7 +116,7 @@ export function Connect({ onBack, onDone, onAccount, onInstaller, preAddr, preTa
   const attempt = useRef(0);
   const [account, setAccount] = useState<string>();
   // the demo stand (web/stand) follows this account from the moment the order exists, before the cabinet is opened
-  useEffect(() => { if (account && parent !== window) parent.postMessage({ type: "dalacom:account", account }, "*"); }, [account]);
+  useEffect(() => { if (account) toStand({ type: "dalacom:account", account }); }, [account]);
   useEffect(() => { if (account) onAccount?.(account); }, [account]);
   const [pay, setPay] = useState(false);
   const [allT, setAllT] = useState<any[]>([]);
@@ -326,6 +329,8 @@ export function Connect({ onBack, onDone, onAccount, onInstaller, preAddr, preTa
         </div>
       </header>
 
+      {/* an outage at the chosen house: said on every step before the order, the order itself stays possible */}
+      {step !== "addr" && (ont?.address?.id ?? addr?.id) && <div className="cx__out"><OutageBanner address={ont?.address?.id ?? addr.id} flat={ont?.flat} /></div>}
       <div key={step} className={`cx__in cx__in--${dir}`}>
       {step === "addr" && <AddrStep addr={addr} checking={checking} onHouse={pickId} onAddr={(a) => pick(a)} onClear={() => { asked.current++; setAddr(undefined); setChecking(false); }}
         onNext={() => go(addr?.ont ? "qr" : "tariff")} />}
@@ -438,6 +443,7 @@ function AddrStep({ addr, checking, onHouse, onAddr, onClear, onNext }: { addr: 
           <button type="button" className="cxs__chg" onClick={clear} aria-label="Выбрать другой дом"><Icon name="close" /></button>
         </div> : <p className="cxs__idle">Нажмите на свой дом на карте или найдите его по адресу. Например: <button type="button" className="lnk" onClick={() => { setQ("Победы 11"); setOpen(true); }}>Победы, 11</button>; ЖК, ONT в каждой квартире: <button type="button" className="lnk" onClick={() => { setQ("Атамекен 8а"); setOpen(true); }}>Атамекен, 8а</button></p>}
         {u && <p className="cxs__why">{u.text}</p>}
+        {addr && !busy && !addr.failed && <OutageBanner address={addr.id} />}
         {u?.kind === "connected" ? <a className="b b--ghost2" href="/app/?login=1">Это мой дом — войти в кабинет</a>
           : u?.kind === "pending" ? <a className="b b--ghost2" href="/app/?login=1">Следить за заявкой в кабинете</a>
           : addr?.available && addr.ont && !busy ? <button type="button" className="b" onClick={onNext}><Icon name="qr" />Быстрое подключение по QR</button>
@@ -743,6 +749,7 @@ function Activating({ account, wifi, onDone }: { account: string; wifi?: { ssid:
         <div className="act__ring"><span className="act__ic"><Icon name={live ? "check" : "router"} /></span></div>
         <h2>{live ? "Интернет подключён!" : "Включаем ваш ONT…"}</h2>
         <p>{live ? "Ваш домашний интернет готов к работе." : "Сеть регистрирует ONT и открывает порт — обычно несколько секунд."}</p>
+        {!live && <OutageBanner account={account} />}
         {!a && <SkeletonBlock label="Загружаем заказ" className="act__skel"><SkeletonText lines={4} h={14} gap={14} /></SkeletonBlock>}
         {!live && o && <ol className="trk trk--light">{o.steps.map((s: any, i: number) => <li key={s.key} className={s.done ? "done" : s.bad ? "bad" : o.steps.findIndex((x: any) => !x.done) === i ? "cur" : ""}><i>{s.done ? <Icon name="check" /> : i + 1}</i><span>{s.title}{s.note ? <em>{s.note}</em> : null}</span></li>)}</ol>}
         {live && <div className="act__sum">
@@ -836,11 +843,10 @@ export function WifiReady({ ssid, onDone }: { ssid: string; onDone: () => void }
 function Booked({ account, slot, onDone, onInstaller }: { account: string; slot: any; onDone: () => void; onInstaller: (id: string, account?: string) => void }) {
   const [a, setA] = useState<any>();
   useEffect(() => {
-    const es = new EventSource(`${D}/stream`); let t: any;
-    const load = () => api("GET", `${D}/app/accounts/${account}`).then(setA, (e) => { if (e?.status === 401) es.close(); });
-    load();
-    es.onmessage = () => { clearTimeout(t); t = setTimeout(load, 300); };
-    return () => es.close();
+    let stop = () => {};
+    const load = () => api("GET", `${D}/app/accounts/${account}`).then(setA, (e) => { if (e?.status === 401) stop(); });
+    load(); stop = live(load, { wait: 300 });
+    return () => stop();
   }, [account]);
   const o = a?.orders?.[0];
   const inst = o?.installer;
@@ -850,6 +856,7 @@ function Booked({ account, slot, onDone, onInstaller }: { account: string; slot:
       <div className="fin fin--top"><div className="fin__ic"><Icon name="check" /></div><h2>Заявка {o?.id ?? ""} принята</h2>
         <p>Инсталлятор приедет <b>{dd(slot.validFor.startDateTime.slice(0, 10))}, {slotLabel(slot)}</b>. Накануне придёт SMS.</p></div>
       <div className="body">
+        <OutageBanner account={account} />
         {o ? <Appear><ConnectionCard o={o} onPay={onDone} /></Appear> : <SkeletonBlock label="Загружаем заявку"><SkeletonCard lines={4} /></SkeletonBlock>}
         {o && !inst && <SkeletonBlock label="Назначаем инсталлятора"><SkeletonCard avatar lines={1} /></SkeletonBlock>}
         <button className="b" onClick={onDone}>Перейти в личный кабинет</button>

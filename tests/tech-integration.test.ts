@@ -14,6 +14,7 @@ import { TestServer } from "./helpers.ts";
 const received: any[] = [];
 const bus: any[] = [];
 let failProfile = false;
+const active: any[] = [];   // TMF638 services OSS calls active
 let stub: Server;
 let stubPort = 0;
 
@@ -36,6 +37,7 @@ function startStub() {
           if (failProfile && ["profile_change", "commercial_unblock"].includes(ev.type)) return json(409, { ok: false, error: { code: "PROFILE_EXCEEDS_ONT", message: `Профиль ${ev.profile_id} превышает возможности ONT` } });
           return json(200, { ok: true, applied: true, order_id: ev.order_id, message: `${ev.type} принят техучётом` });
         }
+        if (req.url === "/tmf-api/serviceInventory/v5/service?state=active") return json(200, active);
         json(404, { ok: false, error: { code: "NOT_FOUND", message: req.url } });
       });
     }).listen(0, () => { stubPort = (stub.address() as any).port; res(); });
@@ -45,7 +47,7 @@ function startStub() {
 let s: TestServer;
 before(async () => {
   await startStub();
-  s = new TestServer({ OSS_MODE: "tech", TECH_URL: `http://127.0.0.1:${stubPort}`, TECH_POLL_MS: "150", OSS_MAX_ATTEMPTS: "3" });
+  s = new TestServer({ OSS_MODE: "tech", TECH_URL: `http://127.0.0.1:${stubPort}`, TECH_POLL_MS: "150", OSS_MAX_ATTEMPTS: "3", TECH_FACTS_MS: "300" });
   await s.start(); await s.reset(); await s.noPromo(); await s.setDate("2029-01-01");
 });
 after(async () => { await s.dispose(); stub.close(); });
@@ -141,4 +143,16 @@ test("дата биллинга сдвинута вперёд, а техучёт
   const p = (await s.acc360(r.body.id)).products[0];
   assert.match(p.startDate, /^2029-04-10T/, "день подключения — по часам биллинга");
   assert.equal(p.productCharacteristic.find((c: any) => c.name === "activationDate").value, "2029-04-10");
+});
+
+test("сообщение шины «услуга включена» потерялось (биллинг перезапускали) — биллинг сам сверяется с фактом OSS и начинает начисление", async () => {
+  const r = await s.post("/dalacom/v1/accounts", { customer: { name: "Потерянное сообщение" }, paymentType: "postpaid", offeringId: "PO-DAL100", startDate: (await s.get("/dalacom/v1/health")).body.businessDate, techOrderId: "ORD-7090" });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  await s.settle(900);
+  assert.equal((await s.acc360(r.body.id)).products[0].status, "pendingActive", "в OSS услуги ещё нет — ничего не выдумываем");
+  active.push({ id: "SVC-ORD-7090", state: "active", startDate: new Date().toISOString(), serviceCharacteristic: [{ name: "orderId", value: "ORD-7090" }] });
+  assert.ok(await waitFor(async () => (await s.acc360(r.body.id)).products[0].status === "active"), "услуга включилась по факту OSS");
+  const a = await s.acc360(r.body.id);
+  assert.equal(a.journal.filter((j: any) => j.entry === "ACTIVATION").length, 1, "включение — один раз");
+  assert.ok(a.ossEvents.find((e: any) => e.action === "activate").ossResponse.includes("сверка"));
 });

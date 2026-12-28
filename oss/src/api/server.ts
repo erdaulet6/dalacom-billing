@@ -377,7 +377,9 @@ app.post('/api/device/:action', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-app.get('/api/health', (_req, res) => { res.json({ ok: true, version: stateVersion(db), db: dbPath(), mode: 'simulator', bus: svc.busStats().outbox }); });
+/** when this process started: after an update it tells whether the new code is already running */
+const STARTED = new Date().toISOString();
+app.get('/api/health', (_req, res) => { res.json({ ok: true, version: stateVersion(db), db: dbPath(), mode: 'simulator', started: STARTED, bus: svc.busStats().outbox }); });
 app.get('/api/snapshot', wrap(() => svc.snapshot()));
 app.get('/api/addresses/:id/check', wrap((req) => svc.checkAddress(String(req.params.id))));
 app.get('/api/orders/:id', wrap((req) => svc.getOrderStatus(String(req.params.id))));

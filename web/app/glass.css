@@ -46,6 +46,12 @@ body { background: #FFFFFF; }
   box-shadow: var(--g-edge), var(--g-hair), var(--g-drop); overflow: visible; }
 .tabbar::after, .ins__tabs::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 0;
   background: linear-gradient(180deg, rgba(255, 255, 255, .5) 0%, rgba(255, 255, 255, .08) 48%, rgba(255, 255, 255, .22) 100%); }
+/* the bottom bar is 80 % transparent (owner's choice, 25.12.2026): 20 % white, no white sheen on top,
+   and only a light blur, so the page is seen through it as through clear glass */
+.tabbar { background: rgba(255, 255, 255, .2); -webkit-backdrop-filter: blur(5px) saturate(1.6); backdrop-filter: blur(5px) saturate(1.6); }
+.tabbar::after { background: none; }
+/* a finger on the bar drags the lens: the page does not take the gesture over, a long hold selects nothing */
+nav.tabbar, nav.tabbar > button { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .tabbar__ind { display: none; }
 .tabbar button, .ins__tabs > button, .ins__tabs > a { z-index: 2; min-height: 52px; padding: 7px 0 6px; gap: 3px; color: #3B3E4A; font: 500 11.5px/1.1 var(--font); border-radius: 999px; }
 .tabbar button.on, .ins__tabs > .on { color: #6C44D9; font-weight: 650; }
@@ -98,6 +104,13 @@ html.g-svg .glens:not(.glens--css) .glens__glass { -webkit-backdrop-filter: var(
 .glens__rim { padding: 1px; background: linear-gradient(90deg, rgba(91, 175, 249, .75) 0%, rgba(150, 113, 246, .55) 7%, transparent 16%, transparent 84%, rgba(150, 113, 246, .55) 93%, rgba(91, 175, 249, .75) 100%);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); opacity: .7; }
 .glens--held .glens__glass { box-shadow: inset 0 1.5px 1px #fff, inset 0 -2px 3px -1px rgba(255, 255, 255, .8), inset 2px 0 3px -2px rgba(91, 175, 249, .7), inset -2px 0 3px -2px rgba(150, 113, 246, .7), 0 0 0 .5px rgba(17, 19, 24, .1), 0 10px 22px -8px rgba(10, 31, 68, .38); }
+/* the split light of the moving drop (tab bar, --live from glass.ts): short soft rainbow glints on the four curves, clear elsewhere */
+.glens__chr { display: none; }
+.tabbar .glens__chr { display: block; position: absolute; inset: 0; border-radius: inherit; padding: 5px; opacity: var(--live, 0); filter: blur(1.1px);
+  background: conic-gradient(transparent 9%, rgba(255,196,61,.75) 10.6%, rgba(255,92,72,.7) 12.1%, rgba(190,80,255,.45) 13.6%, rgba(45,140,255,.75) 15.1%, rgba(70,220,235,.6) 16.6%, transparent 18.6%, transparent 31%, rgba(70,220,235,.6) 32.6%, rgba(45,140,255,.75) 34.1%, rgba(190,80,255,.45) 35.6%, rgba(255,92,72,.7) 37.1%, rgba(255,196,61,.75) 38.6%, transparent 40.6%, transparent 59%, rgba(255,196,61,.75) 60.6%, rgba(255,92,72,.7) 62.1%, rgba(190,80,255,.45) 63.6%, rgba(45,140,255,.75) 65.1%, rgba(70,220,235,.6) 66.6%, transparent 68.6%, transparent 81%, rgba(70,220,235,.6) 82.6%, rgba(45,140,255,.75) 84.1%, rgba(190,80,255,.45) 85.6%, rgba(255,92,72,.7) 87.1%, rgba(255,196,61,.75) 88.6%, transparent 90.6%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+.tabbar .glens__glass::after { content: ""; position: absolute; inset: 0; border-radius: inherit; opacity: var(--live, 0); box-shadow: inset 0 0 0 .75px rgba(17, 19, 24, .22), inset 0 5px 7px -5px rgba(17, 19, 24, .3), inset 0 -5px 7px -5px rgba(17, 19, 24, .3); }
+.tabbar .glens__hl { opacity: calc(.75 - .55 * var(--live, 0)); }
 /* the lens of the language switch and small segments: thinner light */
 .lsw .glens__glass, .wst__seg .glens__glass, .pm__seg .glens__glass, .tabs2 .glens__glass, .ins__flt .glens__glass { box-shadow: inset 0 1px 1px rgba(255, 255, 255, .95), inset 0 -1px 2px -1px rgba(255, 255, 255, .7), inset 1.5px 0 2px -1.5px rgba(91, 175, 249, .55), inset -1.5px 0 2px -1.5px rgba(150, 113, 246, .55), 0 0 0 .5px rgba(17, 19, 24, .08), 0 3px 8px -3px rgba(10, 31, 68, .26); }
 /* the frame lens: no body, a brand ring with a soft halo that glides between option cards */
@@ -253,7 +266,6 @@ html.g-scrolled .bar--home { position: sticky; top: 0; z-index: 4; background: r
    Every frame of the map re-runs the backdrop filters above it: there the glass stays light — the lens is the CSS lens
    (no SVG refraction), the panels blur less and are a little more opaque. Same look, a fraction of the cost per frame. */
 html.g-svg .phone:has(.mapscr) .tabbar .glens:not(.glens--css) .glens__glass { -webkit-backdrop-filter: blur(.6px) saturate(1.7) brightness(1.06); backdrop-filter: blur(.6px) saturate(1.7) brightness(1.06); }
-.phone:has(.mapscr) > .tabbar { background: rgba(255, 255, 255, .8); -webkit-backdrop-filter: blur(12px) saturate(1.5); backdrop-filter: blur(12px) saturate(1.5); }
 .mapscr .mtop .msearch__f, .mapscr .vm__zoom, .mapscr > .hsheet { -webkit-backdrop-filter: blur(10px) saturate(1.4); backdrop-filter: blur(10px) saturate(1.4); }
 .mapscr .mtop .msearch__f { background: rgba(255, 255, 255, .86); }
 .mapscr > .hsheet { background: rgba(255, 255, 255, .88); }
@@ -392,6 +404,12 @@ a.cxh__home { display: inline-flex; align-items: center; }
 .outage b { display: block; font: 700 16.5px/1.3 var(--display); color: #8F1D17; }
 .outage__t { font: 500 14px var(--font); color: #B4534B; }
 .outage p { margin: 4px 0 0; font-size: 14.5px; line-height: 1.45; color: #5E3A36; }
+.outage p.outage__eta { font-weight: 600; }
+.cx__out { padding: 0 16px; }
+.cx__out .outage { margin: 10px 0 8px; }
+.cx__out:empty { display: none; }
+.cxs .outage { margin: 0; }
+.act .outage { text-align: left; }
 @keyframes outIn { from { transform: translateY(-8px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .outage { animation: none; } }
 

@@ -16,7 +16,7 @@
 
 type Host = { el: HTMLElement; lens: HTMLElement; body: HTMLElement; fid: string | null; size: string;
   x: number; y: number; w: number; h: number; vx: number; vy: number; tx: number; ty: number; tw: number; th: number;
-  raf: number; back?: number; drag: null | { id: number; x0: number; moved: boolean; dx: number }; ready: boolean; mo: MutationObserver; ro: ResizeObserver };
+  raf: number; live: number; back?: number; drag: null | { id: number; x0: number; moved: boolean; dx: number }; ready: boolean; mo: MutationObserver; ro: ResizeObserver };
 
 /** where the lens goes: the hosts and how their items are found */
 const HOSTS: Array<{ sel: string; item: string; pad?: number; out?: number; frame?: boolean }> = [
@@ -112,8 +112,11 @@ function measure(h: Host, to?: HTMLElement) {
   const cfg = cfgOf(h.el), out = cfg.out ?? 0;
   const hb = h.el.getBoundingClientRect(), b = on.getBoundingClientRect();
   const k = scaleOf(h.el, hb);
-  const w = Math.round(b.width / k), hh = Math.round(b.height / k + out * 2);
+  const bar = h.el.matches(".tabbar");
+  const w = bar ? on.offsetWidth : Math.round(b.width / k), hh = bar ? on.offsetHeight + out * 2 : Math.round(b.height / k + out * 2);
   h.tx = (b.left - hb.left) / k - h.el.clientLeft; h.ty = (b.top - hb.top) / k - h.el.clientTop - out; h.tw = w; h.th = hh;
+  // the icons of the tab bar grow under the lens: their layout boxes, not the grown ones, say where it goes
+  if (h.el.matches(".tabbar")) { h.tx = on.offsetLeft; h.ty = on.offsetTop - out; h.tw = on.offsetWidth; h.th = on.offsetHeight + out * 2; }
   h.lens.style.width = `${w}px`; h.lens.style.height = `${hh}px`;
   if (!cfgOf(h.el).frame) filterFor(h, w, hh);
   if (!h.ready) { h.x = h.tx; h.y = h.ty; h.ready = true; h.lens.style.opacity = ""; paint(h, 0, 0); }
@@ -123,44 +126,62 @@ function paint(h: Host, vx: number, vy: number) {
   const v = Math.hypot(vx, vy);
   const st = reduce() ? 0 : Math.min(0.32, v / 2600);          // stretch along the motion
   const ang = v > 1 ? Math.atan2(vy, vx) : 0;
-  const pressed = h.drag?.moved ? 1.08 : 1;
+  const bar = h.el.matches(".tabbar"), L = bar && !reduce() ? h.live : 0;
+  const pressed = !bar && h.drag?.moved ? 1.08 : 1;
   h.lens.style.transform = `translate3d(${h.x.toFixed(2)}px, ${h.y.toFixed(2)}px, 0)`;
-  h.body.style.transform = `rotate(${ang}rad) scale(${(1 + st) * pressed}, ${(1 - st * 0.55) * pressed}) rotate(${-ang}rad)`;
+  h.body.style.transform = `rotate(${ang}rad) scale(${(1 + st) * pressed}, ${(1 - st * 0.55) * pressed}) rotate(${-ang}rad) scale(${1 + 0.16 * L}, ${1 + 0.3 * L})`;
+  if (bar) drop(h, L);
+}
+/** the tab bar's lens in motion is a clear drop larger than the bar: it magnifies the icons it passes over and splits the light
+ *  at its edge (an icon half under the rim gets a red / blue fringe). Works in Safari too: only scale and filter of the icons. */
+function drop(h: Host, L: number) {
+  h.lens.style.setProperty("--live", L.toFixed(3));
+  const c = h.x + h.tw / 2;
+  for (const b of itemsOf(h.el)) {
+    const o = Math.max(0, 1 - Math.abs(b.offsetLeft + b.offsetWidth / 2 - c) / h.tw);   // 1 — right under the lens, 0 — outside
+    const m = L * o, edge = L * Math.max(0, 1 - Math.abs(o - 0.45) / 0.35);
+    b.style.scale = m > 0.01 ? (1 + 0.17 * m).toFixed(3) : "";
+    b.style.filter = edge > 0.05 ? `drop-shadow(${edge.toFixed(2)}px 0 rgba(255, 40, 90, .55)) drop-shadow(${(-edge).toFixed(2)}px 0 rgba(0, 170, 255, .6))` : "";
+  }
 }
 function run(h: Host) {
   if (h.raf) return;
-  let last = performance.now();
+  let last = performance.now(), prev = last;
   const step = (t: number) => {
     // real elapsed time in small fixed steps: after a busy main thread (a heavy screen mounting) the lens is where the spring
     // would be by now — it never lags behind the tab or flies past it
     let dt = Math.min(0.6, Math.max(0, (t - last) / 1000)); last = t;
-    if (reduce() && !h.drag) { h.x = h.tx; h.y = h.ty; h.vx = h.vy = 0; paint(h, 0, 0); h.raf = 0; return; }
+    if (reduce() && !h.drag) { h.live = 0; h.x = h.tx; h.y = h.ty; h.vx = h.vy = 0; paint(h, 0, 0); h.raf = 0; return; }
     while (dt > 0) {
       const s = Math.min(dt, 1 / 240); dt -= s;
       const ax = K * (h.tx - h.x) - C * h.vx, ay = K * (h.ty - h.y) - C * h.vy;
       h.vx += ax * s; h.vy += ay * s; h.x += h.vx * s; h.y += h.vy * s;
     }
+    const live = h.drag || Math.abs(h.tx - h.x) > 6 || Math.abs(h.vx) > 60 ? 1 : 0;   // held or on its way — the drop; at rest — the pill
+    h.live += (live - h.live) * (1 - Math.exp(-Math.min(0.1, (t - prev) / 1000) * 16)); prev = t;
+    if (!live && h.live < 0.01) h.live = 0;
     paint(h, h.vx, h.vy);
-    if (!h.drag && Math.abs(h.tx - h.x) < 0.3 && Math.abs(h.ty - h.y) < 0.3 && Math.hypot(h.vx, h.vy) < 4) {
+    if (!h.drag && !h.live && Math.abs(h.tx - h.x) < 0.3 && Math.abs(h.ty - h.y) < 0.3 && Math.hypot(h.vx, h.vy) < 4) {
       h.x = h.tx; h.y = h.ty; h.vx = h.vy = 0; paint(h, 0, 0); h.raf = 0; return;
     }
     h.raf = requestAnimationFrame(step);
   };
   h.raf = requestAnimationFrame(step);
 }
-const update = (h: Host) => { if (measure(h)) run(h); };
+/** while the finger leads the lens, a change of the bar (a class, a re-render) must not call it back to the active item */
+const update = (h: Host) => { if (h.drag?.moved) return; if (measure(h)) run(h); };
 
 function attach(el: HTMLElement) {
   if (hosts.has(el)) return;
   const lens = document.createElement("span");
   lens.className = "glens"; lens.setAttribute("aria-hidden", "true");
   const body = document.createElement("span"); body.className = "glens__b";
-  body.innerHTML = `<i class="glens__glass"></i><i class="glens__hl"></i><i class="glens__rim"></i>`;
+  body.innerHTML = `<i class="glens__glass"></i><i class="glens__hl"></i><i class="glens__rim"></i><i class="glens__chr"></i>`;
   lens.appendChild(body);
   el.insertBefore(lens, el.firstChild);
   el.classList.add("g-host");
   if (getComputedStyle(el).position === "static") el.style.position = "relative";
-  const h: Host = { el, lens, body, fid: null, size: "", x: 0, y: 0, w: 0, h: 0, vx: 0, vy: 0, tx: 0, ty: 0, tw: 0, th: 0, raf: 0, drag: null, ready: false,
+  const h: Host = { el, lens, body, fid: null, size: "", x: 0, y: 0, w: 0, h: 0, vx: 0, vy: 0, live: 0, tx: 0, ty: 0, tw: 0, th: 0, raf: 0, drag: null, ready: false,
     mo: new MutationObserver(() => update(h)), ro: new ResizeObserver(() => update(h)) };
   if (!SVG_OK) lens.classList.add("glens--css");
   if (cfgOf(el).frame) lens.classList.add("glens--frame");
@@ -177,10 +198,13 @@ function attach(el: HTMLElement) {
     if (hit && hit !== on && !(hit as HTMLButtonElement).disabled) {
       if (measure(h, hit)) run(h);
       clearTimeout(h.back); h.back = window.setTimeout(() => update(h), 900);
+      // the tab bar: the finger may land on any tab and slide on — the lens comes under it and follows
+      if (el.matches(".tabbar")) h.drag = { id: e.pointerId, x0: e.clientX, moved: false, dx: h.tw / 2 };
       return;
     }
     if (!on || !on.contains(e.target as Node)) return;           // a drag starts on the lens (the active item)
     h.drag = { id: e.pointerId, x0: e.clientX, moved: false, dx: (e.clientX - el.getBoundingClientRect().left) / scaleOf(el) - h.x };
+    if (el.matches(".tabbar")) run(h);                           // the drop swells as soon as the finger holds it
   });
   el.addEventListener("pointermove", (e) => {
     const g = h.drag; if (!g || g.id !== e.pointerId) return;
@@ -195,16 +219,22 @@ function attach(el: HTMLElement) {
     const g = h.drag; if (!g || g.id !== e.pointerId) return;
     h.drag = null; h.lens.classList.remove("glens--held"); h.lens.style.removeProperty("--gx");
     if (!g.moved) return;
-    const hb = el.getBoundingClientRect(), mid = hb.left + (h.x + h.tw / 2) * scaleOf(el, hb);
+    if (e.type === "pointercancel" && !el.matches(".tabbar")) { update(h); return; }   // the page took the gesture for its scroll: nothing is chosen
+    // where the finger has led the lens (h.tx), not where the spring has got to (h.x): a quick swipe is released before it arrives
+    const hb = el.getBoundingClientRect(), mid = hb.left + (h.tx + h.tw / 2) * scaleOf(el, hb);
     const items = itemsOf(el);
     const near = items.reduce((a, b) => { const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
       return Math.abs(rb.left + rb.width / 2 - mid) < Math.abs(ra.left + ra.width / 2 - mid) ? b : a; }, items[0]);
-    // the click that follows the drag must not also press the item under the finger
-    const stop = (ev: Event) => { ev.stopPropagation(); ev.preventDefault(); };
-    el.addEventListener("click", stop, { capture: true, once: true });
+    // the browser's click that follows the drag must not also press the item under the finger. A touch screen sends no such
+    // click, so only a trusted one is stopped — our own near.click() below must get through
+    const stop = (ev: Event) => { if (!ev.isTrusted) return; ev.stopPropagation(); ev.preventDefault(); };
+    el.addEventListener("click", stop, { capture: true });
     setTimeout(() => el.removeEventListener("click", stop, { capture: true }), 60);
-    if (near && !ACTIVE(near) && !(near as HTMLButtonElement).disabled) setTimeout(() => near.click(), 0);
-    update(h);
+    if (near && !ACTIVE(near) && !(near as HTMLButtonElement).disabled) {
+      if (measure(h, near)) run(h);
+      clearTimeout(h.back); h.back = window.setTimeout(() => update(h), 900);
+      setTimeout(() => near.click(), 0);
+    } else update(h);
   };
   el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
   update(h);

@@ -324,3 +324,30 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .ln__visit svg { width: 14px; height: 14px; }
 @keyframes visitIn { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .sp--pick .sp__d, .ln__visit { animation: none; } }
+
+/* ═══ real phones on the stand (25.12.2026): how to join, the live screen, the tap ═══ */
+.st__real.is-on { background: #fff; color: #17305c; }
+.st__err { margin: 8px 26px 0; padding: 8px 14px; border-radius: 12px; background: #FCE4DF; color: #7A1E12; font-size: 14px; }
+.ph__in { position: relative; }
+.mir { position: absolute; inset: 0; overflow: hidden; background: #fff; }
+.mir iframe { width: 390px; height: 844px; border: 0; display: block; transform-origin: 0 0; pointer-events: none; }
+.mir__w { position: absolute; inset: 0; display: grid; place-items: center; background: #fff; color: #5D6273; font-size: 17px; }
+.mir__tap { position: absolute; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: rgba(108, 68, 217, .32); box-shadow: 0 0 0 1.5px rgba(108, 68, 217, .6); pointer-events: none; animation: mirTap .6s ease-out both; }
+@keyframes mirTap { from { transform: scale(.35); opacity: 1; } to { transform: scale(1.25); opacity: 0; } }
+.rl { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 28px 26px; text-align: center; color: #22252E; background: #fff; }
+.rl h2 { margin: 0; font: 700 25px/1.2 var(--display); color: #111318; }
+.rl p { margin: 0; font-size: 16px; line-height: 1.4; }
+.rl .qr { border-radius: 18px; box-shadow: 0 0 0 1px #E3E5EE; }
+.rl__or { color: #5D6273; }
+.rl__f { display: flex; gap: 8px; width: 100%; }
+.rl__f input { flex: 1; min-width: 0; height: 48px; padding: 0 14px; border: 1px solid #CACCDA; border-radius: 13px; font: 500 17px var(--font, inherit); color: #111318; background: #fff; }
+.rl__f button { height: 48px; padding: 0 16px; border: 0; border-radius: 13px; background: #6C44D9; color: #fff; font: 650 15px var(--font, inherit); cursor: pointer; }
+.rl__f button:disabled { background: #D8DAE3; color: #5D6273; cursor: default; }
+.rl__c { display: flex; align-items: center; gap: 14px; text-align: left; padding: 12px 16px; border-radius: 14px; background: #F1EDFC; }
+.rl__c b { font: 800 34px/1 var(--display); color: #6C44D9; }
+.rl__c span { font-size: 14.5px; }
+.rl__e { color: #A33220; }
+.rl__off { position: absolute; left: 16px; right: 16px; top: 16px; margin: 0; padding: 10px 14px; border-radius: 12px; background: rgba(17, 19, 24, .84); color: #fff; font-size: 14.5px; text-align: center; }
+.rl__x { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); padding: 7px 13px; border: 0; border-radius: 99px; background: rgba(17, 19, 24, .8); color: #fff; font: 600 13px var(--font, inherit); cursor: pointer; opacity: 0; transition: opacity .15s; }
+.ph__box:hover .rl__x, .rl__x:focus-visible { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .mir__tap { animation-duration: .01s; } }

@@ -29,6 +29,8 @@ export const SETTINGS = {
   /** Демо: пауза между попытками, когда отвечает симулятор сети (не реальная сеть) — 1,5 с, ответ симулятора 0,7 с (по просьбе 14.12: демо-проверка быстрее).
    *  Реальная сеть и стенд ждут testPauseMs (2 мин). Переопределяет DALACOM_SIM_PAUSE_MS или общий DALACOM_TEST_STEP_MS. */
   get simPauseMs() { return process.env.DALACOM_TEST_STEP_MS ? this.testPauseMs : num('DALACOM_SIM_PAUSE_MS', 1500, 0); },
+  /** Симулятор: первая проверка монтажа нарочно не проходит (показ диагностики, автотесты). По умолчанию — нет. */
+  get simFirstFail() { return process.env.DALACOM_SIM_FIRST_FAIL === '1'; },
   /** Нет ответа системы дольше 10 минут (предложение) — исключение руководителю полевой службы и оператору. */
   get testAnswerMin() { return num('DALACOM_TEST_ANSWER_MIN', 10); },
 

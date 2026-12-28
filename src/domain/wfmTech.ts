@@ -262,7 +262,8 @@ export function mirror(v: any, links: { productId?: string; orderId?: string; ac
     ...(placeId ? { place: (({ role, ...r }) => r)(addressRef(placeId)) } : {}),
     ...(aptRef ? { appointment: aptRef } : {}),
     relatedParty: [...(customerId ? [customerRef(customerId)] : []), ...(inst ? [installerRef(inst)] : [])],
-    note: v.state_reason ? { author: "WFM", date: clock.nowUtc(), text: v.state_reason } : prev?.note,
+    // the same reason keeps its date: the poll reads open jobs every second and must not turn each reading into an event
+    note: v.state_reason && prev?.note?.text !== v.state_reason ? { author: "WFM", date: clock.nowUtc(), text: v.state_reason } : prev?.note,
     workOrderItem: [{ id: "1", action: "add", state, ...(orderId ? { orderItem: [{ id: "1", name: `${orderId} / позиция 1`, "@referredType": "ProductOrderItem" }] } : {}),
       relatedEntity: [{ id: p.id, href: p.href, name: p.name, role: "installedProduct", "@referredType": "Product" }, ...(v.order_id ? [{ id: v.order_id, role: "serviceOrder", "@referredType": "ServiceOrder" }] : [])],
       work: { id: v.work?.id, name: v.spec?.name ?? "Работа", workType: "installation", state: v.work?.state ?? state, workSpecification: v.spec ? { id: v.spec.id, name: v.spec.name, "@referredType": "WorkSpecification" } : undefined,

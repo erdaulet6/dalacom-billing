@@ -14,7 +14,7 @@
 import { targetProfileOf } from './profiles.ts';
 import type { Db } from './db.ts';
 import { nowIso } from './db.ts';
-import { fail } from './errors.ts';
+import { DomainError, fail } from './errors.ts';
 import type { Ctx } from './service.ts';
 import { SETTINGS } from './settings.ts';
 
@@ -956,9 +956,23 @@ export function createWfm(db: Db, deps: WfmDeps) {
   const saveChar = (workId: string, ch: WorkChar, pct?: number) =>
     db.prepare(`UPDATE wfm_works SET characteristic = ?${pct != null ? ', percentage_complete = ?' : ''} WHERE id = ?`).run(...(pct != null ? [JSON.stringify(ch), pct, workId] : [JSON.stringify(ch), workId]));
   function requiredOf(spec: Spec) { return closeRule(J<CloseItem[]>(spec.required_close, [])); }
-  /** порт монтажа: бронь заказа в техучёте (скан порта — только если брони не было и инсталлятор подтвердил порт на месте) */
-  const portOf = (wo: { id: string; order_id: string | null }, ch: WorkChar) => ch.scan_port?.value ?? (wo.order_id ? q.portOfOrder(wo.order_id)?.id : undefined)
-    ?? fail('VALIDATION_ERROR', `Порт под заказ не забронирован: адрес ещё не обследован. Сообщите диспетчеру — техучёт подтвердит адрес и забронирует порт.`, { work_order: wo.id });
+  /** 25.12: инсталлятор на месте, а брони нет (дом не был подтверждён, бронь истекла, в шкафу не было места) — OSS бронирует порт сейчас.
+   *  Дом со шкафом по схеме подтверждается самим монтажом. Не вышло — отказ с настоящей причиной (нет свободных портов, шкаф не назначен…). */
+  function bookPort(ctx: Ctx, wo: { id: string; order_id: string | null }) {
+    const had = wo.order_id ? q.portOfOrder(wo.order_id) : undefined;
+    if (had) return had;
+    const o = wo.order_id ? q.order(wo.order_id) : undefined, addr = o ? q.address(o.address_id) : undefined;
+    if (!o || !addr || !deps.reservePort) return fail('VALIDATION_ERROR', 'Порт под заказ не забронирован: у наряда нет заказа с адресом.', { work_order: wo.id });
+    if (!addr.serving_box_id) return fail('REQUIRES_CHECK', `Порт не забронирован: дому «${addr.name}» не назначен шкаф. Его назначает техучёт — «Обследование адреса».`, { address_id: addr.id });
+    return deps.tx(() => {
+      if (addr.feasibility !== 'confirmed') deps.confirmSurvey(ctx, { address_id: addr.id, note: `Подтверждён монтажом (${wo.id}): подключение от ${addr.serving_box_id}` });
+      deps.reservePort!(ctx, o.id, addr.id);
+      db.prepare(`UPDATE box_ports SET reserved_until = NULL WHERE order_id = ? AND state = 'reserved'`).run(o.id);   // инсталлятор уже на месте с ONT
+      return q.portOfOrder(o.id)!;
+    });
+  }
+  /** порт монтажа: скан порта на месте, иначе бронь заказа в техучёте */
+  const portOf = (ctx: Ctx, wo: { id: string; order_id: string | null }, ch: WorkChar) => ch.scan_port?.value ?? bookPort(ctx, wo).id;
   function missingOf(spec: Spec, ch: WorkChar) {
     return requiredOf(spec).filter((k) => {
       if (k === 'geo') return !ch.stages?.onsite;
@@ -1095,12 +1109,9 @@ export function createWfm(db: Db, deps: WfmDeps) {
           let note = '';
           if (spec.id === 'WS-INSTALL-ONT' && wo.order_id && deps.reservePort && !q.portOfOrder(wo.order_id)) {
             try {
-              deps.reservePort(ctx, wo.order_id, q.order(wo.order_id)!.address_id);
-              db.prepare(`UPDATE box_ports SET reserved_until = NULL WHERE order_id = ? AND state = 'reserved'`).run(wo.order_id);   // инсталлятор уже на месте с ONT
-              const p = q.portOfOrder(wo.order_id);
-              if (p) note = ` Порт ${p.number} забронирован.`;
+              note = ` Порт ${bookPort(ctx, wo).number} забронирован.`;
             } catch (e: any) {
-              if (!['REQUIRES_CHECK', 'NO_FREE_PORTS', 'RESOURCE_NOT_AVAILABLE', 'LINE_ALREADY_INSTALLED'].includes(e?.code)) throw e;
+              if (!['REQUIRES_CHECK', 'NO_FREE_PORTS', 'RESOURCE_NOT_AVAILABLE', 'LINE_ALREADY_INSTALLED', 'VALIDATION_ERROR'].includes(e?.code)) throw e;
               note = ` Порт не забронирован: ${e.message} Сообщите диспетчеру.`;
             }
           }
@@ -1214,21 +1225,25 @@ export function createWfm(db: Db, deps: WfmDeps) {
     const c: Ctx = { ...ctx, tool: 'wfm_install_ready' };
     try {
       if (spec.id === 'WS-INSTALL-ONT' && !ch.scans_sent) {
-        deps.confirmInstallation(c, wo.order_id!, portOf(wo, ch), ch.scan_ont!.value, `Акт монтажа ${wo.id}`);
+        deps.confirmInstallation(c, wo.order_id!, portOf(c, wo, ch), ch.scan_ont!.value, `Акт монтажа ${wo.id}`);
         deps.tx(() => { const w2 = q.work(work.id)!; const c2 = J<WorkChar>(w2.characteristic, {}); c2.scans_sent = { at: nowIso() }; saveChar(work.id, c2); });
       }
       deps.startServiceTest?.(c, wo.order_id!);
     } catch (e: any) {
       // 14.12: проверка не запустилась (нет брони порта, ONT не выдан под заказ…) — инсталлятор видит причину в наряде, а не тишину;
       // после исправления — «Повторить проверку» (тот же install_ready с retest). Попыток OSS не было: attempt 0.
-      const why = String(e?.message ?? e);
+      // инсталлятору — только понятные причины; внутренний текст (например, ошибка базы) — в журнал сервера
+      const known = e instanceof DomainError;
+      if (!known) console.error(`${wo.id}: проверка интернета не запустилась:`, e);
+      const why = known ? e.message : 'Внутренняя ошибка техучёта';
       deps.tx(() => {
         const w2 = q.work(work.id)!; const c2 = J<WorkChar>(w2.characteristic, {});
         c2.service_check = { state: 'fail', cycle: (c2.service_check?.cycle ?? 0) + 1, attempt: 0, started_at: nowIso(),
           diagnosis: { metric: 'Проверка интернета не запустилась', value: '', norm: '', cause: why, check: 'Сообщите диспетчеру. Когда он ответит, что всё исправлено, нажмите «Повторить проверку»', network: false } };
         saveChar(work.id, c2, pctOf(spec, c2));
       });
-      deps.logEvent(c, { action: 'wo_service_check', order_id: wo.order_id, summary: `${wo.id}: проверка интернета не запустилась — ${why}`, data: { work_order: wo.id, state: 'fail', attempt: 0, reason: why } });
+      deps.logEvent(c, { action: 'wo_service_check', order_id: wo.order_id, summary: `${wo.id}: проверка интернета не запустилась — ${why}`, data: { work_order: wo.id, state: 'fail', attempt: 0, reason: known ? why : String(e?.message ?? e) } });
+      if (!known) fail('VALIDATION_ERROR', 'Проверка интернета не запустилась: внутренняя ошибка техучёта. Сообщите диспетчеру.', { work_order: wo.id });
       throw e;
     }
     return { ok: true, message: retest ? 'Повторная проверка запущена: до 3 попыток.' : 'Сканы ушли в OSS. Система включает и проверяет услугу — не уходите до подтверждения.', work_order: view(wo.id) };
@@ -1243,7 +1258,7 @@ export function createWfm(db: Db, deps: WfmDeps) {
     const c: Ctx = { ...ctx, tool: 'wfm_complete' };
     if (spec.id === 'WS-INSTALL-ONT' && wo.order_id && !ch.scans_sent) {
       // Тот же код OSS, что у confirm_installation: порт и ONT берутся из сканов инсталлятора.
-      deps.confirmInstallation(c, wo.order_id!, portOf(wo, ch), ch.scan_ont!.value, `Акт монтажа ${wo.id}`);
+      deps.confirmInstallation(c, wo.order_id!, portOf(c, wo, ch), ch.scan_ont!.value, `Акт монтажа ${wo.id}`);
     } else if (spec.id === 'WS-SURVEY' && wo.address_id) {
       const on = ch.stages?.onsite;
       deps.confirmSurvey(c, { address_id: wo.address_id, note: ch.note?.text ?? null, ...(on?.lat != null && on?.lon != null ? { lat: on.lat, lon: on.lon, accuracy_m: 10 } : {}) });

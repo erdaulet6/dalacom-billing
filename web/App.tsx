@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { ApiError, D, T, auth, authChanged, call, can, canSee, d, dt, get, kzt, kztV, month, newKey, onAuth, post, setSession } from "./api.ts";
 import { Emblem, Icon, Wordmark } from "./icons.tsx";
 import { MapPage } from "./app/mappage.tsx";
+import { live } from "./live.ts";
 import { download, readSheet, writeXlsx } from "./xlsx.ts";
 import { Lines as LightLines } from "./app/dayhero.tsx";
 
@@ -28,12 +29,7 @@ function useLive() {
   const [online, setOnline] = useState(false);
   useEffect(() => {
     bump = () => setTick((t) => t + 1);
-    const es = new EventSource(`${D}/stream`);
-    let timer: any;
-    es.onopen = () => setOnline(true);
-    es.onerror = () => setOnline(false);
-    es.onmessage = () => { clearTimeout(timer); timer = setTimeout(() => setTick((t) => t + 1), 250); };
-    return () => es.close();
+    return live(() => setTick((t) => t + 1), { onLink: setOnline });
   }, []);
   return { tick, online };
 }
@@ -732,7 +728,7 @@ function NetEvents() {
 function Dashboard({ tick }: { tick: number }) {
   const { data: x } = useData<any>(`${D}/dashboard?months=6`, [tick]);
   const [per, setPer] = useState<string>();
-  if (!x) return <><Top title="Дашборд" /><div className="page"><Empty>Загрузка…</Empty></div></>;
+  if (!x) return <><Top title="Dashboard" /><div className="page"><Empty>Загрузка…</Empty></div></>;
   const k = x.kpi, dec = x.decisions;
   const first = x.months.findIndex((m: any) => m.revenue || m.received || m.added);
   const months = x.months.slice(Math.max(0, Math.min(first < 0 ? 0 : first, x.months.length - 3)));   // from the first month with data
@@ -758,7 +754,7 @@ function Dashboard({ tick }: { tick: number }) {
   ].filter(Boolean) as { t: string; v: string; sub?: string | null; href: string; tone: string }[];
   return (
     <>
-      <Top title="Дашборд руководителя" sub={<>Бизнес-дата {d(x.today)}</>}>
+      <Top title="Dashboard" sub={<>Бизнес-дата {d(x.today)}</>}>
         <label className="dz-pick">
           <select aria-label="Месяц" value={sel.period} onChange={(e) => setPer(e.target.value)}>
             {months.slice().reverse().map((m: any) => <option key={m.period} value={m.period}>{month(m.period).replace(/^./, (c) => c.toUpperCase())}{m.partial ? " · идёт" : ""}</option>)}
@@ -3191,7 +3187,7 @@ function techNav(): typeof NAV {
   return [...m.tabs.map(item("Эксплуатация")), ...m.more.map(item("Эксплуатация · ещё"))];
 }
 const NAV: { id: string; label: string; ic: string; group: string; area: string}[] = [
-  { id: "overview", label: "Дашборд", ic: "trend", group: "Биллинг", area: "dashboard" },
+  { id: "overview", label: "Dashboard", ic: "trend", group: "Биллинг", area: "dashboard" },
   { id: "accounts", label: "Лицевые счета", ic: "users", group: "Биллинг", area: "account" },
   { id: "tariffs", label: "Тарифы и подписки", ic: "layers", group: "Биллинг", area: "catalog" },
   { id: "bills", label: "Счета и начисления", ic: "bill", group: "Биллинг", area: "bill" },
@@ -3220,7 +3216,7 @@ const SECTIONS: { id: string; label: string; ic: string }[] = [
 ];
 /** page → [section, label in the menu]; the order here is the order inside a section */
 const PLACE: Record<string, [string, string]> = {
-  overview: ["home", "Дашборд"],
+  overview: ["home", "Dashboard"],
   profile: ["profile", "Личный кабинет"],   // the avatar in the header; not a menu item
   accounts: ["subs", "Лицевые счета"], tickets: ["subs", "Обращения"], notifications: ["subs", "Уведомления"],
   orders: ["orders", "Заказы и монтаж"], "oss-orders": ["orders", "Подключения"],

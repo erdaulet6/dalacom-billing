@@ -197,7 +197,7 @@ async function smsConfirm(p: any, phone: string) {
   await simsTo(1);
   await p.waitForTimeout(600);
   // PROMO-001 (TMF671): −50 % на интернет первые 3 месяца — 14 389 − 5 000 = 9 389 ₸ (акционная цена 4 999 ₸ — вниз до тенге, решение 13.12); с 4-го месяца 14 389 ₸
-  ok((await p.locator(".bld__p").innerText()).replace(/\s/g, "").includes("9389₸"), "приложение: помощник по акции — 4 999 + SIM 2 890 + ТВ+ 1 500 = 9 389 ₸ первые 3 мес");
+  ok(await p.locator(".bld__p", { hasText: /9\s*389\s*₸/ }).waitFor({ timeout: 8000 }).then(() => true, () => false), "приложение: помощник по акции — 4 999 + SIM 2 890 + ТВ+ 1 500 = 9 389 ₸ первые 3 мес");
   ok((await p.locator(".bld__sum").innerText()).replace(/\s/g, "").includes("С4-гомесяца—14389₸"), "приложение: с 4-го месяца — 14 389 ₸");
   ok((await p.locator(".bld__sum").innerText()).replace(/\s/g, "").includes("Первыймесяц—7889₸"), "приложение: первый месяц без ТВ+ и по акции — 7 889 ₸");
   await plan("Dalacom 300");
@@ -449,7 +449,8 @@ async function smsConfirm(p: any, phone: string) {
   const bossMenu = (await p.locator(".w-nav").textContent()) ?? "";
   ok(/Главная/.test(bossMenu) && !/Пользователи и роли/.test(bossMenu) && !/Уведомления/.test(bossMenu), "руководитель: дашборд и отчёты, без сотрудников и уведомлений");
   await p.goto(`${s.base}/#/overview`, { waitUntil: "networkidle" });
-  ok(await p.getByRole("heading", { name: "Дашборд руководителя" }).waitFor({ timeout: 8000 }).then(() => true, () => false)
+  ok(await p.getByRole("heading", { name: "Dashboard", exact: true }).waitFor({ timeout: 8000 }).then(() => true, () => false)
+    && await p.locator(".chart svg").first().waitFor({ timeout: 8000 }).then(() => true, () => false)   // the figures come after the heading
     && await p.getByText("Собираемость").isVisible() && await p.getByText("ARPU").isVisible() && await p.locator(".chart svg").count() === 1,
     "руководитель: дашборд — выручка, собираемость, ARPU, график по месяцам");
   await p.screenshot({ path: join(OUT, "dashboard-head.png"), fullPage: true });
